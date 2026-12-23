@@ -1,5 +1,5 @@
-//! An album: its songs disc by disc, what people wrote about it, what else
-//! there is to know, and what else its artist made.
+//! An album page: the songs by disc, comments, details, and other albums by
+//! the same artist.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -46,11 +46,11 @@ use crate::words;
 
 static META: ComponentMeta = component_meta!("AlbumPage");
 
-/// Rows drawn while nothing is known.
+/// Placeholder rows shown while the album is loading.
 const PENDING: usize = 12;
-/// How many other albums of the artist are shown.
+/// Maximum number of other albums by the artist.
 const OTHERS: usize = 12;
-/// How often a download that goes on is looked at.
+/// How often the progress of running downloads is polled.
 const LOOK: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,27 +68,26 @@ fn tabs() -> [(Tab, &'static str); 3] {
     ]
 }
 
-/// How much of the album is on this machine.
+/// How much of the album is downloaded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Saved {
     No,
-    /// So much of what was asked for has arrived.
+    /// Download progress, from 0 to 1.
     Part(f32),
     All,
 }
 
-/// What the page shows of the first artist.
+/// Data about the first artist of the album.
 struct AboutArtist {
     id: ArtistId,
     portrait: Entity<Asked<Artwork>>,
-    /// The first of them.
+    /// The first page of the artist's albums.
     _albums: Entity<Asked<Piece<AlbumSummary>>>,
 }
 
 pub struct AlbumPage {
     id: AlbumId,
     asked: Entity<Asked<Arc<Album>>>,
-    /// What is shown of it.
     album: Option<Arc<Album>>,
     listing: Listing,
     comments: Option<Entity<Comments>>,
@@ -106,7 +105,7 @@ fn length<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Duration {
     songs.into_iter().map(|song| song.duration).sum()
 }
 
-/// The songs with the number each has on its disc, and the disc as its group.
+/// Creates the entries, numbered within each disc and grouped by disc.
 fn entries(songs: &[Arc<Song>]) -> Arc<[Entry]> {
     let (mut disc, mut place) = (None, 0);
     songs
@@ -119,7 +118,7 @@ fn entries(songs: &[Arc<Song>]) -> Arc<[Entry]> {
             };
             disc = Some(song.disc);
             Entry {
-                // Not every song is told its number.
+                // Some songs have no track number.
                 number: Some(if song.number > 0 { song.number } else { place }),
                 group: song.disc,
                 ..Entry::from(song.clone())
@@ -169,14 +168,14 @@ impl AlbumPage {
         }
     }
 
-    // Getting it.
+    // Loading.
 
     fn look(&mut self, cx: &mut Context<Self>) {
         let before = self.album.take();
         self.album = self.asked.read(cx).value().cloned();
         match self.album.clone() {
             Some(album) => self.show(&album, before.as_ref(), cx),
-            // It is gone.
+            // Not loaded yet, or no longer available.
             None => self.listing.clear(),
         }
         cx.notify();
@@ -191,13 +190,14 @@ impl AlbumPage {
         shared.update(cx, |shared, cx| shared.add(songs.clone(), cx));
         let is_same = before.is_some_and(|it| it.songs == album.songs && it.bought == album.bought);
         if !is_same {
-            // Other songs may need other columns.
+            // The columns depend on the songs.
             self.listing.clear();
             let spec = |cx: &mut Context<Self>| Self::spec(album, cx);
             self.listing.show(entries(&songs), spec, cx);
         }
         if album.stats.is_none() && account::is_signed_in(cx) {
-            // Whether it was saved can be told from everything that was.
+            // Without stats, the list of saved albums tells whether this one
+            // is saved.
             let collection = services(cx).collection.clone();
             collection.update(cx, |it, cx| it.want::<AlbumSummary>(cx));
         }
@@ -205,8 +205,8 @@ impl AlbumPage {
         self.look_at_files(cx);
     }
 
-    /// The picture beside the name of the first artist, and what else they
-    /// made. The page does without either.
+    /// Loads the portrait and the other albums of the first artist. The page
+    /// works without either.
     fn ask_about_artist(&mut self, artists: &[ArtistRef], cx: &mut Context<Self>) {
         let Some(id) = artists.first().and_then(|artist| artist.id) else {
             return;
@@ -247,8 +247,8 @@ impl AlbumPage {
         let hosts: Rc<[ArtistId]> = summary.artists.iter().filter_map(|it| it.id).collect();
         let is_host = |artist: &ArtistRef| artist.id.is_some_and(|id| hosts.contains(&id));
         let songs = &album.songs;
-        // On a compilation everybody has to be named; elsewhere only who does
-        // not go without saying.
+        // On a compilation, show the artists of every song; otherwise show
+        // only the guests.
         let is_mixed = songs.iter().any(|song| !song.artists.iter().any(is_host));
         let has_guests = songs.iter().any(|song| !song.artists.iter().all(is_host));
         let by = match (is_mixed, has_guests) {
@@ -277,7 +277,7 @@ impl AlbumPage {
         spec
     }
 
-    // Its files.
+    // Downloads.
 
     fn playable(album: &Album) -> impl Iterator<Item = &Song> {
         let plays = |song: &&Song| song.access.play == Playability::Playable;
@@ -318,14 +318,14 @@ impl AlbumPage {
             self.saved = saved;
             cx.notify();
         }
-        // The list of downloads does not say how far each of them is.
+        // The download state does not include progress, so poll it.
         if open == 0 {
             self.looking = None;
         } else if self.looking.as_ref().is_none_or(Task::is_ready) {
             self.looking = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(LOOK).await;
                 let _ = this.update(cx, |this, cx| {
-                    // This one, which must not be dropped while it runs.
+                    // This is the running task. Dropping it would cancel it.
                     this.looking.take().into_iter().for_each(Task::detach);
                     this.look_at_files(cx);
                 });
@@ -375,7 +375,7 @@ impl AlbumPage {
         }
     }
 
-    // What the header offers.
+    // Header actions.
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
@@ -387,7 +387,7 @@ impl AlbumPage {
         cx.notify();
     }
 
-    /// `None` while nobody knows.
+    /// Whether the album is saved. `None` if that is not known yet.
     fn is_kept(&self, album: &Album, cx: &App) -> Option<bool> {
         if !account::is_signed_in(cx) {
             return Some(false);
@@ -397,7 +397,7 @@ impl AlbumPage {
         (shelf.changed(self.id.0).or(told)).or_else(|| shelf.has(self.id.0))
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(
         &self,
@@ -483,8 +483,8 @@ impl AlbumPage {
         ))
     }
 
-    /// What it means for listening that it is sold, or not all out yet. Buying
-    /// is not something this application does.
+    /// A message about the purchase status and unreleased songs. Albums cannot
+    /// be bought in this application.
     fn notice(album: &Album) -> Option<impl IntoElement + use<>> {
         let to_come = (album.unreleased > 0).then_some(album.unreleased);
         let not_bought = || Message::new(IconName::Ticket, text::album::not_bought());
@@ -513,7 +513,7 @@ impl AlbumPage {
                 let this = cx.entity();
                 move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
-        // Once they are there they know better.
+        // Once loaded, the comments have a more recent count.
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .or(album.stats.map(|stats| stats.comment_count))
@@ -527,7 +527,7 @@ impl AlbumPage {
         row
     }
 
-    /// What stands before the songs of a disc.
+    /// The heading above the songs of a disc.
     fn disc(&self, group: Group, cx: &App) -> AnyElement {
         let songs = self.album.as_ref().map_or(&[][..], |album| &album.songs);
         let songs = songs.get(group.row..group.row + group.count).unwrap_or(&[]);

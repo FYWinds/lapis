@@ -1,5 +1,5 @@
-//! The buttons that work the player, the same wherever something shows what
-//! plays. Those for a podcast and for roaming stand where a song has its own.
+//! The player buttons, shared by every view that shows the current track.
+//! Podcasts and roaming replace some of the buttons used for songs.
 
 use std::time::{Duration, Instant};
 
@@ -27,29 +27,30 @@ use crate::services::services;
 use crate::settings::{self, Section};
 use crate::text::{common, playing, playing_controls as text};
 
-/// What the speed can be set to.
+/// The range of the podcast speed slider.
 const SLOWEST: f32 = 0.5;
 const FASTEST: f32 = 3.;
-/// In minutes.
+/// The choices for the sleep timer, in minutes.
 const SLEEPS: [u64; 4] = [15, 30, 45, 60];
 
-/// How the buttons look, and what opens from them stays clear of.
+/// The size and color of the buttons, and the region their menus open above.
 pub struct Fit {
-    /// Tells the buttons of one place from those of another.
+    /// Part of the element IDs, to tell apart the same buttons in several views.
     pub place: &'static str,
     pub region: FloatRegion,
     pub button: Pixels,
     pub icon: Pixels,
-    /// Those beside the large one.
+    /// The size of the buttons next to the large play button.
     pub skip: Pixels,
     pub skip_icon: Pixels,
-    /// Instead of that of text on glass, and of text beside the large one.
+    /// Override the default colors of the small buttons and of the buttons next
+    /// to the play button.
     pub color: Option<Hsla>,
     pub skip_color: Option<Hsla>,
 }
 
 impl Fit {
-    /// As in the player bar.
+    /// The sizes used in the player bar.
     pub fn bar(place: &'static str, region: &FloatRegion) -> Self {
         Self {
             place,
@@ -92,8 +93,8 @@ fn is_episode(cx: &App) -> bool {
     services(cx).playback.read(cx).is_episode()
 }
 
-/// A slider for the volume. A key or a menu may change that as well, so it goes
-/// by the settings as long as the subscriptions are kept.
+/// A volume slider. Shortcuts and menus can change the volume too, so it stays
+/// in sync with the settings for as long as the subscriptions are kept.
 pub fn volume_slider<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
@@ -126,13 +127,13 @@ pub fn volume_slider<V: 'static>(
     (slider, [follows, moves])
 }
 
-/// What the buttons keep. Whoever shows them observes it.
+/// The state of the buttons. Views that show them must observe it.
 pub struct Controls {
     /// From 0 to 100, as in the settings.
     volume: Entity<SliderState>,
-    /// Of podcasts.
+    /// The playback speed of podcasts.
     speed: Entity<SliderState>,
-    /// What can be said against the song that plays, while roaming.
+    /// The dislike reasons for the current song, while roaming.
     reasons: Option<(SongId, Reasons)>,
     _watching: [Subscription; 5],
 }
@@ -155,7 +156,7 @@ impl Controls {
         let mut this = Self {
             _watching: [
                 cx.observe(&playback, |this, _, cx| this.ask(cx)),
-                // A key or a menu changes it as well.
+                // Shortcuts and menus can change the speed too.
                 cx.observe_in(&settings, window, |this, settings, window, cx| {
                     let speed = settings.read(cx).remembered.podcast_speed;
                     this.speed.update(cx, |state, cx| {
@@ -179,7 +180,7 @@ impl Controls {
         this
     }
 
-    /// Finds out what can be said against the song, while roaming.
+    /// Requests the dislike reasons for the current song, while roaming.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let song = playback.current().filter(|_| queue(cx).is_roaming());
@@ -210,8 +211,8 @@ impl Controls {
         }
     }
 
-    /// How the queue is gone through; what repeats while roaming; and how fast a
-    /// podcast plays.
+    /// The playback mode button. While roaming it toggles repeat, and for
+    /// podcasts it is the speed button.
     pub fn mode(&self, fit: &Fit, cx: &App) -> AnyElement {
         if is_episode(cx) {
             self.speed_button(fit, cx).into_any_element()
@@ -260,7 +261,6 @@ impl Controls {
         }
     }
 
-    /// How fast a podcast plays.
     fn speed_button(&self, fit: &Fit, cx: &App) -> impl IntoElement + use<> {
         let speed = services(cx).settings.read(cx).remembered.podcast_speed;
         let button = fit
@@ -274,7 +274,7 @@ impl Controls {
             .over(&fit.region)
     }
 
-    /// Sets how fast podcasts play, from whatever button.
+    /// The podcast speed popover, opened by `trigger`.
     pub fn speed_popover(&self, id: impl Into<ElementId>, trigger: impl MenuTrigger) -> Popover {
         let state = self.speed.clone();
         Popover::new(id, trigger, move |_, _, cx| {
@@ -321,8 +321,8 @@ impl Controls {
         })
     }
 
-    /// Goes back: to the song before, by some seconds in a podcast. Roaming has
-    /// no way back; one can only say what is wrong with the song.
+    /// The button before the play button: the previous song, or a jump back in
+    /// podcasts. Roaming cannot go back, so there it is the dislike button.
     pub fn back(&self, fit: &Fit, cx: &App) -> AnyElement {
         match Buttons::get(cx).back {
             Back::Leap => leap_button(fit, true, cx).into_any_element(),
@@ -340,8 +340,6 @@ impl Controls {
         }
     }
 
-    /// Tells the service that the song is not wanted. It stands where the way
-    /// back is otherwise: roaming has none.
     fn dislike_button(&self, fit: &Fit) -> impl IntoElement + use<> {
         let reasons = self.reasons.as_ref().map(|(_, reasons)| reasons.clone());
         let button = fit
@@ -363,7 +361,7 @@ fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
     } else {
         ("leap-on", common::leap_on())
     };
-    // The arrow goes around the number, so it is larger than a plain icon.
+    // The arrow surrounds the number, so it has to be larger than a plain icon.
     fit.large(BarButton::leap(fit.id(name), back), cx)
         .icon_size(fit.skip_icon + px(4.))
         .tooltip(tip)
@@ -373,7 +371,7 @@ fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
         })
 }
 
-/// The next song, or on by some seconds in a podcast.
+/// The next song, or a jump forward in podcasts.
 pub fn forward(fit: &Fit, cx: &App) -> BarButton {
     let buttons = Buttons::get(cx);
     if buttons.is_episode() {
@@ -391,7 +389,7 @@ pub fn forward(fit: &Fit, cx: &App) -> BarButton {
     })
 }
 
-/// When a podcast is to stop.
+/// The sleep timer button for podcasts.
 pub fn sleep_button(fit: &Fit, cx: &App) -> DropdownMenu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
     let tip = match timer {
@@ -414,7 +412,7 @@ pub fn morph(animation: ModeAnimation) -> MorphStyle {
     }
 }
 
-/// When what plays is to stop, in words; `None` if it is not to.
+/// When the sleep timer stops playback, as text; `None` if no timer is set.
 pub fn sleep_text(cx: &App) -> Option<String> {
     let timer = services(cx).playback.read(cx).snapshot().timer?;
     Some(match timer {
@@ -428,8 +426,8 @@ fn rest(at: Instant) -> String {
     format::clock(at.saturating_duration_since(Instant::now()))
 }
 
-/// When what plays is to stop. An episode has it on a button, a song behind the
-/// three dots.
+/// The sleep timer menu. Episodes have a button for it, songs have it in the
+/// three-dot menu.
 pub fn sleep_menu(cx: &App) -> Menu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
     let (track_end, till_then) = if is_episode(cx) {
@@ -470,7 +468,7 @@ pub fn sleep_menu(cx: &App) -> Menu {
     menu.separator().item(cancel)
 }
 
-/// Shows the lyrics on the desktop.
+/// Toggles the desktop lyrics.
 pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
     let shown = services(cx).settings.read(cx).desktop_lyrics.shown;
     fit.button("desktop-lyrics", IconName::Captions)
@@ -483,7 +481,7 @@ pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
         .act(|_, cx| Some(transport::toggle_desktop_lyrics(cx).into()))
 }
 
-/// Where the sound comes out, and what is done to it.
+/// Opens the menu for the output device and the audio effects.
 pub fn sound_button(fit: &Fit) -> DropdownMenu {
     let sound = fit
         .button("sound-button", IconName::Sliders)
@@ -491,7 +489,7 @@ pub fn sound_button(fit: &Fit) -> DropdownMenu {
     DropdownMenu::new(fit.id("sound"), sound, |_, cx| sound_menu(cx)).over(&fit.region)
 }
 
-/// Shows the queue, wherever that is.
+/// Toggles the queue. `toggle` decides where it is shown.
 pub fn queue_button(
     fit: &Fit,
     shown: bool,
@@ -510,7 +508,6 @@ pub fn queue_button(
         })
 }
 
-/// Where the sound comes out, and what is done to it on the way.
 fn sound_menu(cx: &App) -> Menu {
     let settings = services(cx).settings.read(cx).clone();
     let chosen = settings.sound.output.as_ref().map(|output| &output.id);
@@ -568,5 +565,5 @@ fn sound_menu(cx: &App) -> Menu {
         )
 }
 
-/// How long songs fade into each other when that is turned on, in seconds.
+/// The crossfade duration set when the menu turns crossfade on, in seconds.
 const FADE: u8 = 6;

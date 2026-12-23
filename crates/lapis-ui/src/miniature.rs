@@ -1,4 +1,4 @@
-//! A whole window, drawn small and only to look at.
+//! A scaled-down, non-interactive picture of a whole window.
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Corners, Effect, Element, ElementId, Global,
@@ -7,36 +7,36 @@ use gpui::{
 
 use crate::{PageRoom, inert};
 
-/// The size of what stands for the window.
+/// The window size reported to the content of a [`Miniature`].
 #[derive(Default)]
 struct Shown(Option<Size<Pixels>>);
 
 impl Global for Shown {}
 
-/// How large the window is, for what fills it: inside of a [`Miniature`] that is
-/// the one that is drawn small.
+/// Size of the window. Inside a [`Miniature`], the size of the window it
+/// depicts.
 pub fn window_size(window: &Window, cx: &App) -> Size<Pixels> {
     let shown = cx.try_global::<Shown>().and_then(|shown| shown.0);
     shown.unwrap_or_else(|| window.viewport_size())
 }
 
-/// Lays something out as if it filled a window of some size, and draws all of
-/// it as wide as there is room. The pointer, the keys and screen readers do not
-/// find it.
+/// Lays out its child as if it filled a window of the given size, and draws it
+/// scaled down. It does not react to the pointer or the keyboard, and screen
+/// readers ignore it.
 ///
-/// Whatever covers a window belongs to what is outside, so that menus, toasts
-/// and tooltips do not open from there.
+/// Anything that covers the whole window belongs to the real one, so menus,
+/// toasts and tooltips do not open from inside.
 pub struct Miniature {
     child: AnyElement,
     size: Size<Pixels>,
     width: Pixels,
     radius: Pixels,
-    /// Changes places with that of the page outside.
+    /// Swapped with the [`PageRoom`] of the page outside while drawing.
     room: PageRoom,
 }
 
 impl Miniature {
-    /// `child` is laid out in `size`, and drawn `width` wide.
+    /// Lays out `child` in `size` and draws it `width` wide.
     pub fn new(child: impl IntoElement, size: Size<Pixels>, width: Pixels) -> Self {
         Self {
             child: child.into_any_element(),
@@ -47,7 +47,7 @@ impl Miniature {
         }
     }
 
-    /// Of its corners, as they are drawn.
+    /// Radius of the corners, at the drawn size.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
         self
@@ -57,8 +57,8 @@ impl Miniature {
         self.width / self.size.width
     }
 
-    /// It is laid out at the corner of the window, where a page knows its
-    /// places to be, and brought to `to` by this.
+    /// The child is laid out at the origin of the window, where pages expect to
+    /// be. This effect scales it down and moves it to `to`.
     fn effect(&self, to: Point<Pixels>) -> Effect {
         Effect::new()
             .origin(Pixels::ZERO, Pixels::ZERO)

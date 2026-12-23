@@ -1,6 +1,6 @@
 [package]
 name = "lapis-dev-bridge"
-description = "Client of the development feedback bridge: sends picked UI components and comments to a coding agent"
+description = "Client for the development feedback bridge: sends picked UI components and comments to a coding agent"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

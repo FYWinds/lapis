@@ -11,7 +11,7 @@ type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
 const HEIGHT: f32 = 22.;
 const THUMB: f32 = 16.;
-/// How far the thumb goes from one end to the other.
+/// Distance the thumb travels from one end to the other.
 const WAY: f32 = 14.;
 
 /// An on/off switch. The owner holds the value and passes it back in.
@@ -42,7 +42,7 @@ impl Toggle {
         self
     }
 
-    /// Called with the value the switch should take next.
+    /// Called with the new value when the user toggles the switch.
     pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Box::new(handler));
         self
@@ -73,9 +73,9 @@ impl RenderOnce for Toggle {
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_ring(&focus, px(11.), window, cx);
 
-        // Between two gaps that share what the thumb leaves of the track, so it
-        // rests as far from one end as from the other. The spring goes a little
-        // too far, where there is no gap any more.
+        // Two gaps share the space beside the thumb, so that it rests at the
+        // same distance from either end. The spring overshoots a little, where
+        // there is no gap left; there the thumb is offset instead.
         let part = at.clamp(0., 1.);
         let gap = |share: f32| {
             let mut gap = div().h_full();

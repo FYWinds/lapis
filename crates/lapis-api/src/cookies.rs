@@ -1,20 +1,20 @@
-//! The cookies the service handed out.
+//! Cookies issued by the service.
 //!
-//! Each one goes only where its path says: the token for refreshing a sign-in,
-//! say, is of no business to an ordinary request. Domains do not matter: one
-//! host sends them, and they go back to no other.
+//! Each cookie is only sent to its own path. For example, ordinary requests
+//! must not contain the token for refreshing a session. Domains are
+//! ignored because all cookies come from one service.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-/// Proves a sign-in.
+/// Session cookie of a signed-in user.
 pub const USER: &str = "MUSIC_U";
-/// Stands for a device nobody is signed in on.
+/// Cookie of a device that is registered without an account.
 pub const VISITOR: &str = "MUSIC_A";
 
-/// What belongs to the device and outlives a sign-in. Everything else goes with
-/// the account, known or not.
+/// Cookies that belong to the device and are kept after signing out. All
+/// others, including unknown ones, are removed with the account.
 const DEVICE: [&str; 1] = ["NMTID"];
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ struct Cookie {
     name: String,
     value: String,
     path: String,
-    /// Milliseconds since the epoch; `None` stays until it is replaced.
+    /// Milliseconds since the epoch, or `None` if the cookie does not expire.
     expires: Option<i64>,
 }
 
@@ -31,7 +31,8 @@ struct Cookie {
 pub struct Jar(Vec<Cookie>);
 
 impl Jar {
-    /// Takes in `Set-Cookie` lines. Tells whether anything changed.
+    /// Adds the cookies from `Set-Cookie` lines. Returns whether anything
+    /// changed.
     pub fn absorb<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>, now: i64) -> bool {
         let mut changed = false;
         for cookie in lines.into_iter().filter_map(|line| parse(line, now)) {
@@ -53,8 +54,7 @@ impl Jar {
         changed
     }
 
-    /// Appends `; name=value` for every cookie that belongs on a request to
-    /// `path`.
+    /// Appends `; name=value` for every cookie that applies to `path`.
     pub fn write(&self, path: &str, now: i64, out: &mut String) {
         for cookie in &self.0 {
             if cookie.is_live(now) && covers(&cookie.path, path) {
@@ -126,7 +126,7 @@ fn parse(line: &str, now: i64) -> Option<Cookie> {
         }
     }
     if let Some(seconds) = max_age {
-        // Zero deletes, whatever `Expires` says.
+        // Takes precedence over `Expires`. Zero deletes the cookie.
         cookie.expires = Some(now.saturating_add(seconds.saturating_mul(1000)));
     }
     Some(cookie)
@@ -177,7 +177,7 @@ mod tests {
         let mut jar = Jar::default();
         assert!(jar.absorb(["a=1"], NOW));
         assert!(!jar.absorb(["a=1"], NOW));
-        // The age counts, whatever the date says.
+        // `Max-Age` takes precedence over `Expires`.
         let date = "Expires=Thu, 01 Jan 1970 00:00:00 GMT";
         jar.absorb([format!("a=2; Max-Age=60; {date}").as_str(), "b=1"], NOW);
         assert_eq!(sent(&jar, "/x", NOW), "; a=2; b=1");

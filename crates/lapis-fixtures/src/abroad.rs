@@ -1,6 +1,6 @@
-//! Invented songs from Japan and Korea, and Chinese ones that could be taken
-//! for them: for looking at the letters. Many of these ideographs are drawn in
-//! another way in Japan than in China.
+//! Invented Japanese and Korean songs, and Chinese ones that could be mistaken
+//! for them, to check the glyphs. Many of these ideographs are drawn differently
+//! in Japan and in China.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,13 +10,13 @@ use lapis_model::{Access, AlbumRef, ArtistRef, Song, SongId};
 use super::catalogue::picture;
 use super::verses::Verses;
 
-/// Songs start here.
+/// Id of the first song.
 const FIRST: u64 = 300_000;
 pub const COUNT: usize = 24;
 
 struct Outline {
     title: &'static str,
-    /// Its translation, if it has one.
+    /// The translated title, or empty.
     meaning: &'static str,
     artists: &'static [&'static str],
     album: &'static str,
@@ -60,9 +60,9 @@ const SONGS: [Outline; 12] = [
         &["よるべ航路"],
         "今日の地図",
     ),
-    // Nothing in the title itself says that it is Japanese.
+    // The title alone does not show that it is Japanese.
     japanese("直線道路", "", &["つきかげ座"], "骨と羽根"),
-    // Only its lyrics do.
+    // Only the lyrics show that it is Japanese.
     japanese("誰何", "", &["三枝 遥"], "骨董海図"),
     japanese(
         "今夜、海辺で待つ",
@@ -80,7 +80,7 @@ const SONGS: [Outline; 12] = [
     other("바다의 문", &["하늘정원"], "골목 끝", Verses::Lines),
 ];
 
-/// The one at a place of the playlist with them.
+/// The song at a position of the playlist that contains them.
 pub fn at(place: u64) -> SongId {
     SongId(FIRST + place)
 }

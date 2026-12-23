@@ -1,7 +1,6 @@
-//! What the program notes about itself: files in the data directory, which
-//! somebody can send along with a report. So nothing in them may tell what they
-//! listen to or who they are. Whoever logs leaves that out; what other
-//! libraries put into their errors is cut here.
+//! Log files in the data directory. Users can attach them to bug reports, so
+//! they must not reveal what somebody listens to or who they are. Our own log
+//! calls leave that out; error texts from other libraries are redacted here.
 
 use std::{
     borrow::Cow,
@@ -36,24 +35,25 @@ use windows_sys::Win32::{
     },
 };
 
-/// A file is put aside at this size, and so many of those are kept.
+/// The log is rotated at `SIZE` bytes, and `KEPT` old files are kept.
 const SIZE: u64 = 1 << 20;
 const KEPT: usize = 3;
-/// Lines that may wait to be written. Whoever logs never waits for the disk.
+/// Capacity of the queue to the writer thread. Logging never blocks on the disk.
 const WAITING: usize = 4_096;
-/// How much of the way to a panic is written down.
+/// Maximum length of the backtrace logged for a panic, in bytes.
 const WAY: usize = 12 << 10;
-/// How long the end of the program may wait for the last lines.
+/// How long to wait for the last lines to be written on exit.
 const PATIENCE: Duration = Duration::from_secs(1);
 
 const NAME: &str = "lapis.log";
 
-/// The file that is written to, for what cannot wait for the thread.
+/// Handle of the current log file, for crash entries that cannot go through the
+/// writer thread.
 static CURRENT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 enum Message {
     Line(Timestamp, Level, Cow<'static, str>, String),
-    /// Everything before this is to be on the disk.
+    /// Sync everything before this message to disk.
     Flush(mpsc::Sender<()>),
 }
 
@@ -61,22 +61,22 @@ struct Logger {
     lines: SyncSender<Message>,
 }
 
-/// Lines there was no room for.
+/// Number of lines dropped because the queue was full.
 static LOST: AtomicU32 = AtomicU32::new(0);
 
-/// Writes to `logs` in this directory from now on. Without a file the program
-/// goes on as well.
+/// Starts logging to the `logs` directory inside `dir`. If the file cannot be
+/// opened, the program runs without a log.
 pub fn start(dir: &Path) {
     let writer = match Writer::open(dir.join("logs"), SIZE) {
         Ok(writer) => writer,
-        Err(error) => return eprintln!("there is no log: {error}"),
+        Err(error) => return eprintln!("cannot open the log: {error}"),
     };
     let (lines, written) = mpsc::sync_channel(WAITING);
     let spawned = thread::Builder::new()
         .name("lapis-log".into())
         .spawn(move || writer.run(&written));
     if let Err(error) = spawned {
-        return eprintln!("there is no log: {error}");
+        return eprintln!("cannot start the log thread: {error}");
     }
     if log::set_boxed_logger(Box::new(Logger { lines })).is_err() {
         return;
@@ -95,20 +95,20 @@ pub fn start(dir: &Path) {
     );
 }
 
-/// Call last: has everything written that was logged.
+/// Flushes the log. Call this last.
 pub fn finish() {
-    log::info!("lapis ends");
+    log::info!("lapis exits");
     log::logger().flush();
 }
 
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         let target = metadata.target();
-        // Libraries say what they like, addresses and names among it, and some
-        // all that comes over the network.
+        // Other libraries may log addresses and names, and some log all network
+        // traffic.
         target.starts_with("lapis")
             || (target.starts_with("gpui") && metadata.level() <= Level::Warn)
-            // Which graphics card there is, and how it came back.
+            // The graphics card in use, and recovery after a lost device.
             || (target.starts_with("gpui_renderer_d3d11") && metadata.level() <= Level::Info)
     }
 
@@ -116,7 +116,7 @@ impl Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        // What gpui says about failed calls has a target only.
+        // gpui's messages about failed calls only have a target.
         let from = record
             .module_path_static()
             .map_or_else(|| Cow::Owned(record.target().to_owned()), Cow::Borrowed);
@@ -133,7 +133,7 @@ impl Log for Logger {
         let until = Instant::now() + PATIENCE;
         let (done, is_done) = mpsc::channel();
         let mut message = Message::Flush(done);
-        // There is no room while the disk does not take what is there.
+        // The queue stays full while the disk is stalled.
         while let Err(TrySendError::Full(back)) = self.lines.try_send(message) {
             if Instant::now() >= until {
                 return;
@@ -171,8 +171,8 @@ impl Writer {
     }
 
     fn run(mut self, lines: &Receiver<Message>) {
-        // Lines are only lost while others wait here, so there is one after them
-        // that tells of it.
+        // Lines are only dropped while the queue is full, so another message
+        // always follows and the count gets reported.
         while let Ok(message) = lines.recv() {
             let lost = LOST.swap(0, Ordering::Relaxed);
             if lost > 0 {
@@ -189,20 +189,19 @@ impl Writer {
         }
     }
 
-    /// There is nobody to tell when it fails.
+    /// Write errors are ignored because there is nowhere to report them.
     fn write(&mut self, at: Timestamp, level: Level, from: &str, text: &str) {
         if self.size >= self.limit
             && let Err(error) = self.put_aside()
         {
-            eprintln!("the log goes on in the same file: {error}");
+            eprintln!("cannot rotate the log, continuing in the same file: {error}");
             self.size = 0;
         }
         self.line.clear();
         let at = self.zone.to_datetime(at);
         let at = at.strftime("%Y-%m-%d %H:%M:%S%.3f");
         let _ = write!(self.line, "{at} {level:5} {from}: ");
-        // One entry is one line, except for those that say more on lines of
-        // their own.
+        // Indent continuation lines so that they are not mistaken for entries.
         self.line.push_str(&text.replace('\n', "\n    "));
         self.line.push('\n');
         if self.file.write_all(self.line.as_bytes()).is_ok() {
@@ -210,7 +209,7 @@ impl Writer {
         }
     }
 
-    /// Begins a new file. The latest of the old ones is number 1.
+    /// Starts a new file. The most recent old file is number 1.
     fn put_aside(&mut self) -> io::Result<()> {
         let old = |number: usize| self.dir.join(format!("lapis.{number}.log"));
         for number in (1..KEPT).rev() {
@@ -232,8 +231,8 @@ fn append(path: &Path) -> io::Result<File> {
     OpenOptions::new().append(true).create(true).open(path)
 }
 
-/// Takes out of an error what tells about the user: where their files are and
-/// what they are called, and what an address asks for.
+/// Redacts personal data in an error text: replaces file paths and removes
+/// everything but the scheme and host from URLs.
 fn clean(text: &str) -> String {
     let mut rest = text;
     let mut clean = String::with_capacity(text.len());
@@ -241,7 +240,7 @@ fn clean(text: &str) -> String {
         let (before, place) = rest.split_at(at);
         clean.push_str(before);
         let quote = before.chars().next_back().filter(|c| "\"'`".contains(*c));
-        // Without quotes there is no telling where a path ends.
+        // Without quotes there is no way to tell where a path ends.
         let end = match quote {
             Some(quote) => place.find(quote),
             None if is_address => place.find(|c: char| c.is_whitespace() || ")>,".contains(c)),
@@ -251,7 +250,7 @@ fn clean(text: &str) -> String {
         if is_address {
             let (scheme, address) = place.split_once("://").unwrap_or(("", place));
             let host = address.split(['/', '?', '#']).next().unwrap_or_default();
-            // A name and a password may be in front of it.
+            // Drop a user name and password in front of the host.
             let host = host.rsplit('@').next().unwrap_or_default();
             let _ = write!(clean, "{scheme}://{host}/…");
         } else {
@@ -263,7 +262,7 @@ fn clean(text: &str) -> String {
     clean
 }
 
-/// Where the next path or address begins, and whether it is an address.
+/// Position of the next path or URL, and whether it is a URL.
 fn next_place(text: &str) -> Option<(usize, bool)> {
     let bytes = text.as_bytes();
     let is_start = |at: usize| at == 0 || !bytes[at - 1].is_ascii_alphanumeric();
@@ -272,7 +271,7 @@ fn next_place(text: &str) -> Option<(usize, bool)> {
             return None;
         }
         match &bytes[at..] {
-            // The debug format doubles the backslashes.
+            // Debug formatting doubles the backslashes.
             [b'\\', b'\\', next, ..] if next.is_ascii_alphanumeric() || *next == b'?' => {
                 Some((at, false))
             }
@@ -293,14 +292,14 @@ fn next_place(text: &str) -> Option<(usize, bool)> {
     })
 }
 
-/// Has a panic, and whatever else ends the program by force, leave a trace.
+/// Logs panics and unhandled exceptions.
 fn watch_for_crashes() {
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         write_now(&panic_entry(info));
         usual(info);
     }));
-    // SAFETY: the function is there for as long as the program runs.
+    // SAFETY: the function exists for as long as the program runs.
     unsafe { SetUnhandledExceptionFilter(Some(note_exception)) };
 }
 
@@ -310,13 +309,13 @@ fn panic_entry(info: &PanicHookInfo<'_>) -> String {
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("(says nothing)");
+        .unwrap_or("(no message)");
     let at = TimeZone::system().to_datetime(Timestamp::now());
     let at = at.strftime("%Y-%m-%d %H:%M:%S%.3f");
     let thread = thread::current();
     let mut entry = format!(
         "{at} PANIC {}: {}\n",
-        thread.name().unwrap_or("(a thread)"),
+        thread.name().unwrap_or("(unnamed thread)"),
         about_code(said)
     );
     if let Some(location) = info.location() {
@@ -330,15 +329,15 @@ fn panic_entry(info: &PanicHookInfo<'_>) -> String {
     entry
 }
 
-/// What a panic says, without the text it may be about: slicing a text in the
-/// middle of a character quotes all of it.
+/// The panic message without the string it quotes: slicing a string in the
+/// middle of a character prints the whole string.
 fn about_code(said: &str) -> String {
     let said = said.split(" of `").next().unwrap_or_default();
     let said = said.split("; it is inside").next().unwrap_or_default();
     clean(said)
 }
 
-/// Where the sources were built is no secret, but whose home that is.
+/// Replaces the home directory, which contains the user name.
 fn without_home(text: &str) -> String {
     match dirs::home_dir() {
         Some(home) => text.replace(&*home.to_string_lossy(), "~"),
@@ -346,15 +345,15 @@ fn without_home(text: &str) -> String {
     }
 }
 
-/// Writes past the thread, which may never get to it again.
+/// Writes directly to the file, because the writer thread may never run again.
 fn write_now(entry: &str) {
     let file = CURRENT.load(Ordering::Acquire);
     if file.is_null() {
         return;
     }
     let mut written = 0;
-    // SAFETY: the handle is that of the file in use. If it is closed in this
-    // very moment the call fails.
+    // SAFETY: this is the handle of the current log file. If the file is being
+    // closed at the same time, the call fails.
     unsafe {
         WriteFile(
             file,
@@ -366,7 +365,7 @@ fn write_now(entry: &str) {
     }
 }
 
-/// Text on the stack: the heap may be what is broken.
+/// A string on the stack, because the heap may be corrupted.
 struct Short {
     bytes: [u8; 256],
     len: usize,
@@ -382,23 +381,23 @@ impl std::fmt::Write for Short {
     }
 }
 
-/// The system calls this when nothing else has taken care of an exception, such
-/// as reading memory that is not there.
+/// Called by the system for exceptions that nothing else handled, such as an
+/// access violation.
 unsafe extern "system" fn note_exception(info: *const EXCEPTION_POINTERS) -> i32 {
-    // SAFETY: the system passes both for as long as this runs.
+    // SAFETY: the system keeps both pointers valid during this call.
     let record = unsafe { &*(*info).ExceptionRecord };
     let address = record.ExceptionAddress;
     let mut module = ptr::null_mut();
     let mut name = [0u16; 260];
-    // SAFETY: both only write to what they are given; the address does not have
-    // to be valid.
+    // SAFETY: both functions only write to the buffers passed in, and the
+    // address does not have to be valid.
     let len = unsafe {
         let flags =
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         GetModuleHandleExW(flags, address.cast(), &mut module);
         if module.is_null() {
-            // It went where no code is; without a module this would name the
-            // program itself.
+            // The address is outside any module. A null module would return the
+            // name of the program itself.
             0
         } else {
             GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32)
@@ -478,8 +477,8 @@ mod tests {
     fn a_panic_does_not_quote_the_text_it_is_about() {
         let title = "曲名 (live)";
         let caught = std::panic::catch_unwind(|| title[..1].len());
-        let payload = caught.expect_err("not between two characters");
-        let said = payload.downcast_ref::<String>().expect("a message");
+        let payload = caught.expect_err("slicing inside a character panics");
+        let said = payload.downcast_ref::<String>().expect("a string payload");
         assert!(said.contains('曲'));
         assert!(!about_code(said).contains('曲'));
     }
@@ -499,7 +498,7 @@ mod tests {
         let read = |name: &str| fs::read_to_string(dir.path().join(name));
         assert!(read(NAME)?.contains("<19>"));
         assert_eq!(fs::read_dir(dir.path())?.count(), KEPT + 1);
-        // Nothing is lost between a file and the next.
+        // No entries are lost when the file is rotated.
         let all = read("lapis.2.log")? + &read("lapis.1.log")? + &read(NAME)?;
         let numbers: Vec<u32> = all
             .lines()

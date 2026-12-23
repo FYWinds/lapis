@@ -1,5 +1,4 @@
-//! How good the sound is, where it comes out, and how one song goes over into
-//! the next.
+//! Sound quality, the output device and crossfades between songs.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +20,7 @@ use crate::playing::playback::QUALITIES;
 use crate::services::services;
 use crate::text::{Say, common, settings_sound as text};
 
-/// How long the drawing takes to follow.
+/// How long the drawing takes to animate to a new setting.
 const FOLLOWS: Duration = Duration::from_millis(260);
 
 const CURVES: [(FadeCurve, Say, Say); 4] = [
@@ -47,11 +46,11 @@ const CURVES: [(FadeCurve, Say, Say); 4] = [
     ),
 ];
 
-/// What the player says about where it plays.
+/// The output devices, as reported by the player.
 #[derive(PartialEq)]
 struct Outputs {
     devices: Arc<[Device]>,
-    /// The one that is heard, while there is something to hear.
+    /// The device in use, while something is playing.
     heard: Option<Arc<str>>,
     is_paused: bool,
 }
@@ -68,7 +67,7 @@ impl Outputs {
         }
     }
 
-    /// What is wrong while the chosen one is not there.
+    /// The error message if the chosen device is not available.
     fn missing(&self, chosen: &Output) -> Option<String> {
         if self.devices.iter().any(|device| device.id.0 == chosen.id) {
             return None;
@@ -94,7 +93,7 @@ impl Content {
             let services = services(cx);
             (services.playback.clone(), services.library.clone())
         };
-        // It also tells of every second that passes.
+        // The playback also notifies every second.
         cx.observe(&playback, |this, _, cx| {
             let outputs = Outputs::now(cx);
             if outputs != this.outputs {
@@ -109,7 +108,7 @@ impl Content {
             cx.notify();
         })
         .detach();
-        // What may be chosen depends on the membership.
+        // The available qualities depend on the membership.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             outputs: Outputs::now(cx),
@@ -137,7 +136,7 @@ impl Content {
                 id: device.id.0.clone(),
                 name: device.name.clone(),
             };
-            // It may have got another name since it was chosen.
+            // The device may have been renamed since it was chosen.
             let output = match &chosen {
                 Some(chosen) if chosen.id == output.id => chosen.clone(),
                 _ => output,
@@ -164,7 +163,8 @@ fn drawn(settings: &Settings) -> fade_art::Shape {
     fade_art::shape(settings.crossfade.seconds, settings.crossfade.curve)
 }
 
-/// What there is to say about a quality in the list of them.
+/// The membership a quality requires, or its bit rate, for the list of
+/// qualities.
 pub fn detail(quality: Quality) -> &'static str {
     match (quality, now::needs(quality)) {
         (_, Membership::Vip) => "VIP",
@@ -175,8 +175,8 @@ pub fn detail(quality: Quality) -> &'static str {
     }
 }
 
-/// Says so while the account gets less than what is chosen: that it is no
-/// member, or that it is one without SVIP.
+/// The hint to show if the chosen quality requires a higher membership than the
+/// account has: `svip` if it requires SVIP, otherwise `member`.
 fn too_good(quality: Quality, (member, svip): (Say, Say), cx: &App) -> Option<&'static str> {
     let needs = now::needs(quality);
     (needs > now::membership(cx)).then(|| match needs {
@@ -196,7 +196,7 @@ fn quality(id: &'static str, label: &'static str, field: Field<Quality>, cx: &Ap
     Item::pick(id, label, field, 190., choices)
 }
 
-/// The quality of what is played, and that of what is downloaded.
+/// The items for the playback quality and the download quality.
 pub fn qualities(cx: &App) -> [Item; 2] {
     let settings = parts::now(cx);
     let online = quality(

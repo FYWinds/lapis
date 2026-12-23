@@ -1,4 +1,4 @@
-//! What stands on top of the shelves, and the ways in below it.
+//! The songs at the top of the shelves, and the shortcuts below them.
 
 use std::{sync::Arc, time::Duration};
 
@@ -30,12 +30,12 @@ use crate::text::{common, home_shelves as text};
 use crate::things::Thing;
 use crate::things::song_rows::Group;
 
-/// How many of today's songs stand on top.
+/// Maximum number of songs at the top.
 const LEAD: usize = 30;
-/// Once around for the arrows that ask for something else everywhere.
+/// Duration of one rotation of the refresh icon.
 const ROUND: Duration = Duration::from_millis(700);
 
-/// What stands on top.
+/// State of the songs at the top.
 enum Lead {
     There {
         title: SharedString,
@@ -51,7 +51,7 @@ enum Lead {
     Failed(&'static str, Route),
 }
 
-/// In fewer letters than [`days::weekday`].
+/// Shorter than [`days::weekday`].
 fn weekday(day: Date) -> &'static str {
     match day.weekday() {
         Weekday::Monday => text::monday(),
@@ -109,8 +109,8 @@ impl Shelves {
                 }
             }
         }
-        // Without an account, or before there is a taste to go by, what
-        // everybody listens to.
+        // Without an account, or before there are any recommendations, show
+        // the hot songs chart.
         let charts = self.data.update(cx, |data, cx| data.charts(cx));
         let coming = Lead::Coming {
             title: text::hot_songs(),
@@ -301,9 +301,10 @@ impl Shelves {
         div().pt(px(16.)).pb(px(16.)).child(header).child(body)
     }
 
-    // The ways in.
+    // The shortcuts.
 
-    /// What the sidebar does not have. They stay, whatever is hidden.
+    /// Shortcuts to pages that are not in the sidebar. Unlike the rows, they
+    /// cannot be hidden.
     pub(super) fn ways(&self, window: &mut Window, cx: &mut App) -> Option<Div> {
         if services(cx).network.read(cx).is_offline() {
             return None;
@@ -373,7 +374,7 @@ impl Shelves {
                 },
             })
             .collect();
-        // Each a little smaller behind the one before.
+        // Each cover is a little smaller than the one in front of it.
         let step = 20. * scale;
         let all = side + px(step * (shown - 1) as f32);
         let covers = covers.into_iter().enumerate().rev().map(|(at, cover)| {
@@ -446,11 +447,11 @@ impl Shelves {
     }
 }
 
-/// One of the ways in below the top.
+/// A shortcut below the songs at the top.
 struct Way {
     id: &'static str,
     title: &'static str,
-    /// `None` while that is on its way.
+    /// `None` while it is loading.
     note: Option<String>,
     art: AnyElement,
     end: Option<AnyElement>,

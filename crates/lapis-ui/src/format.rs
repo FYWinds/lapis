@@ -1,4 +1,4 @@
-//! Numbers and times in words, the same everywhere.
+//! Formatting of numbers and times.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -9,14 +9,14 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::text::format as text;
 
-/// Digits of one width, for a number that changes in place.
+/// Digits of equal width, for a number that changes in place.
 pub fn tabular() -> FontFeatures {
     static TABULAR: LazyLock<FontFeatures> =
         LazyLock::new(|| FontFeatures::new(FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1))));
     TABULAR.clone()
 }
 
-/// `3:05`, or `1:02:03` from an hour on.
+/// `3:05`, or `1:02:03` for an hour or more.
 pub fn clock(length: Duration) -> String {
     let seconds = length.as_secs();
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -37,7 +37,7 @@ pub fn length(length: Duration) -> String {
     }
 }
 
-/// How often something was played: `9214`, `1.2万`, `345万`, `1.2亿`.
+/// A play count: `9214`, `1.2万`, `345万`, `1.2亿`.
 pub fn count(value: u64) -> String {
     let unit = match value {
         0..10_000 => return value.to_string(),
@@ -50,7 +50,7 @@ pub fn count(value: u64) -> String {
     } else {
         format!("{scaled:.0}")
     };
-    // One digit after the point, and none that says nothing.
+    // At most one decimal, and no trailing `.0`.
     let digits = digits.strip_suffix(".0").unwrap_or(&digits);
     if value < 100_000_000 {
         text::ten_thousands(digits)
@@ -59,7 +59,7 @@ pub fn count(value: u64) -> String {
     }
 }
 
-/// How large a file is: `812 KB`, `8.4 MB`, `1.2 GB`.
+/// A file size: `812 KB`, `8.4 MB`, `1.2 GB`.
 pub fn size(bytes: u64) -> String {
     const KB: f64 = 1024.;
     let bytes = bytes as f64;
@@ -77,15 +77,15 @@ pub fn thousands(value: usize) -> String {
     lapis_text::grouped(value as u64)
 }
 
-/// Turns points in time into days where the user is. Keep one for a whole
-/// list: looking the time zone up is the expensive part.
+/// Converts timestamps to days in the user's time zone. Use one instance for a
+/// whole list, because looking up the time zone is expensive.
 pub struct Calendar {
     zone: TimeZone,
     now: i64,
 }
 
 impl Calendar {
-    /// Times are milliseconds since the epoch.
+    /// All timestamps are in milliseconds since the epoch.
     pub fn now() -> Self {
         Self {
             zone: TimeZone::system(),
@@ -93,8 +93,8 @@ impl Calendar {
         }
     }
 
-    /// The same more loosely, for what people say: `刚刚`, `5 分钟前`,
-    /// `今天 14:05`, `昨天 23:10`, `3月5日`, `2024年3月5日`.
+    /// A relative or shortened time: `刚刚`, `5 分钟前`, `今天 14:05`,
+    /// `昨天 23:10`, `3月5日`, `2024年3月5日`.
     pub fn moment(&self, at: i64) -> String {
         let minutes = (self.now - at) / 60_000;
         match minutes {
@@ -114,7 +114,7 @@ impl Calendar {
         }
     }
 
-    /// For what stands under a heading that says the day: `12 分钟前`, `21:08`,
+    /// For entries under a heading that shows the day: `12 分钟前`, `21:08`,
     /// `周六 22:10`, `11 月 3 日`, `2024 年 11 月 3 日`.
     pub fn within_day(&self, at: i64) -> String {
         let day = self.day(at);
@@ -144,13 +144,13 @@ impl Calendar {
         text::day_and_year(day.year(), day.month(), day.day())
     }
 
-    /// How many midnights ago something was.
+    /// Number of calendar days since `at`.
     pub fn days_since(&self, at: i64) -> i32 {
         let days = self.day(self.now) - self.day(at);
         days.get_days()
     }
 
-    /// The day alone, for what comes out once a day or less: `今天`, `昨天`,
+    /// Only the day, for content released at most once a day: `今天`, `昨天`,
     /// `11 月 3 日`, `2024 年 11 月 3 日`.
     pub fn on_day(&self, at: i64) -> String {
         let day = self.day(at);
@@ -168,7 +168,7 @@ impl Calendar {
         format!("{:02}:{:02}", time.hour(), time.minute())
     }
 
-    /// The day of a point in time; the epoch for one out of range.
+    /// The local date of a timestamp, or the epoch if it is out of range.
     pub fn day(&self, at: i64) -> Date {
         Timestamp::from_millisecond(at)
             .unwrap_or_default()
@@ -182,7 +182,7 @@ impl Calendar {
         format!("{}-{:02}-{:02}", day.year(), day.month(), day.day())
     }
 
-    /// `刚刚`, `4 小时前`, `昨天`, `12 天前`, then the date.
+    /// `刚刚`, `4 小时前`, `昨天`, `12 天前`, or the date after 30 days.
     pub fn ago(&self, at: i64) -> String {
         let minutes = (self.now - at) / 60_000;
         match minutes {
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn a_day_ends_at_midnight() {
         const HOUR: i64 = 3_600_000;
-        // Wednesday, the 23rd of December 2026, 04:26 in UTC.
+        // Wednesday, 23 December 2026, 04:26 UTC.
         let calendar = Calendar {
             zone: TimeZone::UTC,
             now: 1_798_000_000_000,

@@ -10,10 +10,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# `test-support` gives `Window::render_to_image`, which the pick tool uses for
-# its pictures. The app's `devtools` feature turns on the platform's side of it.
-# `inspector` is what the tool picks with; without it only unoptimized builds
-# have that.
+# `test-support` provides `Window::render_to_image`, which the pick tool uses to
+# take pictures. The app's `devtools` feature enables the platform part of it.
+# `inspector` provides the element picker. Without this feature, only
+# unoptimized builds include it.
 gpui = { workspace = true, features = ["inspector", "test-support"] }
 gpui-base.workspace = true
 image.workspace = true

@@ -1,5 +1,5 @@
-//! Who signs what is asked of the service. The address and the token are only
-//! drafts until the user connects.
+//! The signer for requests to the service. The address and the token in the
+//! fields are drafts until the user connects.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -24,8 +24,8 @@ use crate::data::days;
 use crate::services::services;
 use crate::text::{common, settings_signing as text};
 
-/// When somebody was found who signs, and how long that took if the user waited
-/// for it.
+/// When a working signer was found, and how long that took if the user was
+/// waiting for it.
 #[derive(Clone, Copy)]
 struct Found {
     at: i64,
@@ -36,10 +36,10 @@ pub struct Content {
     url: Entity<InputState>,
     token: Entity<InputState>,
     is_token_shown: bool,
-    /// What the settings say. What is in the fields may be something else.
+    /// The values in the settings. The fields may contain something else.
     saved: Signing,
     status: SigningStatus,
-    /// The user waits for what comes of it.
+    /// The user is waiting for the result of an attempt.
     is_asking: bool,
     found: Option<Found>,
     is_url_bad: bool,
@@ -50,7 +50,7 @@ pub struct Content {
     _watching: [Subscription; 3],
 }
 
-/// Whether requests could be sent there.
+/// Whether `text` is an address that requests can be sent to.
 fn is_address(text: &str) -> bool {
     let host = ["http://", "https://"]
         .iter()
@@ -102,7 +102,7 @@ impl Content {
             cx.subscribe(&url, typed),
             cx.subscribe(&token, typed),
             cx.observe_in(&settings, window, |this, _, window, cx| {
-                // What is on its way there comes from here.
+                // During an attempt, the change comes from this section itself.
                 if !this.is_asking {
                     this.take_saved(window, cx);
                 }
@@ -138,7 +138,7 @@ impl Content {
         cx.notify();
     }
 
-    /// The settings were changed elsewhere: the fields follow.
+    /// Updates the fields after the settings were changed elsewhere.
     fn take_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = parts::now(cx).signing.clone();
         if saved == self.saved {
@@ -168,12 +168,12 @@ impl Content {
         *self.token.read(cx).value() != *self.saved.token.text().unwrap_or_default()
     }
 
-    /// The fields say something else than what is used.
+    /// Whether the fields differ from the settings in use.
     fn is_changed(&self, cx: &App) -> bool {
         self.drafted_url(cx) != self.saved.url || self.is_token_changed(cx)
     }
 
-    /// Goes by the fields from now on, or tries the same once more.
+    /// Applies the values in the fields, or tries again if they are unchanged.
     fn connect(&mut self, cx: &mut Context<Self>) {
         let url = self.drafted_url(cx);
         if url.as_deref().is_some_and(|url| !is_address(url)) {
@@ -202,7 +202,7 @@ impl Content {
         let begun = Instant::now();
         let answer = cx.background_spawn(async move {
             let answer = {
-                let closed = || Error::new(ErrorKind::Closed, "the engine is gone");
+                let closed = || Error::new(ErrorKind::Closed, "the engine has shut down");
                 let engine = engine.upgrade().ok_or_else(closed)?;
                 if is_same {
                     engine.retry_signing()
@@ -226,7 +226,7 @@ impl Content {
                         });
                     }
                     Ok(_) => {}
-                    Err(error) => log::warn!("nobody can be asked to sign: {error}"),
+                    Err(error) => log::warn!("cannot connect to a signer: {error}"),
                 }
             });
         });
@@ -254,7 +254,7 @@ impl Content {
         });
     }
 
-    /// The outcome of the last attempt.
+    /// The card that shows the state of the connection.
     fn card(&self, cx: &App) -> Card {
         let theme = cx.theme();
         let quiet = theme.text_secondary;
@@ -359,12 +359,12 @@ impl Content {
 }
 
 struct Card {
-    /// Something is being done without one.
+    /// `None` shows a spinner, while an attempt is running.
     icon: Option<IconName>,
     color: Hsla,
     title: SharedString,
     words: String,
-    /// What the button says, and whether it can be pressed.
+    /// The label of the button, and whether it is enabled.
     button: Option<(&'static str, bool)>,
 }
 
@@ -431,7 +431,7 @@ impl Card {
     }
 }
 
-/// Something to fill in, with its name above it.
+/// A form field with its label above it.
 fn field(
     label: &'static str,
     control: impl IntoElement,

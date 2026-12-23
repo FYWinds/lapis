@@ -18,12 +18,12 @@ use crate::text::{common, shell as text};
 static META: ComponentMeta = component_meta!("TopBar");
 static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
 
-/// Room for the three window buttons.
+/// Space for the three window buttons.
 const END: f32 = 150.;
 const GAP: f32 = 10.;
 
-/// The strip along the window's top: a few capsules of glass and nothing
-/// behind them. The rest of it moves the window.
+/// The strip along the top of the window: a few glass capsules without a
+/// background. Dragging it anywhere else moves the window.
 pub struct TopBar {
     navigator: Entity<Navigator>,
     search: Entity<InputState>,
@@ -89,7 +89,7 @@ impl TopBar {
             )
     }
 
-    /// The page's title, once it has gone under the bar.
+    /// The page's title, once it has scrolled under the bar.
     fn headline(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = self.navigator.read(cx).current().clone();
         let titled = page.scroll.is_titled();
@@ -126,9 +126,9 @@ impl TopBar {
                 .tooltip(tip)
                 .on_click(move |_, window, cx| play(window, cx))
         });
-        // Many pages have none, and never get one.
+        // Many pages have no cover and stay at `Loading`.
         let bare = matches!(headline.cover, CoverArt::Loading);
-        // Round like the end of the capsule that it stands in.
+        // Fully rounded to match the end of the capsule.
         let cover = (!bare).then(|| {
             Cover::new(headline.cover, px(HEADLINE_COVER)).radius(px(HEADLINE_COVER / 2.))
         });
@@ -150,7 +150,7 @@ impl TopBar {
                     .id("headline")
                     .relative()
                     .min_w_0()
-                    // Beside a focused search field there may be no room left.
+                    // Next to a focused search field there may be no space left.
                     .overflow_hidden()
                     .flex()
                     .items_center()
@@ -182,8 +182,8 @@ impl TopBar {
     }
 }
 
-/// Says that there is no network: pages show what they had the last time, which
-/// looks the same. A press tries again now.
+/// Shows that there is no network, since cached pages look the same as fresh
+/// ones. Clicking it retries immediately.
 fn offline(cx: &App) -> Option<impl IntoElement + use<>> {
     if !services(cx).network.read(cx).is_offline() {
         return None;
@@ -210,7 +210,8 @@ impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scroll = self.navigator.read(cx).current().scroll.clone();
         let titled = scroll.is_titled();
-        // Next to a page's title a narrow window has no room for a wide field.
+        // A narrow window has no space for a wide search field next to the
+        // page's title.
         let narrow = titled
             && window_size(window, cx).width < px(NARROW)
             && !self.search.read(cx).focus_handle(cx).is_focused(window);

@@ -1,4 +1,4 @@
-//! Finds things to set by what they are called.
+//! Searches the settings by name.
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px,
@@ -8,7 +8,7 @@ use lapis_ui::{ActiveTheme, Ground, Grounded};
 use super::item::Item;
 use super::{Section, SettingsLayer};
 
-/// What the search has found.
+/// A search result.
 #[derive(Clone)]
 pub struct Hit {
     section: Section,
@@ -23,7 +23,7 @@ impl SettingsLayer {
 
     pub(super) fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.typed(cx);
-        // The field tells of its cursor as well.
+        // The field also notifies when only its cursor has moved.
         if query == self.query {
             return;
         }
@@ -60,7 +60,8 @@ impl SettingsLayer {
                 }
             }
         }
-        // Stable: equally good ones stay in the order of the sections.
+        // The sort is stable: items with equal rank stay in the order of the
+        // sections.
         hits.sort_by_key(|(rank, _)| *rank);
         hits.into_iter().map(|(_, hit)| hit).collect()
     }
@@ -109,7 +110,7 @@ impl SettingsLayer {
                 ground.hover(theme.hover)
             })
             .cursor_pointer()
-            // The search keeps the keyboard, so that the arrows go on.
+            // The search field keeps the focus, so that the arrow keys still work.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default();
             })
@@ -127,7 +128,7 @@ impl SettingsLayer {
     }
 }
 
-/// Without what one might type differently.
+/// Normalizes text for matching: ignores case, whitespace and Chinese commas.
 fn plain(text: &str) -> String {
     let left_out = |letter: &char| !letter.is_whitespace() && !matches!(letter, '、' | '，');
     text.chars()
@@ -136,7 +137,7 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-/// How well an item fits what is searched for; less is better.
+/// How well an item matches the search. Lower is better.
 fn rank(words: &[String], section: Section, group: &str, item: &Item) -> Option<u8> {
     let label = plain(&item.label);
     let rest = plain(&format!(
@@ -161,7 +162,7 @@ fn rank(words: &[String], section: Section, group: &str, item: &Item) -> Option<
     })
 }
 
-/// Where `query` is in `label`, whatever the case.
+/// The range of `query` in `label`, ignoring case.
 fn matched(label: &str, query: &str) -> Option<std::ops::Range<usize>> {
     if query.is_empty() {
         return None;

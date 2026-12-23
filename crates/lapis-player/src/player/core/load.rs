@@ -1,8 +1,8 @@
-//! A track on its way to the engine.
+//! A track that is being loaded and handed to the engine.
 
 use super::*;
 
-/// What is asked for, and for whom.
+/// The requested track and quality, and the listener they are requested for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Wish {
     pub track: Track,
@@ -10,52 +10,54 @@ pub(super) struct Wish {
     pub by: Option<Listener>,
 }
 
-/// Dropping it ends the loading.
+/// Dropping it cancels the loading.
 pub(super) struct Load {
     pub number: u64,
     pub wish: Wish,
     pub stage: Stage,
-    /// How it takes over from the track before.
+    /// The crossfade from the previous track.
     pub fade: Option<Crossfade>,
-    /// Where the engine was told to start it, for one that comes next.
+    /// For the next track: the start position given to the engine.
     pub from: Duration,
-    /// Whether it was told that the music goes on in it.
+    /// For the next track: whether the engine was told that it continues the
+    /// music of the current one.
     pub joins: bool,
 }
 
-#[expect(clippy::large_enum_variant, reason = "there are two at most")]
+#[expect(clippy::large_enum_variant, reason = "only a few instances exist")]
 pub(super) enum Stage {
     Opening {
         _asking: Task<()>,
     },
     Ready(Found),
-    /// It failed before its turn. That is told when it comes.
+    /// Loading failed before it became the current track. The error is reported
+    /// only when its turn comes.
     Broken,
 }
 
 pub(super) struct Found {
     pub sound: Sound,
     pub given: Option<Given>,
-    /// As the engine sees it, once that has opened it.
+    /// The duration detected by the engine after opening the file.
     pub length: Option<Duration>,
-    /// Waits for its loudness.
+    /// Waits for the measured loudness.
     pub measuring: Option<Task<()>>,
     _transfer: Option<Task<()>>,
 }
 
-/// The engine has it.
+/// Set once the track has been passed to the engine.
 pub(super) struct Given {
-    /// What the engine knows it by.
+    /// The engine's ID for the track.
     pub id: TrackId,
     pub turn: Turn,
-    /// What it is taken for as a part of its album.
+    /// The assumed loudness if the track is played as part of its album.
     pub album: Option<Loudness>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Turn {
     Waits,
-    /// The engine goes over to it without being told.
+    /// The engine advances to it without a command.
     ComesByItself,
     Started,
 }
@@ -99,12 +101,13 @@ impl Load {
         given.is_some_and(|given| given.turn == Turn::Started)
     }
 
-    /// Whether this is it, or will be.
+    /// Whether this load satisfies the request, now or once it is ready.
     pub fn fits(&self, wish: Wish) -> bool {
         self.wish == wish && !matches!(self.stage, Stage::Broken)
     }
 
-    /// To be called when the engine has it no longer. Whether it had.
+    /// Must be called when the engine has dropped the track. Returns whether the
+    /// engine had it.
     pub fn take_back(&mut self) -> bool {
         self.found_mut()
             .is_some_and(|found| found.given.take().is_some())
@@ -131,7 +134,7 @@ impl Found {
         self.given = Some(Given { id, turn, album });
     }
 
-    /// What the engine goes by.
+    /// The loudness passed to the engine.
     pub fn loudness(&self) -> Loudness {
         let album = self.given.as_ref().and_then(|given| given.album);
         album.unwrap_or_else(|| self.sound.likely_loudness())

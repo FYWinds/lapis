@@ -33,7 +33,7 @@ struct AlbumReply {
     album: AlbumRecord,
     #[serde(default)]
     songs: List<SongRecord>,
-    /// Those that are still to come out.
+    /// Songs that have not been released yet.
     #[serde(default, rename = "preSellSongIds", deserialize_with = "loose")]
     unreleased: List<u64>,
 }
@@ -144,7 +144,7 @@ impl Client {
         };
         let ((mut artist, songs), now) =
             try_join(page, self.ask_aside::<ArtistNowReply>(&now)).await?;
-        // The page itself may have been kept for anybody.
+        // The page itself may have been cached for all users.
         if let Some(followed) = now.unwrap_or_default().followed {
             artist.followed = followed;
         }
@@ -192,7 +192,7 @@ impl Client {
         pages::page(albums, offset, more, total, request.label(), summaries)
     }
 
-    /// Asks for something its page can be shown without.
+    /// Requests data that the page can be shown without.
     async fn ask_aside<T: DeserializeOwned>(
         self: &Arc<Self>,
         request: &Request,

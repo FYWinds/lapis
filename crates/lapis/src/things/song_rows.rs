@@ -1,4 +1,5 @@
-//! A few songs beside other things, each a row that plays and has its menu.
+//! Short lists of songs next to other content. Each row can be played and has a
+//! menu.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,7 +18,7 @@ use crate::things::song_actions::{self, Pick};
 use crate::things::song_marks;
 use crate::words;
 
-/// Songs that are played together, and what they are called.
+/// Songs that are played together, and the source they are played from.
 #[derive(Clone)]
 pub struct Group {
     pub picks: Rc<[Pick]>,
@@ -37,7 +38,7 @@ impl Group {
         }
     }
 
-    /// The same with files of the music library.
+    /// Creates a group from files in the local music library.
     pub fn of_files(files: &[Arc<LocalSong>], source: Source) -> Self {
         let picks = files.iter().map(|file| Pick {
             track: Track::File(file.id),
@@ -50,13 +51,14 @@ impl Group {
         }
     }
 
-    /// Whether what plays was started from it, and `true` while that is not
-    /// paused.
+    /// `Some` if the current track was started from this group: `true` while it
+    /// plays, `false` while it is paused.
     pub fn playing(&self, cx: &App) -> Option<bool> {
         services(cx).playback.read(cx).plays_list(&self.source)
     }
 
-    /// Plays it from its beginning, or pauses what plays from it.
+    /// Plays the group from the beginning, or pauses or resumes it if the current
+    /// track was started from it.
     pub fn toggle(&self, cx: &mut App) {
         if self.playing(cx).is_some() {
             services(cx).playback.read(cx).toggle(cx);
@@ -65,7 +67,7 @@ impl Group {
         }
     }
 
-    /// Plays it from one of its songs on.
+    /// Plays the group, starting at song `at` if it is given.
     pub fn play(&self, at: Option<usize>, cx: &mut App) {
         let known = (self.picks.iter()).filter(|pick| matches!(pick.track, Track::Song(_)));
         let known = known.map(|pick| pick.song.clone());
@@ -76,8 +78,8 @@ impl Group {
         playback.update(cx, |playback, cx| playback.play_list(list, at, source, cx));
     }
 
-    /// What a click on one of them does: it plays with the others after it, or
-    /// pauses if it is the one playing.
+    /// Handles a click on a song: plays the group starting there, or pauses or
+    /// resumes the song if it is the current track.
     pub fn press(&self, at: usize, cx: &mut App) {
         let Pick { track, song, .. } = &self.picks[at];
         let playback = services(cx).playback.read(cx);
@@ -90,7 +92,6 @@ impl Group {
         self.play(Some(at), cx);
     }
 
-    /// The menu of one of them.
     pub fn menu(&self, at: usize, cx: &App) -> lapis_ui::Menu {
         let group = self.clone();
         song_actions::menu(
@@ -101,14 +102,12 @@ impl Group {
         )
     }
 
-    /// All of its rows.
     pub fn rows(&self, window: &mut Window, cx: &mut App) -> Vec<SongRow> {
         (0..self.picks.len())
             .map(|at| self.row(at, window, cx))
             .collect()
     }
 
-    /// One of them.
     pub fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> SongRow {
         let Pick { track, song, .. } = &self.picks[at];
         let id = ElementId::NamedInteger("song".into(), song.id.0);
@@ -130,7 +129,7 @@ impl Group {
             .blocked(blocked)
             .playing(playing)
             .end(clock(song.duration));
-        // Their quality is for lists with more room.
+        // The quality is only shown in lists with more space.
         for (mark, tip) in song_marks::marks_without_quality(song, cx) {
             row = row.mark(mark, tip);
         }
@@ -140,8 +139,8 @@ impl Group {
     }
 }
 
-/// How a song came to its place on a chart. `None` where the chart does not
-/// say.
+/// How a song's rank on a chart has changed. `None` if the chart does not provide
+/// the previous rank.
 pub fn moved(rank: u32, last: LastRank) -> Option<Move> {
     Some(match last {
         LastRank::Unknown => return None,

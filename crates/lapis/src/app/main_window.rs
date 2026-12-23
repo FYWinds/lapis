@@ -13,19 +13,19 @@ use crate::shell::{Shell, route::Route};
 use crate::text::{app as text, common};
 use crate::{desktop, services, words};
 
-/// Starting usually takes less than this; whoever waits longer is told.
+/// Starting usually takes less time than this. After it, a message is shown.
 const SOON: Duration = Duration::from_millis(1_500);
 
-/// The main window while the engine starts, and the shell from then on.
+/// The main window. Shows the shell once the engine has started.
 pub struct MainWindow {
     ground: Arc<Ground>,
     source: Source,
-    /// The page to start with.
+    /// The first page to show.
     route: Route,
     state: State,
     opening: Task<()>,
     waiting: Task<()>,
-    /// The system may have been told meanwhile to move things less.
+    /// Rereads the system's reduced motion setting when the window is activated.
     returning: Subscription,
 }
 
@@ -80,7 +80,8 @@ impl MainWindow {
                     }
                     Err(error) => {
                         log::error!("cannot start: {error}");
-                        // It may have waited for the icon, which will not come.
+                        // The window may be hidden until the tray icon exists,
+                        // which will not be created now.
                         desktop::show_main(cx);
                         State::Failed(error)
                     }

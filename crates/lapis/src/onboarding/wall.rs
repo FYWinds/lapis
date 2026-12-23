@@ -1,5 +1,5 @@
-//! Covers of the music that is on this computer, one of each album: of the
-//! user's own files, and of what was downloaded.
+//! Covers of the music on this computer, one per album, from both the user's
+//! own files and the downloads.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -19,21 +19,21 @@ use crate::data::artwork;
 use crate::services::services;
 
 pub const CELLS: usize = 12;
-/// So many albums are looked at when many of them have no picture.
+/// Maximum number of albums to try when many of them have no cover.
 const MOST: usize = 4 * CELLS;
-/// How a cover comes, and how long after the one before it.
+/// Duration of a cover's entrance, and the delay between two covers.
 const POPS: Duration = Duration::from_millis(420);
 const POPS_APART: Duration = Duration::from_millis(45);
 
-/// Where a picture is looked for: in the file, and then where the service says
-/// that it is.
+/// The file to read a cover from. If it has none, the cover is loaded from the
+/// service.
 #[derive(Debug, Clone, PartialEq)]
 enum Whose {
     Own(FileId),
     Download(Arc<Path>),
 }
 
-/// Songs without a name for their album are each on one of their own.
+/// Songs without an album name each count as an album of their own.
 #[derive(PartialEq)]
 struct Album<'a> {
     name: &'a str,
@@ -96,7 +96,7 @@ impl<'a> Album<'a> {
     }
 }
 
-/// One song of each album, from the two kinds in turn.
+/// Picks one song per album, alternating between own files and downloads.
 fn choose<'a>(own: &'a LibraryState, downloads: &'a DownloadsState) -> Vec<Song<'a>> {
     fn add<'a>(songs: &mut impl Iterator<Item = Song<'a>>, chosen: &mut Vec<Song<'a>>) {
         let next = songs.find(|song| {
@@ -124,11 +124,11 @@ enum Looked {
         _reading: Task<()>,
     },
     Found(Arc<RenderImage>),
-    /// It has no picture, or that cannot be had.
+    /// There is no cover, or it couldn't be loaded.
     Without,
 }
 
-/// When a cover came to its place.
+/// When a cover appeared.
 enum Came {
     /// It was there from the start.
     Before,
@@ -144,7 +144,7 @@ struct Piece {
     came: Came,
 }
 
-/// They take room on the graphics card until they are given up.
+/// Frees the pictures, which stay in GPU memory until they are dropped.
 fn drop_pictures(pieces: Vec<Piece>, cx: &mut App) {
     for piece in pieces {
         if let Looked::Found(picture) = piece.looked {
@@ -154,7 +154,7 @@ fn drop_pictures(pieces: Vec<Piece>, cx: &mut App) {
 }
 
 pub struct Wall {
-    /// In the order they are shown in.
+    /// In display order.
     pieces: Vec<Piece>,
 }
 
@@ -183,8 +183,8 @@ impl Wall {
         }
     }
 
-    /// There is other music than before. What is shown stays for as long as it
-    /// is there.
+    /// Updates the covers after the music changed. Covers on screen stay as
+    /// long as their file exists.
     pub fn follow(&mut self, cx: &mut App) {
         let engine = &services(cx).engine;
         let (own, downloads) = (engine.local().state(), engine.downloads().state());
@@ -208,7 +208,7 @@ impl Wall {
         drop_pictures(std::mem::take(&mut self.pieces), cx);
     }
 
-    /// Looks for as many pictures as there are places left for.
+    /// Starts loading as many covers as there are free cells.
     fn look(&mut self, pixels: u32, cx: &mut Context<Tour>) {
         let is_used =
             |piece: &&Piece| matches!(piece.looked, Looked::Looking { .. } | Looked::Found(_));
@@ -234,14 +234,15 @@ impl Wall {
             return;
         };
         let looked = picture.map_or(Looked::Without, Looked::Found);
-        // This is the end of that task, which must not be dropped while it runs.
+        // `_reading` is the task that called this, so it must not be dropped
+        // while it runs.
         if let Looked::Looking { _reading } = std::mem::replace(&mut piece.looked, looked) {
             _reading.detach();
         }
     }
 
-    /// Those that show already, in their order. A place that one is still to
-    /// come to is `None`. `pixels` is how wide they are at most.
+    /// The covers loaded so far, in order. `None` is a cell whose cover hasn't
+    /// appeared yet. `pixels` is the maximum width of the pictures.
     pub fn draw(
         &mut self,
         side: f32,
@@ -253,7 +254,7 @@ impl Wall {
         let mut last: Option<Instant> = None;
         let mut covers = Vec::with_capacity(CELLS);
         for piece in &mut self.pieces {
-            // They come in their order, whichever is loaded first.
+            // Covers appear in order, no matter which one loads first.
             let picture = match &piece.looked {
                 Looked::Without => continue,
                 Looked::Not | Looked::Looking { .. } => break,
@@ -282,7 +283,7 @@ fn cover(
     window: &mut Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    // Until then the place is an empty one.
+    // The cell stays empty until then.
     if since.is_some_and(|since| since > Instant::now()) {
         window.request_animation_frame();
         return None;

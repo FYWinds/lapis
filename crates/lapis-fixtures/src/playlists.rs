@@ -1,4 +1,4 @@
-//! Playlists that can be changed, and stay so until the program ends.
+//! Playlists that can be edited. The changes are kept until the program exits.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -10,14 +10,14 @@ use lapis_model::{
 
 use super::catalogue::{self, Size};
 
-/// What was done to the playlists since the start.
+/// Changes to the playlists since the start.
 #[derive(Default)]
 pub struct Shelf {
     changed: HashMap<PlaylistId, Playlist>,
-    /// The latest first.
+    /// Newest first.
     made: Vec<PlaylistId>,
     gone: HashSet<PlaylistId>,
-    /// Subscribed to since, and no longer subscribed to.
+    /// Playlists that were subscribed to or unsubscribed from since the start.
     subscribed: HashMap<PlaylistId, bool>,
 }
 
@@ -118,7 +118,7 @@ impl Shelf {
         })
     }
 
-    /// The picture that was sent is not looked at: another one is shown.
+    /// Ignores the uploaded picture and shows a generated one.
     pub fn set_cover(&mut self, id: PlaylistId, size: Size, now: i64) -> Change<Artwork> {
         self.change(id, size, now, |playlist| {
             let picture = catalogue::picture(now as u64 % 40);
@@ -186,7 +186,7 @@ fn group(name: &str, tags: &[&str]) -> TagGroup {
     }
 }
 
-/// What a playlist can be tagged with.
+/// The tags that a playlist can have.
 pub fn tags() -> Vec<TagGroup> {
     vec![
         group("语言", &["国语", "粤语", "英语", "日语", "韩语", "纯音乐"]),
@@ -216,7 +216,7 @@ pub fn tags() -> Vec<TagGroup> {
     ]
 }
 
-/// Which of these songs have which tag. Each has one of every group.
+/// Assigns the songs to tags. Each song has one tag of every group.
 pub fn song_tags(entries: &[TrackEntry]) -> Vec<SongTagGroup> {
     let groups = [
         group("语言", &["国语", "英语", "日语", "韩语", "纯音乐"]),

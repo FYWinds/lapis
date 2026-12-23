@@ -1,11 +1,11 @@
-//! Finds what is to stand in the middle of something and does not, in physical
+//! Finds elements that should be centered but are not, measured in physical
 //! pixels.
 
 use std::collections::BTreeMap;
 
 use gpui::{DefiniteLength, Edges, LayoutBox, Length, Pixels, Window};
 
-/// A box and the one around it, along one axis.
+/// A box and its container along one axis.
 struct Sides {
     axis: &'static str,
     near: f32,
@@ -47,11 +47,13 @@ fn sides(one: &LayoutBox, around: &LayoutBox, scale: f32) -> [Sides; 2] {
     ]
 }
 
-/// What was off in the last frame, and how often.
+/// Returns descriptions of the centered boxes that were off-center in the last
+/// frame, with the number of times each one occurred.
 ///
-/// A box with a size of its own has to have the same distance to both sides. It
-/// may be a pixel for a line of one or two, for what is as large as the words
-/// in it, and where the room is what was left of a row or a share of something.
+/// A box with a fixed size must have the same distance to both sides. A
+/// difference of one pixel is allowed for lines up to two pixels thick, for
+/// boxes sized by their content, and in containers that fill the remaining
+/// space or have a relative size.
 pub fn uneven(window: &mut Window) -> BTreeMap<String, usize> {
     let scale = window.scale_factor();
     let boxes = window.layout_boxes();

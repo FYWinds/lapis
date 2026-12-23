@@ -1,30 +1,30 @@
-### The page of a playlist, also of the songs one likes.
+### The playlist page, also used for the liked songs.
 
 playlist-find = 在歌单中搜索
 
-# What it is, over its title, when nobody else can see it.
+# Shown above the title of a private playlist.
 playlist-private = { common-playlist } · 仅自己可见
 
 # The header and its menu.
 playlist-created-on = { $date } 创建
 
-# Taking songs out. $title is that of a song.
+# Removing songs. $title is a song title.
 playlist-remove-songs = 从歌单移除
 playlist-not-removed = 从歌单移除失败
 playlist-unliked-song = 已取消喜欢《{ $title }》
 playlist-unliked-songs = 已取消喜欢 { $count } 首歌
 
-# Putting songs in another order.
+# Reordering songs.
 playlist-order-saved = 顺序已保存
 playlist-order-not-saved = 顺序保存失败
-playlist-changed-elsewhere = 歌单已在其他位置修改，现已更新为最新内容
+playlist-changed-elsewhere = 歌单已在其他地方修改，现已更新为最新内容
 
-# Showing only liked songs with some tags.
+# Filtering the liked songs by tag.
 playlist-filter = 筛选
 playlist-clear-filter = 清除筛选
 playlist-tags-not-loaded = 标签加载失败
 
-# What there is to know: names of facts, and what stands beside some of them.
+# Playlist details: labels, and the values next to some of them.
 playlist-no-introduction = 暂无介绍
 playlist-creator = 创建者
 playlist-created = 创建
@@ -34,11 +34,11 @@ playlist-saves = 收藏
 playlist-shares = 分享
     .count = { $count } 次
 
-# Over the artists with the most songs in it.
+# Heading above the artists with the most songs in the playlist.
 playlist-frequent-artists = 出现最多的歌手
 
-# Instead of the songs, or of the page. The hint for one's own names the item
-# common-save-to-playlist of a menu.
+# Empty and error states of the song list and the page. `.hint-own` refers to the
+# menu item common-save-to-playlist.
 playlist-no-liked-songs = 暂无喜欢的歌曲
     .hint = 点击歌曲旁的心形图标，歌曲会显示在这里
 playlist-empty = 歌单暂无歌曲

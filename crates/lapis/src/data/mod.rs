@@ -1,4 +1,4 @@
-//! What is known of the account and of the service, kept for whoever shows it.
+//! Data about the account and from the service, shared by all views.
 
 pub mod ahead;
 pub mod arrangement;

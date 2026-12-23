@@ -1,6 +1,6 @@
 [package]
 name = "lapis-device"
-description = "The device identity a lapis client presents, derived from the machine or made up"
+description = "The device identity that a lapis client presents, derived from the machine or generated randomly"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

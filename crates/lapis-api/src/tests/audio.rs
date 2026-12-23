@@ -1,4 +1,4 @@
-//! Fetching files from pretend hosts.
+//! Loading files from mock hosts.
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -45,7 +45,7 @@ pub fn request(size: u64, range: Range<u64>) -> AudioRequest {
     }
 }
 
-/// A well-behaved answer with `range` of a file of `size` bytes.
+/// A valid answer with `range` of a file of `size` bytes.
 pub fn part(range: Range<u64>, size: u64) -> Say {
     Say::Part {
         range: format!("bytes {}-{}/{size}", range.start, range.end - 1),
@@ -74,7 +74,7 @@ impl Hosts {
         }
     }
 
-    /// The names of the hosts asked, in order.
+    /// The names of the hosts that received requests, in order.
     fn asked(&self) -> Vec<String> {
         self.listener
             .seen()
@@ -87,14 +87,17 @@ impl Hosts {
     }
 }
 
-/// Everything up to the end or the first error.
+/// Reads everything up to the end or the first error.
 pub fn read(stream: &mut AudioStream) -> (Vec<u8>, Option<ErrorKind>) {
     let mut bytes = Vec::new();
     while let Some(piece) = block_on(stream.next()) {
         match piece {
             Ok(piece) => bytes.extend_from_slice(&piece),
             Err(error) => {
-                assert!(block_on(stream.next()).is_none(), "an error is the end");
+                assert!(
+                    block_on(stream.next()).is_none(),
+                    "an error is the last item"
+                );
                 return (bytes, Some(error.kind));
             }
         }
@@ -112,7 +115,7 @@ fn a_part_comes_as_asked_for() {
     let [request] = &seen[..] else {
         panic!("{} requests", seen.len());
     };
-    // Nothing that tells who is listening.
+    // No header says who is listening.
     let names: Vec<&str> = request.headers.iter().map(|(name, _)| &**name).collect();
     let order = "range user-agent accept x-song-info x-cdn-trace-tag host";
     assert_eq!(names.join(" "), order);
@@ -127,7 +130,7 @@ fn a_part_comes_as_asked_for() {
 fn another_host_takes_over_until_the_first_byte() {
     let hosts = Hosts::start(|request| match request.header("host") {
         host if host.starts_with("m7.") => Say::Status(502),
-        // Promises the bytes and brings none.
+        // Announces bytes but does not send any.
         host if host.starts_with("m8.") => Say::Part {
             range: "bytes 0-9/1000".to_owned(),
             length: 10,
@@ -162,9 +165,9 @@ fn less_and_more_than_promised_are_errors() {
         pieces: vec![file(pieces)],
     };
     for (say, good, kind) in [
-        // The connection breaks. Going on is up to the player.
+        // The connection breaks. It is up to the player to resume.
         (send(100, 0..40), Some(40), ErrorKind::Offline),
-        // All of what the host wanted to send, which is not all.
+        // The host sent all it announced, but less than was requested.
         (part(0..40, SIZE), Some(40), ErrorKind::Offline),
         (send(150, 0..150), None, ErrorKind::Protocol),
     ] {

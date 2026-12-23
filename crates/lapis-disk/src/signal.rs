@@ -5,12 +5,12 @@ use std::sync::{
 
 use event_listener::Event;
 
-/// Tells everybody who watches that something has changed, but not what: they
-/// look for themselves. Dropping it says that nothing will change any more.
+/// Notifies all watchers that something has changed, but not what. They have to
+/// check the state themselves. Dropping the signal closes it.
 #[derive(Debug, Default)]
 pub struct Signal(Arc<Inner>);
 
-/// Outlives the signal in the hands of those who watch.
+/// Shared with the watchers, so it can outlive the signal.
 #[derive(Debug, Default)]
 struct Inner {
     version: AtomicU64,
@@ -23,20 +23,20 @@ impl Signal {
         Self::default()
     }
 
-    /// To be called once the new state can be seen.
+    /// Call this after the new state is visible.
     pub fn notify(&self) {
         self.0.version.fetch_add(1, Ordering::Release);
         self.0.event.notify(usize::MAX);
     }
 
-    /// Nothing will change any more. For when that is known before the signal
-    /// can be dropped.
+    /// Tells the watchers that there will be no more changes. Use this if the
+    /// signal cannot be dropped yet.
     pub fn close(&self) {
         self.0.closed.store(true, Ordering::Release);
         self.0.event.notify(usize::MAX);
     }
 
-    /// For the changes from now on: look at the state after this, not before.
+    /// Watches for changes from now on. Read the state after this call, not before.
     pub fn watch(&self) -> Watch {
         Watch {
             seen: self.0.version.load(Ordering::Acquire),
@@ -51,7 +51,7 @@ impl Drop for Signal {
     }
 }
 
-/// Tells when something has changed.
+/// Waits for changes to a [`Signal`].
 #[derive(Debug)]
 pub struct Watch {
     signal: Arc<Inner>,
@@ -59,13 +59,12 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// Waits for a change since the last call. Several changes may be told as
-    /// one. False when there will be none any more. Can be awaited on any
-    /// executor.
+    /// Waits for a change since the last call. Several changes may be reported as
+    /// one. Returns false once the signal is closed. Works on any executor.
     pub async fn changed(&mut self) -> bool {
         loop {
             let event = self.signal.event.listen();
-            // Asked before the version, so that the last change is not missed.
+            // Loaded before the version, so that the last change is not missed.
             let closed = self.signal.closed.load(Ordering::Acquire);
             let version = self.signal.version.load(Ordering::Acquire);
             if version != self.seen {
@@ -96,11 +95,11 @@ mod tests {
         {
             let mut changed = pin!(watch.changed());
             let early = block_on(poll_once(changed.as_mut()));
-            assert_eq!(early, None, "that was before");
+            assert_eq!(early, None, "a change before the call was reported");
             signal.notify();
             assert_eq!(block_on(poll_once(changed)), Some(true));
         }
-        // The last change, and then the end.
+        // The last change is reported before the end.
         signal.notify();
         drop(signal);
         assert_eq!(block_on(poll_once(watch.changed())), Some(true));

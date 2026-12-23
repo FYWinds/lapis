@@ -1,6 +1,6 @@
-//! The order a list of songs is shown in, and what the bubble beside its scroll
-//! bar says. All of it goes through every song, so it is done away from the
-//! interface.
+//! Sorting and filtering of a song list, and the labels shown next to its
+//! scroll bar. All of it iterates over every song, so long lists are processed
+//! on a background thread.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -19,44 +19,44 @@ use lapis_ui::{Place, TrackColumn, Wording};
 
 use crate::text::song_list as text;
 
-/// Rows from which the frame offers to drag along.
+/// Minimum number of rows for labels along the scroll bar.
 pub const LONG: usize = 400;
-/// Of a hundred rows so many have to be in order of time for its months to
-/// mean something. The service does not keep to it to the day.
+/// Percentage of rows that must be in chronological order for month labels to
+/// be useful. Lists from the service are not sorted exactly to the day.
 const STEADY: usize = 95;
 
-/// A row of a list before anything is done to it.
+/// A row of a list, before sorting and filtering.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub track: Track,
-    /// Given when the list came with its songs. The others are looked up.
+    /// Set if the list came with its songs. Otherwise the song is looked up.
     pub song: Option<Arc<Song>>,
     /// When it was added or played, in milliseconds since 1970.
     pub at: Option<i64>,
     pub plays: Option<u32>,
     pub file: Option<File>,
-    /// Which one it is, for a list in which that is not the row.
+    /// The number to show, if it is not the row number.
     pub number: Option<u32>,
-    /// Of an episode, without which nobody notes how far it is heard.
+    /// Set for episodes. Listening progress is not saved without it.
     pub podcast: Option<PodcastId>,
-    /// Rows of one group follow each other, and have a heading if the list
-    /// [has them](super::ListSpec::headings).
+    /// Rows of a group are adjacent, and get a heading if the list
+    /// [has headings](super::ListSpec::headings).
     pub group: u32,
     pub device: Option<DeviceKind>,
-    /// Stands under the title: a line of its words, and which bytes of that
-    /// were looked for.
+    /// Shown under the title: a line of the lyrics, and the byte ranges that
+    /// match the search.
     pub line: Option<(Wording, Vec<Range<usize>>)>,
-    /// How many places it climbed on a chart. Those that are new climbed more
-    /// than any other.
+    /// How many places the song climbed on a chart. New songs have a higher
+    /// value than any other.
     pub climbed: Option<i32>,
 }
 
-/// What a list of files says besides the song.
+/// File details for lists of files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
     pub size: u64,
     pub format: SharedString,
-    /// Where that kind stands among others.
+    /// Sort position of the format.
     pub rank: u32,
 }
 
@@ -102,7 +102,7 @@ impl From<Arc<Song>> for Entry {
     }
 }
 
-/// A song that says what both have.
+/// Represents the episode as a song, using the fields both have.
 impl From<&Episode> for Entry {
     fn from(episode: &Episode) -> Self {
         let song = Song {
@@ -134,7 +134,7 @@ impl From<&Episode> for Entry {
     }
 }
 
-/// A column the rows are in the order of, and whether from its end.
+/// The column the rows are sorted by, and whether the order is reversed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sorting {
     pub by: TrackColumn,
@@ -142,8 +142,8 @@ pub struct Sorting {
 }
 
 impl Sorting {
-    /// What a click on the name of `column` makes of `now`: from the start,
-    /// from the end, then as the list is by itself.
+    /// The sorting after a click on the header of `column`: first normal, then
+    /// reversed, then the list's original order.
     pub fn next(now: Option<Self>, column: TrackColumn) -> Option<Self> {
         match now {
             Some(now) if now.by == column => (!now.from_end).then_some(Self {
@@ -157,7 +157,7 @@ impl Sorting {
         }
     }
 
-    /// Whether it goes by something only the song itself says.
+    /// Whether sorting requires the songs to be loaded.
     pub fn needs_songs(self) -> bool {
         matches!(
             self.by,
@@ -173,34 +173,34 @@ impl Sorting {
 /// Which rows to show, and in what order.
 pub struct Question {
     pub entries: Arc<[Entry]>,
-    /// The list as it is by itself: indices of entries.
+    /// The original order of the list, as indices into `entries`.
     pub order: Arc<[u32]>,
-    /// One for each entry, as far as they are known.
+    /// One per entry, `None` if the song is not loaded.
     pub songs: Vec<Option<Arc<Song>>>,
     pub sorting: Option<Sorting>,
-    /// Only songs that say this somewhere.
+    /// Keeps only songs whose title, album or artists contain this text.
     pub words: SharedString,
-    /// Only songs that are in every one of these.
+    /// Keeps only songs that are in all of these sets.
     pub within: Vec<Arc<HashSet<SongId>>>,
     pub headings: Option<Headed>,
-    /// So many of the first ones stand somewhere else.
+    /// Number of leading entries to skip because the page shows them elsewhere.
     pub apart: usize,
 }
 
-/// When a list has headings between its rows.
+/// When a list shows headings between its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Headed {
-    /// While it is as it is by itself.
+    /// While the list is not sorted or searched.
     Plain,
-    /// Whenever its rows go by time, also while one looks for something.
+    /// While the rows are in chronological order, even during a search.
     ByTime,
 }
 
-/// Rows with a heading before them.
+/// Rows that share a heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Group {
     pub group: u32,
-    /// The first of them.
+    /// The first row of the group.
     pub row: usize,
     pub count: usize,
 }
@@ -273,8 +273,8 @@ impl Question {
             .is_some_and(|song| says(song, words))
     }
 
-    /// Rows that say nothing about what it goes by come last, and equal ones
-    /// stay as they were, both also from the end.
+    /// Rows without a value for the sort column come last, and equal rows keep
+    /// their order. Both also apply to the reversed order.
     fn sort(&self, view: &mut Vec<u32>, sorting: Sorting) {
         let from_end = sorting.from_end;
         let song = |entry: u32| self.songs[entry as usize].as_deref();
@@ -295,7 +295,7 @@ impl Question {
                 });
             }
             TrackColumn::Duration => sort_by_key(view, from_end, |it| Some(song(it)?.duration)),
-            // The latest are what one looks for.
+            // Newest first, because those are what users usually look for.
             TrackColumn::Added | TrackColumn::Played => {
                 sort_by_key(view, from_end, |it| Some(std::cmp::Reverse(given(it).at?)));
             }
@@ -332,8 +332,8 @@ impl Question {
         }
     }
 
-    /// Where dragging the scroll bar rests: the months where the rows go by
-    /// time, the first characters where they go by a name.
+    /// The points where dragging the scroll bar snaps: months if the rows are
+    /// in chronological order, first characters if they are sorted by name.
     fn places(&self, view: &[u32]) -> Vec<Place> {
         if view.len() < LONG {
             return Vec::new();
@@ -356,7 +356,7 @@ impl Question {
     }
 }
 
-/// Whether a song has these words in it, which are in lower case.
+/// Whether the title, album or an artist contains `words`, given in lower case.
 fn says(song: &Song, words: &str) -> bool {
     let says = |text: &str| text.to_lowercase().contains(words);
     says(&song.title)
@@ -364,8 +364,8 @@ fn says(song: &Song, words: &str) -> bool {
         || song.artists.iter().any(|artist| says(&artist.name))
 }
 
-/// How many of a list would be found, for one that is not on screen. Its
-/// entries have their songs.
+/// Counts the search results in a list that is not on screen. Entries without
+/// their song are not counted.
 pub fn count_found(entries: &[Entry], words: &str) -> usize {
     let words = words.trim().to_lowercase();
     let songs = entries.iter().filter_map(|entry| entry.song.as_ref());
@@ -383,14 +383,14 @@ fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) ->
     view.extend(keyed.into_iter().map(|(_, entry)| entry));
 }
 
-/// Puts anything in the order of its name.
+/// Sorts items by name.
 pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
     let names = Names::new();
     items.sort_by_cached_key(|item| names.key(name(item)));
 }
 
-/// Names in the order a Chinese dictionary has them: Chinese by pinyin before
-/// Latin letters, 2 before 10, `a` like `A`.
+/// Compares names in Chinese dictionary order: Chinese by pinyin before Latin
+/// letters, 2 before 10, `a` like `A`.
 struct Names(CollatorBorrowed<'static>);
 
 impl Names {
@@ -398,10 +398,10 @@ impl Names {
         let mut preferences = CollatorPreferences::from(&locale!("zh"));
         preferences.numeric_ordering = Some(CollationNumericOrdering::True);
         let collator = Collator::try_new(preferences, CollatorOptions::default());
-        Self(collator.expect("the data for it is compiled in"))
+        Self(collator.expect("collation data is compiled in"))
     }
 
-    /// Compares like the name would.
+    /// A sort key that compares like the name.
     fn key(&self, name: &str) -> Vec<u8> {
         let mut key = Vec::with_capacity(name.len() * 2);
         let Ok(()) = self.0.write_sort_key_to(name, &mut key);
@@ -427,8 +427,8 @@ fn initials<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Vec<Place> {
     places
 }
 
-/// Where each month begins, if the rows go by time in one direction. A few that
-/// are out of line are passed over.
+/// The first row of each month, if the rows are in chronological order in
+/// either direction. A few rows that are out of order are ignored.
 fn months(added: &[Option<i64>]) -> Vec<Place> {
     let calendar = Calendar::now();
     let days: Vec<_> = (added.iter().enumerate())
@@ -457,7 +457,7 @@ fn months(added: &[Option<i64>]) -> Vec<Place> {
         if last != Some((year, month)) {
             last = Some((year, month));
             places.push(Place {
-                // What comes before the first one belongs to it as well.
+                // Rows before the first match belong to its month as well.
                 row: if places.is_empty() { 0 } else { row },
                 label: text::month(year, month as u32).into(),
                 group: year.to_string().into(),
@@ -467,11 +467,11 @@ fn months(added: &[Option<i64>]) -> Vec<Place> {
     places
 }
 
-/// The indices of the longest part that never falls, leaving out as few as
-/// possible.
+/// The indices of the longest non-decreasing subsequence.
 fn longest_rise(values: impl ExactSizeIterator<Item = i64>) -> Vec<usize> {
     let mut before = Vec::with_capacity(values.len());
-    // For each length, the smallest value such a part can end with, and where.
+    // For each length, the smallest value a subsequence can end with, and its
+    // index.
     let mut ends: Vec<(i64, usize)> = Vec::new();
     for (at, value) in values.enumerate() {
         let length = ends.partition_point(|&(end, _)| end <= value);
@@ -491,8 +491,8 @@ fn longest_rise(values: impl ExactSizeIterator<Item = i64>) -> Vec<usize> {
     part
 }
 
-/// The rows of `order` with those of `moved` taken out and put back together
-/// before what is at `gap` now. `None` if that changes nothing.
+/// `order` with the `moved` entries placed together at `gap`, counted in rows
+/// of the current order. `None` if that changes nothing.
 pub fn rearranged(order: &[u32], moved: &HashSet<u32>, gap: usize) -> Option<Vec<u32>> {
     let stays =
         |range: Range<usize>| (order[range].iter().copied()).filter(|entry| !moved.contains(entry));
@@ -504,7 +504,7 @@ pub fn rearranged(order: &[u32], moved: &HashSet<u32>, gap: usize) -> Option<Vec
     (new != order).then_some(new)
 }
 
-/// `order` with `gone` back in it, each where it was `before`.
+/// `order` with the `gone` entries restored to their positions in `before`.
 pub fn restored(order: &[u32], before: &[u32], gone: &HashSet<u32>) -> Vec<u32> {
     let there: HashSet<u32> = order.iter().copied().collect();
     let old: HashSet<u32> = before.iter().copied().collect();
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn a_few_dates_out_of_line_do_not_matter_but_many_do() {
         const DAY: i64 = 86_400_000;
-        /// The fifteenth of June 2025, noon in UTC.
+        /// 15 June 2025, 12:00 UTC.
         const NEWEST: i64 = 1_749_988_800_000;
         let with = |every: i64| -> Vec<_> {
             let jump = |row: i64| if row % every == 7 { 300 } else { 0 };
@@ -563,7 +563,7 @@ mod tests {
             Some(vec![0, 2, 4, 1, 3])
         );
         assert_eq!(rearranged(&[0, 1, 2], &HashSet::from([1]), 2), None);
-        // One came in and one more went since.
+        // Since then, one entry was added and another one removed.
         assert_eq!(
             restored(&[9, 0, 4], &[0, 1, 2, 3, 4], &moved),
             [9, 0, 1, 3, 4]

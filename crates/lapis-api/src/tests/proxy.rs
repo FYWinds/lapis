@@ -1,4 +1,4 @@
-//! Everything that leaves the machine takes the same way.
+//! All outgoing requests use the same proxy.
 
 use std::{
     io::{Read, Write},
@@ -22,12 +22,12 @@ use crate::{
 const USER: &str = "somebody";
 const PASSWORD: &str = "p:@/ss";
 
-/// A proxy of both kinds. Whatever it is asked for, it finds on this machine.
+/// A proxy for both protocols. It finds every host on this machine.
 struct Relay {
     port: u16,
-    /// Where it was asked to go.
+    /// The targets it was asked to connect to.
     seen: Arc<Mutex<Vec<String>>>,
-    /// How many connections it has said nothing on.
+    /// Number of connections it has left unanswered.
     hanging: Arc<AtomicUsize>,
 }
 
@@ -36,7 +36,7 @@ impl Relay {
         Self::after_silence(0)
     }
 
-    /// Takes the first `silent` connections and says nothing on them.
+    /// Accepts the first `silent` connections and never answers them.
     fn after_silence(silent: usize) -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = socket.local_addr().expect("an address").port();
@@ -68,13 +68,13 @@ impl Relay {
         Proxy::Custom(server.expect("a proxy"))
     }
 
-    /// What it was asked for since the last time.
+    /// Returns the targets requested since the last call.
     fn asked(&self) -> Vec<String> {
         std::mem::take(&mut *self.seen.lock().expect("no panic"))
     }
 }
 
-/// Reads until the empty line, or what there is of it.
+/// Reads up to the empty line, or to the end if there is none.
 fn head(stream: &mut TcpStream, mut start: Vec<u8>) -> std::io::Result<String> {
     let mut byte = [0];
     while !start.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? > 0 {
@@ -89,7 +89,7 @@ fn relay(mut from: TcpStream, log: &Mutex<Vec<String>>) -> std::io::Result<()> {
     let (target, start) = if first == [5] {
         let mut methods = [0; 2];
         from.read_exact(&mut methods)?;
-        assert_eq!(methods, [1, 2], "with a password, and nothing else");
+        assert_eq!(methods, [1, 2], "only authentication with a password");
         from.write_all(&[5, 2])?;
         let field = |from: &mut TcpStream| -> std::io::Result<String> {
             let mut length = [0];
@@ -136,9 +136,9 @@ fn relay(mut from: TcpStream, log: &Mutex<Vec<String>>) -> std::io::Result<()> {
             from.write_all(b"HTTP/1.1 200 x\r\n\r\n")?;
             (target.to_owned(), String::new())
         } else {
-            let rest = target.strip_prefix("http://").expect("a whole address");
+            let rest = target.strip_prefix("http://").expect("an absolute URL");
             let host = rest.split('/').next().expect("a host");
-            // One request, so that all are seen here.
+            // One request per connection, so that all of them are seen here.
             let start = head.replacen(&format!("http://{host}"), "", 1);
             (
                 host.to_owned(),
@@ -185,7 +185,7 @@ fn everything_goes_through_the_proxy_that_is_set() {
         assert_eq!(relay.asked().join(" "), service, "{protocol:?}");
         let mut stream = block_on(bench.api.audio(audio::request(100, 0..100))).expect("a stream");
         assert_eq!(audio::read(&mut stream).0.len(), 100);
-        // By its name: the proxy finds it, not this machine.
+        // By name, because the proxy looks up the host and not this machine.
         let host = relay.asked().remove(0);
         assert!(
             host.ends_with(&format!(".music.126.net:{file_port}")),
@@ -193,17 +193,17 @@ fn everything_goes_through_the_proxy_that_is_set() {
         );
 
         let sent = reports();
-        block_on(bench.api.report(started(1))).expect("written down");
+        block_on(bench.api.report(started(1))).expect("saved");
         bench.round();
         assert_eq!(reports(), sent + 1);
         assert!(relay.asked().contains(&service));
 
-        // Without the right login there is no way out, and none around it.
+        // Without the right login, requests fail and do not bypass the proxy.
         assert!(set("wrong").is_err());
         let wrong = relay.proxy(protocol, "wrong");
         bench.api.set_proxy(wrong).expect("set");
         let seen = bench.service.seen().len();
-        songs().expect_err("no way out");
+        songs().expect_err("refused by the proxy");
         assert_eq!(bench.service.seen().len(), seen);
         assert!(relay.asked().is_empty());
     }
@@ -215,12 +215,12 @@ fn everything_goes_through_the_proxy_that_is_set() {
 
 #[test]
 fn a_report_gets_through_when_the_first_connections_hang() {
-    // It hangs behind the first step of connecting, where the encryption would.
+    // Connecting hangs after the first step, where TLS would start.
     let limit = Duration::from_secs(5);
     for protocol in [ProxyProtocol::Http, ProxyProtocol::Socks5] {
         let bench = Bench::tuned(|tuning| tuning.logs_connect = limit);
         block_on(bench.api.set_reporting(true)).expect("on");
-        // The device registers now, so that this does not use up the
+        // Registers the device now, so that this does not use up the
         // connections that hang.
         block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
         let relay = Relay::after_silence(3);
@@ -249,7 +249,7 @@ fn encryption_that_does_not_start_is_no_connection() {
     let address = socket.local_addr().expect("an address");
     let taken = Arc::new(AtomicUsize::new(0));
     let count = taken.clone();
-    // Ends every connection before a word is said.
+    // Closes every connection before any data is exchanged.
     thread::spawn(move || {
         for stream in socket.incoming().flatten() {
             count.fetch_add(1, Relaxed);
@@ -257,13 +257,13 @@ fn encryption_that_does_not_start_is_no_connection() {
         }
     });
     let bench = Bench::tuned(|tuning| tuning.base = format!("https://{address}"));
-    // Also a change can be tried again then.
+    // In this case, even a change can be retried.
     let request = Request::new("/api/thing", Params::default()).once();
     let answer = bench.api.run(async move |client: Arc<Client>| {
         let engine = client.start().await;
         client.send(&engine, &request).await.map(drop)
     });
-    let error = block_on(answer).expect_err("nobody answers");
+    let error = block_on(answer).expect_err("no answer");
     assert_eq!(error.kind, ErrorKind::Offline);
     assert_eq!(taken.load(Relaxed), 3);
 }

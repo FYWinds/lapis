@@ -1,4 +1,4 @@
-//! How far an episode of a podcast was heard, at the end of its row.
+//! The listening progress of a podcast episode, shown at the end of its row.
 
 use gpui::{
     App, IntoElement, Pixels, RenderOnce, SharedString, Window, div, prelude::*, px, relative,
@@ -9,23 +9,24 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_
 
 static META: ComponentMeta = component_meta!("HeardMark");
 
-/// So that the numbers of several rows stand under each other.
+/// Minimum width of the text, so that the numbers of several rows line up.
 const WORDS: f32 = 60.;
 
 #[derive(Clone)]
 enum Heard {
-    /// From 0 to 1, and how long the rest is.
+    /// The played fraction from 0 to 1, and the remaining time.
     Partly(f32, SharedString),
     All,
 }
 
-/// Nothing stands there for an episode nobody has begun.
+/// The progress mark of an episode. Leave it out for episodes that have not been
+/// started.
 #[derive(IntoElement)]
 pub struct HeardMark {
     heard: Heard,
-    /// It plays now.
+    /// Whether this is the current episode.
     lit: bool,
-    /// Of the bar; `None` for all the room there is.
+    /// Width of the bar; `None` fills the available space.
     width: Option<Pixels>,
     wordless: bool,
     usage: ComponentUse,
@@ -43,8 +44,8 @@ impl HeardMark {
         }
     }
 
-    /// `part` goes from 0 to 1; `rest` is how long there is still to hear, in
-    /// words.
+    /// `part` is the played fraction from 0 to 1; `rest` is the remaining time as
+    /// text.
     #[track_caller]
     pub fn partly(part: f32, rest: impl Into<SharedString>) -> Self {
         Self::with(Heard::Partly(part.clamp(0., 1.), rest.into()))
@@ -55,7 +56,7 @@ impl HeardMark {
         Self::with(Heard::All)
     }
 
-    /// It is what plays.
+    /// Highlights the bar, for the current episode.
     pub fn lit(mut self, lit: bool) -> Self {
         self.lit = lit;
         self
@@ -66,13 +67,13 @@ impl HeardMark {
         self
     }
 
-    /// The bar takes all the room there is.
+    /// Makes the bar fill the available space.
     pub fn wide(mut self) -> Self {
         self.width = None;
         self
     }
 
-    /// Only the bar or the tick, where there is no room for more.
+    /// Shows only the bar or the tick, for narrow layouts.
     pub fn wordless(mut self) -> Self {
         self.wordless = true;
         self

@@ -1,4 +1,4 @@
-//! The list of downloads, on a thread of its own.
+//! The list of downloads. Runs on its own thread.
 
 use std::{
     cell::{Cell, RefCell, RefMut},
@@ -39,34 +39,34 @@ use crate::{
 const JOBS: &str = "download_jobs";
 pub(super) const FILES: &str = "download_files";
 
-/// Written down this often in the middle of a file, in bytes: what comes after
-/// is loaded again if the power fails.
+/// Progress is saved every time this many bytes have arrived. Anything after that
+/// is downloaded again after a power failure.
 const CHECKPOINT: u64 = 8 << 20;
-/// Until what came of a cancelled download is thrown away.
+/// How long the partial data of a canceled download is kept.
 pub(super) const REGRET: Duration = Duration::from_secs(30);
 
 pub(super) type ProgressMap = Arc<Mutex<HashMap<JobId, Progress>>>;
 
-/// Something that is to be here. Records of older versions have to stay
-/// readable: whatever is added here, or to what is in here, needs a default.
+/// A requested download. Records of older versions must stay readable: any field
+/// added here or in a nested type needs a default.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Wanted {
     pub item: Arc<Item>,
     pub quality: Quality,
-    /// As the service describes the file.
+    /// As reported by the service.
     pub md5: Option<Arc<str>>,
-    /// Where the bytes are that came so far, and how many are safe there.
+    /// The partial file, and how many of its bytes are valid.
     pub part: Option<PathBuf>,
     pub done: u64,
-    /// Noted before the file gets its final name. If it is there after a
-    /// restart, the download was done.
+    /// Saved before the file gets its final name. If that file exists after a
+    /// restart, the download was complete.
     pub last_step: Option<Downloaded>,
-    /// The file that this one is to take the place of.
+    /// The file that the new one replaces.
     pub replaces: Option<DownloadId>,
-    /// It is of no use unless it is better than this.
+    /// The download is only useful if its quality is better than this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub above: Option<Quality>,
-    /// The user did not ask for it and is not told of it.
+    /// A background download that the user did not request and does not see.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
 }
@@ -89,11 +89,12 @@ impl Wanted {
 
 #[derive(Default)]
 pub(super) struct Now {
-    /// Where to get it from, and since when that is known.
+    /// The URL of the file, and when it was obtained.
     pub address: Option<(Download, Instant)>,
-    /// What somebody else has of it.
+    /// Audio of the song that is already loaded.
     pub loaded: Option<Loaded>,
-    /// All of it is here and it gets its final form. That is not interrupted.
+    /// The data is complete and the final file is being written. This cannot be
+    /// interrupted.
     pub finishing: bool,
     pub cancelled: bool,
 }
@@ -122,19 +123,19 @@ impl Queued for Wanted {
 
 pub(super) type Entry = queue::Entry<Wanted>;
 
-/// The files that are here.
+/// The finished downloads.
 #[derive(Default)]
 pub(super) struct Files {
     pub list: Vec<Arc<Downloaded>>,
-    /// Made again when something changed: they are many, and jobs change often.
+    /// Rebuilt after a change only: there are many files, and jobs change often.
     shown: Option<Shelf>,
 }
 
-/// The files as others see them.
+/// An immutable snapshot of the files.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Shelf {
     pub files: Arc<[Arc<Downloaded>]>,
-    /// Where the ones are in it that are not missing.
+    /// The index in `files` of the best file of each track, unless it is missing.
     pub places: Arc<HashMap<Track, usize>>,
 }
 
@@ -168,17 +169,17 @@ pub(super) struct Lists {
     pub queue: Queue<Wanted>,
     pub files: Files,
     pub mover: Option<Mover>,
-    /// What else is in the folder.
+    /// Files in the folder that are not on the list.
     pub found: BTreeMap<u64, Found>,
     pub others: Option<Arc<[Arc<Path>]>>,
-    /// The folder that was looked through.
+    /// The folder that was scanned last.
     pub looked: Option<PathBuf>,
-    /// Songs that no better file is to be had of today.
+    /// Songs whose background upgrade failed. Not retried until the next start.
     vain: HashSet<Track>,
-    /// Taken off the list, to be put back.
+    /// Files taken off the list, kept so that they can be restored.
     removed: HashMap<DownloadId, Arc<Downloaded>>,
-    /// Put back since the last look at the folder began, which may have missed
-    /// them.
+    /// Files restored since the last scan of the folder began, which may have
+    /// missed them.
     pub back: HashSet<DownloadId>,
     pub albums: HashMap<AlbumId, Rc<Album>>,
     opened: Option<Opened>,
@@ -195,14 +196,14 @@ pub(super) struct Hub {
     pub config: DownloadsConfig,
     pub clock: Arc<dyn Clock>,
     settings: RefCell<DownloadSettings>,
-    /// Never borrowed while something is waited for.
+    /// Never borrowed across an await point.
     lists: RefCell<Lists>,
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
     pub tally: SharedTally,
-    /// Something changed in the folder.
+    /// Notified when something in the folder changed.
     pub stirred: Arc<Signal>,
-    /// Nobody else is at it, so it need not be left alone for a while.
+    /// Scan the folder without waiting for changes to settle.
     pub hurry: Cell<bool>,
     pub watching: RefCell<Option<(PathBuf, RecommendedWatcher)>>,
     executor: Weak<LocalExecutor<'static>>,
@@ -218,7 +219,9 @@ fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<[Records; 3]> {
 
 impl worker::Hub for Hub {
     fn executor(&self) -> Rc<LocalExecutor<'static>> {
-        self.executor.upgrade().expect("this runs on it")
+        self.executor
+            .upgrade()
+            .expect("the executor outlives the hub")
     }
 
     fn database(&self) -> &Database {
@@ -252,7 +255,7 @@ impl worker::Hub for Hub {
         let cancelled = self.lists().queue.all_cancelled();
         let parts = self.give_up(&cancelled);
         parts.iter().for_each(Parts::discard);
-        // Everything handed to the database before is done after this.
+        // Waits until all earlier database work is done.
         let _ = self.config.database.flush().await;
         transfer::remove_parts_dir(&self.settings().folder);
     }
@@ -303,7 +306,7 @@ impl Hub {
         self.settings.borrow().clone()
     }
 
-    // What is written down.
+    // Saved records.
 
     async fn load(self: &Rc<Self>) {
         let (loaded, opened) = records::load(&self.config.database, load).await;
@@ -315,7 +318,7 @@ impl Hub {
         let files = files.filter_map(|(id, record)| records::parse::<Downloaded>(id, &record));
         let mut files: Vec<_> = files.collect();
 
-        // The program may have been stopped in the last moment.
+        // The program may have exited right after a file got its final name.
         let steps = jobs.iter().map(|(_, row)| row.what.last_step.clone());
         let steps: Vec<_> = steps.collect();
         let done = unblock(move || {
@@ -333,7 +336,7 @@ impl Hub {
         {
             let mut lists = self.lists();
             lists.opened = Some(opened);
-            // It was not brought to an end.
+            // The move was interrupted.
             lists.mover = is_moving.then(|| Mover::resting(MoveState::Paused));
             files.iter().for_each(|file| lists.queue.saw(file.id.0));
             for (id, record) in found {
@@ -357,7 +360,8 @@ impl Hub {
         for (id, replaces, file) in finished {
             self.keep(id, replaces, file);
         }
-        // Nobody waits for those: they are begun again when the song is played.
+        // Background downloads are dropped. They start again when the song is
+        // played.
         let quiet = self.lists().queue.which(None, |_| true);
         let quiet = quiet.into_iter().filter(|id| self.is_quiet(*id)).collect();
         self.give_up_quietly(quiet);
@@ -369,7 +373,7 @@ impl Hub {
         entry.is_some_and(|entry| entry.row.what.quiet)
     }
 
-    /// Takes those off the list, and nobody can take that back.
+    /// Removes jobs from the list for good.
     fn give_up_quietly(self: &Rc<Self>, ids: Vec<JobId>) {
         if ids.is_empty() {
             return;
@@ -385,7 +389,7 @@ impl Hub {
         }
     }
 
-    /// Whoever has the database tells what went wrong with it.
+    /// Errors are ignored here, because the database reports them itself.
     pub fn save(&self, ids: &[JobId]) {
         let rows = self.lists().queue.texts(ids);
         drop(records::save(&self.config.database, JOBS, rows));
@@ -396,7 +400,7 @@ impl Hub {
         drop(records::save(&self.config.database, FILES, rows));
     }
 
-    // What is shown.
+    // Published state.
 
     pub fn show(&self) {
         let mut lists = self.lists();
@@ -430,8 +434,8 @@ impl Hub {
         });
     }
 
-    /// Bytes arrived and are in the file. True if it is time to write that
-    /// down.
+    /// Records bytes that were written to the file. Returns true if it is time to
+    /// save the progress.
     pub fn advance(&self, id: JobId, bytes: u64) -> bool {
         let mut lists = self.lists();
         let Some(entry) = lists.queue.entry(id) else {
@@ -448,9 +452,9 @@ impl Hub {
         before / CHECKPOINT != now.done / CHECKPOINT
     }
 
-    // Going on.
+    // Scheduling.
 
-    /// Starts what can be started.
+    /// Starts waiting downloads while there is room.
     pub fn pump(self: &Rc<Self>) {
         while let Some(id) = self.next() {
             let hub = self.clone();
@@ -491,7 +495,7 @@ impl Hub {
             }
             Err(failure) if entry.row.what.quiet => {
                 let (kind, detail) = (failure.kind, &failure.detail);
-                log::warn!("a song stays in the quality it has: {kind:?}: {detail}");
+                log::warn!("a song could not be upgraded: {kind:?}: {detail}");
                 let track = entry.row.what.item.track();
                 if kind != FailureKind::Network {
                     lists.vain.insert(track);
@@ -519,7 +523,7 @@ impl Hub {
         }
     }
 
-    /// A download is done.
+    /// Adds a finished download to the files.
     fn keep(self: &Rc<Self>, id: JobId, replaces: Option<DownloadId>, file: Downloaded) {
         let new = file.id;
         let written = records::text(new.0, &file);
@@ -531,8 +535,8 @@ impl Hub {
             files.retain(|file| Some(file.id) != replaces);
             files.push(Arc::new(file));
         }
-        // All or nothing: without the file, the last step of the job is what
-        // tells about it after a restart.
+        // One transaction, because without the file record only the last step of
+        // the job tells about the file after a restart.
         drop(self.config.database.run(move |file| {
             let change = file.transaction()?;
             if let Some(written) = written {
@@ -548,8 +552,8 @@ impl Hub {
         self.take_along(new);
     }
 
-    /// Ends their transfers, but for those that are about to end anyway. What
-    /// has come stays.
+    /// Stops the transfers of these jobs, except those that are already finishing.
+    /// The received data is kept.
     fn stop(&self, ids: &[JobId], state: &JobState) {
         let (tasks, parts): (Vec<_>, Vec<_>) = {
             let queue = &mut self.lists().queue;
@@ -562,7 +566,8 @@ impl Hub {
         };
         drop(tasks);
         for part in parts.into_iter().flatten() {
-            // Nobody writes to it any more, but not all may be on the disk.
+            // Nothing writes to the file any more, but some data may not be on
+            // disk yet.
             let synced = fs::File::options()
                 .write(true)
                 .open(part)
@@ -570,7 +575,7 @@ impl Hub {
             if let Err(error) = synced
                 && error.kind() != io::ErrorKind::NotFound
             {
-                log::warn!("a paused download may be lost: {error}");
+                log::warn!("a paused download could not be synced to disk: {error}");
             }
         }
         self.save(ids);
@@ -581,7 +586,7 @@ impl Hub {
         self.stop(&busy, state);
     }
 
-    // What the user does.
+    // User actions.
 
     pub fn add(self: &Rc<Self>, items: Vec<Item>, quality: Quality) -> Added {
         let mut added = Added::default();
@@ -598,7 +603,7 @@ impl Hub {
                 })
                 .collect();
             let files = lists.files.list.iter();
-            // One whose file is gone is loaded again in its place.
+            // A download whose file is missing is downloaded again and replaced.
             let here: HashMap<_, _> = files
                 .map(|file| (file.item.key(), file.missing.then_some(file.id)))
                 .collect();
@@ -632,7 +637,7 @@ impl Hub {
         added
     }
 
-    /// The user asked for something that may be on its way without them knowing.
+    /// Shows background downloads of these items, because the user requested them.
     fn speak_of(&self, items: HashSet<(Track, bool)>) {
         for entry in &mut self.lists().queue.entries {
             if items.contains(&entry.row.what.item.key()) {
@@ -657,7 +662,8 @@ impl Hub {
         }
     }
 
-    /// Quietly with what there is of it, if anything.
+    /// Adds upgrades to the queue. `quiet` is set for a background upgrade, with
+    /// the audio that is already loaded, if any.
     fn queue_upgrades(
         self: &Rc<Self>,
         songs: Vec<Upgrade>,
@@ -739,7 +745,7 @@ impl Hub {
         self.pump();
     }
 
-    /// Loads this one now, if need be instead of another.
+    /// Starts this download now, in place of another one if necessary.
     pub fn first(self: &Rc<Self>, id: JobId) {
         if !self.lists().queue.put_first(id) {
             return;
@@ -761,8 +767,8 @@ impl Hub {
         self.pump();
     }
 
-    /// Takes those off the list that nothing is done for at the moment. What
-    /// has come of them stays as long as the user may think better of it.
+    /// Removes jobs that are not busy from the list. Their partial data is kept
+    /// for [`REGRET`], so that the user can undo the cancellation.
     fn drop_jobs(self: &Rc<Self>, ids: &[JobId]) {
         let gone = self.lists().queue.cancel(ids);
         if gone.is_empty() {
@@ -779,8 +785,8 @@ impl Hub {
         });
     }
 
-    /// Those of them that are still cancelled begin again if they are taken
-    /// back. Answers with what had come of them.
+    /// Takes the partial files of the jobs that are still canceled. Those start
+    /// from the beginning if they are restored later.
     fn give_up(&self, ids: &[JobId]) -> Vec<Parts> {
         let mut lists = self.lists();
         let mut parts = Vec::new();
@@ -794,7 +800,7 @@ impl Hub {
         parts
     }
 
-    /// Takes back a cancellation, unless the same was asked for again since.
+    /// Undoes a cancellation, unless the same item was added again since.
     pub fn restore_jobs(self: &Rc<Self>, ids: &[JobId]) {
         {
             let mut lists = self.lists();
@@ -831,7 +837,7 @@ impl Hub {
         if held {
             self.stop_busy(None, &JobState::Waiting);
         } else {
-            // Something is different now.
+            // The cause of the failure may be gone.
             self.lists().queue.stopped = None;
         }
         self.pump();
@@ -844,7 +850,7 @@ impl Hub {
         if old.folder != folder {
             self.look_now();
             self.lists().queue.stopped = None;
-            // They begin again in the new one, with what has come so far.
+            // They restart in the new folder and keep the received data.
             self.stop_busy(None, &JobState::Waiting);
         }
         let too_many = self.lists().queue.too_many();
@@ -852,7 +858,7 @@ impl Hub {
         self.pump();
     }
 
-    // Files that are here.
+    // Finished files.
 
     pub async fn check_files(self: Rc<Self>) {
         let files = self.lists().files.list.clone();
@@ -867,7 +873,7 @@ impl Hub {
         let there = there.await;
         let (mut changed, mut lost) = (false, Vec::new());
         for file in self.lists().files.edit() {
-            // It may have been moved meanwhile.
+            // The file may have been moved in the meantime.
             let there = there.get(&file.id);
             let there = there.filter(|(path, ..)| *path == file.path);
             let Some((_, is_there, is_away)) = there else {
@@ -963,8 +969,8 @@ impl Hub {
     }
 }
 
-/// The files that belong to downloads. The lyrics beside a song may be somebody
-/// else's.
+/// Returns all files that belong to the downloads. A lyrics file is only included
+/// if it was saved with the song, since others may belong to someone else.
 pub(super) fn all_files(files: &[Arc<Downloaded>]) -> Vec<(Option<DownloadId>, PathBuf)> {
     let lyrics = files.iter().filter(|file| file.lyrics);
     let lyrics = lyrics.map(|file| (None, file.path.with_extension("lrc")));
@@ -972,7 +978,7 @@ pub(super) fn all_files(files: &[Arc<Downloaded>]) -> Vec<(Option<DownloadId>, P
     files.chain(lyrics).collect()
 }
 
-/// Lost lyrics are no great loss.
+/// Drops the failures of lyrics files, which do not matter.
 fn of_songs(failed: Vec<(Option<DownloadId>, Error)>) -> Vec<(DownloadId, Error)> {
     let failed = failed.into_iter();
     failed

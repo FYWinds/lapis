@@ -14,7 +14,7 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("NavItem");
 
-/// What is left between an item that was scrolled to and the edge, which fades.
+/// Space kept between an item scrolled into view and the edge, which fades.
 const ROOM: Pixels = px(20.);
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -22,7 +22,7 @@ type ToolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// An entry of the sidebar that switches the page.
 ///
-/// Stack items without a gap: their [grounds](Ground) stand apart by themselves.
+/// Stack items without a gap: their [grounds](Ground) already leave space.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -31,11 +31,11 @@ pub struct NavItem {
     selected: bool,
     held: bool,
     height: f32,
-    /// Shown as something that can be moved.
+    /// Shows a grip, for items that can be moved.
     grip: bool,
-    /// In the user's hand.
+    /// Being dragged by the user.
     lifted: bool,
-    /// Only its icon, where there is no room for more.
+    /// Shows only the icon, where there is no room for the label.
     bare: bool,
     tool: Option<(IconName, SharedString, ToolHandler)>,
     within: Option<ScrollHandle>,
@@ -44,7 +44,7 @@ pub struct NavItem {
 }
 
 impl NavItem {
-    /// Height of an item, with what is left clear around its ground.
+    /// Height of an item, including the space around its ground.
     pub const HEIGHT: f32 = 38.;
 
     #[track_caller]
@@ -71,7 +71,7 @@ impl NavItem {
         self
     }
 
-    /// Looks pressed, while its menu is open.
+    /// Looks pressed. For an item whose menu is open.
     pub fn held(mut self, held: bool) -> Self {
         self.held = held;
         self
@@ -103,13 +103,13 @@ impl NavItem {
         self
     }
 
-    /// Scrolls this until the item is in view when the keys come to it.
+    /// Scrolls `scroll` to bring the item into view when it gets keyboard focus.
     pub fn within(mut self, scroll: &ScrollHandle) -> Self {
         self.within = Some(scroll.clone());
         self
     }
 
-    /// For a window with little height.
+    /// Uses a smaller height, for low windows.
     pub fn low(mut self, low: bool) -> Self {
         self.height = if low { 34. } else { Self::HEIGHT };
         self
@@ -124,7 +124,7 @@ impl NavItem {
     }
 }
 
-/// The focus ring, which when it appears brings itself into view.
+/// Returns the focus ring, and scrolls the item into view when it appears.
 fn seen(
     ring: Option<Div>,
     id: &ElementId,
@@ -154,7 +154,7 @@ fn seen(
                 return;
             }
             within.set_offset(offset);
-            // A redraw asked for while drawing is dropped.
+            // gpui drops a refresh that is requested while drawing.
             window.on_next_frame(|window, _| window.refresh());
         },
         |_, _, _, _| {},
@@ -188,7 +188,7 @@ impl RenderOnce for NavItem {
 
         let ground = Ground::new(theme.radius_md).ring(ring);
         let ground = if self.lifted {
-            // Pressed as well, which it is until it is put down.
+            // The item stays pressed until it is dropped.
             let color = theme.ink(0.14);
             let shadow = theme.shadow_raised();
             ground.rest(color).pressed(color).shadow(shadow)
@@ -246,8 +246,7 @@ impl RenderOnce for NavItem {
                 .absolute()
                 .right(px(4.))
                 .top(centering(px(self.height), px(26.), window))
-                // It is not a press on the item, which could be the start of
-                // moving it.
+                // Keeps presses off the item, where they could start a drag.
                 .occlude()
                 .child(
                     BarButton::new("tool", icon)

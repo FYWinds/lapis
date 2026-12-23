@@ -1,4 +1,4 @@
-//! The bar for everything that is picked, over the player bar.
+//! The batch bar: actions for the selected rows, shown above the player bar.
 
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use crate::things::song_actions::{self, Noun, Pick};
 
 const UP: Duration = Duration::from_millis(300);
 const DOWN: Duration = Duration::from_millis(200);
-/// How far below its place it starts.
+/// How far below its final position the bar starts.
 const RISE: f32 = 16.;
 
 pub(super) fn bar(
@@ -39,7 +39,7 @@ pub(super) fn bar(
     }
     let this = list.read(cx);
     let count = this.batched;
-    // One can be all it takes, of thousands.
+    // Stops at the first match, because thousands of songs can be selected.
     let has =
         |fits: &dyn Fn(&Pick) -> bool| this.picks_of(&this.picked, cx).any(|pick| fits(&pick));
     let is_idle = count == 0;

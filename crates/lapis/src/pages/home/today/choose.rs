@@ -1,4 +1,4 @@
-//! Asks what is to stand in a tile.
+//! The dialog for choosing what a tile shows.
 
 use std::time::Instant;
 
@@ -37,7 +37,7 @@ struct Row {
     picture: AnyElement,
     title: SharedString,
     hint: SharedString,
-    /// What it puts there, or where one chooses further.
+    /// The tile to use, or the next step of the dialog.
     leads: Result<HomeTile, Step>,
 }
 
@@ -103,7 +103,7 @@ impl Choose {
                 let library = services(cx).library.clone();
                 let all = library.read(cx).playlists().value().cloned();
                 let mut all = all.unwrap_or_default();
-                // One's own come first.
+                // The user's own playlists come first.
                 all.sort_by_key(|playlist| playlist.kind == PlaylistKind::Subscribed);
                 let rows = all.into_iter().map(|playlist| Row {
                     picture: cover(&playlist.artwork, playlist.id.0, cx),

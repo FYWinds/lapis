@@ -1,5 +1,5 @@
-//! Requests with exactly the headers they are given, in that order. The client
-//! that does the rest adds one of its own that cannot be turned off.
+//! Sends requests with exactly the given headers, in that order. `reqwest`,
+//! which sends all other requests, adds a header that cannot be turned off.
 
 use std::{
     error::Error,
@@ -35,17 +35,18 @@ use crate::{
     clock::{Clock, timeout},
 };
 
-/// Connections that were not made before a request is given up. The host lets
-/// many of them hang halfway, while the next one is there at once.
+/// Number of failed connections after which a request is given up. Connections
+/// to this host often hang while they are established, and the next one works
+/// at once.
 const CONNECTIONS: u32 = 4;
 
 type Over<T> = Client<Limited<HttpsConnector<T>>, Full<Bytes>>;
 
-/// To one host only: the way there is chosen once.
+/// Sends to a single host, so the route is only chosen once.
 pub struct Post {
     way: Way,
     clock: Arc<dyn Clock>,
-    /// For a connection and an answer.
+    /// Timeout for connecting and receiving an answer.
     patience: Duration,
 }
 
@@ -53,12 +54,12 @@ enum Way {
     Straight(Over<HttpConnector>),
     Tunnel(Over<Tunnel<HttpConnector>>),
     Socks(Over<SocksV5<HttpConnector>>),
-    /// Only the system could name a proxy like that. Going past it is no way.
+    /// An unsupported proxy type, which only the system settings can contain.
+    /// The proxy must not be bypassed.
     Closed,
 }
 
-/// Connects within some time or not at all. That covers everything it takes: the
-/// proxy and the encryption as well.
+/// Limits the time for establishing a connection, including the proxy and TLS.
 #[derive(Clone)]
 struct Limited<C> {
     connector: C,
@@ -121,8 +122,8 @@ impl Post {
                             limit,
                         }))
                     }
-                    // The first kind wants addresses instead of names. The proxy
-                    // finds those better: it is the one that will connect.
+                    // With "socks5", host names are resolved locally. Leave
+                    // that to the proxy, because it makes the connection.
                     Some("socks5" | "socks5h") => {
                         let mut socks = SocksV5::new(to, http);
                         if let Some((user, password)) = proxy.raw_auth() {
@@ -145,8 +146,8 @@ impl Post {
         })
     }
 
-    /// The status and the body of the answer. Fails with why there is none. Goes
-    /// out once; only connecting is tried again.
+    /// Returns the status and the body of the answer, or the reason why there
+    /// is none. The request is sent once; only connecting is retried.
     pub async fn send(
         &self,
         url: &str,
@@ -157,7 +158,7 @@ impl Post {
         const SILENT: &str = "timed out";
         let mut request = Request::new(Full::new(body.into()));
         *request.method_mut() = Method::POST;
-        *request.uri_mut() = url.parse().map_err(|_| "not an address")?;
+        *request.uri_mut() = url.parse().map_err(|_| "invalid URL")?;
         *request.headers_mut() = headers;
 
         let clock = &*self.clock;
@@ -169,7 +170,7 @@ impl Post {
                     Way::Straight(client) => client.request(request).await,
                     Way::Tunnel(client) => client.request(request).await,
                     Way::Socks(client) => client.request(request).await,
-                    Way::Closed => return Err("no way through this kind of proxy"),
+                    Way::Closed => return Err("unsupported proxy type"),
                 })
             };
             match timeout(clock, self.patience, answer)
@@ -179,7 +180,7 @@ impl Post {
                 Ok(answer) => break answer,
                 Err(error) if !error.is_connect() => return Err(BROKE),
                 Err(_) if connections == CONNECTIONS => return Err("cannot connect"),
-                // Nothing has gone out yet.
+                // Nothing has been sent yet.
                 Err(_) => connections += 1,
             }
         };

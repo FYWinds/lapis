@@ -1,5 +1,5 @@
-//! Who is signed in: every change to that goes through here, one after the
-//! other, and brings the interface along.
+//! The signed-in account. All changes to it go through here one at a time, and
+//! the interface is updated after each.
 
 use std::sync::Arc;
 
@@ -17,15 +17,15 @@ use crate::shell::navigator;
 use crate::text::{app as text, common};
 use crate::{login, onboarding, words};
 
-/// Has the account signed in, or out. It is done in the background, and
-/// everything that is on screen follows.
+/// Signs an account in or out. This happens in the background; the interface is
+/// updated afterwards.
 pub fn change(change: Change, cx: &App) {
-    // Fails only when the program is about to end.
+    // Only fails while the program is shutting down.
     let _ = services(cx).changes.try_send(change);
 }
 
-/// Asks the service who is signed in now and what they may do, and has
-/// everything follow.
+/// Requests the account and its rights from the service and updates the
+/// interface.
 pub fn refresh(cx: &App) -> Task<Result<(), Error>> {
     let answer = services(cx).ask(|it| it.refresh_account());
     let profile = services(cx).engine.profile();
@@ -40,7 +40,7 @@ pub fn refresh(cx: &App) -> Task<Result<(), Error>> {
             }
             Err(error) => error,
         };
-        log::warn!("the account may have changed: {error}");
+        log::warn!("cannot refresh the account: {error}");
         let kept = profile.cached(CacheKey::account_seen()).await;
         let kept = kept.ok().flatten().map(|kept| kept.saved_at);
         cx.update(|cx| {
@@ -57,7 +57,7 @@ pub fn refresh(cx: &App) -> Task<Result<(), Error>> {
 fn note_seen(cx: &mut App) {
     let services = services(cx);
     let library = services.library.clone();
-    // It is written whether or not anybody waits.
+    // The write goes through even if the returned task is dropped.
     drop(
         services
             .engine
@@ -68,7 +68,7 @@ fn note_seen(cx: &mut App) {
     library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
 }
 
-/// Has everything done that happens to the account, one after the other.
+/// Processes account changes one after the other.
 pub fn follow(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
     let changes = services(cx).changes.clone();
     let backend = engine.backend();
@@ -112,7 +112,7 @@ pub fn follow(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
     .detach();
 }
 
-/// Brings the interface to where the account is.
+/// Updates the interface after an account change.
 fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut App) {
     match changed {
         Changed::Nothing => {}

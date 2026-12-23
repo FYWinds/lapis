@@ -1,4 +1,4 @@
-//! What the settings mean to everybody who goes by them.
+//! Converts the settings for the parts of the engine and applies changes.
 
 use std::{
     io, mem,
@@ -21,10 +21,10 @@ use super::{Engine, Notice, lock};
 
 const GIGABYTE: u64 = 1_000_000_000;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Between two pieces of a file.
+/// The longest wait for the next chunk of a response.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How the service is asked, where that is up to the user.
+/// The user's options for requests to the service.
 pub fn ways(service: &Service) -> Ways {
     Ways {
         compress: service.compress,
@@ -32,7 +32,7 @@ pub fn ways(service: &Service) -> Ways {
     }
 }
 
-/// `None` when what the user has set up is no proxy.
+/// `None` if the configured proxy is invalid.
 pub fn proxy(settings: &settings::Proxy) -> Option<Proxy> {
     let protocol = match settings.protocol {
         settings::ProxyProtocol::Http => ProxyProtocol::Http,
@@ -52,14 +52,14 @@ pub fn proxy(settings: &settings::Proxy) -> Option<Proxy> {
     }
 }
 
-/// For files that are public: it has the proxy of the user, but nothing else in
-/// common with the requests to the service.
+/// An HTTP client for public files. It uses the user's proxy, but is otherwise
+/// separate from the requests to the service.
 pub fn client(settings: &settings::Proxy) -> io::Result<Client> {
     let builder = Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        // Far from the servers one connection is slow, whatever it is asked for
-        // at the same time: it can take three times as long as many.
+        // Far from the servers a single connection is slow, no matter how many
+        // requests share it: it can take three times as long as several.
         .http1_only();
     let builder = match proxy(settings).ok_or(io::ErrorKind::InvalidInput)? {
         Proxy::System => builder,
@@ -71,12 +71,12 @@ pub fn client(settings: &settings::Proxy) -> io::Result<Client> {
     builder.build().map_err(io::Error::other)
 }
 
-/// A proxy that nobody runs, in place of one that cannot be: nothing gets out
-/// then. Going another way than the one that was asked for would show the
-/// network what the user wanted to hide from it.
+/// A proxy address where nothing is listening, used in place of an invalid
+/// proxy so that no request gets out. Connecting without the proxy would reveal
+/// to the network what the user wanted to hide from it.
 pub fn nowhere() -> Proxy {
     let server = ProxyServer::new(ProxyProtocol::Http, "127.0.0.1", 1, None, None);
-    Proxy::Custom(server.expect("an address and a port"))
+    Proxy::Custom(server.expect("the address and port are valid"))
 }
 
 pub fn signer(settings: &settings::Signing) -> SignerConfig {
@@ -89,7 +89,7 @@ pub fn signer(settings: &settings::Signing) -> SignerConfig {
     }
 }
 
-/// In bytes. Zero gigabytes stand for no limit.
+/// Converts to bytes. Zero gigabytes means no limit.
 pub fn cache_limit(gigabytes: u32) -> u64 {
     match gigabytes {
         0 => u64::MAX,
@@ -158,7 +158,7 @@ pub fn player(settings: &Settings) -> PlayerSettings {
     }
 }
 
-/// Where downloads go: where the user wants them, or else to the usual place.
+/// The folder the user chose for downloads, or else `usual`.
 pub fn download_folder(settings: &settings::Downloads, usual: &Path) -> PathBuf {
     settings
         .folder
@@ -166,8 +166,9 @@ pub fn download_folder(settings: &settings::Downloads, usual: &Path) -> PathBuf 
         .unwrap_or_else(|| usual.to_path_buf())
 }
 
-/// `display_scale` is how many pixels of the screen a logical one of the system
-/// has, without the scale of the interface: covers in the files are made for it.
+/// `display_scale` is the number of physical pixels per logical pixel of the
+/// system, without the scale of the interface. It determines the size of the
+/// covers in the files.
 pub fn downloads(
     settings: &settings::Downloads,
     usual: &Path,
@@ -183,18 +184,18 @@ pub fn downloads(
     }
 }
 
-/// What the engine went by the last time it looked.
+/// The state that was applied last.
 pub struct Applied {
     pub settings: Arc<Settings>,
-    /// The damaged file of settings that was told about.
+    /// The backup of a damaged settings file that was already reported.
     pub backup: Option<PathBuf>,
     pub display_scale: f32,
 }
 
 impl Engine {
-    /// Tells everybody about the settings that are other ones than the last
-    /// time. What takes longer is in the answers: they have to be awaited, all
-    /// at the same time. Not for the interface thread.
+    /// Applies the settings that have changed since the last call. The slow
+    /// parts are in the returned answers, which must all be awaited
+    /// concurrently. Do not call on the UI thread.
     #[must_use]
     pub fn follow_settings(&self) -> Vec<Answer<()>> {
         let mut applied = lock(&self.applied);
@@ -212,7 +213,7 @@ impl Engine {
         self.follow_player(&player(&before), &player(&now));
         let (limits, old) = (&now.cache, &before.cache);
         if old.limit_gb != limits.limit_gb {
-            // It happens whether or not anybody waits.
+            // Takes effect whether or not the result is awaited.
             drop(self.player.set_cache_limit(cache_limit(limits.limit_gb)));
         }
         self.pictures.set_limit(cache_limit(limits.pictures_gb));
@@ -273,7 +274,7 @@ impl Engine {
         }
     }
 
-    /// See [`downloads`]. Cheap when it is the same.
+    /// See [`downloads`]. Does nothing if the scale has not changed.
     pub fn set_display_scale(&self, scale: f32) {
         let mut applied = lock(&self.applied);
         if applied.display_scale != scale {
@@ -296,7 +297,7 @@ mod tests {
             ..Default::default()
         };
         settings.gains.0[4] = -9.0;
-        assert_eq!(equalizer(&settings).preamp, 0.0, "only cuts need no room");
+        assert_eq!(equalizer(&settings).preamp, 0.0, "cuts need no headroom");
         settings.gains.0[3] = 6.0;
         assert_eq!(equalizer(&settings).preamp, -6.0);
     }

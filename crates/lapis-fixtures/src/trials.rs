@@ -1,4 +1,5 @@
-//! How what the settings try on this machine and its network turns out.
+//! The results of what the settings try out: the proxy and a new device
+//! identity.
 
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
@@ -9,23 +10,23 @@ use lapis_model::{Answer, Error, ErrorKind};
 
 use super::backend::{failed, take};
 
-/// What becomes of a request that goes through the proxy.
+/// How a request through the proxy turns out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Way {
     #[default]
     Open,
-    /// Nobody is there.
+    /// The proxy cannot be reached.
     Closed,
-    /// The proxy wants another login.
+    /// The proxy requires different credentials.
     Guarded,
 }
 
 impl Way {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 3] = [
-        (Self::Open, "open", "能连上"),
-        (Self::Closed, "closed", "连不上"),
-        (Self::Guarded, "guarded", "要别的密码"),
+        (Self::Open, "open", "连接成功"),
+        (Self::Closed, "closed", "无法连接"),
+        (Self::Guarded, "guarded", "用户名或密码错误"),
     ];
 }
 
@@ -35,7 +36,7 @@ pub struct Trials(Mutex<State>);
 #[derive(Default, Clone, Copy)]
 struct State {
     way: Way,
-    /// The other device cannot be written down.
+    /// The new device identity cannot be saved.
     keeps_device: bool,
 }
 
@@ -72,7 +73,7 @@ impl Trials {
         }))
     }
 
-    /// Whether it can be another device.
+    /// Fails if the device identity cannot be changed.
     pub fn take_device(&self) -> Result<(), Error> {
         if self.state().keeps_device {
             return Err(failed(ErrorKind::Storage));

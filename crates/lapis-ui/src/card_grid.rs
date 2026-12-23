@@ -17,11 +17,11 @@ static META: ComponentMeta = component_meta!("CardGrid");
 
 type Build = Rc<dyn Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement>;
 type Titles = Rc<dyn Fn(usize) -> SharedString>;
-/// From which place a card comes, and how much of the way it still has.
+/// Maps each card to its previous index, with the fraction of the move left.
 type Drift = (Rc<dyn Fn(usize) -> usize>, f32);
 
-/// Cards in columns that follow the width of the page. It is as wide as the
-/// page and begins at its margin.
+/// Cards in as many columns as fit the width of the page. The grid spans the
+/// whole page and includes the page margins.
 #[derive(IntoElement)]
 pub struct CardGrid {
     shape: CardShape,
@@ -36,7 +36,7 @@ pub struct CardGrid {
 }
 
 impl CardGrid {
-    /// `build` makes one of them, so wide.
+    /// `build` creates the card at an index with the given width.
     #[track_caller]
     pub fn new(
         shape: CardShape,
@@ -56,30 +56,30 @@ impl CardGrid {
         }
     }
 
-    /// Draws only the rows in view, for when there may be hundreds. Told the
-    /// names of the cards it knows how high every row is. For cards with a
-    /// line under the name, in the page that scrolls.
+    /// Draws only the visible rows, for grids that may have hundreds of cards.
+    /// The titles are used to compute the row heights. Requires cards with a
+    /// details line and a grid inside the scrolling page.
     pub fn titles(mut self, title: impl Fn(usize) -> SharedString + 'static) -> Self {
         self.titles = Some(Rc::new(title));
         self
     }
 
-    /// All of them are so high, with so much between the rows. For what is no
-    /// card, but stands in the same columns.
+    /// Gives every row a fixed height and gap, for items other than cards that
+    /// use the same columns.
     pub fn rows_of(mut self, height: f32, between: f32) -> Self {
         self.row = Some((height, between));
         self
     }
 
-    /// Cards on their way to the places they have now: `from` tells which one
-    /// each had before, `left` how much of the way is left, from 1 to 0. For a
-    /// grid that was told the [names](Self::titles).
+    /// Animates cards to their current positions. `from` returns the previous
+    /// index of a card, `left` is the remaining fraction of the move, from 1
+    /// to 0. Requires [`Self::titles`].
     pub fn drifting(mut self, from: impl Fn(usize) -> usize + 'static, left: f32) -> Self {
         self.drift = (left > 0.).then(|| (Rc::new(from) as Rc<_>, left));
         self
     }
 
-    /// So many rows at most, and none that is not full.
+    /// Shows at most `most` rows and leaves out an incomplete last row.
     pub fn whole_rows(mut self, most: usize) -> Self {
         (self.whole_rows, self.most_rows) = (true, most);
         self
@@ -134,19 +134,19 @@ impl RenderOnce for CardGrid {
     }
 }
 
-/// What the heights of the rows depend on, next to the names in them.
+/// Everything the row heights depend on besides the titles.
 #[derive(Clone, Copy, PartialEq)]
 struct Rows {
     shape: CardShape,
     columns: Columns,
     gap: Pixels,
-    /// Of each, where it is known already.
+    /// Fixed row height, if set.
     height: Option<f32>,
-    /// The size of the names.
+    /// Font size of the titles.
     text: Pixels,
 }
 
-/// Where each row of a grid ends, kept until something else decides that.
+/// The bottom edge of each row, cached until the layout or the titles change.
 #[derive(Default)]
 struct RowEnds {
     of: Option<(Rows, Vec<SharedString>)>,
@@ -217,8 +217,8 @@ struct TallGrid {
 }
 
 impl TallGrid {
-    /// Where a card is, from the corner of the grid. Below the last row it is
-    /// as if there were more of that.
+    /// Position of a card relative to the top left of the grid. Rows past the
+    /// end are assumed to be as high as the last one.
     fn place(&self, index: usize) -> Point<Pixels> {
         let (row, column) = (index / self.columns.count, index % self.columns.count);
         let gap = self.gap.as_f32();

@@ -1,5 +1,5 @@
-//! What the examples that talk to the service have in common: they stop at the
-//! first thing that is wrong.
+//! Code shared by the examples that talk to the service. They stop at the first
+//! problem.
 
 use std::{
     env, io,
@@ -19,24 +19,24 @@ use lapis_model::{Answer, ErrorKind};
 
 pub type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// Set by anything the client reports as an error, also from the background.
+/// Set when the client logs an error, including in background tasks.
 static FAILED: AtomicBool = AtomicBool::new(false);
 static WATCH: OnceLock<fn(&str)> = OnceLock::new();
 
-/// Ends the program with what became of it.
+/// Ends the program with the result.
 pub fn finish(outcome: Outcome<()>) -> ExitCode {
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Everything that is still under way went with the client.
+            // Requests in progress were canceled together with the client.
             eprintln!("\nSTOPPED, nothing more is sent.\n{error}");
             ExitCode::FAILURE
         }
     }
 }
 
-/// Logs every request from here on, and opens the session kept in `data`.
-/// `watch` gets to see the warnings as well.
+/// Logs every request from now on, and opens the session saved in `data`.
+/// `watch` is called for every warning.
 pub fn start(data: Option<PathBuf>, refresh: bool, watch: fn(&str)) -> Outcome<Api> {
     WATCH.set(watch).map_err(|_| "started twice")?;
     log::set_logger(&Stderr).map_err(|error| error.to_string())?;
@@ -68,20 +68,20 @@ pub fn open(data: Option<PathBuf>, refresh: bool) -> Outcome<Api> {
         },
         upkeep: Upkeep {
             refresh,
-            // The first refusal is to be seen, not answered.
+            // The first refusal should be reported and not handled.
             recover: false,
         },
     })?)
 }
 
-/// Waits for an answer and stops at the first thing that is wrong.
+/// Waits for an answer and fails at the first problem.
 pub fn ask<T>(answer: Answer<T>) -> Outcome<T> {
     let value = wait(answer).map_err(|error| {
         let hint = match error.kind {
             ErrorKind::SignedOut => "The service does not accept the session.",
-            ErrorKind::Verification => "The service wants a human check first.",
+            ErrorKind::Verification => "The service requires human verification first.",
             ErrorKind::Offline => "The service cannot be reached.",
-            ErrorKind::Protocol => "The answer makes no sense to this client.",
+            ErrorKind::Protocol => "This client does not understand the answer.",
             _ => "The service refused.",
         };
         format!("{hint} Find out why before running this again.\n{error}")
@@ -97,8 +97,8 @@ pub fn check() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Both would be the same device to the service. Nobody knows what it makes of
-/// two sessions there.
+/// The service would see both clients as the same device, and it is not known
+/// how it handles two sessions on one device.
 fn warn_of_the_official_client() -> Outcome<()> {
     const NAME: &str = "cloudmusic.exe";
     let list = Command::new("tasklist")

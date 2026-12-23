@@ -1,4 +1,4 @@
-//! Asking the service, and whether it can be reached at all.
+//! Requests to the service, and whether it can be reached at all.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,17 +8,18 @@ use lapis_model::{Answer, Backend, Error, ErrorKind};
 
 use super::{Engine, lock};
 
-/// Whether there is a network, by how the last question was answered.
+/// Whether the network is available, judging by the result of the last request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reach {
     pub is_offline: bool,
-    /// How often it was lost. One that was back at once is only seen in this.
+    /// How often the connection was lost. A brief loss may only be visible here.
     pub losses: u32,
 }
 
-/// An answer that takes longer than this has not enough of the line for itself.
+/// A request pending for longer than this does not get enough bandwidth.
 const SLOW: Duration = Duration::from_millis(1_200);
-/// One that takes longer than this waits for something else than the line.
+/// A request pending for longer than this is held up by something other than
+/// bandwidth.
 const STUCK: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
@@ -28,16 +29,16 @@ pub(super) struct Line {
     pace: Mutex<Pace>,
 }
 
-/// Whether answers come.
+/// How quickly requests are answered.
 #[derive(Default)]
 struct Pace {
-    /// When the questions were asked that have no answer yet.
+    /// Start times of the pending requests.
     open: Vec<Instant>,
-    /// There was one before.
+    /// Whether any request has succeeded yet.
     has_answered: bool,
 }
 
-/// A question without an answer.
+/// A pending request.
 struct Open(Arc<Line>, Instant);
 
 impl Open {
@@ -77,8 +78,8 @@ impl Line {
 }
 
 impl Engine {
-    /// Everything the interface wants from the service it asks for like this,
-    /// so that nobody has to remember to tell when there is no network.
+    /// Sends a request to the service. The interface uses this for all its
+    /// requests, so that a lost network is always noticed.
     pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
         let (answer, line) = (ask(&self.backend), self.line.clone());
         Box::pin(async move {
@@ -90,13 +91,14 @@ impl Engine {
         })
     }
 
-    /// Whether an answer takes long to come, so that whatever can wait should
-    /// leave the line to it. Before the first one nobody knows how long that is.
+    /// Whether a request is taking long, so that anything that can wait should
+    /// leave the bandwidth to it. Also true until the first request succeeds,
+    /// because the speed is unknown until then.
     pub fn is_waiting(&self) -> bool {
         self.line.is_waiting()
     }
 
-    /// The player could not go on, for this reason.
+    /// Reports the error that stopped the player.
     pub fn heard(&self, error: &Error) {
         self.line.heard(Some(error));
     }
@@ -105,12 +107,12 @@ impl Engine {
         *lock(&self.line.reach)
     }
 
-    /// Whoever is told calls [`Self::follow_network`].
+    /// Call [`Self::follow_network`] on every change.
     pub fn watch_network(&self) -> Watch {
         self.line.changed.watch()
     }
 
-    /// What is loaded or sent waits for the network.
+    /// Pauses or resumes transfers and picture loading to match the network.
     pub fn follow_network(&self) {
         self.hold_transfers();
         if !self.reach().is_offline {
@@ -118,8 +120,8 @@ impl Engine {
         }
     }
 
-    /// Without a network there is nothing to load or send, and nobody else but
-    /// an account may load.
+    /// Pauses transfers while there is no network. Downloads also require an
+    /// account.
     pub(super) fn hold_transfers(&self) {
         let offline = self.reach().is_offline;
         self.downloads

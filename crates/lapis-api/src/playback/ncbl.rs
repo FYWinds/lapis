@@ -1,7 +1,8 @@
-//! The files in which the service takes in what was played.
+//! The file format for playback reports.
 //!
-//! A header, then one block for each record. All blocks are one stream of
-//! zstd, cut where a record ends, and each is encrypted by itself.
+//! A file has a header and one block for each record. All blocks together form
+//! one zstd stream that is cut after each record. Each block is encrypted
+//! separately.
 
 use std::io::{self, Write};
 
@@ -13,21 +14,21 @@ use num_bigint::BigUint;
 
 use crate::crypto;
 
-/// Belongs to the release of the service's own client.
+/// Specific to the release of the official client.
 const MODULUS: [u8; 32] = [
     0xFD, 0x90, 0xBD, 0x46, 0x6F, 0xF9, 0xBC, 0x8A, 0x3F, 0xEC, 0x2F, 0xBC, 0xF2, 0x63, 0xB9, 0x0D,
     0x5C, 0x56, 0x48, 0x79, 0xFA, 0x5D, 0x7A, 0xAB, 0x89, 0xB3, 0x1C, 0x1D, 0x5C, 0xB4, 0x13, 0x9D,
 ];
 const EXPONENT: u32 = 65537;
 
-/// Keeps a key below the modulus, as a number.
+/// Keeps the key below the modulus when it is read as a number.
 const FIRST_BYTE: u8 = 0xA2;
 
-/// Everything about a file that is made up anew each time.
+/// The values of a file that are generated randomly each time.
 pub struct Secrets {
     key: [u8; 32],
     nonce: [u8; 12],
-    /// Four times the number of the key stream's first block.
+    /// Four times the index of the first block of the key stream.
     counter: u32,
 }
 
@@ -46,7 +47,7 @@ impl Secrets {
         secrets
     }
 
-    /// Always with the same part of the key stream: that is the format.
+    /// Always uses the same part of the key stream, as the format requires.
     fn encrypt(&self, key: &[u8; 32], bytes: &mut [u8]) {
         let mut cipher = ChaCha20::new(&(*key).into(), &self.nonce.into());
         cipher.seek(u64::from(self.counter >> 2) * 64);
@@ -63,8 +64,8 @@ impl Secrets {
     }
 }
 
-/// `cookies` is the JSON of those the file is sent with, `first` the number of
-/// the first block. There has to be one.
+/// `cookies` is the JSON of the cookies the file is sent with, `first` the
+/// number of the first block. There must be at least one block.
 pub fn file(
     secrets: &Secrets,
     cookies: &str,
@@ -104,7 +105,7 @@ pub fn file(
     Ok(file)
 }
 
-/// One block for each record. The stream they make up has no end mark.
+/// Returns one block for each record. The stream they form has no end marker.
 pub fn compress<'a>(records: impl IntoIterator<Item = &'a str>) -> io::Result<Vec<Vec<u8>>> {
     let mut encoder =
         zstd::stream::write::Encoder::new(Vec::new(), zstd::DEFAULT_COMPRESSION_LEVEL)?;
@@ -118,15 +119,15 @@ pub fn compress<'a>(records: impl IntoIterator<Item = &'a str>) -> io::Result<Ve
         .collect()
 }
 
-/// What the other side does, for tests.
+/// The server side of the format, for tests.
 #[cfg(test)]
 pub mod server {
     use std::io::Read;
 
     use super::*;
 
-    /// Of every file made while testing. Outside of that only the service can
-    /// work the key out.
+    /// The key of every file created in tests. Outside of tests, only the
+    /// service can determine the key.
     pub const KEY: [u8; 32] = [0xB5; 32];
 
     pub struct Opened {
@@ -183,7 +184,7 @@ pub mod server {
         }
     }
 
-    /// As much as can be had of a stream without an end.
+    /// Decodes as much as possible of a stream without an end marker.
     fn plain(stream: &[u8]) -> Vec<u8> {
         let mut decoder = zstd::stream::read::Decoder::new(stream).expect("a stream");
         let mut plain = Vec::new();
@@ -222,7 +223,7 @@ mod tests {
         let wrapped = "d1e3a9fbee7aea5c2f597b4402182d4b64a2f417cbc4eb3ec59f71a70bca321e";
         assert_eq!(secrets().wrapped_key()[..], bytes(wrapped));
 
-        // What a stream has to start with.
+        // The expected start of a stream.
         let blocks = compress(["{}"]).expect("blocks");
         assert_eq!(blocks[0][..6], [0x28, 0xB5, 0x2F, 0xFD, 0, 0x58]);
 

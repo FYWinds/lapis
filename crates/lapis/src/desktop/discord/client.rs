@@ -1,9 +1,9 @@
-//! Tells a Discord on this computer what the user does. It listens at a pipe;
-//! what goes through that is JSON with a kind and a length before it. Discord
-//! forgets the activity when the pipe is closed.
+//! Reports the user's activity to a Discord client on this computer through a
+//! named pipe. Messages are JSON, preceded by their type and length. Discord
+//! clears the activity when the pipe is closed.
 //!
-//! All of it happens on a thread of its own, which only waits for what can be
-//! given up at any moment. So nobody else has to wait for a Discord that hangs.
+//! This runs on its own thread, where every wait can be canceled at any time,
+//! so a Discord client that hangs does not block anything else.
 
 use std::{collections::VecDeque, convert::Infallible, future::pending, io, thread};
 use std::{os::windows::io::AsRawHandle as _, time::Duration};
@@ -24,27 +24,27 @@ use windows_sys::Win32::System::{
 
 use super::activity::Activity;
 
-/// Every Discord of this computer has a pipe with this name and a number.
+/// Every running Discord client has a pipe with this name and a number.
 const PIPE: &str = r"\\.\pipe\discord-ipc-";
 const PIPES: usize = 10;
-/// Of what goes through the pipe, in bytes. Nothing Discord says is this long.
+/// Maximum message length in bytes. Discord sends nothing this long.
 const LONGEST: usize = 1 << 20;
-/// So much room there is for what comes next.
+/// Buffer space reserved before each read, in bytes.
 const PART: usize = 4096;
-/// For the last words. The end of the program waits for them.
+/// Time limit for clearing the activity on shutdown, which waits for it.
 const FAREWELL: Duration = Duration::from_millis(100);
 
-// Kinds of what goes through the pipe.
+// Message types.
 const HANDSHAKE: u32 = 0;
 const FRAME: u32 = 1;
 const CLOSE: u32 = 2;
 const PING: u32 = 3;
 const PONG: u32 = 4;
 
-/// Whom to tell.
+/// Which application to connect as, and through which pipe.
 #[derive(Debug, Clone)]
 pub struct Place {
-    /// The number of the application at Discord.
+    /// The application ID at Discord.
     pub application: String,
     /// Without the number at the end.
     pub pipe: String,
@@ -61,28 +61,28 @@ impl Place {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Wish {
-    /// Nothing is to be shown, from now on.
+    /// Clear the activity immediately.
     #[default]
     Nothing,
-    /// It does not play at this moment. What is shown may stay for a while.
+    /// Playback is interrupted. The activity may stay visible for a while.
     Waiting,
     Playing(Activity),
 }
 
-/// How long everything takes.
+/// Delays, timeouts and rate limits.
 #[derive(Debug, Clone, Copy)]
 pub struct Pace {
-    /// Whoever goes through songs does not stay with one for so long.
+    /// Delay before a song is sent, so that skipped songs are not sent.
     pub settle: Duration,
-    /// Between two songs, or in a short pause, the last one stays.
+    /// How long the last song stays visible between songs or during a pause.
     pub linger: Duration,
-    /// Between two times of looking for a Discord. It lets the same program in
-    /// twice a minute, and has it wait after that.
+    /// Interval between connection attempts. Discord accepts the same program
+    /// twice a minute and makes it wait after that.
     pub look: Duration,
-    /// After so long without an answer it hangs. It asks its server before the
-    /// first one.
+    /// Time without an answer after which the client counts as hung. Before its
+    /// first answer it contacts its own server.
     pub answer: Duration,
-    /// It takes so many updates in such a time.
+    /// Discord accepts this many updates per `window`.
     pub updates: usize,
     pub window: Duration,
 }
@@ -98,10 +98,10 @@ impl Pace {
     };
 }
 
-/// Shows something for as long as it is there.
+/// Shows an activity in Discord until it is dropped.
 pub struct Presence {
     wishes: watch::Sender<Wish>,
-    /// Closed when nothing is shown any more.
+    /// Closed when the thread has ended and nothing is shown any more.
     over: async_channel::Receiver<Infallible>,
 }
 
@@ -120,14 +120,14 @@ impl Presence {
                         let open = |number| open(&format!("{pipe}{number}"));
                         runtime.block_on(run(application, open, pace, wished));
                     }
-                    Err(error) => log::warn!("there is no way to Discord: {error}"),
+                    Err(error) => log::warn!("cannot connect to Discord: {error}"),
                 }
             })
-            .expect("a thread");
+            .expect("failed to spawn the Discord thread");
         Self { wishes, over }
     }
 
-    /// Of which `wishes` tells everything. Nobody else hears of it.
+    /// Only passes the wishes on to `wishes`, without a connection.
     #[cfg(all(test, feature = "devtools"))]
     pub fn told_to(wishes: watch::Sender<Wish>) -> Self {
         let (_, over) = async_channel::bounded(1);
@@ -142,19 +142,20 @@ impl Presence {
         });
     }
 
-    /// Dropping it does the same without telling when it is done.
+    /// Clears the activity and completes when that is done. Dropping the
+    /// presence clears it too, but does not report when.
     pub fn leave(self) -> impl Future<Output = ()> + 'static {
         let Self { wishes, over } = self;
         drop(wishes);
         async move {
-            // Nothing ever comes.
+            // Nothing is ever sent. This returns when the channel is closed.
             let _ = over.recv().await;
         }
     }
 }
 
-/// `open` opens the pipe of the Discord with a number. Ends when nobody can wish
-/// for anything any more.
+/// `open` opens the pipe with the given number. Returns when all senders of
+/// `wishes` are dropped.
 pub async fn run<P: AsyncRead + AsyncWrite + Unpin>(
     application: String,
     open: impl Fn(usize) -> io::Result<P>,
@@ -182,7 +183,7 @@ pub async fn run<P: AsyncRead + AsyncWrite + Unpin>(
     or(left, client.work()).await;
     if let Some(link) = &mut client.link {
         let nothing = update(None, client.number + 1);
-        // Closing the pipe does the same.
+        // Errors do not matter, because closing the pipe clears it as well.
         let _ = timeout(FAREWELL, link.send(FRAME, &nothing)).await;
     }
 }
@@ -193,19 +194,19 @@ struct Client<O, P> {
     pace: Pace,
     wishes: watch::Receiver<Wish>,
     wish: Wish,
-    /// How long it has been the wish.
+    /// When `wish` was last changed.
     since: Instant,
     link: Option<Link<P>>,
     look_from: Instant,
-    /// What Discord was told last.
+    /// The activity last sent to Discord.
     shown: Option<Activity>,
-    /// What it did not want to show.
+    /// The activity Discord rejected.
     refused: Option<Activity>,
-    /// When it was told something, as far as that counts.
+    /// Times of the latest updates, for the rate limit.
     sent: VecDeque<Instant>,
-    /// By when it has to have said something.
+    /// Deadline for the next message from Discord.
     unanswered: Option<Instant>,
-    /// Of the last update.
+    /// Number of the last update.
     number: u64,
 }
 
@@ -233,7 +234,7 @@ where
             let wish = async {
                 match wishes.changed().await {
                     Ok(()) => Event::Wish,
-                    // Whoever runs this sees to that.
+                    // `run` cancels this future when the senders are dropped.
                     Err(_) => pending().await,
                 }
             };
@@ -280,7 +281,7 @@ where
         }
     }
 
-    /// What is to be shown, and from when on.
+    /// The activity to show, and the time from which to show it.
     fn target(&self) -> (Option<&Activity>, Instant) {
         match &self.wish {
             Wish::Nothing => (None, self.since),
@@ -305,8 +306,8 @@ where
         tell.into_iter().chain(give_up).min_by_key(|(at, _)| *at)
     }
 
-    /// When Discord takes another update, if not at once. One is always left for
-    /// taking away what is shown.
+    /// When the rate limit allows another update, or `None` if it does already.
+    /// One update is always kept in reserve for clearing the activity.
     fn room(&self, shows: bool) -> Option<Instant> {
         let most = self.pace.updates - usize::from(shows);
         let first = self.sent.len().checked_sub(most)?;
@@ -336,12 +337,12 @@ where
             FRAME => {
                 let message: Value = serde_json::from_slice(content)?;
                 if message["evt"] == "ERROR" {
-                    // Its words may be about what is heard.
+                    // The error text may contain the song, so log only the code.
                     let code = &message["data"]["code"];
-                    log::warn!("Discord does not show what plays: {code}");
+                    log::warn!("Discord rejected the activity: {code}");
                     let about = message["nonce"].as_str().and_then(|it| it.parse().ok());
                     if about == Some(self.number) && self.shown.is_some() {
-                        // What was there before is still shown.
+                        // Discord still shows the activity from before this one.
                         self.refused = self.shown.clone();
                     }
                 }
@@ -357,7 +358,7 @@ where
     }
 
     fn lose(&mut self, why: &io::Error) {
-        log::info!("Discord is gone: {why}");
+        log::info!("lost the connection to Discord: {why}");
         self.link = None;
         self.shown = None;
         self.unanswered = None;
@@ -372,7 +373,7 @@ where
                 Ok(Err(error)) => error,
                 Err(late) => late.into(),
             };
-            log::info!("the Discord at pipe {number} is of no use: {why}");
+            log::info!("cannot use the Discord client at pipe {number}: {why}");
         }
         None
     }
@@ -390,16 +391,16 @@ fn update(activity: Option<&Activity>, number: u64) -> Vec<u8> {
 fn damaged() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "it says what nobody understands",
+        "malformed or unexpected message",
     )
 }
 
 fn closed(content: &[u8]) -> io::Error {
     let content: Value = serde_json::from_slice(content).unwrap_or_default();
-    io::Error::other(format!("it does not want to talk: {}", content["code"]))
+    io::Error::other(format!("closed by Discord: {}", content["code"]))
 }
 
-/// An open pipe with a Discord that has answered.
+/// An open pipe to a Discord client that has accepted the handshake.
 struct Link<P> {
     pipe: P,
     received: BytesMut,
@@ -433,7 +434,7 @@ impl<P: AsyncRead + AsyncWrite + Unpin> Link<P> {
         self.pipe.write_all(&message).await
     }
 
-    /// Nothing is lost if nobody waits for it to the end.
+    /// Can be canceled without losing data.
     async fn receive(&mut self) -> io::Result<(u32, Bytes)> {
         loop {
             if let Some(message) = self.take()? {
@@ -446,7 +447,7 @@ impl<P: AsyncRead + AsyncWrite + Unpin> Link<P> {
         }
     }
 
-    /// The first message, if all of it is there.
+    /// Takes the first message if it has been received completely.
     fn take(&mut self) -> io::Result<Option<(u32, Bytes)>> {
         let mut header = &self.received[..];
         let (Ok(kind), Ok(length)) = (header.try_get_u32_le(), header.try_get_u32_le()) else {
@@ -469,13 +470,13 @@ fn open(name: &str) -> io::Result<NamedPipeClient> {
     if is_ours(&pipe)? {
         Ok(pipe)
     } else {
-        Err(io::Error::other("it is of another user"))
+        Err(io::Error::other("the pipe belongs to another user"))
     }
 }
 
-/// Whether the other end is in the same session of Windows. The users of a
-/// computer share the names of the pipes, and what one of them hears is not for
-/// the friends of another.
+/// Whether the other end is in the same Windows session. Pipe names are shared
+/// by all users of a computer, and one user's activity must not appear on
+/// another user's Discord account.
 fn is_ours(pipe: &NamedPipeClient) -> io::Result<bool> {
     let (mut theirs, mut ours) = (0, 0);
     let is_known = unsafe {

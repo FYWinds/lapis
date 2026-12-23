@@ -1,4 +1,4 @@
-//! Waiting, for what lives on an executor.
+//! Timers for tasks that run on an executor.
 
 use std::{pin::Pin, time::Duration};
 
@@ -6,7 +6,7 @@ use async_io::Timer;
 
 pub(crate) type Wait = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// What tells that some time has passed. Tests say so themselves.
+/// A source of timers. Tests replace it to control the time themselves.
 pub(crate) trait Clock: Send + Sync {
     fn after(&self, time: Duration) -> Wait;
 }

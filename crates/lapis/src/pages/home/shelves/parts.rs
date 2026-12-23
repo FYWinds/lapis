@@ -1,4 +1,4 @@
-//! What stands in the rows, where no card of the whole program does.
+//! Row content for which there is no shared card.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -32,7 +32,7 @@ use crate::things::song_marks;
 use crate::things::song_rows::Group;
 use crate::things::song_rows::moved;
 
-/// Places of a chart in its column.
+/// Number of entries in a chart column.
 const PLACES: usize = 5;
 
 pub(super) fn two(title: impl Into<SharedString>, note: SharedString, lit: bool, cx: &App) -> Div {
@@ -103,13 +103,13 @@ pub(super) fn chart_loading(at: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The name of a song that is still to come.
+/// Placeholder for the title of a song that is still loading.
 fn line_bar(at: usize) -> Skeleton {
     let part = 0.42 + 0.11 * (at * 2 % 4) as f32;
     Skeleton::bar(relative(part), px(9.))
 }
 
-/// A chart with its first places, each of which plays.
+/// A chart with its top entries, each of which can be played.
 pub(super) fn chart_column(
     chart: &Chart,
     data: &Entity<HomeData>,
@@ -120,7 +120,7 @@ pub(super) fn chart_column(
     let kind = thing.kind;
     let cover = artwork::cover(&chart.artwork, chart.id.0, px(44.), window, cx);
     let playing = kind.playing(cx);
-    // The list of charts has the first three at most.
+    // The list of charts includes the top three entries at most.
     let whole = data.update(cx, |data, cx| data.playlist(chart.id, cx));
     let (whole, waits) = {
         let load = whole.read(cx).load();
@@ -226,7 +226,7 @@ pub(super) fn chart_column(
             })
         })
         .collect();
-    // It is as high before all of them are there.
+    // Keep the full height while entries are missing.
     let missing = (count..PLACES).map(|at| {
         div()
             .h(px(34.))
@@ -242,7 +242,7 @@ pub(super) fn chart_column(
         .into_any_element()
 }
 
-/// A playlist with its first songs, once they are known.
+/// A playlist with its first songs, once they are loaded.
 pub(super) fn preview(
     playlist: &PlaylistSummary,
     data: &Entity<HomeData>,
@@ -302,7 +302,8 @@ pub(super) fn talk_loading(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Talk is chosen by what it is about: words first, the picture small.
+/// Users choose episodes by topic, so the text comes first and the cover is
+/// small.
 pub(super) fn talk(
     episode: &Arc<Episode>,
     calendar: &Calendar,

@@ -1,7 +1,6 @@
-//! Where the main window is, from one start to the next.
+//! Saves and restores the position of the main window.
 //!
-//! The numbers are pixels of the system, which the scale of the interface has no
-//! part in.
+//! All numbers are system pixels, independent of the interface scale.
 
 use std::{rc::Rc, time::Duration};
 
@@ -16,16 +15,16 @@ use crate::seams;
 use crate::services::Services;
 use crate::settings;
 
-/// So long the window stays as it is before that is kept. While it is dragged
-/// there is a new place with every step.
+/// The position is saved once the window has not moved for this long. Dragging
+/// reports a new position at every step.
 const SETTLED: Duration = Duration::from_millis(600);
 
-/// How large it is before anybody changes that.
+/// The default size.
 const USUAL: Size<Pixels> = size(px(1180.), px(760.));
 
 type Screen = Rc<dyn PlatformDisplay>;
 
-/// The screen that the window is to open on.
+/// The screen to open the window on.
 pub fn screen(saved: Option<&MainWindow>, cx: &App) -> Option<Screen> {
     let primary = cx.primary_display();
     let Some(saved) = saved else {
@@ -33,7 +32,7 @@ pub fn screen(saved: Option<&MainWindow>, cx: &App) -> Option<Screen> {
     };
     let screens = cx.displays();
     let same = |screen: &&Screen| name(screen) == *saved.screen;
-    // One that was plugged in again may have another name.
+    // A screen may get another name after it was unplugged.
     let middle = bounds_of(saved).center();
     let there = |screen: &&Screen| screen.bounds().contains(&middle);
     let found = screens.iter().find(same);
@@ -41,7 +40,7 @@ pub fn screen(saved: Option<&MainWindow>, cx: &App) -> Option<Screen> {
     found.cloned().or(primary)
 }
 
-/// Where the window opens on that screen.
+/// The initial position on that screen.
 pub fn first(
     saved: Option<&MainWindow>,
     screen: Option<&Screen>,
@@ -71,14 +70,14 @@ fn bounds_of(place: &MainWindow) -> Bounds<Pixels> {
     )
 }
 
-/// The number of a screen is another one after every start, this is not.
+/// The UUID of a screen. Unlike its ID, this is the same after a restart.
 fn name(screen: &Screen) -> String {
     let id = screen.uuid();
     id.map_or_else(|_| String::new(), |id| id.to_string())
 }
 
-/// The whole window on the screen, moved and made smaller only as far as it has
-/// to be.
+/// Fits the window on the screen, moving and shrinking it only as far as
+/// necessary.
 fn within(now: Bounds<Pixels>, least: Size<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
     let size = now.size.max(&least).min(&screen.size);
     let last = screen.bottom_right() - point(size.width, size.height);
@@ -87,16 +86,16 @@ fn within(now: Bounds<Pixels>, least: Size<Pixels>, screen: Bounds<Pixels>) -> B
 
 struct Kept {
     window: AnyWindowHandle,
-    /// As it is in the settings, or was at the start. A place that was only
-    /// changed for the screens there are now is not kept before the user moves
-    /// the window: the old screen may come back.
+    /// The saved position, or the one at startup. If the window was only moved
+    /// to fit the current screens, the new position is not saved until the user
+    /// moves the window, because the old screen may come back.
     place: MainWindow,
     settling: Task<()>,
 }
 
 impl Global for Kept {}
 
-/// Call once the window is there and there are services.
+/// Call this once the window and the services exist.
 pub fn begin(window: &Window, cx: &mut App) {
     let kept = Kept {
         window: window.window_handle(),
@@ -106,7 +105,7 @@ pub fn begin(window: &Window, cx: &mut App) {
     cx.set_global(kept);
     cx.on_app_quit(|cx| {
         if let Some(window) = cx.try_global::<Kept>().map(|kept| kept.window) {
-            // It is gone already if closing it was what ended the program.
+            // Fails if the program quits because the window was closed.
             let _ = window.update(cx, |_, window, cx| keep(window, cx));
         }
         async {}
@@ -114,7 +113,7 @@ pub fn begin(window: &Window, cx: &mut App) {
     .detach();
 }
 
-/// Call whenever the window may be somewhere else.
+/// Call this whenever the window may have moved.
 pub fn follow(window: &Window, cx: &mut App) {
     let place = of(window, cx);
     let Some(kept) = cx.try_global::<Kept>() else {
@@ -129,12 +128,12 @@ pub fn follow(window: &Window, cx: &mut App) {
             let _ = handle.update(cx, |_, window, cx| keep(window, cx));
         })
     };
-    // The one before starts anew with every step.
+    // Replacing the task cancels the previous timer.
     cx.global_mut::<Kept>().settling = settling;
 }
 
-/// Puts the place among the settings, if it is another one. Call as well when
-/// the window goes: it may have been moved right before.
+/// Saves the position to the settings if it has changed. Also call this when the
+/// window closes, because it may have been moved just before.
 pub fn keep(window: &Window, cx: &mut App) {
     let place = of(window, cx);
     let is_other = cx
@@ -146,7 +145,8 @@ pub fn keep(window: &Window, cx: &mut App) {
     }
 }
 
-/// While it is minimized or hidden this is where it comes back to.
+/// The current position. For a minimized or hidden window, this is the position
+/// it will be restored to.
 fn of(window: &Window, cx: &App) -> MainWindow {
     let (bounds, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
@@ -183,15 +183,15 @@ mod tests {
         let work = bounds(-1920., 0., 1920., 1040.);
         let place = |now| within(now, LEAST, work);
 
-        // Up to the edges nothing changes, not even by a rounding.
+        // A window that fits is not changed, not even by rounding.
         for same in [bounds(-1753.3334, 71.6, 1181.2, 760.4), work] {
             assert_eq!(place(same), same);
         }
-        // From a screen that is gone, and from a larger one.
+        // From a screen that no longer exists, and from a larger one.
         let gone = bounds(2600., -900., 1000., 700.);
         assert_eq!(place(gone), bounds(-1000., 0., 1000., 700.));
         assert_eq!(place(bounds(-1900., 10., 2500., 1400.)), work);
-        // Not even the smallest has room: the title bar stays in reach.
+        // If the minimum size does not fit, the title bar stays reachable.
         let tiny = bounds(0., 0., 800., 500.);
         assert_eq!(within(gone, LEAST, tiny), tiny);
     }

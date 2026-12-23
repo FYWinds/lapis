@@ -1,4 +1,4 @@
-//! The user's own files, kept by the service.
+//! The user's cloud drive.
 
 mod content;
 pub mod nos;
@@ -45,7 +45,8 @@ impl Cloud for Api {
         let (bitrate, size, name) = (file.bitrate, file.size, file.name.clone());
         self.run(async move |client: Arc<Client>| {
             let media = client.cloud_media(song, bitrate, size, &name).await?;
-            // The user's own file: never sealed, and worth having without this.
+            // The user's own file: never in the service's container format, and
+            // useful even without a label.
             let label = if matched {
                 aside(client.label(song).await)
             } else {
@@ -68,15 +69,15 @@ impl Cloud for Api {
     }
 }
 
-/// How long one request about a file may take: a piece of it is on its way for
-/// a while on a slow line.
+/// Timeout for one request that transfers a file. On a slow connection, sending
+/// one piece takes a while.
 const REQUEST_LIMIT: Duration = Duration::from_secs(180);
 
 const FILES_PER_PAGE: u32 = 200;
 const DELETED_AT_ONCE: usize = 1000;
 
-/// The service does not say how long the address of a file works; for songs it
-/// is this.
+/// The service does not say how long the URL of a file stays valid. This is the
+/// value for songs.
 const ADDRESS_VALID: Duration = Duration::from_secs(1200);
 
 #[derive(Deserialize)]
@@ -99,7 +100,7 @@ struct FilesReply {
 struct FileRecord {
     #[serde(default, deserialize_with = "loose")]
     song_id: u64,
-    /// The song in the catalogue, or one made up from the rest.
+    /// The song in the catalog, or one generated from the other fields.
     #[serde(default, deserialize_with = "loose")]
     simple_song: Option<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
@@ -140,7 +141,7 @@ struct DownloadReply {
 
 #[derive(Deserialize)]
 struct LyricsReply {
-    /// Not in an object, as the lyrics of other songs are.
+    /// Not wrapped in an object, unlike the lyrics of other songs.
     #[serde(default, deserialize_with = "loose")]
     lrc: String,
 }
@@ -170,7 +171,7 @@ impl Client {
         })
     }
 
-    /// `None` when the record has no song, not even a number for one.
+    /// Returns `None` if the record has neither a song nor a song ID.
     fn cloud_file(&self, record: FileRecord) -> Option<CloudFile> {
         let known = record
             .simple_song
@@ -233,7 +234,7 @@ impl Client {
             match self.change(request, &[]).await {
                 Ok(reply) => {
                     deleted_any = true;
-                    // Without a list of failures there were none.
+                    // If there is no list of failures, there were none.
                     let failed = reply
                         .read::<DeletedReply>()
                         .map(|reply| reply.fail_ids)
@@ -253,7 +254,7 @@ impl Client {
             }
         }
         match failure {
-            // Some are gone, and the answer has to say which.
+            // Some files were deleted, and the answer has to say which ones.
             Some(error) if !deleted_any => Err(error),
             _ => Ok(left),
         }
@@ -287,7 +288,7 @@ impl Client {
         );
         let reply: DownloadReply = self.ask(&request).await?;
         let url = reply.url.filter(|url| !url.is_empty()).ok_or_else(|| {
-            let detail = format!("{}: no address for the file", request.label());
+            let detail = format!("{}: no URL for the file", request.label());
             Error::new(ErrorKind::Denied, detail)
         })?;
 
@@ -310,8 +311,8 @@ impl Client {
         })
     }
 
-    /// The address to use for a host that is not the service's usual one. Tests
-    /// have them all on this machine.
+    /// Returns the URL to use for a host other than the service's usual one. In
+    /// tests, all of these hosts are on this machine.
     pub fn reach(&self, address: &str) -> Result<Url> {
         let wrong = || Error::new(ErrorKind::Protocol, "upload: not an address");
         let url = Url::parse(address).map_err(|_| wrong())?;
@@ -327,7 +328,7 @@ impl Client {
     }
 }
 
-/// Numbers are written both ways.
+/// The service sends IDs both as text and as numbers.
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),

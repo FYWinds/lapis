@@ -10,28 +10,28 @@ use crate::measure::text_width;
 use crate::palette::seed_colors;
 use crate::{ActiveTheme, Icon, IconName};
 
-/// The picture of a track, album or playlist, or what stands in for it.
+/// The cover of a track, album or playlist, or its fallback.
 #[derive(Clone, Debug, Default)]
 pub enum CoverArt {
-    /// On its way: a quiet surface.
+    /// Still loading: a plain background.
     #[default]
     Loading,
-    /// Something without a picture: a gradient that is always the same for
-    /// the same seed.
+    /// For items without a cover: a gradient that depends only on the seed.
     Seed(u64),
-    /// The same without colours of its own: a sign of what kind of thing it is.
+    /// For items without a cover: an icon for the item type on a neutral
+    /// background.
     Sign(IconName),
-    /// Decoded, and best as large as it is drawn: nothing smooths it when it
-    /// is scaled down.
+    /// A decoded image. It should have the size it is drawn at, because
+    /// downscaling is not smoothed.
     Picture {
         image: Arc<RenderImage>,
-        /// Tells it from other pictures, and is the same in every size.
+        /// Identifies the picture. It is the same for every size of it.
         of: u64,
     },
 }
 
 impl CoverArt {
-    /// Whether both show the same, if maybe in another size.
+    /// Whether both show the same picture, possibly in different sizes.
     pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Loading, Self::Loading) => true,
@@ -49,7 +49,7 @@ impl From<u64> for CoverArt {
     }
 }
 
-/// Square artwork. Children lie on top of it.
+/// Square artwork. Children are drawn on top of it.
 #[derive(IntoElement)]
 pub struct Cover {
     art: CoverArt,
@@ -75,8 +75,8 @@ impl Cover {
         self
     }
 
-    /// Only so much of it, from its middle. With `joined` something else goes
-    /// on at its right, where its corners are not round.
+    /// Shows only a strip of this width from the middle of the cover. With
+    /// `joined` the right corners are square, for content attached there.
     pub fn strip(mut self, width: Pixels, joined: bool) -> Self {
         self.strip = Some((width, joined));
         self
@@ -134,7 +134,7 @@ impl RenderOnce for Cover {
                         .rounded_r(end)
                         .object_fit(ObjectFit::Cover),
                 )
-                // Keeps a white cover from dissolving into a light page.
+                // Keeps a white cover visible on a light page.
                 .child(
                     div()
                         .absolute()
@@ -149,12 +149,11 @@ impl RenderOnce for Cover {
     }
 }
 
-/// How a [`Badge`] is coloured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BadgeTone {
     #[default]
     Neutral,
-    /// Only an outline, for what is said on nearly every row.
+    /// Only an outline, for labels that appear on nearly every row.
     Line,
     Accent,
     /// For audio quality marks.
@@ -180,7 +179,7 @@ impl Badge {
         }
     }
 
-    /// May be cut short where there is little room, for words of any length.
+    /// Allows truncating the label when space is short, for text of any length.
     pub fn gives_way(mut self) -> Self {
         self.gives_way = true;
         self
@@ -197,7 +196,7 @@ impl Badge {
         self
     }
 
-    /// How much of a line it takes.
+    /// The width the badge takes up in a line.
     pub(crate) fn width(&self, window: &Window, cx: &App) -> f32 {
         let (size, sides) = if self.small { (9.5, 8.) } else { (10., 10.) };
         let line = if self.tone == BadgeTone::Line { 2. } else { 0. };

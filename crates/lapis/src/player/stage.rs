@@ -1,5 +1,5 @@
-//! What a style of the full page shows of the track, and its controls. The
-//! lyrics and what lies over the page are not part of it.
+//! The track information and the controls in one style of the full page. The
+//! lyrics and the sheet over the page are not part of it.
 
 use std::{
     sync::Arc,
@@ -35,7 +35,7 @@ use crate::playing::{
 use crate::services::services;
 use crate::text::{common, playing as text};
 
-/// How long the parts take to their places when lyrics come or go.
+/// How long the layout change takes when lyrics appear or disappear.
 const REARRANGE: Duration = Duration::from_millis(720);
 const REARRANGED: Easing = Easing::CubicBezier {
     x1: 0.3,
@@ -43,7 +43,7 @@ const REARRANGED: Easing = Easing::CubicBezier {
     x2: 0.1,
     y2: 1.,
 };
-/// A cover falls back when the music stops, and springs forward with it.
+/// The cover shrinks when playback pauses and springs back when it resumes.
 const FALL: Duration = Duration::from_millis(700);
 const FALLEN: f32 = 0.9;
 const FALLING: Easing = Easing::CubicBezier {
@@ -53,16 +53,16 @@ const FALLING: Easing = Easing::CubicBezier {
     y2: 1.,
 };
 
-/// What the page tells it.
+/// The state that the page passes to the stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
     pub geometry: Geometry,
     /// Why there are no lyrics, if there are none.
     pub lack: Option<Lack>,
-    /// How much of the glass with the lyrics is there.
+    /// How far the panel with the lyrics is open, from 0 to 1.
     pub open: f32,
     pub sheet: Option<Sheet>,
-    /// The cover is on its way from or to somewhere else.
+    /// Whether the cover is hidden here because the page is animating it.
     pub is_away: bool,
 }
 
@@ -73,7 +73,7 @@ pub struct Stage {
     bakery: Entity<Bakery>,
     playback: Entity<Playback>,
     plan: Plan,
-    /// Lyrics came or went at this time.
+    /// When lyrics last appeared or disappeared while the page was open.
     rearranged: Option<Instant>,
     comments: Option<u64>,
     calendar: format::Calendar,
@@ -81,7 +81,7 @@ pub struct Stage {
     _watching: [Subscription; 7],
 }
 
-/// The words about the track, which leave before others come.
+/// The text about the track. The old text fades out before the new one appears.
 #[derive(Clone, PartialEq)]
 struct Words {
     title: Wording,
@@ -99,7 +99,8 @@ fn place(rect: Rect) -> Div {
         .h(bounds.size.height)
 }
 
-/// Decoded for this size, however large it is drawn on the way there.
+/// Returns the cover decoded for its final size, regardless of the size it is
+/// drawn at during an animation.
 fn art(now: &Now, side: f32, window: &mut Window, cx: &mut App) -> CoverArt {
     artwork::cover(&now.artwork, now.seed, px(side.round()), window, cx)
 }
@@ -144,7 +145,7 @@ impl Stage {
         }
     }
 
-    /// Says whether anything has changed.
+    /// Returns whether anything has changed.
     pub fn follow(&mut self, plan: Plan, comments: Option<u64>, is_seen: bool) -> bool {
         if (self.plan, self.comments) == (plan, comments) {
             return false;
@@ -176,7 +177,7 @@ impl Stage {
         fit
     }
 
-    /// The heart, the comments and everything else there is about the track.
+    /// The like button, the comments button and the menu for the track.
     fn about_track(&self, now: &Now, fit: &Fit, cx: &mut Context<Self>) -> Div {
         let like = if now.is_episode() {
             now.thumb_button("page-like", cx).map(|thumb| {
@@ -295,7 +296,7 @@ impl Stage {
         }
     }
 
-    /// How far it is, and how long the whole is.
+    /// The elapsed time and the total duration.
     fn times(&self, now: &Now, cx: &App) -> [Div; 2] {
         let progress = now.progress(cx);
         let theme = cx.theme();
@@ -309,7 +310,8 @@ impl Stage {
         })
     }
 
-    /// The album; the podcast is said already, so which episode it is.
+    /// Returns the album, or the number and date of an episode, because its
+    /// podcast is already shown.
     fn from(&self, now: &Now, cx: &App) -> Option<lapis_ui::Link> {
         if !now.is_episode() {
             return now.from.clone();
@@ -327,7 +329,7 @@ impl Stage {
         swap("page-words", &words, window, cx)
     }
 
-    /// Who it is by and what it is from, or what is wrong with it.
+    /// The artists and the album, or the playback error if there is one.
     fn by(&self, words: &Words, cx: &App) -> Div {
         let ink = cx.theme().ink(0.68);
         let is_large = self.style == PageStyle::Cover;
@@ -382,7 +384,7 @@ impl Stage {
             .child(CoverSwap::new(id, art, px(at.width), radius))
     }
 
-    // The three arrangements.
+    // The layouts of the three styles
 
     fn split(&mut self, now: &Now, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let split = self.plan.geometry.split;
@@ -396,7 +398,7 @@ impl Stage {
         } else {
             (split.alone, split.beside)
         };
-        // Rows that are arranged anew are gone for a moment on the way.
+        // The rows are hidden for a moment while the layout changes.
         let seen = match turned {
             part if part < 0.16 => 1. - part / 0.16,
             part if part < 0.4 => 0.,
@@ -405,7 +407,7 @@ impl Stage {
         let shows_new = turned >= 0.16;
         let column = if shows_new { to } else { from };
         let is_alone = bare == shows_new;
-        // Only where it begins comes from the other arrangement: a row keeps
+        // Only the position is interpolated between the layouts. A row keeps
         // its own width.
         let slid = |pick: fn(&Column) -> Rect| {
             let way = pick(&from).toward(pick(&to), done);
@@ -687,7 +689,8 @@ impl Stage {
             }))
     }
 
-    /// The cover and the names, large, where the lyrics would be.
+    /// The cover and the track information in a large size, in place of the
+    /// lyrics.
     fn hero(
         &self,
         now: &Now,
@@ -760,14 +763,14 @@ impl Stage {
         )
     }
 
-    /// Where the names go on a cover that fills the page, how large the title
-    /// is, and whether there are lines for a long one.
+    /// Returns the area of the track information on a full-page cover and the
+    /// font size of the title, which is smaller if the title needs two lines.
     pub fn picture_words(&self, now: &Now, window: &Window, cx: &App) -> (Rect, f32) {
         let geometry = &self.plan.geometry;
         let edge = geometry.picture.edge;
         let left = edge + 22.;
         let bare = self.plan.lack.is_some();
-        // Clear of the island, which stands beside it then.
+        // Leaves room for the island, which is beside the text in this case.
         let beside = if bare { 64. } else { 0. };
         let room = geometry.free(f32::from(!bare)) - left - 36. - beside;
         let size = geometry.picture.title;

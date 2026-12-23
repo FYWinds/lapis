@@ -1,5 +1,5 @@
-//! The lines of the lyrics: they follow the singing, each on its own spring,
-//! and let themselves be scrolled and pressed.
+//! The scrollable list of lyric lines. It follows playback, animates each line
+//! with its own spring, and seeks when a line is clicked.
 
 use std::{
     ops::Range,
@@ -30,25 +30,26 @@ use crate::playing::playback::Playback;
 use crate::services::services;
 use crate::text::lyrics as text;
 
-/// How far a singing line and a scrolled one swing, and how fast.
+/// The springs while following playback and while the user scrolls.
 const SINGING: Pull = Pull(150., 0.8);
 const SCROLLED: Pull = Pull(320., 1.);
-/// Every line starts so much later than the one above it, up to the ninth.
+/// Delay in seconds between one line and the next below the current one. It
+/// stops growing after the ninth.
 const WAVE: f64 = 0.045;
 const RISE: f32 = 0.8;
-/// How fast lines change their looks, per second.
+/// How fast the opacity, blur and scale of lines change, per second.
 const TURN: f32 = 9.;
 const SWAP: Duration = Duration::from_millis(160);
 const SLIDE: Duration = Duration::from_millis(460);
-/// Left alone for so long, it follows the singing again.
+/// After this long without interaction, the view follows playback again.
 const PATIENCE: Duration = Duration::from_secs(6);
-/// The least it waits once the pointer is gone.
+/// The minimum wait after the pointer leaves the view.
 const LEFT: Duration = Duration::from_secs(3);
-/// Between two looks at the position further apart than this the user, and not
-/// the time, has moved it.
+/// If the playback position differs from the expected one by more than this, in
+/// seconds, the user has seeked.
 const JUMP: f32 = 0.7;
 
-/// What the system calls it. `None` for the font of the interface.
+/// Returns the system name of the font, or `None` for the interface font.
 pub fn family(font: LyricFont) -> Option<&'static str> {
     Some(match font {
         LyricFont::Interface => return None,
@@ -59,24 +60,25 @@ pub fn family(font: LyricFont) -> Option<&'static str> {
     })
 }
 
-/// How a surface has the lines.
+/// The dimensions of the lyrics in a particular place.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
-    /// The font size of a line, before the user's choice.
+    /// The font size of a line at the medium size setting.
     pub size: f32,
-    /// What a line's ground reaches beyond its text.
+    /// How far the background of a line extends beyond its text.
     pub pad: f32,
-    /// Room beside the text for the time of a line.
+    /// Space beside the text for the timestamp of a line.
     pub gutter: f32,
     pub left: f32,
     pub right: f32,
-    /// The widest the text gets, in font sizes.
+    /// The maximum width of the text, as a multiple of the font size.
     pub widest: f32,
-    /// Something covers so much of the top.
+    /// The height at the top that is covered by something else.
     pub top: f32,
-    /// The strip along the bottom that belongs to the island.
+    /// The height of the strip at the bottom that is reserved for the island.
     pub zone: f32,
-    /// Where the current line stands, as a share of the height.
+    /// Position of the current line, as a share of the height between `top` and
+    /// `zone`.
     pub anchor: f32,
 }
 
@@ -93,7 +95,7 @@ impl Metrics {
         anchor: 0.3,
     };
 
-    /// The font size of a line, in the size the user has chosen.
+    /// Returns the font size of a line for a size setting.
     pub fn em(&self, size: LyricSize) -> f32 {
         self.size
             * match size {
@@ -105,7 +107,7 @@ impl Metrics {
 }
 
 enum Kind {
-    /// Who wrote it: the part and the names of each.
+    /// The role and the names of each credit.
     Credits(Vec<(LyricText, LyricText)>),
     Line {
         number: usize,
@@ -119,16 +121,16 @@ enum Kind {
 struct Item {
     kind: Kind,
     height: f32,
-    /// Below the first one.
+    /// Offset from the first item.
     top: f32,
     y: Spring,
-    /// Where it goes once `moves_at` has passed.
+    /// The target of `y`, which is applied at `moves_at`.
     goal: f32,
     moves_at: f64,
     opacity: f32,
     blur: f32,
     scale: f32,
-    /// How much it is the one that is sung, from 0 to 1.
+    /// How far the item is highlighted as the current one, from 0 to 1.
     sung: f32,
 }
 
@@ -149,14 +151,14 @@ impl Item {
     }
 }
 
-/// How an item is to look.
+/// The target appearance of an item.
 struct Look {
     opacity: f32,
     blur: f32,
     scale: f32,
 }
 
-/// What the lines are laid out for.
+/// Everything the layout of the lines depends on.
 #[derive(Clone, PartialEq)]
 struct Layout {
     room: Size<Pixels>,
@@ -169,8 +171,8 @@ struct Layout {
     romanization: bool,
 }
 
-/// Where the eye is: the beginning of the current line, or its middle or end,
-/// by the alignment; in the window. And how large its text is.
+/// The position of the current line in the window and its font size. The point
+/// is at the start, middle or end of the line, depending on the alignment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusPoint {
     pub at: Point<Pixels>,
@@ -181,35 +183,36 @@ pub struct LyricsView {
     lyrics: Entity<CurrentLyrics>,
     playback: Entity<Playback>,
     metrics: Metrics,
-    /// What is on screen, which may be on its way out.
+    /// The sheet on screen, which may be fading out.
     shown: Option<Arc<Sheet>>,
     leaving: Option<Instant>,
-    /// When this came to be on screen.
+    /// When the sheet started to fade in.
     arrived: Option<Instant>,
     layout: Option<Layout>,
-    /// Font size.
+    /// Font size of the lines.
     em: f32,
-    /// From the left edge of the text to the right one.
+    /// The left and right edges of the text.
     column: Range<f32>,
     items: Vec<Item>,
     moment: Option<Moment>,
-    /// The item in the middle of the attention.
+    /// The index of the current item.
     focus: Option<usize>,
-    /// Of the song, in seconds, when it was looked at last.
+    /// The playback position at the last step, in seconds.
     at: f32,
     clock: Instant,
-    /// The whole time it has run, which the waves go by.
-    /// Runs for days, in steps of milliseconds.
+    /// Total animation time in seconds, used to delay the lines. `f64` because
+    /// it can run for days in steps of milliseconds.
     elapsed: f64,
     breath: f32,
-    /// The next step goes there at once.
+    /// The next step jumps to the targets without an animation.
     snaps: bool,
-    /// How far it is scrolled, while the user reads by themselves.
+    /// The scroll offset, while the user has scrolled away from the current
+    /// line.
     scrolled: Option<f32>,
     touched: Instant,
     hovered: bool,
     hover: Option<usize>,
-    /// From where the text slides to its new alignment.
+    /// The alignment from which the text slides to the new one, and since when.
     slide: Option<(f32, Instant)>,
     origin: Point<Pixels>,
     waking: Task<()>,
@@ -224,7 +227,7 @@ fn share(alignment: LyricAlignment) -> f32 {
     }
 }
 
-/// Takes so much of the room that is left over.
+/// An empty flex item that takes up this share of the remaining space.
 fn share_of(share: f32) -> gpui::Div {
     let mut room = div().flex_basis(px(0.));
     room.style().flex_grow = Some(share);
@@ -279,14 +282,15 @@ impl LyricsView {
         self.metrics = metrics;
     }
 
-    /// Is there as if it had been all along, for who begins to show it.
+    /// Jumps to the current state without an animation, for when the view is
+    /// about to be shown.
     pub fn settle(&mut self) {
         self.snaps = true;
         self.scrolled = None;
     }
 
-    /// The same at a place it has not been drawn at yet, for who begins to show
-    /// it and has to know where the current line will be.
+    /// Like [`Self::settle`], but for bounds the view has not been drawn in
+    /// yet. Used to get the position of the current line in advance.
     pub fn prepare(&mut self, at: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         self.origin = at.origin;
         self.shown = self.lyrics.read(cx).sheet().cloned();
@@ -312,7 +316,7 @@ impl LyricsView {
         cx.notify();
     }
 
-    /// Lays the lines out, if anything they depend on has changed.
+    /// Lays out the lines if anything they depend on has changed.
     fn lay_out(&mut self, room: Size<Pixels>, window: &Window, cx: &App) {
         let choices = choices(cx);
         let layout = Layout {
@@ -340,7 +344,7 @@ impl LyricsView {
         self.build(window, cx);
     }
 
-    /// Nothing may point to an item that is no longer there.
+    /// Removes the items together with all indices that refer to them.
     fn clear(&mut self) {
         self.items.clear();
         (self.focus, self.moment, self.hover) = (None, None, None);
@@ -360,7 +364,7 @@ impl LyricsView {
         self.column = left..left + width;
         let edge = (em * 0.3).max(6.);
         let own = |mut font: Font| {
-            // The fallbacks stay for the scripts these do not have.
+            // Keeps the fallbacks for scripts that this font does not cover.
             if let Some(family) = family(layout.font) {
                 font.family = family.into();
             }
@@ -413,7 +417,8 @@ impl LyricsView {
             let translation = below(
                 line.translation.as_ref(),
                 layout.translation,
-                // The other language, whatever is sung.
+                // The translation is in another language than the lyrics, so
+                // their script does not matter here.
                 style(&usual, (em * 0.5).max(13.), 500., 1.38),
             );
             let extra: f32 = [&romanization, &translation]
@@ -466,7 +471,7 @@ impl LyricsView {
         }
         items.extend(gaps.map(gap));
 
-        // Lines that are still there go on from where they were.
+        // Items that are still there continue from their current state.
         if self.items.len() == items.len() {
             for (new, old) in items.iter_mut().zip(&self.items) {
                 (new.y, new.goal, new.moves_at) = (old.y, old.goal, old.moves_at);
@@ -482,16 +487,17 @@ impl LyricsView {
         self.moment = None;
     }
 
-    /// How long the song is, in seconds, or zero.
+    /// Returns the duration of the song in seconds, or zero if it is unknown.
     fn length(&self, cx: &App) -> f32 {
         self.playback.read(cx).length(cx).map_or(0., seconds)
     }
 
-    /// Where text begins from the left of the view, and how long a row of it
-    /// may be, at an alignment.
+    /// Returns the left edge of the text within the view and the maximum width
+    /// of a row for an alignment.
     fn inner(&self, share: f32) -> (f32, f32) {
         let Metrics { pad, gutter, .. } = self.metrics;
-        // Room for the time is on the side away from the text, or on both.
+        // The timestamp is on the side away from the text. Centered text has
+        // room for it on both sides.
         let before = if share <= 0.5 {
             mix(pad, gutter, share * 2.)
         } else {
@@ -506,7 +512,8 @@ impl LyricsView {
         (self.column.start - pad + before, whole - before - after)
     }
 
-    /// Where rows begin at this moment, from 0 at the left to 1 at the right.
+    /// Returns the current alignment, from 0 (left) to 1 (right), including a
+    /// slide in progress.
     fn align(&self) -> f32 {
         let to = self
             .layout
@@ -537,7 +544,7 @@ impl LyricsView {
         }
     }
 
-    /// Stacks the items; only the gap one is in takes any room.
+    /// Stacks the items. Only the current gap takes up space.
     fn stack(&mut self) {
         let sign = self.em * 1.28 + 2. * (self.em * 0.3).max(6.);
         let mut top = 0.;
@@ -563,7 +570,7 @@ impl LyricsView {
             })
     }
 
-    /// Sends the items to where they belong now.
+    /// Updates the target positions of all items.
     fn aim(&mut self, wave: bool) {
         let from = match (self.scrolled, self.focus) {
             (Some(scrolled), _) => scrolled,
@@ -613,7 +620,8 @@ impl LyricsView {
         look
     }
 
-    /// Goes on to this moment. Says whether anything is still moving.
+    /// Advances all animations to the current time. Returns whether anything is
+    /// still moving.
     fn step(&mut self, cx: &mut Context<Self>) -> bool {
         let now = Instant::now();
         let real = (now - self.clock).as_secs_f32();
@@ -629,7 +637,7 @@ impl LyricsView {
                 self.arrived = Some(now);
                 self.clear();
                 self.scrolled = None;
-                // Is laid out before it is painted.
+                // Forces a new layout before the next paint.
                 self.layout = None;
                 self.snaps = true;
             }
@@ -654,7 +662,7 @@ impl LyricsView {
         let playing = snapshot.state == lapis_model::PlayState::Playing;
         let speed = if playing { snapshot.speed } else { 0. };
         let (at, length) = (seconds(position.at), self.length(cx));
-        // The song that is fading is not the one that plays.
+        // A sheet that is fading out does not belong to the current track.
         if self.leaving.is_none() {
             if (at - self.at - real * speed).abs() > JUMP {
                 self.snaps |= sheet.timed;
@@ -676,8 +684,8 @@ impl LyricsView {
         let moment = sheet.timed.then_some(moment);
         if moment != self.moment || self.focus.is_none() || self.snaps {
             self.moment = moment;
-            // Whoever reads by themselves goes on looking at the same line when
-            // a gap comes or goes above it.
+            // If the user has scrolled, the same line stays in place when a gap
+            // above it appears or disappears.
             let read = self.scrolled.and_then(|scrolled| {
                 let is_there = |item: &Item| item.top + item.height > scrolled;
                 let at = self.items.iter().position(is_there)?;
@@ -698,7 +706,7 @@ impl LyricsView {
         } else {
             SINGING
         };
-        // How many visible items away from the focus each one is.
+        // The distance of each item from the focus, counted in visible items.
         let is_active = |item: &&Item| self.is_active(item);
         let before = |focus: usize| self.items[..focus].iter().filter(is_active).count();
         let focus_place = self.focus.map(before);
@@ -732,7 +740,7 @@ impl LyricsView {
             moving |= approach(&mut item.sung, sung, TURN, dt);
         }
 
-        // What moves with the singing itself.
+        // Animations that depend on the playback position.
         let mut next = None;
         if playing {
             next = sheet.next_change(self.at, length);
@@ -752,10 +760,10 @@ impl LyricsView {
         moving
     }
 
-    /// Looks again when the next thing happens.
+    /// Schedules a redraw for the next change.
     fn wake(&mut self, next: Option<f32>, cx: &mut Context<Self>) {
         let next = next.map(|next| Duration::from_secs_f32(next.max(0.)));
-        // Lyrics without times are always where the user has put them.
+        // Lyrics without timestamps stay where the user has scrolled them.
         let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
         let back = (is_timed && self.scrolled.is_some() && !self.hovered)
             .then(|| PATIENCE.saturating_sub(self.touched.elapsed()));
@@ -769,7 +777,7 @@ impl LyricsView {
         });
     }
 
-    /// Lets go of where the user has scrolled to.
+    /// Discards the scroll offset and returns to the current line.
     fn follow_singing(&mut self, cx: &mut Context<Self>) {
         if self.shown.as_ref().is_some_and(|sheet| sheet.timed) && self.scrolled.take().is_some() {
             self.aim(false);
@@ -795,7 +803,7 @@ impl LyricsView {
         };
         let end = last.top + last.height;
         let range = if sheet.timed {
-            // From where the song begins to where it ends.
+            // From the first item after the credits to the last line.
             let is_sung = |item: &&Item| !matches!(item.kind, Kind::Credits(_));
             let first = self.items.iter().find(is_sung).map_or(0., |item| item.top);
             let sung = |item: &&Item| matches!(item.kind, Kind::Line { .. });
@@ -839,8 +847,8 @@ impl LyricsView {
         self.follow_singing(cx);
     }
 
-    /// How much of an item the edges of the view leave: it is gone before it
-    /// comes to the island.
+    /// Returns the opacity of an item near the edges of the view. Items fade
+    /// out before they reach the island.
     fn visible(&self, item: &Item) -> f32 {
         let Some(layout) = &self.layout else {
             return 0.;
@@ -881,7 +889,7 @@ impl LyricsView {
         }
     }
 
-    // Drawing.
+    // Painting
 
     fn paint(&self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &App) {
         let fade = match (self.leaving, self.arrived) {
@@ -921,7 +929,8 @@ impl LyricsView {
         let pad = self.metrics.pad;
         let align = self.align();
         let (left, room) = self.inner(align);
-        // Text snaps to whole pixels; the layer carries it the rest of the way.
+        // Text snaps to whole pixels, so the layer is moved by the remaining
+        // fraction.
         let scale = window.scale_factor();
         let whole = (item.y.value() * scale).floor() / scale;
         let rest = if item.y.is_resting() {
@@ -935,8 +944,8 @@ impl LyricsView {
             size(px(width), px(item.height)),
         );
         let turning = px(pad + (width - 2. * pad) * align);
-        // Not quite solid: all lines go through a layer, so that the letters
-        // look the same on the way as when they stand.
+        // An opacity below 1 forces every line through a layer. Glyphs then
+        // look the same whether the line is moving or at rest.
         let effect = Effect::new()
             .opacity(opacity.min(0.999))
             .blur(px(item.blur))
@@ -1052,7 +1061,7 @@ impl LyricsView {
         });
     }
 
-    /// The time of the line under the pointer.
+    /// The timestamp of the line under the pointer.
     fn time(&self, cx: &App) -> Option<AnyElement> {
         let item = &self.items[self.hover?];
         let (Kind::Line { number, .. }, Some(sheet)) = (&item.kind, &self.shown) else {
@@ -1063,7 +1072,7 @@ impl LyricsView {
         let align = self.align();
         let right = align > 0.75;
         let pad = self.metrics.pad;
-        // The ground is as small as its line.
+        // The background of the line is scaled down together with the line.
         let reach = (self.column.end - self.column.start) * align.max(1. - align) + pad;
         let inside = 10. - pad + reach * (1. - item.scale);
         let room = self.layout.as_ref()?.room.width.as_f32();
@@ -1094,7 +1103,7 @@ impl LyricsView {
         )
     }
 
-    /// The way back to the line that is sung.
+    /// The button that returns to the current line.
     fn way_back(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
         let wanted = is_timed && self.scrolled.is_some() && !self.items.is_empty();
@@ -1145,7 +1154,8 @@ impl LyricsView {
             .bottom(px(self.metrics.zone - 10. * (1. - risen)))
             .opacity(shown)
             .flex()
-            // Growing room on the left takes it from one side to the other.
+            // The spacers on both sides move the button when the alignment
+            // changes.
             .child(share_of(align))
             .child(div().flex_none().occlude().child(button))
             .child(share_of(1. - align));
@@ -1201,7 +1211,8 @@ impl Render for LyricsView {
                     this.lay_out(bounds.size, window, cx);
                     if this.layout != before && (this.snaps || this.focus.is_none()) {
                         this.step(cx);
-                        // What depends on it was rendered already.
+                        // Elements that depend on the layout have already been
+                        // rendered in this frame.
                         window.on_next_frame(|window, _| window.refresh());
                     }
                 });
@@ -1209,7 +1220,7 @@ impl Render for LyricsView {
             },
             move |bounds, hitbox: Hitbox, window, cx| {
                 window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                    // Nothing else holds it while it is painted.
+                    // The view is not borrowed anywhere else during painting.
                     view.update(cx, |this, cx| this.paint(bounds, &hitbox, window, cx));
                 });
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {

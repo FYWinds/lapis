@@ -1,4 +1,4 @@
-//! The albums and artists the account collected.
+//! The account's saved albums and followed artists.
 
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use crate::{
 
 const ALBUMS_PER_PAGE: usize = 50;
 const ARTISTS_PER_PAGE: usize = 19;
-/// The same list has people in it, too.
+/// The same list also contains other users.
 const ONLY_ARTISTS: i64 = 1;
 
 #[derive(Deserialize)]
@@ -50,12 +50,12 @@ struct Followed {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FollowedRecord {
-    /// Missing for people who are no artists.
+    /// Missing for users who are not artists.
     artist_info: Option<ArtistRecord>,
 }
 
-/// Which part of the list a request is for. Not `json!`, whose order depends on
-/// what else is in the build.
+/// Selects the part of the list to request. Does not use `json!`, whose field
+/// order depends on what else is in the build.
 #[derive(Serialize)]
 struct Wanted<'a> {
     size: usize,
@@ -127,7 +127,7 @@ impl Client {
             .filter(|artist| artist.id != 0)
             .map(ArtistRecord::into_summary)
             .collect();
-        // A place that is not a new one would lead round in circles.
+        // Following the same cursor again would never end.
         let next = text(page.cursor).filter(|next| page.more && **next != *cursor);
         Ok(Page {
             items: artists,

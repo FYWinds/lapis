@@ -1,4 +1,4 @@
-//! Numbers that go over to others, all at the same time.
+//! Animates several numbers at the same time.
 
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,7 @@ impl<const N: usize> Blend<N> {
         }
     }
 
-    /// Sets out from wherever they are now.
+    /// Starts animating to `to` from the current values.
     pub fn go(&mut self, to: [f32; N], cx: &App) {
         if to != self.to {
             self.from = self.now(cx);
@@ -32,7 +32,7 @@ impl<const N: usize> Blend<N> {
         }
     }
 
-    /// Is there without a way in between.
+    /// Changes the values without an animation.
     pub fn jump(&mut self, to: [f32; N]) {
         self.from = to;
         self.to = to;
@@ -58,7 +58,8 @@ impl<const N: usize> Blend<N> {
         self.at(self.progress(cx))
     }
 
-    /// The same for who draws them: asks for the next frame while they move.
+    /// Like [`Self::now`], for use while drawing: requests another frame while
+    /// the animation is running.
     pub fn sample(&self, window: &Window, cx: &App) -> [f32; N] {
         let progress = self.progress(cx);
         if progress < 1. {

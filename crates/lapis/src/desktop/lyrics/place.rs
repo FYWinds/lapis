@@ -1,5 +1,5 @@
-//! How large the windows of the lyrics are and where they go. The desktop is
-//! measured in physical pixels, everything inside a window in logical ones.
+//! Size and position of the lyrics windows. Desktop coordinates are in physical
+//! pixels, everything inside a window is in logical pixels.
 
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 use lapis_store::settings::{LyricDirection, LyricsPlace};
@@ -9,23 +9,23 @@ use crate::desktop::geometry::{Edges, kept_within, overlap, physical, size_of_re
 
 pub const SMALLEST: u8 = 20;
 pub const LARGEST: u8 = 72;
-/// Around the text, across the lines and along them.
+/// Padding around the text, across the lines and along them.
 pub const PAD: f32 = 16.;
 pub const INSET: f32 = 24.;
-/// Between the text and the strip, and the strip and what opens from it.
+/// Between the text and the strip, and between the strip and its panels.
 const GAP: f32 = 8.;
-/// From what is beside the text to the edges of the screen.
+/// Minimum distance of the strip and its panels from the screen edges.
 const MARGIN: f32 = 6.;
-/// How large what opens from the strip may be.
+/// Maximum size of a panel that opens from the strip.
 const ROOM: Size<f32> = Size {
     width: 356.,
     height: 196.,
 };
-/// The strip's shadow reaches so far.
+/// How far the shadow of the strip extends.
 pub const SHADOW: f32 = 8.;
 pub const STRIP: f32 = 40.;
 
-/// Of the second line.
+/// Font size of the second line.
 pub fn second_size(size: f32) -> f32 {
     (size * 0.56).max(14.)
 }
@@ -33,12 +33,12 @@ pub fn second_size(size: f32) -> f32 {
 pub const FIRST_HEIGHT: f32 = 1.36;
 pub const SECOND_HEIGHT: f32 = 1.4;
 
-/// Between the two lines.
+/// Space between the two lines.
 pub fn between(size: f32) -> f32 {
     size * 0.12
 }
 
-/// How far the window reaches across the lines.
+/// Size of the window across the lines.
 pub fn thickness(size: u8, has_second: bool) -> f32 {
     let size = f32::from(size);
     let second = if has_second {
@@ -49,7 +49,7 @@ pub fn thickness(size: u8, has_second: bool) -> f32 {
     (2. * PAD + size * FIRST_HEIGHT + second).round()
 }
 
-/// The largest text that a window of this thickness holds.
+/// The largest font size that fits into a window of this thickness.
 pub fn size_for(wanted: f32, has_second: bool) -> u8 {
     (SMALLEST..=LARGEST)
         .rev()
@@ -65,9 +65,9 @@ pub fn is_vertical(direction: LyricDirection) -> bool {
     direction == LyricDirection::Vertical
 }
 
-/// The window with the text. `place` is its middle, in physical pixels, and
-/// its length along the lines, if anybody has moved it. Until then it stays
-/// clear of `mini`, the mini player.
+/// The rectangle of the lyrics window. `place` is its saved center in physical
+/// pixels and its length along the lines, or `None` if the user has not moved
+/// it. In that case it avoids `mini`, the mini player.
 pub fn text(
     place: Option<&LyricsPlace>,
     mini: Option<RECT>,
@@ -122,8 +122,8 @@ pub fn text(
     kept_within(rect, work)
 }
 
-/// What is left of the screen for text that nobody has moved yet: that beside
-/// the mini player, if it is in the way.
+/// The part of the screen for text that has not been moved yet: the area beside
+/// the mini player if that is in the way, otherwise the whole work area.
 fn beside_mini(mini: RECT, thickness: f32, is_vertical: bool, work: RECT, scale: f32) -> RECT {
     let area = size_of_rect(work);
     let in_the_way = if is_vertical {
@@ -150,14 +150,14 @@ fn beside_mini(mini: RECT, thickness: f32, is_vertical: bool, work: RECT, scale:
     } else {
         shortest(is_vertical) + 24.
     };
-    // Where there is no room on either side it lies over the text.
+    // Without enough room on either side, the two overlap.
     [before, after]
         .into_iter()
         .find(|part| size_of_rect(*part).x >= physical(least, scale))
         .unwrap_or(work)
 }
 
-/// The place to remember for a window that is there.
+/// The place to save for a window with this rectangle.
 pub fn place_of(rect: RECT, is_vertical: bool, scale: f32) -> LyricsPlace {
     let size = size_of_rect(rect);
     LyricsPlace {
@@ -167,9 +167,9 @@ pub fn place_of(rect: RECT, is_vertical: bool, scale: f32) -> LyricsPlace {
     }
 }
 
-/// The window after its `edges` were pulled so far from where it was at
-/// `start`, and the size of the text that fits it then. Between two sizes the
-/// window does not follow.
+/// The window after `edges` were dragged by `way` from its rectangle at `start`,
+/// and the font size that fits it. Across the lines, the window only changes in
+/// steps of whole font sizes.
 pub fn pulled(
     edges: Edges,
     (start, way): (RECT, POINT),
@@ -192,7 +192,7 @@ pub fn pulled(
     let longest = if is_vertical { area.y } else { area.x } - physical(12., scale);
     let least = turned(shortest, across(SMALLEST));
     let most = turned(longest, across(LARGEST));
-    // As far as the screen goes on that side, unless it was beyond already.
+    // Stop at the screen edge on that side, but not below the smallest size.
     let room = POINT {
         x: if edges.left {
             start.right - work.left
@@ -212,7 +212,7 @@ pub fn pulled(
     let mut rect = stretched(edges, start, way, least, most);
     let thick = size_of_rect(rect);
     let thick = if is_vertical { thick.x } else { thick.y } as f32 / scale;
-    // Whole pixels may have taken a part of one away.
+    // Rounding to whole pixels may have lost a fraction of a pixel.
     let size = size_for(thick + 0.5, has_second);
     let thick = across(size);
     match (is_vertical, edges.left, edges.top) {
@@ -233,21 +233,21 @@ pub enum Side {
     Right,
 }
 
-/// The window beside the text. It has room for the strip in its middle and for
-/// what opens from that on either side; what is not used is cut away.
+/// The window beside the text. It has the strip in its middle and room for a
+/// panel on either side of it. The unused parts are cut off.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Tools {
     pub window: RECT,
-    /// Of the text that these are on.
+    /// The side of the text that the strip is on.
     pub side: Side,
     pub strip: Bounds<Pixels>,
-    /// The part of the screen that is free, seen from the window.
+    /// The work area of the screen, relative to the window.
     work: Bounds<Pixels>,
     text: Bounds<Pixels>,
 }
 
 impl Tools {
-    /// `length` is that of the strip.
+    /// `length` is the length of the strip.
     pub fn beside(text: RECT, length: f32, is_vertical: bool, work: RECT, scale: f32) -> Self {
         let to_logical = |rect: RECT, from: POINT| {
             let size = size_of_rect(rect);
@@ -308,7 +308,7 @@ impl Tools {
         }
     }
 
-    /// Something in the place of the strip.
+    /// Bounds for something that is shown in place of the strip.
     pub fn instead(&self, size: Size<Pixels>) -> Bounds<Pixels> {
         within(
             beside(self.text, size, px(GAP), self.side),
@@ -317,8 +317,8 @@ impl Tools {
         )
     }
 
-    /// Something that belongs to a button of the strip: on the side away from
-    /// the text, or on the other one if it is too large for that.
+    /// Bounds for the panel or tooltip of a button on the strip: on the side
+    /// away from the text, or on the other side if it does not fit there.
     pub fn beyond(&self, button: Bounds<Pixels>, size: Size<Pixels>, gap: f32) -> Bounds<Pixels> {
         let along = |side| {
             let mut bounds = beside(self.strip, size, px(gap), side);
@@ -350,7 +350,7 @@ impl Tools {
         within(bounds, self.work, px(MARGIN))
     }
 
-    /// A part of the window in physical pixels.
+    /// Converts bounds in the window to physical pixels, rounded outwards.
     pub fn part(&self, bounds: Bounds<Pixels>, scale: f32) -> RECT {
         let low = |at: Pixels| (at.as_f32() * scale).floor() as i32;
         let high = |at: Pixels| (at.as_f32() * scale).ceil() as i32;
@@ -418,7 +418,8 @@ mod tests {
     #[test]
     fn what_opens_from_the_strip_is_on_the_screen_and_in_the_window() {
         let (side, panel) = (size(px(32.), px(40.)), size(px(340.), px(170.)));
-        // Short text in either corner, with room for the strip above but no more.
+        // Short text in either top corner, with just enough room for the strip
+        // above it.
         for left in [0, 2220] {
             let text = RECT {
                 left,

@@ -1,4 +1,4 @@
-//! Audio files that are played while they load.
+//! Audio files that can be played while they are being downloaded.
 
 use std::{
     io,
@@ -22,46 +22,47 @@ use crate::{
     fetch::{Question, Recent},
 };
 
-/// A reader this far ahead gets there sooner by waiting than by asking again.
+/// If the reader is at most this many bytes ahead of the transfer, waiting is
+/// faster than sending a new request.
 const SOON: u64 = 256 * 1024;
-/// A transfer that breaks off is taken up again this many times in a row.
+/// How many times in a row an interrupted transfer is resumed.
 const RETRIES: u32 = 3;
 const RETRY: Duration = Duration::from_millis(500);
-/// Bytes after which a transfer counts as having worked.
+/// Bytes after which a transfer counts as successful and resets the retry count.
 const STEADY: u64 = 256 * 1024;
-/// There may be this many new addresses within `REFRESH_SPAN`.
+/// The maximum number of address refreshes within `REFRESH_SPAN`.
 const REFRESHES: usize = 3;
 const REFRESH_SPAN: Duration = Duration::from_secs(180);
 const REFRESH_WAIT: Duration = Duration::from_secs(3);
 
-/// The part of a file that is there, and the reader's side of it.
+/// The downloaded part of a file, and the state of its reader.
 pub(crate) struct Download {
     size: u64,
     pub data: Data,
     state: Mutex<State>,
-    /// There may be something else to load now.
+    /// Notified when the loader should check for something to load.
     look: Event,
-    /// Holds the file in the cache once it is part of it.
+    /// The cache entry, once the file has been added to the cache.
     pub kept: OnceLock<Arc<Entry>>,
 }
 
 struct State {
-    /// What is there: in order and not touching.
+    /// The downloaded ranges, sorted and not adjacent to each other.
     have: Vec<Range<u64>>,
-    /// Where the reader is.
+    /// The position of the reader.
     reading: u64,
-    /// The reader needs the byte at `reading`, which is not there.
+    /// The reader is waiting for the byte at `reading`.
     waiting: bool,
-    /// More than one for a moment, when one reader takes over from another.
+    /// Briefly contains more than one waker when a new reader takes over.
     readers: Vec<Waker>,
-    /// Nothing is loaded ahead beyond this.
+    /// The offset up to which the loader may load ahead.
     limit: u64,
     purpose: Purpose,
     failed: Option<Error>,
 }
 
 impl State {
-    /// The first part that is missing at `from` or after it.
+    /// The first missing range at or after `from`.
     fn gap(&self, from: u64, size: u64) -> Option<Range<u64>> {
         let mut start = from;
         for there in &self.have {
@@ -107,12 +108,12 @@ impl Download {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        // Nothing that can panic runs in the middle of a change.
+        // No code that can panic runs in the middle of a change.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Lets the loader go on up to `limit`. What the reader waits for is
-    /// loaded in any case.
+    /// Allows the loader to load ahead up to `limit`. Data the reader is waiting
+    /// for is loaded regardless of the limit.
     pub fn allow(&self, limit: u64, purpose: Purpose) {
         let mut state = self.state();
         state.limit = limit.min(self.size);
@@ -125,20 +126,21 @@ impl Download {
         self.state().gap(0, self.size).is_none()
     }
 
-    /// Whether the reader needs something that is not there.
+    /// Whether the reader is waiting for data that has not been loaded.
     pub fn is_waited_for(&self) -> bool {
         self.state().waiting
     }
 
-    /// The part that is there around a position; empty if that is not.
+    /// The loaded range that contains a position, or an empty range if the
+    /// position has not been loaded.
     pub fn buffered(&self, at: u64) -> Range<u64> {
         let state = self.state();
         let around = state.have.iter().find(|there| there.contains(&at));
         around.cloned().unwrap_or(at..at)
     }
 
-    /// What to load next, waiting until there is something. `None` when all of
-    /// it is there.
+    /// The next range to load. Waits until there is one. `None` once the file is
+    /// complete.
     async fn wanted(&self) -> Option<(Range<u64>, Purpose)> {
         loop {
             let look = self.look.listen();
@@ -154,7 +156,7 @@ impl Download {
                     let end = gap.end.min(limit);
                     (gap.start < end).then_some(gap.start..end)
                 });
-                // What a jump left out makes the file complete.
+                // Once the rest is loaded, fill the gaps left by seeking.
                 let behind = || state.gap(0, self.size).filter(|_| state.limit == self.size);
                 if let Some(range) = ahead.or_else(behind) {
                     return Some((range, state.purpose));
@@ -164,8 +166,8 @@ impl Download {
         }
     }
 
-    /// Waits until the reader needs something that a transfer that has come to
-    /// `at` will not reach soon.
+    /// Waits until the reader needs data that a transfer currently at `at` will
+    /// not reach soon.
     async fn strayed(&self, at: u64) {
         loop {
             let look = self.look.listen();
@@ -193,8 +195,9 @@ impl Download {
         self.data.write_at(at, bytes)?;
         let mut state = self.state();
         state.insert(at..at + bytes.len() as u64);
-        // The reader may take its time to come back. Until then it must not
-        // look as if it waited behind the transfer, which would end it.
+        // The reader may not poll again for a while. Clear `waiting` now;
+        // otherwise `strayed` would assume that the reader is waiting for data
+        // behind the transfer and end it.
         let reading = state.reading;
         if state.have.iter().any(|there| there.contains(&reading)) {
             state.waiting = false;
@@ -209,7 +212,7 @@ impl Download {
         state.wake();
     }
 
-    /// Makes up for a failure: what is missing is loaded after all.
+    /// Clears a failure so that the loader continues.
     pub fn revive(&self) {
         self.state().failed = None;
         self.look.notify(usize::MAX);
@@ -263,32 +266,32 @@ impl ByteSource for Download {
     }
 }
 
-/// Loads a file.
+/// Downloads a file.
 pub(crate) struct Loader {
     pub download: Arc<Download>,
     pub backend: Arc<dyn Playback>,
     pub clock: Arc<dyn Clock>,
     pub recent: Arc<Recent>,
     pub media: Media,
-    /// What `media` is the answer to.
+    /// The request that returned `media`.
     pub question: Question,
     pub duration: Duration,
-    /// When new addresses were asked for.
+    /// When new addresses were requested.
     pub refreshes: Vec<Instant>,
 }
 
 enum Trouble {
-    /// The server does not send the file.
+    /// The server refused to send the file.
     Refused(Error),
-    /// It stopped in the middle of it.
+    /// The transfer was interrupted.
     Broken(Error),
-    /// The bytes cannot be put away.
+    /// The data could not be written.
     Storage(Error),
 }
 
 impl Loader {
-    /// Returns once the file is complete, with what is known about it. After a
-    /// failure it waits for [`Download::revive`].
+    /// Returns the media once the file is complete. After a failure, waits for
+    /// [`Download::revive`].
     pub async fn run(mut self) -> Media {
         let mut failures = 0;
         while let Some((range, purpose)) = self.download.wanted().await {
@@ -315,8 +318,8 @@ impl Loader {
                     error
                 }
             };
-            // There may still be something to play. The network may be back when
-            // that is over.
+            // If there is buffered data left to play, hold the error back: the
+            // network may be back by the time the buffer runs out.
             if self.download.is_waited_for() {
                 self.download.fail(error);
                 self.download.revived().await;
@@ -328,8 +331,8 @@ impl Loader {
         self.media
     }
 
-    /// Loads a part, or less of it when the reader goes elsewhere. Also tells
-    /// how far it came.
+    /// Loads a range, or less if the reader moves elsewhere. Also returns the
+    /// offset it reached.
     async fn transfer(&self, range: Range<u64>, purpose: Purpose) -> (u64, Result<(), Trouble>) {
         let download = &self.download;
         let (mut at, end) = (range.start, range.end);
@@ -367,7 +370,7 @@ impl Loader {
         (at, Ok(()))
     }
 
-    /// Gets a new address for the same file.
+    /// Requests a new address for the same file.
     async fn refresh(&mut self) -> Result<()> {
         let refused = |why: &str| Err(Error::new(ErrorKind::Expired, why));
         let now = self.clock.now();
@@ -375,18 +378,18 @@ impl Loader {
         let allowed = before.is_none_or(|at| now.duration_since(self.refreshes[at]) > REFRESH_SPAN);
         self.refreshes.push(now);
         if !allowed {
-            return refused("the address stops working again and again");
+            return refused("the address expired too many times");
         }
         let answer = self.backend.media(MediaRequest {
             scene: Scene::Elsewhere,
             ..self.question.request
         });
         let Some(media) = unless(self.clock.sleep(REFRESH_WAIT), answer).await else {
-            return refused("no new address came in time");
+            return refused("timed out while requesting a new address");
         };
         let media = media?;
         if media.md5.is_none() || media.md5 != self.media.md5 {
-            return refused("the new address is for another file");
+            return refused("the new address points to a different file");
         }
         self.media = media;
         self.recent.put(self.question, &self.media, now);
@@ -394,7 +397,7 @@ impl Loader {
     }
 }
 
-/// `None` if `stop` is ready before `work` is.
+/// Runs `work`. Returns `None` if `stop` completes first.
 pub(crate) async fn unless<T>(
     stop: impl Future<Output = ()>,
     work: impl Future<Output = T>,
@@ -417,21 +420,21 @@ mod tests {
 
     #[test]
     fn a_slow_reader_does_not_end_the_transfer_that_feeds_it() {
-        let data = Data::memory(1 << 20).expect("it is small");
+        let data = Data::memory(1 << 20).expect("small enough for memory");
         let download = Download::new(1 << 20, data);
         let mut cx = Context::from_waker(Waker::noop());
         let mut buf = [0; 100];
         assert!(download.poll_read_at(&mut cx, 0, &mut buf).is_pending());
 
-        // More than it waited for arrives before it looks again.
-        download.write(0, &[1; 8192]).expect("in memory");
+        // More data than the reader is waiting for arrives before it polls again.
+        download.write(0, &[1; 8192]).expect("written to memory");
         assert!(!download.is_waited_for());
         assert!(future::block_on(future::poll_once(download.strayed(8192))).is_none());
 
         let read = download.poll_read_at(&mut cx, 0, &mut buf);
         assert!(matches!(read, Poll::Ready(Ok(100))));
 
-        // Going far away does end it.
+        // Seeking far away does end it.
         assert!(
             download
                 .poll_read_at(&mut cx, 8192 + 2 * SOON, &mut buf)

@@ -1,5 +1,5 @@
-//! Better files for songs that are on this machine in a lower quality than the
-//! user wants downloads in.
+//! Better files for local songs whose quality is below the download quality in
+//! the settings.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,18 +17,18 @@ use crate::shell::route::Route;
 use crate::text::{common, files_upgrade as text};
 use crate::words;
 
-/// So many songs are in one question to the service.
+/// Maximum number of songs per request.
 const LOT: usize = 500;
 
-/// The songs that there is something better of, for this account.
+/// The songs that this account can download in a better quality.
 #[derive(Clone, Default)]
 pub struct Plan {
     pub songs: Vec<Upgrade>,
-    /// What that probably takes on the disk.
+    /// Estimated size of the new files.
     pub bytes: u64,
 }
 
-/// The ones of these whose files are not as good as the user wants them.
+/// Returns the songs whose files are below the wanted quality.
 fn low(songs: impl IntoIterator<Item = SongId>, cx: &App) -> Vec<(SongId, Quality)> {
     let wanted = services(cx).settings.read(cx).downloads.quality;
     let engine = &services(cx).engine;
@@ -42,7 +42,7 @@ fn low(songs: impl IntoIterator<Item = SongId>, cx: &App) -> Vec<(SongId, Qualit
         .collect()
 }
 
-/// Whether there is a reason to look for better files of these.
+/// Whether any of these songs has a file below the wanted quality.
 pub fn is_low(songs: impl IntoIterator<Item = SongId>, cx: &App) -> bool {
     !low(songs, cx).is_empty()
 }
@@ -69,7 +69,8 @@ impl Plan {
     }
 }
 
-/// Asks the service what there is of them. `tell` is told how far that is.
+/// Asks the service which songs have a better version. Calls `tell` with the
+/// number of songs checked so far.
 pub async fn look(
     files: Vec<(SongId, Quality)>,
     mut tell: impl FnMut(usize, &mut App),
@@ -91,8 +92,8 @@ pub async fn look(
     Ok(plan)
 }
 
-/// Puts them on the list of downloads, and says so. `title` is that of the only
-/// one.
+/// Adds the songs to the downloads and shows a toast. `title` is set if there is
+/// only one song.
 pub fn begin(plan: Plan, title: Option<Arc<str>>, cx: &mut App) {
     let quality = services(cx).settings.read(cx).downloads.quality;
     let answer = services(cx).engine.downloads().upgrade(plan.songs, quality);
@@ -112,7 +113,7 @@ pub fn begin(plan: Plan, title: Option<Arc<str>>, cx: &mut App) {
     .detach();
 }
 
-/// Has better files of a few songs downloaded, or says that there are none.
+/// Downloads better files for a few songs, or shows that there are none.
 pub fn upgrade(songs: Vec<SongId>, title: Option<Arc<str>>, cx: &mut App) {
     let files = low(songs, cx);
     cx.spawn(async move |cx| {
@@ -131,7 +132,7 @@ pub fn upgrade(songs: Vec<SongId>, title: Option<Arc<str>>, cx: &mut App) {
     .detach();
 }
 
-/// Looks for better files of all that was downloaded, and asks.
+/// Looks for better files of all downloaded songs and asks before downloading.
 pub fn upgrade_downloads(cx: &mut App) {
     let state = shelf(cx).read(cx).downloads().clone();
     let songs = state.files().iter().filter_map(|file| match &*file.item {
@@ -142,7 +143,7 @@ pub fn upgrade_downloads(cx: &mut App) {
     dialogs::upgrade(files, cx);
 }
 
-/// The same for the music library.
+/// Like [`upgrade_downloads`], but for the music library.
 pub fn upgrade_library(cx: &mut App) {
     let state = shelf(cx).read(cx).local().clone();
     let songs = state.songs.all().iter();
@@ -162,7 +163,8 @@ mod tests {
 
         let songs = lapis_fixtures::picks(SongId(100_321), 5).songs;
         let cases = [
-            // What it has, the best there is, and what the account may keep.
+            // The current quality, the best available, and the best this account
+            // can download.
             (Standard, Some(HiRes), Some(HiRes)),
             (ExHigh, Some(HiRes), Some(ExHigh)),
             (ExHigh, Some(HiRes), None),
@@ -182,7 +184,7 @@ mod tests {
             panic!("{} songs", plan.songs.len());
         };
         assert_eq!((item.track(), *from), (Track::Song(first.id), Standard));
-        // No better than the user wants it.
+        // Limited to the quality the user wants.
         assert_eq!(plan.bytes, guess_size(Lossless, first.duration));
     }
 }

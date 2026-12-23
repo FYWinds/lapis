@@ -1,6 +1,6 @@
-//! What goes on below the large covers: a grid of playlists, a few songs of
-//! several kinds, what is new, the charts, podcasts. Each part is a question
-//! of its own and can fail alone.
+//! The part of the home page below the large covers: a grid of playlists,
+//! several groups of songs, new releases, charts and podcasts. Each section
+//! has a separate request and can fail independently.
 
 use std::sync::Arc;
 
@@ -28,7 +28,7 @@ use crate::text::{common, home as text};
 use crate::things::cards;
 use crate::things::song_rows::Group;
 
-/// Rows of cards on a page that has more to say.
+/// Row limit of the playlist grid, because more sections follow below it.
 const ROWS: usize = 2;
 const SONGS: usize = 12;
 
@@ -47,7 +47,6 @@ impl Below {
     }
 }
 
-/// How many songs stand side by side.
 fn song_columns(width: f32) -> usize {
     match width {
         ..860. => 2,
@@ -73,7 +72,7 @@ pub fn set_source(name: &str) -> Source {
     }
 }
 
-/// Plays all of a few songs, or pauses them.
+/// Button that plays a group of songs, or pauses it.
 pub fn play_all(id: &'static str, group: &Group, cx: &App) -> Button {
     let (icon, label) = if group.playing(cx) == Some(true) {
         (IconName::PauseFilled, common::pause())
@@ -119,7 +118,7 @@ impl Below {
         stand.draw("playlists", title, name, loading, window, cx)
     }
 
-    /// A few songs that are played together.
+    /// A section of songs that can be played as one group.
     fn songs(
         &self,
         kind: HomeKind,
@@ -159,7 +158,7 @@ impl Below {
         })
     }
 
-    /// New songs and new albums, side by side where there is room.
+    /// New songs and new albums, side by side if the page is wide enough.
     fn releases(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let width = page_width(window, cx).as_f32();
         let (stacked, wide) = (width < 660., width >= 1300.);
@@ -228,14 +227,14 @@ impl Below {
         };
         let songs = songs.into_iter().take(6).map(Arc::new);
         let rows = Group::new(songs, set_source(text::new_songs())).rows(window, cx);
-        // The first one is in front already.
+        // The first album is already shown as a large cover.
         let albums = albums.iter().skip(1).take(most);
         let albums: Vec<_> = albums
             .map(|album| cards::album(album, CardShape::Row, px(each), window, cx))
             .collect();
         let songs = (!rows.is_empty()).then(|| {
             let section = Section::new("new-songs", text::new_songs()).child(songs_in(1, rows));
-            // The chart of new songs has more of them.
+            // The chart of new songs has more of them, so link to it.
             let mut charts = self.data.read(cx).all_charts(cx);
             match charts.find(|chart| chart.title.contains("新歌")) {
                 Some(chart) => {
@@ -289,7 +288,7 @@ impl Below {
 
     fn podcasts(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
         let kind = HomeKind::EpisodePicks;
-        // Another batch comes where the last one goes.
+        // The current batch fades out while the next one loads.
         let is_leaving = self.data.read(cx).awaits_another(kind);
         let stand = section(&self.data, kind, cx).map(|section| {
             let HomeContent::Episodes(episodes) = section?.content else {
@@ -336,7 +335,7 @@ impl Below {
         )
     }
 
-    /// What is on this machine, while nothing else can be had.
+    /// The content shown while offline: a message and the latest downloads.
     fn offline(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let data = self.data.clone();
         let message = Message::new(IconName::WifiOff, common::no_network())

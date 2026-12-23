@@ -1,14 +1,14 @@
-//! What a client tells the service about the computer: which device it is
-//! ([`Identity`]), and which Windows it runs ([`os_version`]).
+//! The information about the computer that a client sends to the service: the
+//! device ([`Identity`]) and the Windows version ([`os_version`]).
 //!
-//! [`Identity::from_machine`] computes the same values the service's own client
-//! would on this computer. [`Identity::random`] makes up a device instead, for
-//! people who do not want theirs known.
+//! [`Identity::from_machine`] computes the same values as the official client on
+//! this computer. [`Identity::random`] generates a random device for people who
+//! do not want to reveal their own.
 //!
-//! The two are apart because they live for different times. An identity has to
-//! stay the same, so it is made once and saved. The Windows version changes
-//! with every upgrade, so a saved one would go stale; the service's own client
-//! asks for it at each start.
+//! The two are separate because they have different lifetimes. An identity must
+//! stay the same, so it is created once and saved. The Windows version changes
+//! with every upgrade, so a saved value would become outdated. The official
+//! client reads it at every start.
 
 mod derive;
 mod system;
@@ -19,31 +19,32 @@ use serde::{Deserialize, Serialize};
 
 pub use system::os_version;
 
-/// Which device this is.
+/// The identity of a device.
 ///
-/// Make one once, save it, and load it from then on. A second one differs as
-/// soon as a network card, a disk or their order changed, and a random one
-/// differs always; to the service that is another device, and a session belongs
-/// to the device it was started on.
+/// Create it once, save it, and load it from then on. A new one can differ if a
+/// network card, a disk or their order has changed, and a random one is always
+/// different. The service treats a different identity as another device, and a
+/// session belongs to the device on which it was started.
 ///
-/// The Windows version is not part of it: see [`os_version`].
+/// The Windows version is not included; see [`os_version`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
-    /// 52 upper-case hex digits, or 40 on a machine without a network card.
+    /// 52 uppercase hex digits, or 40 on a machine without a network card.
     pub device_id: String,
-    /// Four segments separated by `@@@`: the address of a network card, the
-    /// serial number of a disk, nothing, and a digest of both and the model.
+    /// Four segments separated by `@@@`: the address of a network card, the serial
+    /// number of a disk, an empty segment, and a digest of the first two and the
+    /// model.
     pub client_sign: String,
-    /// The model name of the machine; may be empty, and may contain spaces and
-    /// any other character its maker put there.
+    /// The model name of the machine. May be empty, and may contain spaces and any
+    /// other characters chosen by the manufacturer.
     pub mode: String,
 }
 
 impl Identity {
-    /// Derives the identity from this machine and the Windows user. What cannot
-    /// be read is left out or replaced the way the format provides for.
+    /// Derives the identity from this machine and the Windows user. Values that
+    /// cannot be read are omitted or replaced as the format specifies.
     ///
-    /// Asks drivers, so it can take a while: keep it off the interface thread.
+    /// Queries drivers, which can take a while, so do not call it on the UI thread.
     pub fn from_machine() -> Self {
         let bios = system::bios();
         let mac = derive::mac_segment(system::permanent_mac());
@@ -64,11 +65,13 @@ impl Identity {
         }
     }
 
-    /// Makes up a device in the same format: one network card, one NVMe disk,
-    /// no model name. [`os_version`] goes with it as with a real one.
+    /// Generates a random device in the same format, with one network card, one
+    /// NVMe disk and no model name. Use it together with [`os_version`], like a
+    /// real one.
     pub fn random() -> Self {
         let mut mac: derive::Mac = random_bytes();
-        // Real cards have neither the group bit nor the "assigned locally" bit.
+        // Real cards have neither the multicast bit nor the "locally administered"
+        // bit set.
         mac[0] &= !0b11;
         let digits = u64::from_ne_bytes(random_bytes());
         let serial = format!(
@@ -90,8 +93,8 @@ impl Identity {
     }
 }
 
-/// Says nothing about the values: they identify a person's computer and do not
-/// belong in a log.
+/// Does not print the values, because they identify a person's computer and must
+/// not appear in logs.
 impl fmt::Debug for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Identity").finish_non_exhaustive()
@@ -110,8 +113,8 @@ mod tests {
 
     #[test]
     fn random_identities_have_the_real_format() {
-        // Several, because a rule that rejects some serials would only show now
-        // and then.
+        // Several rounds, because a rule that rejects only some serial numbers
+        // would rarely show in a single one.
         for _ in 0..100 {
             let identity = Identity::random();
             assert_eq!(identity.device_id.len(), 52);

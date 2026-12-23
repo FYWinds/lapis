@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Records which component painted where, for the development pick tool.
+# Records where each component is painted, for the development pick tool.
 devtools = []
 
 [dependencies]

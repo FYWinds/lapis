@@ -1,6 +1,6 @@
 [package]
 name = "lapis-api"
-description = "Talks to the music service: request format, sign-in, catalogue and stream addresses"
+description = "Talks to the music service: request format, sign-in, catalog and stream URLs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Asking endpoints as they are, to find out what they answer. Never in the app.
+# Calls endpoints directly to inspect their answers. Never enabled in the app.
 probe = []
 
 [dependencies]
@@ -24,8 +24,8 @@ getrandom.workspace = true
 hmac = "0.13.0"
 http-body-util = "0.1.5"
 httpdate = "1.0.4"
-# For the one request whose headers have to be exactly those they should be; the
-# rest goes through "reqwest", which is made of the same parts.
+# For the one request that needs exact control over its headers. Everything else
+# uses "reqwest", which is built on the same crates.
 hyper = { version = "1.13.1", features = ["client", "http1"] }
 hyper-tls = "0.6.0"
 hyper-util = { version = "0.1.22", features = ["client-legacy", "client-proxy", "client-proxy-system", "http1", "tokio"] }
@@ -40,15 +40,15 @@ md-5.workspace = true
 native-tls = "0.2.18"
 num-bigint = "0.4.8"
 percent-encoding = "2.3.2"
-# The system's own TLS: no C code to build, and the certificates the user trusts.
+# The system's TLS: no C code to build, and it uses the certificates the user trusts.
 reqwest = { workspace = true, features = ["http2", "native-tls", "socks", "system-proxy"] }
-# "raw_value": one malformed record must not take the whole list with it.
+# "raw_value": one malformed record must not make the whole list fail.
 serde_json = { workspace = true, features = ["raw_value"] }
 serde.workspace = true
 sha1.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tower-service = "0.3.3"
-# The files that reports are sent in are one stream of it, cut into pieces.
+# Report files are sent as pieces of one continuous zstd stream.
 zstd = { version = "0.14.3", default-features = false }
 
 [[example]]

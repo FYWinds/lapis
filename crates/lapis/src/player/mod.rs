@@ -1,5 +1,5 @@
-//! The full page of what plays. It lies over the shell, grows out of the player
-//! bar or out of the panel beside the page, and goes back there.
+//! The full page of the player. It covers the shell, expands from the player
+//! bar or the side panel, and collapses back into it.
 
 mod bake;
 mod flight;
@@ -50,57 +50,57 @@ use crate::text::common;
 const OPEN: Duration = Duration::from_millis(560);
 const SWITCH: Duration = Duration::from_millis(600);
 const SHEET: Duration = Duration::from_millis(500);
-/// The glass with the lyrics slides in and out for so long.
+/// How long the glass panel with the lyrics takes to slide in or out.
 const PANEL: Duration = Duration::from_millis(560);
-/// The page is opaque after this part of the way.
+/// The page is opaque after this share of the opening animation.
 const SHOWN: f32 = 0.2;
-/// How far its contents rise with it.
+/// How far the contents move up while the page opens.
 const RISE: f32 = 56.;
 
 const STYLES: [PageStyle; 3] = [PageStyle::Split, PageStyle::Lyrics, PageStyle::Cover];
 
-/// Where the page comes from and goes back to.
+/// Where the page expands from and collapses to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Door {
     Bar,
     Panel,
 }
 
-/// What lies over the right side of the page.
+/// The content of the sheet over the right side of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sheet {
     Queue,
     Comments,
 }
 
-/// From one style to another.
+/// A transition from one style to another.
 #[derive(Clone, Copy)]
 struct Switch {
     from: PageStyle,
     way: Travel,
-    /// Where the current line was before.
+    /// The position of the current line before the switch.
     eye: FocusPoint,
 }
 
-/// How far everything on the page has come, for one picture of it.
+/// The state of all animations on the page for one frame.
 struct Moment {
     window: Rect,
     geometry: Geometry,
     /// Why there are no lyrics, if there are none.
     lack: Option<Lack>,
-    /// How much of the way from the shell is behind it.
+    /// Progress of the opening animation, from 0 to 1.
     done: f32,
     is_travelling: bool,
-    /// How much of the glass with the lyrics is there.
+    /// How far the panel with the lyrics is open, from 0 to 1.
     open: f32,
-    /// How it goes from one style to another, and how far that is.
+    /// The current switch between styles and its progress.
     switch: Option<(Switch, f32)>,
-    /// The next picture is another one.
+    /// Whether an animation needs another frame.
     is_moving: bool,
 }
 
 impl Moment {
-    /// How much of the page is seen over the shell.
+    /// Returns the opacity of the page over the shell.
     fn seen(&self) -> f32 {
         (self.done / SHOWN).min(1.)
     }
@@ -113,14 +113,15 @@ pub struct PlayerPage {
     words: Entity<CurrentLyrics>,
     door: Door,
     way: Travel,
-    /// Whether the shell knows that the cover is away.
+    /// Whether the shell has been told to hide its cover.
     flying: bool,
     style: PageStyle,
     switch: Option<Switch>,
-    /// Whether the glass with the lyrics is there.
+    /// Opens and closes the glass panel with the lyrics.
     glass: Travel,
     sheet: Travel,
-    /// The one in the sheet, also while that is closing, and the one before.
+    /// The content of the sheet, kept while the sheet closes. `left_sheet` is
+    /// the previous content and when it was replaced.
     in_sheet: Sheet,
     left_sheet: Option<(Sheet, Instant)>,
     grounds: Grounds,
@@ -128,25 +129,26 @@ pub struct PlayerPage {
     lyrics: Entity<LyricsView>,
     island: Entity<Island>,
     queue: Entity<QueuePane>,
-    /// In the place of the lyrics while an episode plays.
+    /// Shown in place of the lyrics while an episode is playing.
     about: Entity<EpisodeView>,
-    /// From when they were first looked at.
+    /// Created when the comments are opened for the first time.
     comments: Option<Entity<CommentsPane>>,
-    /// The size of the window the lyrics were laid out in.
+    /// The geometry and style the lyrics were last laid out for.
     laid_out: Option<(Geometry, PageStyle)>,
     navigator: Entity<Navigator>,
-    /// How many pages the shell had turned when this one opened.
+    /// The last known [`Navigator::turns`], used to notice navigation in the
+    /// shell.
     turns: usize,
     hold: Hold,
     _watching: [Subscription; 4],
 }
 
-/// Opens the page, if something plays.
+/// Opens the page if there is a current track.
 pub fn open(door: Door, cx: &mut App) {
     with(cx, move |page, cx| page.open(door, cx));
 }
 
-/// Opens it or closes it, for the key that does both.
+/// Opens or closes the page, for the shortcut that does both.
 pub fn toggle(cx: &mut App) {
     with(cx, |page, cx| {
         if page.is_open() {
@@ -157,7 +159,7 @@ pub fn toggle(cx: &mut App) {
     });
 }
 
-/// Goes back to the shell, for what is to be seen there.
+/// Closes the page in order to show something in the shell.
 pub fn leave(cx: &mut App) {
     with(cx, |page, cx| {
         if page.is_open() {
@@ -167,14 +169,15 @@ pub fn leave(cx: &mut App) {
     });
 }
 
-/// Whether it is there or on its way: the keys are not for what is below.
+/// Returns whether the page is open or opening. Shortcuts must not reach the
+/// shell below it then.
 pub fn is_open(cx: &App) -> bool {
     let page = installed::get::<PlayerPage>(cx);
     page.is_some_and(|page| page.read(cx).is_open())
 }
 
 fn with(cx: &mut App, change: impl FnOnce(&mut PlayerPage, &mut Context<PlayerPage>) + 'static) {
-    // Called from what the page itself has on it as well.
+    // Deferred, because elements on the page itself call this as well.
     cx.defer(|cx| installed::with(cx, change));
 }
 
@@ -229,7 +232,7 @@ impl PlayerPage {
             cx.observe(&navigator, |this, navigator, cx| {
                 let turns = navigator.read(cx).turns();
                 if std::mem::replace(&mut this.turns, turns) != turns && this.is_open() {
-                    // Somebody wants to see something else.
+                    // The user has navigated to something else.
                     this.door = Door::Bar;
                     this.close(cx);
                 }
@@ -271,7 +274,7 @@ impl PlayerPage {
         }
     }
 
-    /// Gives up its pictures, for a page that goes itself.
+    /// Releases the images. Call this before the page is dropped.
     pub fn let_go(&self, cx: &mut App) {
         (self.grounds.bakery).update(cx, |bakery, cx| bakery.let_go(cx));
     }
@@ -280,7 +283,8 @@ impl PlayerPage {
         self.way.comes()
     }
 
-    /// Whether the shell is on screen, and how far it has gone back.
+    /// Returns the progress of the opening animation while the shell is still
+    /// visible.
     pub fn uncovered(&self) -> Option<f32> {
         let done = self.way.value();
         (done < 1.).then_some(done)
@@ -310,8 +314,8 @@ impl PlayerPage {
         cx.notify();
     }
 
-    /// One step back: what lies over the page, then the page. Says whether
-    /// there was one.
+    /// Closes the sheet over the page, or the page itself if there is no sheet.
+    /// Returns whether there was anything to close.
     pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.is_open() {
             return false;
@@ -343,7 +347,7 @@ impl PlayerPage {
         cx.notify();
     }
 
-    /// The covers of the shell are not drawn while one of them is on its way.
+    /// Hides the cover in the shell while the page animates it.
     fn set_flying(&mut self, flying: bool, cx: &mut Context<Self>) {
         self.flying = flying;
         let from = flying.then_some(self.door);
@@ -369,7 +373,7 @@ impl PlayerPage {
         if let Some(switch) = &mut self.switch
             && switch.from == style
         {
-            // Back again from wherever it is.
+            // Switching back continues from the current state.
             let before = std::mem::replace(&mut self.style, style);
             let done = switch.way.value();
             let mut way = Travel::at(1. - done, SWITCH);
@@ -398,12 +402,12 @@ impl PlayerPage {
         }
     }
 
-    /// The cover on its way.
+    /// The cover while it is moving.
     fn flyer(&self, flyer: Flyer, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let now = Now::get(cx)?;
         let Flyer { at, radius, full } = flyer;
-        // The one in the size it is going to have, or a small one until that
-        // is there, or where that is nearer.
+        // Use the cover in its final size, or a small one until that has loaded
+        // or while the cover is drawn small.
         let large = artwork::cover(&now.artwork, now.seed, px(full.round()), window, cx);
         let is_small = at.width < 90. || matches!(large, CoverArt::Loading);
         let art = if is_small {
@@ -452,7 +456,7 @@ impl PlayerPage {
             .font(theme.font())
             .text_size(theme.text_small)
             .text_color(theme.ink(0.5))
-            // What can be pressed is not part of what moves the window.
+            // Clickable elements must not be part of the window's drag area.
             .child(div().occlude().child(collapse))
             .children(now::source_line("page-source", theme.ink(0.72), cx))
     }
@@ -473,7 +477,8 @@ impl PlayerPage {
             let pane = match &self.comments {
                 Some(pane) => pane.clone(),
                 None => {
-                    // What was begun to be written in the panel goes on here.
+                    // Shared with the side panel, so that a draft started there
+                    // is still available here.
                     let comments = (self.panel).update(cx, |panel, cx| panel.comments(window, cx));
                     let this = cx.weak_entity();
                     let pane = cx.new(|cx| {
@@ -550,7 +555,7 @@ impl PlayerPage {
     }
 }
 
-/// Something in the page, which keeps its picture while the page rests.
+/// A view on the page, which is cached while nothing on the page moves.
 fn part(view: AnyView, rests: bool) -> AnyElement {
     if rests {
         view.cached(StyleRefinement::default().size_full())
@@ -560,7 +565,7 @@ fn part(view: AnyView, rests: bool) -> AnyElement {
     }
 }
 
-/// What is clipped to a place in the window while it grows to all of it.
+/// Clips the content of the page to a rectangle that grows to the whole window.
 fn window_on(content: AnyElement, at: Rect, radius: f32, opacity: f32, whole: Rect) -> AnyElement {
     let bounds = at.bounds();
     let content = div()
@@ -585,15 +590,16 @@ fn window_on(content: AnyElement, at: Rect, radius: f32, opacity: f32, whole: Re
 }
 
 impl PlayerPage {
-    /// Has everything go on to this moment, and those on the page and in the
-    /// shell know. `None` while there is nothing of the page.
+    /// Advances the animations to the current time and updates the shell
+    /// accordingly. Returns `None` while the page is completely closed.
     fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Moment> {
         self.hold.follow(self.is_open(), window, cx);
         let done = self.way.value();
         let is_travelling = self.way.is_moving();
         if self.flying && !is_travelling {
             self.flying = false;
-            // Whoever is told while a frame is drawn is not drawn again.
+            // Deferred, because a view that is notified while a frame is being
+            // drawn is not redrawn.
             let this = cx.entity();
             window.defer(cx, move |_, cx| {
                 this.update(cx, |this, cx| {
@@ -643,7 +649,7 @@ impl PlayerPage {
         Some(moment)
     }
 
-    /// How far the contents are below their places.
+    /// Returns how far the contents are below their final position.
     fn rise(&self, moment: &Moment) -> f32 {
         match self.door {
             Door::Bar => RISE * (1. - moment.done),
@@ -651,7 +657,8 @@ impl PlayerPage {
         }
     }
 
-    /// Where the lyrics are now. They are laid out anew for another window.
+    /// Returns the current area of the lyrics. Lays them out again if the
+    /// geometry or the style has changed.
     fn lay_out(&mut self, moment: &Moment, window: &mut Window, cx: &mut Context<Self>) -> Rect {
         let Moment { geometry, open, .. } = *moment;
         let stand = geometry.lyrics(self.style);
@@ -676,7 +683,7 @@ impl PlayerPage {
         area
     }
 
-    /// Where the cover is in a style.
+    /// Returns the resting place of the cover in a style.
     fn rest(&self, style: PageStyle, moment: &Moment, cx: &App) -> Rest {
         let Moment { geometry, .. } = moment;
         let sounds = self.playback.read(cx).snapshot().state == PlayState::Playing;
@@ -697,7 +704,7 @@ impl PlayerPage {
         }
     }
 
-    /// How the cover comes from the shell, or from the style before.
+    /// Returns how the cover moves from the shell or from the previous style.
     fn flight(&self, moment: &Moment, cx: &App) -> Flight {
         let to = self.rest(self.style, moment, cx);
         if moment.is_travelling || moment.done < 1. {
@@ -718,7 +725,7 @@ impl PlayerPage {
         }
     }
 
-    /// Tells the styles how things are. Says for which that is news.
+    /// Passes the current state to the styles. Returns which of them changed.
     fn tell(
         &self,
         moment: &Moment,
@@ -769,8 +776,8 @@ impl PlayerPage {
         changed
     }
 
-    /// The style there is, over the one there was: what is behind, then what
-    /// stands on it.
+    /// Draws the current style over the previous one: first the backgrounds,
+    /// then the contents.
     fn styles(&self, moment: &Moment, changed: [bool; 3]) -> Vec<Div> {
         let rests = |style: PageStyle| !moment.is_moving && !changed[index(style)];
         let ground = |style: PageStyle, opacity: f32| {
@@ -795,7 +802,7 @@ impl PlayerPage {
             return vec![ground(style, 1.), stage(style, 1.)];
         };
         let before = switch.from;
-        // The picture stays above the other one while it travels.
+        // The full-page cover stays on top in both directions.
         let (under, over) = if before == PageStyle::Cover {
             let seen = 1. - smoothstep(0.75, 1., part);
             (ground(style, 1.), ground(before, seen))
@@ -812,8 +819,8 @@ impl PlayerPage {
         ]
     }
 
-    /// The lyrics, or what an episode is about. On their way they keep the
-    /// current line under the eye.
+    /// The lyrics, or the description of an episode. During a transition, the
+    /// current line moves smoothly from its old position to the new one.
     fn verses(
         &self,
         moment: &Moment,

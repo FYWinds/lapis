@@ -1,7 +1,7 @@
-//! What a search found: a little of everything, and every kind for itself. One
-//! page serves all words, so that searching for others changes only what is
-//! found: the old results wait, dimmed, until the new ones are there. What was
-//! found before is kept to come back to.
+//! The search results: an overview and one tab for each kind. A single page is
+//! reused for all searches, so a new search only replaces the results. The old
+//! results stay on screen, dimmed, until the new ones arrive. Results of earlier
+//! searches are kept for when the user goes back.
 
 mod best;
 mod body;
@@ -41,7 +41,7 @@ use crate::text;
 
 static META: ComponentMeta = component_meta!("SearchPage");
 
-/// Below this the tabs stand closer.
+/// Below this page width, the tabs are closer together.
 const NARROW: f32 = 640.;
 
 const SONGS: usize = 5;
@@ -88,11 +88,11 @@ impl Tab {
         }
     }
 
-    /// So many of what is in it, in words.
+    /// The number of results in this tab, as text.
     fn counted(self, total: u32) -> String {
         let count = thousands(total as usize);
         match self {
-            // These have no total.
+            // These tabs have no total.
             Self::All | Self::Lyrics => count,
             Self::Songs => text::common::songs(count),
             Self::Playlists => text::search::playlist_count(count),
@@ -131,9 +131,9 @@ impl Tab {
 }
 
 pub struct SearchPage {
-    /// What was asked for last.
+    /// The latest search.
     term: Term,
-    /// Whose results are drawn.
+    /// The search whose results are on screen.
     shown: Term,
     found: HashMap<Term, Found>,
     tab: Tab,
@@ -149,12 +149,12 @@ struct Open(WeakEntity<SearchPage>);
 
 impl Global for Open {}
 
-/// The page for all words, which may be there already.
+/// Returns the search page. An existing page is reused for the new search.
 pub fn open(term: Term, cx: &mut App) -> Entity<SearchPage> {
     let user = me(cx);
     let open = cx.try_global::<Open>().and_then(|open| open.0.upgrade());
     if let Some(page) = open.filter(|page| page.read(cx).user == user) {
-        // Whoever opens it is the navigator, which is held.
+        // The navigator calls this and is still borrowed, so `turn` has to wait.
         let turned = page.clone();
         cx.defer(move |cx| turned.update(cx, |page, cx| page.turn(term, cx)));
         return page;
@@ -199,9 +199,9 @@ impl SearchPage {
         this
     }
 
-    // Going from one search to another.
+    // Switching between searches.
 
-    /// Another page of the history is open.
+    /// Switches to another search, which may be one from the history.
     fn turn(&mut self, term: Term, cx: &mut Context<Self>) {
         if term == self.term {
             return;
@@ -221,7 +221,7 @@ impl SearchPage {
             self.turned = None;
             self.scroll.jump(offset);
         }
-        // Nobody comes back to what is no longer in the history.
+        // Drop the results of searches that are no longer in the history.
         let shown = self.shown;
         if let Some(navigator) = navigator::installed(cx) {
             let routes: Vec<Route> = navigator.read(cx).routes().collect();
@@ -241,7 +241,7 @@ impl SearchPage {
         self.settle(cx);
     }
 
-    /// Asks for a little of everything, unless that is known.
+    /// Requests the overview unless it is loaded or loading.
     fn ask(&mut self, term: Term, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
@@ -270,7 +270,8 @@ impl SearchPage {
         cx.notify();
     }
 
-    /// The results do not say whether the account has the best match already.
+    /// The search results do not say whether the best match is already in the
+    /// user's collection.
     fn want_collected(&self, overview: &SearchOverview, cx: &mut Context<Self>) {
         use lapis_model::BestMatch;
         let collection = services(cx).collection.clone();
@@ -297,7 +298,7 @@ impl SearchPage {
         });
     }
 
-    /// The first of what is in a tab.
+    /// Requests the first results of a tab.
     fn want(&self, tab: Tab, cx: &mut Context<Self>) {
         if let Some(found) = self.found.get(&self.term) {
             let pieces = found.pieces(tab);
@@ -315,8 +316,8 @@ impl SearchPage {
         self.settle(cx);
     }
 
-    /// Whether there is something to show for the open tab, or a reason why
-    /// not.
+    /// Whether the current tab has something to show, which can also be an error
+    /// or an empty state.
     fn is_ready(&self, term: Term, cx: &App) -> bool {
         let Some(found) = self.found.get(&term) else {
             return false;
@@ -330,7 +331,7 @@ impl SearchPage {
         is_empty || !(found.pieces(self.tab)).is_some_and(|pieces| pieces.is_pending(cx))
     }
 
-    /// Shows the new results once there are any.
+    /// Switches to the new results once they are ready.
     fn settle(&mut self, cx: &mut Context<Self>) {
         if self.term != self.shown && self.is_ready(self.term, cx) {
             self.shown = self.term;
@@ -352,7 +353,7 @@ impl SearchPage {
         self.tab = tab;
         self.turned = Some(Instant::now());
         self.want(tab, cx);
-        // What is on screen may be older.
+        // The results on screen may be from the previous search.
         self.shown = self.term;
         self.scroll.jump(px(0.));
         cx.notify();
@@ -367,7 +368,7 @@ impl SearchPage {
         cx.notify();
     }
 
-    // Drawing.
+    // Rendering.
 
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_narrow = page_width(window, cx) < px(NARROW);
@@ -434,7 +435,7 @@ impl SearchPage {
         )
     }
 
-    /// Says that something else was looked for than what was typed.
+    /// The notice that the service corrected the search terms.
     fn correction(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let found = self.found.get(&self.shown)?;
         let correction = found.overview.value()?.corrected.clone()?;
@@ -517,7 +518,7 @@ impl Render for SearchPage {
             .when(opacity < 1., |results| results.opacity(opacity))
             .children(self.correction(cx))
             .child(body)
-            // Nothing in there is what was asked for.
+            // Block clicks on results of the previous search.
             .when(is_stale, |results| {
                 results.child(div().absolute().inset_0().occlude())
             });

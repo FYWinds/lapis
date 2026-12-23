@@ -1,5 +1,4 @@
-//! New versions of the program: whether there is one, and getting it when the
-//! user wants to have it.
+//! Checks for new versions of the program and downloads them when the user asks.
 
 use std::sync::Arc;
 
@@ -21,24 +20,24 @@ use crate::text::app as text;
 
 #[derive(Clone, Default)]
 pub enum Stage {
-    /// Since the program was started nobody has.
+    /// Not checked since the program started.
     #[default]
     Unasked,
     Asking,
-    /// No version was ever published.
+    /// There are no releases.
     Nowhere,
     Newest,
     Failed(Trouble),
-    /// And why it could not be loaded, if that was tried.
+    /// The error is set if a download was tried and failed.
     New(Arc<Release>, Option<Trouble>),
     Loading(Arc<Release>, Progress),
-    /// It takes over at the next start.
+    /// Downloaded. It is installed at the next start.
     Ready(Arc<Release>),
 }
 
-/// A version on its way.
+/// A download in progress.
 pub struct Load {
-    /// Ends when nothing more is to come.
+    /// Closed when the download ends.
     pub progress: Receiver<Progress>,
     pub done: Task<Result<(), Trouble>>,
 }
@@ -47,9 +46,9 @@ pub struct Load {
 pub struct Updates {
     stage: Stage,
     asked_at: Option<i64>,
-    /// Whether previews were among what was looked at.
+    /// Whether the last check included preview builds.
     with_previews: bool,
-    /// The next version is to begin when this one ends.
+    /// Whether to start the new version when this one exits.
     is_leaving: bool,
     work: Option<Task<()>>,
 }
@@ -58,11 +57,11 @@ struct Installed(Entity<Updates>);
 
 impl Global for Installed {}
 
-/// Call once, when the settings are there.
+/// Call this once, after the settings have been loaded.
 pub fn start(cx: &mut App) {
     let settings = services(cx).settings.clone();
-    // A preview is followed by the version it is one of. Who had it goes on to
-    // the next previews from there.
+    // A preview build is followed by its stable release. Save the channel so that
+    // users of a preview build keep getting previews after that.
     if IS_PREVIEW && settings.read(cx).system.update_channel.is_none() {
         settings::change(cx, |settings| {
             settings.system.update_channel = Some(UpdateChannel::Canary);
@@ -80,7 +79,7 @@ pub fn start(cx: &mut App) {
     });
     cx.set_global(Installed(updates.clone()));
     if Home::here().is_some_and(Home::has_failed) {
-        log::error!("the new version could not take over");
+        log::error!("the new version could not be installed");
         cx.defer(|cx| {
             let failed = Toast::new(text::not_updated()).description(text::not_updated_text());
             toast(cx, failed.tone(ToastTone::Error));
@@ -100,7 +99,7 @@ pub fn updates(cx: &App) -> Entity<Updates> {
     cx.global::<Installed>().0.clone()
 }
 
-/// Whether another version is to begin when this one ends.
+/// Whether a new version should be started when this one exits.
 pub fn is_leaving(cx: &App) -> bool {
     let updates = cx.try_global::<Installed>();
     updates.is_some_and(|updates| updates.0.read(cx).is_leaving)
@@ -111,7 +110,7 @@ impl Updates {
         &self.stage
     }
 
-    /// When there was an answer, or none came.
+    /// Time of the last check, successful or not.
     pub fn asked_at(&self) -> Option<i64> {
         self.asked_at
     }
@@ -125,8 +124,8 @@ impl Updates {
         cx.notify();
     }
 
-    /// Looks again when other versions are wanted than were looked at, once
-    /// nothing is being loaded.
+    /// Checks again if the update channel has changed since the last check,
+    /// unless a download is running.
     fn follow_channel(&mut self, cx: &mut Context<Self>) {
         let is_other = wants_previews(cx) != self.with_previews;
         if is_other && !matches!(self.stage, Stage::Loading(..)) {
@@ -169,7 +168,7 @@ impl Updates {
         }));
     }
 
-    /// Loads the one that was found.
+    /// Downloads the new version.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let Stage::New(release, _) = &self.stage else {
             return;
@@ -203,8 +202,8 @@ impl Updates {
         }));
     }
 
-    /// Goes over to the one that was loaded. This one ends as always, with
-    /// everything written down, before any of its files is touched.
+    /// Quits so that the downloaded version can be installed. This is a normal
+    /// exit: everything is saved before any program file is replaced.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         if seams::is_update_made_up(cx) {
             return self.show(Stage::Newest, cx);
@@ -221,7 +220,7 @@ fn load(release: Arc<Release>, cx: &App) -> Option<Load> {
     let done = unblock(move || {
         let package = release.package.as_ref().ok_or(Trouble::Server)?;
         releases::load(package, &proxy, home, move |progress| {
-            // Only the last one counts. Fails when nobody waits any more.
+            // Only the latest progress matters. Fails if the receiver is gone.
             let _ = tell.force_send(progress);
         })
     });

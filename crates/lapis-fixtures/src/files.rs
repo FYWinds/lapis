@@ -1,4 +1,4 @@
-//! Files to keep, and a made-up cloud drive.
+//! Downloads, and a made-up cloud drive.
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -14,18 +14,18 @@ use super::backend::after;
 use super::catalogue::{self, mix};
 use super::verses::Verses;
 
-/// What comes of the next download or upload, and what is in the drive.
+/// How the next download or upload turns out, and what is in the cloud drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Traffic {
     #[default]
     Usual,
-    /// Of five downloads three fail, each for another reason.
+    /// Three of five downloads fail, each for a different reason.
     Mixed,
     Limit,
     SignedOut,
-    /// The files are as large as they may be, which hardly a disk has room for.
+    /// The reported file sizes are too large for almost any disk.
     Large,
-    /// The connection is gone after a while.
+    /// The connection is lost halfway through.
     Breaks,
     /// 1,486 files.
     LongDrive,
@@ -38,29 +38,29 @@ pub enum Traffic {
 }
 
 impl Traffic {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 11] = [
-        (Self::Usual, "usual", "平常"),
-        (Self::Mixed, "mixed", "下载有几种失败"),
+        (Self::Usual, "usual", "正常"),
+        (Self::Mixed, "mixed", "部分下载失败，原因各不相同"),
         (Self::Limit, "limit", "下载次数用完"),
         (Self::SignedOut, "signed-out", "下载时登录失效"),
-        (Self::Large, "large", "磁盘装不下要下载的"),
-        (Self::Breaks, "breaks", "传到一半断网"),
-        (Self::LongDrive, "long-drive", "云盘 1486 首"),
+        (Self::Large, "large", "下载时磁盘空间不足"),
+        (Self::Breaks, "breaks", "传输中途断网"),
+        (Self::LongDrive, "long-drive", "云盘有 1486 首"),
         (Self::LittleRoom, "little-room", "云盘快满"),
-        (Self::NoRoom, "no-room", "云盘满了"),
-        (Self::EmptyDrive, "empty-drive", "云盘是空的"),
-        (Self::Stubborn, "stubborn", "云盘有的删不掉"),
+        (Self::NoRoom, "no-room", "云盘已满"),
+        (Self::EmptyDrive, "empty-drive", "云盘为空"),
+        (Self::Stubborn, "stubborn", "云盘部分文件无法删除"),
     ];
 }
 
-/// Addresses of files to keep: those come slowly enough to be watched.
+/// Addresses of downloads. They are slow enough for the progress to be visible.
 pub const KEPT: &str = "made-up:kept";
 pub const BROKEN: &str = "made-up:breaks";
 
 const FRAME: u64 = 1044;
 
-/// A part of an MP3 file of silence at 320 kbps.
+/// Returns part of a silent MP3 file at 320 kbps.
 pub fn silence(range: Range<u64>) -> Bytes {
     const HEAD: [u8; 4] = [0xFF, 0xFB, 0xE0, 0xC4];
     let mut part = vec![0; (range.end - range.start) as usize];
@@ -73,7 +73,7 @@ pub fn silence(range: Range<u64>) -> Bytes {
     part.into()
 }
 
-/// `size` is that of the file, or zero to go by how long it is.
+/// `size` is the size of the file, or zero to derive it from the duration.
 pub fn download(
     traffic: Traffic,
     track: Track,
@@ -132,7 +132,7 @@ pub fn download(
     })
 }
 
-/// What was asked for, as far as the catalogue has something like it.
+/// Finds a song in the catalog for about three quarters of the files.
 pub fn identified(files: &[FileTags]) -> Vec<Option<Song>> {
     let songs = files.iter().map(|file| {
         let dice = file
@@ -148,11 +148,11 @@ const GB: u64 = 1024 * 1024 * 1024;
 const CAPACITY: u64 = 60 * GB;
 const PAGE: usize = 200;
 
-/// The cloud drive of whoever is signed in.
+/// The cloud drive of the account that is signed in.
 #[derive(Default)]
 pub struct Drive {
     files: Vec<CloudFile>,
-    /// What it was filled for.
+    /// The value that `files` was generated for.
     filled: Option<Traffic>,
     uploads: u64,
 }
@@ -216,7 +216,7 @@ fn file(number: u64, now: i64) -> CloudFile {
 
 impl Drive {
     pub fn fill(&mut self, traffic: Traffic, now: i64) {
-        // Only these are about what is in it.
+        // Only these affect the contents of the drive.
         let wanted = match traffic {
             Traffic::LongDrive
             | Traffic::LittleRoom
@@ -251,7 +251,7 @@ impl Drive {
             _ => u64::MAX,
         };
         if room < CAPACITY {
-            // Recordings large enough to fill it.
+            // Scale the file sizes to fill the drive.
             let sum: u64 = files.iter().map(|file| file.size).sum();
             let times = (CAPACITY - room) as f64 / sum as f64;
             for file in &mut files {
@@ -278,7 +278,7 @@ impl Drive {
         }
     }
 
-    /// Answers with those that stay.
+    /// Returns the songs that could not be deleted.
     pub fn delete(&mut self, traffic: Traffic, songs: &[SongId]) -> Vec<SongId> {
         let stay: Vec<SongId> = if traffic == Traffic::Stubborn {
             songs.iter().take(3).copied().collect()
@@ -294,7 +294,7 @@ impl Drive {
         self.used() + size <= CAPACITY
     }
 
-    /// Takes a file in that has arrived.
+    /// Adds a file after its upload.
     pub fn take(&mut self, upload: &Upload, size: u64, now: i64) -> CloudFile {
         self.uploads += 1;
         let name = upload

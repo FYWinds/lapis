@@ -1,4 +1,4 @@
-//! What the rows of files look like, and what one can do with them.
+//! Rows of the file lists, with their menus and actions.
 
 mod cloud;
 mod downloads;
@@ -30,8 +30,8 @@ fn icon_item(label: impl Into<SharedString>, icon: IconName) -> MenuItem {
     MenuItem::new(label).icon(icon)
 }
 
-/// Playing, keeping, and where it leads to: what a menu of files has in common
-/// with one of songs.
+/// The menu items for playing, saving and navigation, which file menus share
+/// with song menus.
 fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
     let is_blocked = !picks.iter().any(|pick| pick.is_playable(cx));
     let (icon, label) = song_actions::next_words(cx);
@@ -55,8 +55,8 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
     }
 }
 
-/// Having better files of these songs. There is no such item where there is
-/// nothing it could be about.
+/// Adds a menu item for downloading better files of these songs, unless there
+/// are no songs.
 fn upgrade_item<'a>(
     menu: Menu,
     songs: impl Iterator<Item = (SongId, &'a Arc<str>)>,
@@ -93,23 +93,24 @@ fn no_match(what: &'static str, song: Option<Arc<LocalSong>>, cx: &mut App) {
     toast(cx, said);
 }
 
-/// Those that something could not be done with, and why.
+/// The items an operation failed for, each with the error.
 type Failed<T> = Vec<(T, Error)>;
 
-/// Things that are taken off a list, and maybe their files with them.
+/// Items being removed from a list, possibly together with their files.
 struct Off<T: 'static> {
     ids: Vec<T>,
-    /// Their files are in the recycle bin now.
+    /// Whether their files were moved to the recycle bin.
     went: bool,
-    /// What is said if none of them went.
+    /// The message if the whole operation failed.
     failed: &'static str,
-    /// What is said of those whose files did not get into the recycle bin.
+    /// The message for files that could not be moved to the recycle bin.
     not_binned: fn(usize) -> String,
     back: fn(Vec<T>, &App) -> Answer<Failed<T>>,
 }
 
 impl<T: Copy + PartialEq + Send> Off<T> {
-    /// Says how it went, with a way back. `said` is told how many are gone.
+    /// Shows the result in a toast with an undo button. `said` is called with
+    /// the number of removed items.
     fn tell(
         self,
         answer: Answer<Failed<T>>,
@@ -143,7 +144,8 @@ impl<T: Copy + PartialEq + Send> Off<T> {
     }
 }
 
-/// Says so when files did not come back that went into the recycle bin.
+/// Shows an error if the undo failed, or if files that were in the recycle bin
+/// could not be restored.
 pub fn not_back<T: Send + 'static>(answer: Answer<Failed<T>>, went: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let answer = answer.await;

@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{Entry, Source, line::Added, save};
 
-/// Tracks in a queue that turned out not to play.
+/// Tracks in a queue that cannot be played, with the reason.
 pub(super) type Blocked = HashMap<Track, Block>;
 
-/// The play modes that are only an order to go through the list in. The
-/// heartbeat mode is another list instead.
+/// The play modes that only determine the order of the list. Heartbeat mode uses
+/// a separate list instead.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Order {
     Sequence,
@@ -44,46 +44,47 @@ impl Order {
     }
 }
 
-/// What sets a track apart from the others in its list. Most have none.
+/// Properties of a track that differ from the rest of its list. Most tracks have
+/// none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Note {
-    /// Set on the tracks the user added, and only on them.
+    /// Only set for tracks the user added.
     pub source: Option<Arc<Source>>,
     pub recommended: bool,
     pub alg: Option<Arc<str>>,
 }
 
-/// A list being played, and the place in it.
+/// The list being played, and the position in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Lineup {
     pub source: Option<Arc<Source>>,
-    /// Started as a list of episodes: play modes do not apply to it.
+    /// Started as a list of episodes. Play modes do not apply.
     pub episodes: bool,
     /// Started without picking a track.
     #[serde(default)]
     pub whole: bool,
-    /// The source as it was when it was started, also what could not play or
-    /// was taken out since. Empty if the user put `list` together.
+    /// The original list when it was started, including tracks that cannot be
+    /// played or have since been removed. Empty if the user built `list`.
     #[serde(default)]
     pub origin: Arc<[Track]>,
-    /// In the order of the source, whatever the play mode.
+    /// In the order of the source, regardless of the play mode.
     pub list: Vec<Track>,
-    /// The current track in `list`. Means nothing while that is empty, or while
+    /// The index of the current track in `list`. Not valid if `list` is empty or
     /// `next` is set.
     pub at: usize,
-    /// Set while something else plays that the user put in between: where in
-    /// `list` it goes on then.
+    /// Set while a track from the line is playing: the index in `list` where
+    /// playback continues afterwards.
     #[serde(default)]
     pub next: Option<usize>,
-    /// Only when shuffled: what is left of this round, in the order it will
-    /// play. Never holds the current track.
+    /// Only used when shuffled: the remaining tracks of this round in playback
+    /// order. Never contains the current track.
     pub rest: VecDeque<Track>,
     #[serde(with = "save::pairs")]
     pub notes: HashMap<Track, Note>,
 }
 
 impl Lineup {
-    /// `None` as well while something else plays.
+    /// Also `None` while a track from the line is playing.
     pub fn current(&self) -> Option<Track> {
         if self.next.is_some() {
             return None;
@@ -91,7 +92,8 @@ impl Lineup {
         self.list.get(self.at).copied()
     }
 
-    /// Which track of the source the current one is, and how many there are.
+    /// The index of the current track in the source, and the length of the
+    /// source.
     pub fn place(&self) -> Option<(u32, u32)> {
         let current = self.current()?;
         let note = self.notes.get(&current);
@@ -102,13 +104,13 @@ impl Lineup {
         Some((at.try_into().ok()?, self.origin.len().try_into().ok()?))
     }
 
-    /// Something else plays. The current track has had its turn.
+    /// Called when a track from the line starts and the current one is done.
     pub fn leave(&mut self) {
         let after = (self.at + 1).min(self.list.len());
         self.next.get_or_insert(after);
     }
 
-    /// The same, but the current track comes again after that.
+    /// Like [`leave`](Self::leave), but the current track plays again afterwards.
     pub fn step_aside(&mut self, order: Order) {
         if let Some(current) = self.current() {
             self.next = Some(self.at);
@@ -118,8 +120,7 @@ impl Lineup {
         }
     }
 
-    /// The list in two parts: what comes before the place it stands at, and
-    /// after.
+    /// The parts of the list before and after the current position.
     fn halves(&self) -> (&[Track], &[Track]) {
         let (until, from) = match self.next {
             Some(next) => (next, next),
@@ -129,7 +130,7 @@ impl Lineup {
         (before, self.list.get(from..).unwrap_or_default())
     }
 
-    /// What comes after the place it stands at in the list.
+    /// The part of the list after the current position.
     pub fn ahead(&self) -> &[Track] {
         self.halves().1
     }
@@ -148,7 +149,7 @@ impl Lineup {
         }
     }
 
-    /// One of the tracks as one the user puts in line.
+    /// Converts a track of the list into one for the line.
     pub fn added(&self, track: Track) -> Option<Added> {
         let note = self.notes.get(&track).cloned().unwrap_or_default();
         Some(Added {
@@ -159,7 +160,7 @@ impl Lineup {
         })
     }
 
-    /// What plays after the current track, the current one left out.
+    /// The tracks that play after the current one, without the current one.
     pub fn upcoming<'a>(
         &'a self,
         order: Order,
@@ -178,8 +179,8 @@ impl Lineup {
             .filter(|track| !blocked.contains_key(track))
     }
 
-    /// The nearest track before the current one in the list, from the other end
-    /// if the list goes round.
+    /// The nearest playable track before the current one in the list. Continues
+    /// from the end of the list if `wraps` is set.
     pub fn before(&self, wraps: bool, blocked: &Blocked) -> Option<Track> {
         let (before, after) = self.halves();
         let wrapped = if wraps { after } else { &[] };
@@ -190,8 +191,8 @@ impl Lineup {
             .find(|track| !blocked.contains_key(track))
     }
 
-    /// Makes a track the current one. What was to play before it still will
-    /// when shuffled: a round leaves nothing out.
+    /// Makes a track the current one. When shuffled, the tracks that were due
+    /// before it still play later in the round.
     pub fn go(&mut self, track: Track) {
         if let Some(at) = self.position(track) {
             self.at = at;
@@ -202,8 +203,9 @@ impl Lineup {
         }
     }
 
-    /// Draws a new round once this one has nothing left to play. That is while
-    /// its last track plays, so that what comes next is known before it does.
+    /// Starts a new shuffle round when nothing playable is left in this one. That
+    /// happens while its last track is playing, so that the next track is already
+    /// known.
     pub fn draw(&mut self, blocked: &Blocked, rng: &mut Rng) {
         let plays = |track: &Track| !blocked.contains_key(track);
         if self.rest.iter().any(plays) {
@@ -218,8 +220,8 @@ impl Lineup {
         }
     }
 
-    /// Puts tracks right behind the current one. Ones that are already in the
-    /// list move. The current track must not be among them.
+    /// Inserts tracks right after the current one. Tracks that are already in the
+    /// list are moved. The current track must not be among them.
     pub fn add(&mut self, tracks: Vec<(Track, Note)>, order: Order) {
         let moved: HashSet<_> = tracks.iter().map(|(track, _)| *track).collect();
         self.take_out(&moved);
@@ -245,14 +247,14 @@ impl Lineup {
         self.notes.retain(|track, _| stays(track));
     }
 
-    /// Moves one of the upcoming tracks to a place among them, counted without
-    /// the track itself.
+    /// Moves an upcoming track to an index among the upcoming tracks, not
+    /// counting the track itself.
     pub fn shift(&mut self, track: Track, to: usize, order: Order, blocked: &Blocked) {
         if !self.upcoming(order, blocked).any(|other| other == track) {
             return;
         }
-        // Going by the track in front of it leaves nothing to tell apart: the
-        // place may be past the end of the list, or next to a blocked track.
+        // Use the preceding track as the anchor. That also works if the index is
+        // past the end of the list or next to a blocked track.
         let front = self
             .upcoming(order, blocked)
             .filter(|other| *other != track)
@@ -268,15 +270,15 @@ impl Lineup {
             return;
         };
         self.list.remove(from);
-        // Taken as the place of the current track, or the one it goes on at.
+        // The index of the current track, or the one where playback continues.
         let mut stands = self.next.unwrap_or(self.at);
         stands -= usize::from(from < stands);
         let first = stands + usize::from(self.next.is_none());
         let behind = front.and_then(|front| self.position(front));
         let to = behind.map_or(first.min(self.list.len()), |at| at + 1);
         self.list.insert(to, track);
-        // Behind the last one of a round it is at the end of that, not at the
-        // beginning of the next.
+        // After the last track of a round, insert at the end of that round
+        // instead of at the start of the next one.
         if behind.is_some() && to <= stands {
             stands += 1;
         }
@@ -286,8 +288,8 @@ impl Lineup {
         }
     }
 
-    /// Puts another track in the place of one. The new one leaves the place it
-    /// had, unless it is the one playing: then only the old one goes.
+    /// Replaces a track. If the new one is already in the list, it is moved. If
+    /// it is the current track, only the old one is removed.
     pub fn replace(&mut self, old: Track, new: Track) {
         if old == new || self.position(old).is_none() {
             return;
@@ -305,8 +307,8 @@ impl Lineup {
                 *track = new;
             }
         }
-        // The new one is not what was recommended, but as much the user's wish
-        // as the old one was.
+        // The new track is not a recommendation, but if the user added the old
+        // one, the new one counts as added by the user too.
         let old = self.notes.remove(&old).and_then(|note| note.source);
         note.source = note.source.or(old);
         if note != Note::default() {
@@ -327,7 +329,7 @@ impl Lineup {
         self.list.iter().position(|other| *other == track)
     }
 
-    /// Makes a saved lineup consistent, whatever happened to the file.
+    /// Restores consistency, in case the saved file was damaged.
     pub fn repair(&mut self) {
         let current = self.list.get(self.at).copied();
         let mut seen = HashSet::with_capacity(self.list.len());

@@ -1,5 +1,4 @@
-//! Draws a QR code: small squares with round corners, and three round frames
-//! for the corners by which a camera finds it.
+//! Draws a QR code with rounded modules and rounded finder patterns.
 
 use std::rc::Rc;
 
@@ -9,21 +8,21 @@ use gpui::{
 };
 use qrcode::{EcLevel, types::Color};
 
-/// How much of its place a square fills, and how round its corners are.
+/// Side and corner radius of a drawn module, relative to its cell.
 const SQUARE: f32 = 0.92;
 const ROUND: f32 = 0.21;
-/// The side of a corner frame, in squares.
+/// Side of a finder pattern, in modules.
 const FRAME: usize = 7;
 
 pub struct QrCode {
-    /// Squares along one side.
+    /// Modules along one side.
     side: usize,
-    /// Row by row, without those of the corner frames.
+    /// Row by row, without the modules of the finder patterns.
     dark: Vec<bool>,
 }
 
 impl QrCode {
-    /// `None` if that is too much for a code.
+    /// Returns `None` if the content is too long for a QR code.
     pub fn new(content: &str) -> Option<Self> {
         let code = qrcode::QrCode::with_error_correction_level(content, EcLevel::M).ok()?;
         let side = code.width();
@@ -36,8 +35,8 @@ impl QrCode {
         Some(Self { side, dark })
     }
 
-    /// Fills its parent, which has to be square and light, and have some room
-    /// around it.
+    /// Fills its parent, which has to be square and light and needs a margin
+    /// around the code.
     pub fn draw(self: Rc<Self>, ink: Hsla) -> impl IntoElement {
         canvas(
             |_, _, _| {},

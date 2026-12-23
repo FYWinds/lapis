@@ -20,42 +20,42 @@ mod changes;
 
 pub use changes::SongsChange;
 
-/// Several likes that fail together are one failure to the user.
+/// Likes that fail within this time are reported to the user only once.
 const TOGETHER: Duration = Duration::from_millis(1500);
 
-/// What belongs to the account.
+/// The account with its playlists and liked songs.
 pub struct Library {
-    /// `None` while nobody is signed in.
+    /// `None` while signed out.
     account: Option<Account>,
-    /// Who that was, also after they left.
+    /// The current user, or the last one after signing out.
     last: Option<UserId>,
-    /// When the service last said who that is and what they may do.
+    /// When the service last confirmed who is signed in and what they may do.
     seen_at: Option<i64>,
-    /// In the order of the service: the liked songs, own ones, subscribed ones.
+    /// In the order of the service: liked songs, own playlists, subscribed ones.
     playlists: Load<Vec<PlaylistSummary>>,
-    /// As the user wants them to be.
+    /// Includes changes the service has not confirmed yet.
     liked: HashSet<SongId>,
     telling: Telling<SongId>,
-    /// Asking for all of it; a new question drops the old one.
+    /// The running requests; starting a new one cancels the old one.
     asking: [Task<()>; 2],
-    /// Changes to one playlist wait for each other.
+    /// Makes changes to the same playlist wait for each other.
     turns: HashMap<PlaylistId, Arc<Mutex<()>>>,
     complained: Option<Instant>,
 }
 
-/// What a page that shows some of it cannot see from the library alone.
+/// Changes that a page cannot detect from the library alone.
 pub enum LibraryEvent {
-    /// Other songs are in a playlist, by somebody else than its page.
+    /// The songs of a playlist were changed from outside its page.
     Songs(PlaylistId),
-    /// The service did not let go of a song.
+    /// The service refused to unlike a song.
     StillLiked(SongId),
-    /// The user changed what one says about itself.
+    /// The user edited the details of a playlist.
     Edited(Box<Playlist>),
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
 
-/// The songs of a playlist as it was kept, if they were last changed then.
+/// The songs of a cached playlist, if they have not changed since.
 async fn unchanged(profile: &Profile, id: PlaylistId, changed: i64) -> Option<Vec<SongId>> {
     let kept = profile.cached_playlist(id).await.ok()??.value;
     let is_same = kept.summary.songs_changed_at == Some(changed);
@@ -81,7 +81,7 @@ impl Library {
         }
     }
 
-    /// With everything that would have to be asked for.
+    /// A library that is already fully loaded.
     pub fn given(
         account: Account,
         playlists: Vec<PlaylistSummary>,
@@ -102,7 +102,7 @@ impl Library {
         self.user().map(|account| account.user.id)
     }
 
-    /// Whether they are who is signed in, or was until they left.
+    /// Whether this is the current user, or the last one while signed out.
     pub fn is_own(&self, user: UserId) -> bool {
         self.last == Some(user)
     }
@@ -120,7 +120,7 @@ impl Library {
         &self.playlists
     }
 
-    /// The songs the account likes, in no order.
+    /// The songs the account likes, in no particular order.
     pub fn liked(&self) -> impl Iterator<Item = SongId> {
         self.liked.iter().copied()
     }
@@ -141,7 +141,7 @@ impl Library {
         cx.notify();
     }
 
-    /// Asks for everything that is the account's.
+    /// Requests all data of the account.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.asking = nothing();
         if self.account.is_none() {
@@ -187,7 +187,7 @@ impl Library {
         self.asking = [asking, self.recall_liked(cx)];
     }
 
-    /// Shows the hearts of the last time.
+    /// Shows the liked songs cached by the last run.
     fn recall_liked(&self, cx: &mut Context<Self>) -> Task<()> {
         if !self.liked.is_empty() {
             return Task::ready(());
@@ -216,14 +216,14 @@ impl Library {
                     drop(profile.cache(CacheKey::liked_songs(), songs.clone()));
                     let _ = this.update(cx, |this, cx| this.take_liked(songs, cx));
                 }
-                // The hearts stay as they are, which nothing on the page of the
-                // playlist repairs; there is no better place to say so.
-                Err(error) => log::warn!("which songs are liked is not known: {error}"),
+                // The hearts stay as they are. Nothing on the playlist page can
+                // fix that, and there is no better place to report it.
+                Err(error) => log::warn!("failed to load the liked songs: {error}"),
             }
         })
     }
 
-    /// An answer that may be from before the service was told of a change.
+    /// Applies a list that may be older than changes still being sent.
     fn take_liked(&mut self, songs: Vec<SongId>, cx: &mut Context<Self>) {
         self.liked = songs.into_iter().collect();
         for (song, liked) in self.telling.wanted() {
@@ -236,8 +236,8 @@ impl Library {
         cx.notify();
     }
 
-    /// Likes a song or takes it back. It shows at once, and goes back if the
-    /// service does not take it.
+    /// Likes or unlikes a song. The change is shown at once and reverted if the
+    /// service rejects it.
     pub fn set_liked(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
         switch::set(song, liked, self, cx);
     }
@@ -282,7 +282,7 @@ impl Switch for SongId {
             toast(cx, words::failed(title, &error));
         }
         if error.kind == ErrorKind::Server {
-            // It may have happened all the same.
+            // The change may have been applied despite the error.
             library.asking[1] = library.ask_for_liked(cx);
         }
     }

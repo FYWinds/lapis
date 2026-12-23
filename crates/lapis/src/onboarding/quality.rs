@@ -1,5 +1,5 @@
-//! The step for how good the sound is, of what is played and of what is
-//! downloaded, with how large songs are in each quality.
+//! The step for the sound quality of playback and downloads, with the typical
+//! size of a song in each quality.
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use crate::playing::now::quality_name;
 use crate::settings::{qualities, quality_detail};
 use crate::text::{common, onboarding, settings_sound};
 
-/// The ones that it is known of how large they are.
+/// The qualities whose typical file size is known.
 const SIZED: [Quality; 7] = [
     Quality::Standard,
     Quality::Higher,
@@ -23,7 +23,7 @@ const SIZED: [Quality; 7] = [
     Quality::JyEffect,
     Quality::JyMaster,
 ];
-/// What is taken for a song.
+/// Song length assumed for the sizes.
 const LENGTH: Duration = Duration::from_secs(240);
 
 impl Tour {

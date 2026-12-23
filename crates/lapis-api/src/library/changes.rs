@@ -1,4 +1,4 @@
-//! What the account does to its songs and playlists.
+//! Changes to the account's liked songs and playlists.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -69,7 +69,8 @@ impl Client {
         self.note_list(epoch, id, Some(PlaylistKind::Own));
         Ok(match made {
             Some(made) => made.into_summary(PlaylistKind::Own),
-            // It is there all the same: an error would have it made twice.
+            // The playlist exists anyway. After an error, it would be created
+            // twice.
             None => PlaylistSummary {
                 id,
                 title: playlist.title,
@@ -112,7 +113,7 @@ impl Client {
             .change(Request::new("/api/batch", params).during(epoch), &[])
             .await?;
 
-        // The whole counts as done even when none of its parts is.
+        // The batch counts as successful even if none of its parts is.
         let answers: HashMap<String, &RawValue> = reply.read()?;
         for (path, ..) in parts {
             let head: Head = answers
@@ -170,27 +171,27 @@ impl Client {
         self.change(request, &[]).await.map(drop)
     }
 
-    /// Makes sure that a playlist is one the account made itself, and says in
-    /// which epoch that was. The liked songs are not: what can be done to the
-    /// others would be the end of them.
+    /// Checks that the account created a playlist, and returns the epoch of the
+    /// check. The playlist of liked songs is not accepted, because it could be
+    /// destroyed by what is allowed for the others.
     pub(super) async fn own_list(self: &Arc<Self>, id: PlaylistId) -> Result<Epoch> {
         let (_, epoch) = self.signed_in()?;
         let was_known = self.state().known().lists.is_some();
         let mut kind = self.kind_of(id).await?;
         if kind == PlaylistKind::Other && was_known {
-            // It may be younger than what is known here.
+            // It may have been created after the playlists were loaded.
             self.my_playlists().await?;
             kind = self.kind_of(id).await?;
         }
         if kind != PlaylistKind::Own {
-            let detail = "not a playlist the account made";
+            let detail = "the playlist was not created by this account";
             return Err(Error::new(ErrorKind::Refused, detail));
         }
         Ok(epoch)
     }
 
-    /// Puts the songs of a playlist in the order of `songs`, which have to be
-    /// all of them: nobody knows what becomes of one that is left out.
+    /// Puts the songs of a playlist in the order of `songs`, which must contain
+    /// all of them: it is not known what happens to a song that is left out.
     pub(super) async fn order_playlist(
         self: Arc<Self>,
         id: PlaylistId,
@@ -203,7 +204,7 @@ impl Client {
         there.sort_unstable();
         wanted.sort_unstable();
         if there != wanted {
-            let detail = "the playlist has other songs by now";
+            let detail = "the songs in the playlist have changed";
             return Err(Error::new(ErrorKind::Outdated, detail));
         }
         self.change_tracks(epoch, id, "update", songs).await
@@ -215,8 +216,8 @@ impl Client {
         mut songs: Vec<SongId>,
     ) -> Result<()> {
         let epoch = self.state().epoch();
-        // The service puts one after the other in front of all the rest, so that
-        // the last one ends up first.
+        // The service inserts the songs at the start one by one, so the last
+        // one ends up first.
         songs.reverse();
         self.change_tracks(epoch, id, "add", songs).await
     }
@@ -253,8 +254,8 @@ impl Client {
             .map(drop)
     }
 
-    /// Keeps what is known of the account's lists right, since where to ask for
-    /// a playlist depends on it.
+    /// Updates the cached kind of a playlist, which determines the endpoint it
+    /// is requested from.
     pub fn note_list(&self, epoch: Epoch, id: PlaylistId, kind: Option<PlaylistKind>) {
         let mut state = self.state();
         let known = state.known_in(epoch);

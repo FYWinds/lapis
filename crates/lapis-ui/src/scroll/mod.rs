@@ -1,8 +1,8 @@
-//! The frame every page scrolls in. A page fills the whole window and slides
-//! under all glass; its content begins right of the sidebar and below the top
-//! bar. The frame also draws what helps to get about in something long: a
-//! scroll bar, the bubble that says where one is in a list and can be dragged,
-//! and the button that leads back to the song that plays.
+//! The frame that every page scrolls in. A page fills the whole window and
+//! scrolls below the glass; its content begins to the right of the sidebar and
+//! below the top bar. The frame also draws navigation aids for long pages: a
+//! scroll bar, a draggable bubble that shows the position in a list, and a
+//! button that scrolls back to the current song.
 
 mod bar;
 mod frame;
@@ -23,51 +23,51 @@ use crate::{Rgb, motion};
 
 pub use frame::PageFrame;
 
-/// The scroll bar ends this far above the window's bottom.
+/// Distance from the end of the scroll bar to the bottom of the window.
 const BOTTOM: f32 = BAR_ROOM + FLOAT_GAP;
-/// What is dragged closer to the ends of the page than this scrolls it.
+/// Dragging something closer than this to an end of the page scrolls the page.
 const ROLL_TOP: f32 = 100.;
 const ROLL_BOTTOM: f32 = 120.;
-/// How fast, in pixels a second: for every pixel that it is closer, and at most.
+/// Speed of that in pixels per second: for every pixel closer, and at most.
 const ROLL_RATE: f32 = 20.;
 const ROLL_MOST: f32 = 2160.;
-/// How fast the page closes in on where the wheel sent it, per second.
+/// How fast the page approaches the position set by the wheel, per second.
 const WHEEL_RATE: f32 = 18.;
-/// Farther than this one jumps instead of gliding.
+/// Over distances larger than this, the page jumps instead of gliding.
 const GLIDE_LIMIT: f32 = 4000.;
 const GLIDE: Duration = Duration::from_millis(420);
-/// How long a row stays lit after one was led to it.
+/// How long a row stays highlighted after the page has scrolled to it.
 const LIGHT: Duration = Duration::from_millis(1300);
 
-/// A place in a long list to stop at while dragging: a month, a letter.
+/// A position in a long list where dragging stops, such as a month or a letter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
-    /// Its first row.
+    /// Index of its first row.
     pub row: usize,
     pub label: SharedString,
-    /// What the places around it share, such as their year. Marked along the
-    /// scroll bar where it changes; empty for none.
+    /// Shared with the places around it, such as their year. The scroll bar
+    /// marks where it changes; empty for no mark.
     pub group: SharedString,
 }
 
-/// What a [`PageFrame`] knows about the long list in it.
+/// Information for the [`PageFrame`] about the long list in it.
 #[derive(Clone, Default)]
 pub struct ListGuide {
-    /// In order of their rows; none for a list in no particular order.
+    /// In the order of their rows; empty for a list in no particular order.
     pub places: Rc<[Place]>,
-    /// The row of the song that plays, if it is in the list.
+    /// The row of the current song, if it is in the list.
     pub playing: Option<usize>,
 }
 
-/// Where the rows of the page's list are, as last drawn.
+/// Position of the rows of the page's list, as last drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct RowSpan {
-    /// From the page's left edge, and how wide they are.
+    /// Distance from the left edge of the page, and width of the rows.
     left: f32,
     width: f32,
-    /// The first row's top, from the top of the page's content.
+    /// Top of the first row, measured from the top of the page's content.
     top: f32,
-    /// What sticks above the rows.
+    /// Height of the head that sticks above the rows.
     head: f32,
     row: f32,
     count: usize,
@@ -75,18 +75,18 @@ struct RowSpan {
 
 #[derive(Debug, Clone, Copy)]
 enum Glide {
-    /// Following the wheel, last moved at this time.
+    /// Following the wheel; `at` is the time of the last step.
     Wheel { to: f32, at: Instant },
-    /// Led somewhere.
+    /// Scrolling to a requested position.
     Led { from: f32, to: f32, since: Instant },
 }
 
-/// The colours a page brings to what is around it.
+/// The colors a page gives to its surroundings.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Look {
-    /// The colour of its cover, for its top.
+    /// The color of its cover, for the top of the page.
     pub tint: Option<Rgb>,
-    /// The colours all of it is in, and how strongly.
+    /// The colors behind the whole page, and their strength.
     pub field: Option<([Rgb; 4], f32)>,
 }
 
@@ -94,30 +94,30 @@ pub(crate) struct Look {
 struct Inner {
     handle: ScrollHandle,
     glide: Cell<Option<Glide>>,
-    /// How far the page was scrolled in the last frame.
+    /// Scroll offset in the last frame.
     seen: Cell<Pixels>,
     title_end: Cell<Option<f32>>,
     rows: Cell<Option<RowSpan>>,
-    /// What stands between those rows. The places along the bar do not count
-    /// it: a list long enough to be dragged through has none.
+    /// The headings between those rows. Positions along the scroll bar ignore
+    /// them: a list long enough to have the bubble has no headings.
     headings: RefCell<Headings>,
     stuck: Cell<bool>,
     lit: Cell<Option<(usize, Instant)>>,
-    /// A row that was to be shown before there were any.
+    /// A row to reveal as soon as there are rows.
     sought: Cell<Option<usize>>,
     look: Cell<Look>,
-    /// When something dragged to an end of the page scrolled it last.
+    /// When dragging something to an end of the page last scrolled it.
     rolled: Cell<Option<Instant>>,
     bar: RefCell<bar::Bar>,
 }
 
-/// Where a page is scrolled to, and what the frame around it needs to know.
-/// The page keeps one for as long as it lives; that is what brings one back
-/// to the same place.
+/// The scroll position of a page, and what the frame around it needs to know.
+/// The page keeps it for its whole lifetime, so that it returns to the same
+/// position.
 #[derive(Clone, Default)]
 pub struct PageScroll(Rc<Inner>);
 
-/// The same place, not one that happens to be scrolled as far.
+/// Compares identity: two pages scrolled equally far are not equal.
 impl PartialEq for PageScroll {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -152,8 +152,8 @@ impl PageScroll {
         self.offset() > px(2.)
     }
 
-    /// Whether the page's title has gone under the top bar, which then shows
-    /// it instead.
+    /// Whether the page's title has scrolled under the top bar, which then
+    /// shows it instead.
     pub fn is_titled(&self) -> bool {
         self.0
             .title_end
@@ -161,12 +161,13 @@ impl PageScroll {
             .is_some_and(|end| self.offset().as_f32() > end - TOP_BAR)
     }
 
-    /// Whether the head of a list has stopped under the top bar.
+    /// Whether the head of a list is stuck under the top bar.
     pub fn is_headed(&self) -> bool {
         self.0.stuck.get()
     }
 
-    /// Put into the `relative` element that holds the page's title.
+    /// Tracks the position of the page's title. Put it into the `relative`
+    /// element that holds the title.
     pub fn title_marker(&self) -> impl IntoElement + use<> {
         let this = self.clone();
         canvas(
@@ -182,9 +183,9 @@ impl PageScroll {
         .size_full()
     }
 
-    /// Told where the rows are drawn. When what is above them grew or shrank
-    /// while they cover the page, one goes on looking at the same rows: the
-    /// page is scrolled by as much, which is the answer.
+    /// Records where the rows are drawn. If the content above them grew or
+    /// shrank while the rows cover the page, the page is scrolled by the same
+    /// distance so that the same rows stay in view. Returns that distance.
     pub(crate) fn note_rows(
         &self,
         bounds: Bounds<Pixels>,
@@ -215,7 +216,7 @@ impl PageScroll {
         px(moved)
     }
 
-    /// Scrolls together with what moved, also where one is led to.
+    /// Scrolls by `moved`, and shifts a running scroll animation as well.
     fn carry(&self, moved: f32) {
         self.set(self.offset().as_f32() + moved);
         let glide = self.0.glide.get().map(|glide| match glide {
@@ -229,28 +230,28 @@ impl PageScroll {
         self.0.glide.set(glide);
     }
 
-    /// The first row one sees while the ones before it are out of sight.
-    /// `None` as long as the top of the list shows.
+    /// The first visible row, once rows before it are out of sight. `None` as
+    /// long as the top of the list is visible.
     pub fn first_row(&self) -> Option<usize> {
         let span = self.0.rows.get()?;
         let under = self.offset().as_f32() - span.offset_of(0);
         (under >= span.row).then_some((under / span.row) as usize)
     }
 
-    /// So many rows more are above the ones one looks at, or fewer: goes on
-    /// looking at the same ones.
+    /// Keeps the same rows in view after this many rows were added above them,
+    /// or removed if negative.
     pub fn shift_rows(&self, rows: f32) {
         if let Some(span) = self.0.rows.get() {
             self.carry(rows * span.row);
         }
     }
 
-    /// Where a row begins, from the top of the page's content.
+    /// Top of a row, measured from the top of the page's content.
     fn row_top(&self, span: RowSpan, row: usize) -> f32 {
         span.top + self.0.headings.borrow().top(row, span.row)
     }
 
-    /// Where a row is in the window, as last drawn.
+    /// Bounds of a row in the window, as last drawn.
     pub fn row_bounds(&self, row: usize) -> Option<Bounds<Pixels>> {
         let span = self.0.rows.get()?;
         let page = self.0.handle.bounds();
@@ -259,18 +260,18 @@ impl PageScroll {
         Some(Bounds::new(corner, size(px(span.width), px(span.row))))
     }
 
-    /// Between which rows a place in the window is: the number of rows above
-    /// it.
+    /// The gap between two rows that is closest to `y` in the window, as the
+    /// number of rows above it.
     pub fn gap_at(&self, y: Pixels) -> Option<usize> {
         let span = self.0.rows.get()?;
         let y = (y - self.0.handle.bounds().top() + self.offset()).as_f32();
-        // Past its middle a place counts as below the row.
+        // Past the middle of a row, a position counts as below it.
         let y = y - span.top - span.row / 2.;
         let headings = self.0.headings.borrow();
         Some(headings.rows_above(y, span.row, span.count))
     }
 
-    /// How many rows one sees at a time.
+    /// How many rows are visible at a time.
     pub fn rows_in_view(&self) -> usize {
         self.0.rows.get().map_or(1, |span| {
             let room = self.page_height() - TOP_BAR - span.head - BOTTOM;
@@ -278,7 +279,7 @@ impl PageScroll {
         })
     }
 
-    /// Scrolls as little as it takes to see all of a row.
+    /// Scrolls just far enough to show all of a row.
     pub fn show_row(&self, row: usize) {
         let Some(span) = self.0.rows.get() else {
             return;
@@ -293,8 +294,9 @@ impl PageScroll {
         }
     }
 
-    /// While something is dragged there, for every frame: scrolls the faster the
-    /// closer the pointer is to the end of the page. Whether it could.
+    /// Call this for every frame while something is dragged. Scrolls faster the
+    /// closer the pointer is to the end of the page. Returns whether the page
+    /// could scroll.
     pub fn roll(&self, y: Pixels) -> bool {
         let y = (y - self.0.handle.bounds().top()).as_f32();
         let (above, below) = (ROLL_TOP - y, y - (self.page_height() - ROLL_BOTTOM));
@@ -305,7 +307,7 @@ impl PageScroll {
             return false;
         }
         let now = Instant::now();
-        // The first frame, or one that took long, does not make it leap.
+        // Avoids a jump on the first frame, or after a slow one.
         let passed = (self.0.rolled.replace(Some(now)))
             .map_or(Duration::ZERO, |last| now - last)
             .min(Duration::from_millis(50));
@@ -315,7 +317,7 @@ impl PageScroll {
         true
     }
 
-    /// Whether somebody holds the scroll bar.
+    /// Whether the user is dragging the scroll bar.
     pub fn is_dragged(&self) -> bool {
         self.0.bar.borrow().drag.is_some()
     }
@@ -328,14 +330,14 @@ impl PageScroll {
         self.0.stuck.set(stuck);
     }
 
-    /// Goes to a place at once, for other content than what was there.
+    /// Jumps to an offset, when the content of the page has been replaced.
     pub fn jump(&self, offset: Pixels) {
         self.0.glide.set(None);
         self.0.rows.set(None);
         self.set(offset.as_f32().max(0.));
     }
 
-    /// Back up to a place, if the page is scrolled past it.
+    /// Scrolls back up to an offset, if the page is scrolled past it.
     pub fn rest_at(&self, offset: Pixels) {
         if self.offset() > offset {
             self.0.glide.set(None);
@@ -343,23 +345,23 @@ impl PageScroll {
         }
     }
 
-    /// Moves the page along with something in it that changed its place.
+    /// Scrolls the page to follow something in it that has moved.
     pub fn scroll_by(&self, by: Pixels) {
         self.0.glide.set(None);
         self.set((self.offset() + by).as_f32().max(0.));
     }
 
-    /// Goes to the top, gliding if it is not far.
+    /// Scrolls to the top, gliding if it is not far.
     pub fn to_top(&self) {
         self.lead(0.);
     }
 
-    /// Whether a row waits for the rows to be laid out.
+    /// Whether a row is waiting to be revealed once the rows are laid out.
     pub(crate) fn is_seeking(&self) -> bool {
         self.0.sought.get().is_some()
     }
 
-    /// Brings a row of the list to the middle and lights it up for a moment,
+    /// Scrolls a row of the list to the middle and highlights it for a moment,
     /// as soon as there are rows.
     pub fn reveal_row(&self, row: usize) {
         let Some(span) = self.0.rows.get() else {
@@ -382,7 +384,7 @@ impl PageScroll {
         }
     }
 
-    /// How strongly `row` is lit, from 0 to 1.
+    /// How strongly `row` is highlighted, from 0 to 1.
     pub(crate) fn light(&self, row: usize, window: &mut Window, cx: &App) -> f32 {
         let Some((lit, since)) = self.0.lit.get().filter(|(lit, _)| *lit == row) else {
             return 0.;
@@ -391,13 +393,13 @@ impl PageScroll {
         if gone >= 1. {
             self.0.lit.set(None);
         } else if let Some(Glide::Led { .. }) = self.0.glide.get() {
-            // It waits for the page to arrive.
+            // The highlight only starts to fade when the page has arrived.
             self.0.lit.set(Some((lit, Instant::now())));
         }
         (1.4 * (1. - gone)).min(1.)
     }
 
-    /// Moves the page on its way to where it is going.
+    /// Advances the scroll animation by one frame.
     fn advance(&self, window: &mut Window, cx: &App) {
         if self.0.rows.get().is_some()
             && let Some(row) = self.0.sought.take()
@@ -433,7 +435,7 @@ impl PageScroll {
         }
     }
 
-    /// The wheel turned by so many pixels, downwards positive.
+    /// Scrolls smoothly by a turn of the wheel, in pixels; positive is down.
     fn wheel(&self, by: f32) {
         let now = Instant::now();
         let (from, at) = match self.0.glide.get() {
@@ -446,26 +448,26 @@ impl PageScroll {
 }
 
 impl RowSpan {
-    /// Rows the list starts behind the page's top.
+    /// Height of the content above the list, in rows.
     fn before(self) -> f32 {
         (self.top - TOP_BAR - self.head) / self.row
     }
 
-    /// The row meant by a place on the bar: at its top the first one, at its
-    /// end the last one, in between one that is on screen.
+    /// The row for a position on the bar: the first one at its top, the last one
+    /// at its end, and in between one that is on screen.
     fn row_at(self, at: f32) -> usize {
         let run = self.count as f32 + self.before();
         let row = (at * run - self.before()).max(0.) as usize;
         row.min(self.count.saturating_sub(1))
     }
 
-    /// Where on the bar a row is.
+    /// Position of a row on the bar.
     fn at_row(self, row: usize) -> f32 {
         let run = self.count as f32 + self.before();
         ((row as f32 + self.before()) / run).clamp(0., 1.)
     }
 
-    /// Scrolled so far, this row is the first below the list's head.
+    /// The scroll offset at which this row is the first below the list's head.
     fn offset_of(self, row: usize) -> f32 {
         self.top - TOP_BAR - self.head + row as f32 * self.row
     }

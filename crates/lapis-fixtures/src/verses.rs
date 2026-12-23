@@ -1,4 +1,4 @@
-//! Made-up words to made-up songs, in every way the service has them.
+//! Made-up lyrics in all formats that the service has.
 
 use std::{sync::Arc, time::Duration};
 
@@ -6,36 +6,36 @@ use lapis_model::{ErrorKind, LyricCredit, LyricLine, LyricSheet, LyricWord, Lyri
 
 use super::{abroad, catalogue::mix};
 
-/// What a song is given to be sung.
+/// The kind of lyrics that songs have.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Verses {
-    /// By the number of the song.
+    /// Depends on the id of the song.
     #[default]
     Usual,
     Words,
     Translated,
     Romanized,
-    /// The same in Japanese with other ideographs.
+    /// Like `Romanized`, but with other Japanese ideographs.
     Seaside,
     Lines,
     Untimed,
     Long,
     Missing,
     Instrumental,
-    /// Never comes.
+    /// Never finishes loading.
     Loading,
     Failing,
 }
 
 impl Verses {
     pub const ALL: [(Self, &'static str, &'static str); 12] = [
-        (Self::Usual, "usual", "看是哪首歌"),
+        (Self::Usual, "usual", "由歌曲决定"),
         (Self::Words, "words", "逐字"),
         (Self::Translated, "translated", "逐字，有翻译"),
         (Self::Romanized, "romanized", "逐字，有翻译和音译"),
         (Self::Seaside, "seaside", "逐字，日文，有翻译和音译"),
         (Self::Lines, "lines", "逐行"),
-        (Self::Untimed, "untimed", "没有时间"),
+        (Self::Untimed, "untimed", "没有时间轴"),
         (Self::Long, "long", "很长的句子"),
         (Self::Missing, "missing", "没有歌词"),
         (Self::Instrumental, "instrumental", "纯音乐"),
@@ -43,7 +43,7 @@ impl Verses {
         (Self::Failing, "failing", "加载失败"),
     ];
 
-    /// `None` never comes.
+    /// `None` if the lyrics never finish loading.
     pub fn lyrics(self, song: SongId) -> Option<Result<Lyrics, ErrorKind>> {
         let written = |song: &Song, timing| Some(Ok(Lyrics::Written(song.sheet(timing))));
         match self {
@@ -80,8 +80,8 @@ enum Timing {
     None,
 }
 
-/// The rest before a line and the time it is sung for, in seconds; the text,
-/// the translation and the romanization.
+/// The pause before a line and its duration in seconds, then the text, the
+/// translation and the romanization.
 type Line = (f32, f32, &'static str, &'static str, &'static str);
 
 struct Song {
@@ -89,7 +89,8 @@ struct Song {
     lines: &'static [Line],
 }
 
-/// Letters that belong together are sung as one.
+/// Splits a line into words. Consecutive ASCII characters form one word, other
+/// characters are words of their own.
 fn split(text: &str) -> Vec<&str> {
     let mut words = Vec::new();
     let mut from = 0;

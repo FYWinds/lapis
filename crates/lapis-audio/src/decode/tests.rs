@@ -26,7 +26,7 @@ fn decode(name: &str) -> (Format, Vec<f32>) {
     (decoder.format().clone(), samples)
 }
 
-/// Nothing of what the encoders add before and after the recording.
+/// The delay and padding that encoders add must not be in the output.
 #[test]
 fn every_format_gives_back_exactly_what_was_encoded() {
     for (name, codec) in [
@@ -40,8 +40,8 @@ fn every_format_gives_back_exactly_what_was_encoded() {
         assert_eq!(format.codec, codec, "{name}");
         assert_eq!(samples.len() / 2, CUT, "{name}");
         assert_eq!(format.duration, Some(duration(CUT as u64, 44_100)));
-        // A wrong start shows as a wrong phase. Codecs cannot do much at a hard
-        // edge; that is not what this is about.
+        // A wrong start shows up as a wrong phase. The edges are excluded,
+        // because codecs cannot reproduce a hard edge well.
         let edge = 1200;
         let phase = fit(&left(&samples)[edge..CUT - edge], TONE, 44_100).phase;
         let step = TAU * TONE / 44_100.0;
@@ -75,7 +75,7 @@ fn a_seek_leads_to_the_exact_sample() {
     }
 }
 
-/// The network would have to bring all of it first.
+/// Otherwise all of it would have to be downloaded first.
 #[test]
 fn a_seek_does_not_read_everything_before() {
     let file = audio("sweep-bare.mp3").repeat(4);
@@ -113,7 +113,7 @@ fn a_tag_that_was_never_filled_in_counts_as_none() {
     let mut file = audio("sweep-vbr.mp3");
     let whole = read_all(&mut open(file.clone()).unwrap());
     let tag = file.windows(4).position(|four| four == b"Xing").unwrap();
-    // The numbers of frames and bytes, after the flags.
+    // The frame and byte counts, which follow the flags.
     file[tag + 8..tag + 16].fill(0);
     let mut decoder = open(file).unwrap();
     let claimed = decoder.format().duration.unwrap();
@@ -126,7 +126,7 @@ fn damage_costs_only_the_damaged_part() {
     for name in ["sweep.flac", "sweep.m4a"] {
         let (_, whole) = decode(name);
         let mut file = audio(name);
-        // The table of an m4a file is at its end.
+        // The sample table of an m4a file is at its end.
         let at = file.len() / 3;
         file[at..at + 500].fill(0x55);
         let rest = read_all(&mut open(file).unwrap());
@@ -148,7 +148,8 @@ fn what_is_not_a_number_is_silent() {
     assert!(decoded == expected);
 }
 
-/// What a file claims would otherwise be silence that fills all of the memory.
+/// Otherwise the claimed duration would be filled with silence until the memory
+/// runs out.
 #[test]
 fn a_file_that_claims_to_be_endless_is_not() {
     let (_, whole) = decode("sweep.aac");
@@ -156,8 +157,8 @@ fn a_file_that_claims_to_be_endless_is_not() {
     packets[5].fill(0x55);
     let config = [0x12, 0x08];
     let mut file = mp4_files::mp4(&packets, &config, 44_100, &Default::default());
-    // How long a packet lasts, after the version, the number of entries and that
-    // of the packets.
+    // The duration of a packet follows the version, the number of entries and
+    // the number of packets.
     let table = file.windows(4).position(|four| four == b"stts").unwrap();
     file[table + 16..table + 20].copy_from_slice(&[1, 0, 0, 0]);
     let mut decoder = open(file).unwrap();
@@ -168,12 +169,12 @@ fn a_file_that_claims_to_be_endless_is_not() {
 
 #[test]
 fn surround_is_mixed_down() {
-    // Only the centre and the low-frequency channel sound.
+    // Only the center and LFE channels contain sound.
     let (_, samples) = decode("surround.flac");
     for channel in [left(&samples), right(&samples)] {
         let tone = fit(&channel, TONE, 44_100);
         assert!((tone.amplitude - 0.5 / 2f64.sqrt()).abs() < 0.001);
-        assert!(tone.rest < 0.001, "the low-frequency channel is left out");
+        assert!(tone.rest < 0.001, "the LFE channel must be left out");
     }
 }
 

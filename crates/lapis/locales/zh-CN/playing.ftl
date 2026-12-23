@@ -1,7 +1,6 @@
-### What plays: the bar, the page of the player, and what is said while songs and
-### episodes play.
+### Playback: the player bar, the player page, and messages shown during playback.
 
-# How good it sounds. These are the names the service has for them.
+# Audio qualities, named as the service names them.
 playing-quality-standard = 标准
 playing-quality-higher = 较高
 playing-quality-exhigh = 极高
@@ -13,64 +12,64 @@ playing-quality-master = 超清母带
 playing-quality-sky = 沉浸环绕声
 playing-quality-vivid = 臻音全景声
 
-# The memberships a quality needs, as the service calls them.
+# Memberships required for a quality, named as the service names them.
 playing-vip = VIP
 playing-svip = SVIP
 
-# In which order songs play.
+# Playback modes.
 playing-mode-sequence = 顺序播放
 playing-mode-loop-all = 列表循环
 playing-mode-loop-one = 单曲循环
 playing-mode-shuffle = 随机播放
 
-# The service recommends songs that go with one the user likes.
+# The service adds recommendations similar to a song the user likes.
 playing-mode-heartbeat = 心动模式
 
-# Why 心动模式 cannot be chosen. Small, behind its name in the menu.
+# Why 心动模式 is unavailable. Shown in small type after its name in the menu.
 playing-needs-network = 离线时不可用
 playing-needs-likes = 请先喜欢几首歌
 
-# Where only the name is known.
+# Precedes the name of the playback source when its type is not known.
 playing-source-other = 来自
 
-# The thumb of an episode. `.said` appears once it is done.
+# The like button of an episode. `.said` is shown after the action succeeds.
 playing-thumb = { common-thumb-up }
     .said = 已点赞
 playing-unthumb = { common-thumb-undo }
     .said = 已取消点赞
 
-# The page of the player.
+# The player page.
 playing-close-page = 收起播放页
 
 # An episode.
 playing-episode-not-loaded = 节目加载失败
 playing-no-introduction = 暂无介绍
 
-# A heading; the number of songs follows.
+# A heading, followed by the number of songs.
 playing-songs-used = 节目中的歌曲
 
-# $time is a clock like 12:45.
+# $time is formatted like a clock, e.g. 12:45.
 playing-resumed = 从 { $time } 继续播放
     .again = 从头播放
 
-# What did not work.
+# Playback errors.
 playing-offline = 网络已断开，无法播放
 playing-next-not-loaded = 下一首加载失败
 playing-nothing-playable = 没有可播放的内容
 playing-heartbeat-failed = 心动模式开启失败，已改用列表循环
 playing-roaming-failed = 私人漫游开启失败
-playing-dislike-failed = 不喜欢的反馈提交失败
+playing-dislike-failed = 「不喜欢」反馈提交失败
 
-# The user wanted to roam near the songs they like, and there are none.
+# Roaming based on liked songs was requested, but there are no liked songs.
 playing-no-likes = 暂无喜欢的歌曲
 
-# The time the user had set to stop.
+# The sleep timer has run out.
 playing-time-up = 已到定时时间，播放已停止
 
-# While roaming, the menu with reasons why a song is disliked.
+# The menu of reasons for disliking a song while roaming.
 playing-reasons-loading = 正在加载…
 
-# What a reason does.
+# The effect of a reason.
 playing-song-rests = 近期不再播放此歌曲
 playing-song-banned = 不再播放此歌曲
 playing-artist-banned = 不再播放此歌手的歌曲

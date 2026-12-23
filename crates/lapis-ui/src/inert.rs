@@ -1,12 +1,13 @@
-//! What is only still seen, and is as good as gone for the pointer.
+//! Elements that are still visible but no longer react to the pointer.
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, Global, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, Window,
 };
 
-/// Something on its way out. While `is_leaving`, the pointer goes through it to
-/// whatever is behind, and nothing in it is hovered or pressed.
+/// Wraps an element that is being removed. While `is_leaving` is set, pointer
+/// events pass through to whatever is behind it, and nothing in it is hovered or
+/// pressed.
 pub fn inert(child: impl IntoElement, is_leaving: bool) -> Inert {
     Inert {
         child: child.into_any_element(),
@@ -19,21 +20,21 @@ pub struct Inert {
     is_leaving: bool,
 }
 
-/// What can be seen where something inert is laid out.
+/// The visible area inside the inert element that is being laid out.
 #[derive(Default)]
 struct Seen(Option<Bounds<Pixels>>);
 
 impl Global for Seen {}
 
-/// What can be seen of the window where an element is laid out, for one that
-/// only makes the part of it that shows. What `Window::content_mask` says there
-/// is nothing at all inside of something inert.
+/// The visible part of the window at the current element, for elements that only
+/// render what is visible. Use this instead of `Window::content_mask`, which is
+/// empty inside an inert element.
 pub fn seen(window: &Window, cx: &App) -> Bounds<Pixels> {
     let outside = cx.try_global::<Seen>().and_then(|seen| seen.0);
     outside.unwrap_or_else(|| window.content_mask().bounds)
 }
 
-/// Has [`seen`] say something else from now on, and says what it said before.
+/// Overrides the result of [`seen`] and returns the previous override.
 pub(crate) fn see(seen: Option<Bounds<Pixels>>, cx: &mut App) -> Option<Bounds<Pixels>> {
     std::mem::replace(&mut cx.default_global::<Seen>().0, seen)
 }
@@ -73,8 +74,8 @@ impl Element for Inert {
             self.child.prepaint(window, cx);
             return;
         }
-        // Where the pointer can reach something is cut to the mask of this
-        // phase, and what is drawn to that of the next one.
+        // Hit testing uses the content mask of this phase, and drawing uses that
+        // of the paint phase.
         let outside = seen(window, cx);
         let before = see(Some(outside), cx);
         let nothing = ContentMask {

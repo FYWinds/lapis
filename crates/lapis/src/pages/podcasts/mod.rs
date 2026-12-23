@@ -1,4 +1,4 @@
-//! Podcasts: the front page, the lists behind it, one podcast, one episode.
+//! The podcast pages: front page, category, chart, updates, podcast and episode.
 
 mod category;
 mod chart;

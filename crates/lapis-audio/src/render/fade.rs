@@ -1,22 +1,22 @@
 use std::f32::consts::FRAC_PI_2;
 
-/// How the volumes of two tracks change while one goes over into the other.
+/// How the volumes of two tracks change during a crossfade.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Curve {
-    /// Both at half amplitude in the middle, which sounds like a small dip.
+    /// Both are at half amplitude in the middle, which sounds like a small dip.
     Linear,
-    /// The power of both together stays the same.
+    /// The combined power of both tracks stays constant.
     #[default]
     EqualPower,
-    /// Even steps in decibels, over 40 dB. The two hardly overlap.
+    /// Equal steps in decibels over a range of 40 dB. The tracks hardly overlap.
     Decibel,
-    /// Slow at both ends, fast in the middle.
+    /// Slow at both ends and fast in the middle.
     Smooth,
 }
 
 impl Curve {
-    /// Amplitude of the incoming track when `x` of the time is over. The
-    /// outgoing one mirrors it.
+    /// Returns the amplitude of the incoming track at the fraction `x` of the
+    /// crossfade. The outgoing track uses the mirrored curve.
     pub(super) fn rise(self, x: f32) -> f32 {
         match self {
             Self::Linear => x,
@@ -31,13 +31,13 @@ impl Curve {
     }
 }
 
-/// One track's part in a crossfade.
+/// The fade of one track in a crossfade.
 #[derive(Clone, Copy)]
 pub(super) struct Fade {
     curve: Curve,
     rising: bool,
-    /// What the curve is scaled with: a track can start to fade out while it
-    /// is still fading in.
+    /// Scales the curve, because a track can start to fade out while it is still
+    /// fading in.
     scale: f32,
     done: u32,
     length: u32,
@@ -61,7 +61,7 @@ impl Fade {
         }
     }
 
-    /// From wherever `self` is down to nothing.
+    /// Returns a fade from the current level of `self` down to zero.
     pub fn falling(self, curve: Curve, length: u32) -> Self {
         Self {
             curve,
@@ -84,7 +84,7 @@ impl Fade {
         self.scale * self.curve.rise(if self.rising { x } else { 1.0 - x })
     }
 
-    /// Frames until it is over.
+    /// Returns the number of frames until the fade is over.
     pub fn left(&self) -> u32 {
         self.length - self.done
     }
@@ -96,7 +96,7 @@ impl Fade {
     }
 }
 
-/// A value that goes to its target in a straight line.
+/// A value that changes linearly to its target.
 #[derive(Clone, Copy)]
 pub(super) struct Ramp {
     value: f32,
@@ -133,7 +133,7 @@ impl Ramp {
         self.value
     }
 
-    /// Frames until the target is reached.
+    /// Returns the number of frames until the target is reached.
     pub fn left(&self) -> u32 {
         self.left
     }
@@ -141,8 +141,8 @@ impl Ramp {
     pub fn next(&mut self) -> f32 {
         if self.left > 0 {
             self.left -= 1;
-            // From the end, not by adding up: the steps of a long way are smaller
-            // than what the value can tell apart.
+            // Calculated from the target instead of adding up the steps, which
+            // can be smaller than the precision of the value on a long ramp.
             self.value = self.target - self.step * self.left as f32;
         }
         self.value

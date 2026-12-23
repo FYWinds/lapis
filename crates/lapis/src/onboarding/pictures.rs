@@ -1,5 +1,5 @@
-//! Covers for the example: a sun, a sky, three ranges of hills. The first start
-//! has none of the user's own to show yet.
+//! Generated covers for the example: a sun, a sky and three ranges of hills. On
+//! the first start the user has no covers of their own yet.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -12,13 +12,14 @@ use image::{Rgb, RgbImage};
 
 use super::example;
 
-/// How many of them the list on the phone has.
+/// Number of covers in the list on the phone.
 const LISTED: usize = 6;
 const SMALL: u32 = 256;
-/// Those that are drawn larger than the others somewhere.
+/// Pictures that are shown larger somewhere, with their side in pixels.
 const LARGE: [(usize, u32); 4] = [(0, 640), (1, 640), (6, 448), (23, 448)];
 
-/// The sky from top to bottom, the sun, the hills from far to near.
+/// Colors: three for the sky from top to bottom, the sun, and three for the
+/// hills from far to near.
 const SKIES: [[u32; 7]; 7] = [
     [
         0x3a3a78, 0xc9667a, 0xf2a57c, 0xffe1b0, 0x9c4a68, 0x57305c, 0x2a1d40,
@@ -51,13 +52,14 @@ impl Pictures {
         self.0[index].clone()
     }
 
-    /// All of them, for giving them up.
+    /// All covers, for dropping them.
     pub fn into_all(self) -> impl Iterator<Item = Arc<RenderImage>> {
         self.0.into_iter()
     }
 }
 
-/// Draws them, and the files of all that the example has. It takes a while.
+/// Draws the covers for the phone and the image files for the whole example.
+/// Slow, so call it in the background.
 pub fn draw() -> (Pictures, Vec<Bytes>) {
     let pictures = (0..LISTED).map(|at| finish(&scene(at, 96)));
     let files = (0..example::PICTURES).map(|at| {
@@ -72,7 +74,7 @@ fn file(picture: &RgbImage) -> Bytes {
     let png = PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::Adaptive);
     picture
         .write_with_encoder(png)
-        .expect("it is written to memory");
+        .expect("writing to memory cannot fail");
     file.into_inner().into()
 }
 
@@ -86,7 +88,7 @@ fn finish(picture: &RgbImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::from_frames([frame]))
 }
 
-/// Mulberry32: the same numbers for the same seed, everywhere.
+/// Mulberry32: the same seed gives the same numbers on every machine.
 struct Numbers(u32);
 
 impl Numbers {
@@ -98,7 +100,7 @@ impl Numbers {
         (t ^ (t >> 14)) as f32 / u32::MAX as f32
     }
 
-    /// Around zero, `width` from the lowest to the highest.
+    /// A number around zero, in a range of `width`.
     fn around(&mut self, width: f32) -> f32 {
         (self.next() - 0.5) * width
     }
@@ -117,8 +119,8 @@ fn bytes(color: [f32; 3]) -> Rgb<u8> {
     Rgb(color.map(|part| (part * 255.).round() as u8))
 }
 
-/// How high the top of a range of hills is, for every column. All lengths are
-/// in hundredths of the side.
+/// Height of a range of hills for every pixel column. All lengths are in
+/// hundredths of the picture's side.
 fn hills(numbers: &mut Numbers, top: f32, swing: f32, side: u32) -> Vec<f32> {
     let mut from = top;
     let waves: [_; 4] = std::array::from_fn(|_| {
@@ -142,7 +144,7 @@ fn scene(index: usize, side: u32) -> RgbImage {
     let (sun_x, sun_y) = (26. + numbers.next() * 48., 24. + numbers.next() * 22.);
     let ranges = [(60., 26., far), (72., 22., near), (86., 16., last)]
         .map(|(top, swing, color)| (hills(numbers, top, swing, side), color));
-    // From hundredths to how much of a pixel is covered.
+    // Converts hundredths to pixels, for antialiased edges.
     let sharp = side as f32 / 100.;
     let mut picture = RgbImage::new(side, side);
     for (x, y, pixel) in picture.enumerate_pixels_mut() {

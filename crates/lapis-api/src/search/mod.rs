@@ -1,4 +1,4 @@
-//! Finding things by words.
+//! Keyword search.
 
 mod overview;
 
@@ -92,12 +92,12 @@ impl Search for Api {
     }
 }
 
-// As many as the service's own client asks for at once.
+// The same number that the official client requests at once.
 const PER_PAGE: usize = 10;
 const PEOPLE_PER_PAGE: usize = 20;
 
-/// How a search was started: by typing. The service has names for other ways,
-/// too, which this client does not tell apart.
+/// How a search was started: by typing. The service has names for other ways as
+/// well, but this client does not distinguish them.
 const CHANNEL: &str = "typing";
 
 #[derive(Deserialize)]
@@ -112,7 +112,7 @@ struct HotData {
     tab_info: HotTabs,
     #[serde(default, deserialize_with = "loose")]
     item_info: HotItems,
-    /// By the id of the chart; only the first ones come along.
+    /// By chart ID. Only the first charts are included.
     #[serde(default, deserialize_with = "loose")]
     items: HashMap<String, List<HotRecord>>,
 }
@@ -172,10 +172,10 @@ struct SuggestData {
 #[serde(rename_all = "camelCase")]
 struct SuggestRecord {
     keyword: Arc<str>,
-    /// JSON inside of text.
+    /// JSON as text.
     #[serde(default, deserialize_with = "loose")]
     high_light_info: String,
-    /// What the words name, for some of the first ones.
+    /// What the keyword refers to, for some of the first suggestions.
     #[serde(default, deserialize_with = "loose")]
     related_resource: Option<Resource<Info>>,
 }
@@ -188,8 +188,8 @@ struct Piece {
     high_lighted: bool,
 }
 
-/// The newer endpoints answer with `data`, the older ones with `result`. What is
-/// in there has names of its own at every endpoint.
+/// Newer endpoints answer with `data`, older ones with `result`. The field
+/// names inside are different for every endpoint.
 #[derive(Deserialize)]
 struct PageReply<'a> {
     #[serde(borrow)]
@@ -216,19 +216,19 @@ struct SongInfo {
 #[serde(rename_all = "camelCase")]
 struct LyricRecord {
     song: SongRecord,
-    /// The part of a line that has to do with the words.
+    /// The part of a line that matches the keyword.
     #[serde(default, deserialize_with = "loose")]
     highlight_text: String,
     /// The lines around it.
     #[serde(default, deserialize_with = "loose")]
     matched_lyric: String,
-    /// All of them.
+    /// The complete lyrics.
     #[serde(default, deserialize_with = "loose")]
     lyric: String,
 }
 
 impl LyricRecord {
-    /// The line that was found, or else the first one.
+    /// Returns the matching line, or the first one if there is none.
     fn line(&self) -> Arc<str> {
         let mut lines = self
             .matched_lyric
@@ -245,7 +245,8 @@ impl LyricRecord {
     }
 }
 
-/// Where the marked pieces are in `words`; nowhere if they are not from there.
+/// Returns the ranges of the highlighted pieces in `words`, or none if the
+/// pieces do not add up to `words`.
 fn hits(words: &str, pieces: &str) -> Vec<Range<usize>> {
     let pieces: Vec<Piece> = serde_json::from_str(pieces).unwrap_or_default();
     let mut hits: Vec<Range<usize>> = Vec::new();
@@ -266,13 +267,13 @@ fn hits(words: &str, pieces: &str) -> Vec<Range<usize>> {
     hits
 }
 
-/// How the search was started: the other way of naming it is for who turned a
-/// correction down.
+/// How the search was started. A different name is used when the user has
+/// rejected a correction.
 fn channel(query: &SearchQuery) -> &str {
     query.exact.as_ref().map_or(CHANNEL, Exact::as_str)
 }
 
-/// What the newer endpoints take.
+/// Parameters for the newer endpoints.
 fn words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
     Params::default()
         .with("keyword", &*query.words)
@@ -281,7 +282,7 @@ fn words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
         .with("offset", offset)
 }
 
-/// What the older endpoints take.
+/// Parameters for the older endpoints.
 fn old_words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
     Params::default()
         .with("s", &*query.words)
@@ -327,7 +328,7 @@ impl Client {
                 found.direct.push(named);
                 continue;
             }
-            // What stands for a song can repeat the words of another one.
+            // A suggestion for a song can repeat the words of another one.
             let known = found.words.iter().any(|old| old.words == record.keyword);
             if !known && !record.keyword.is_empty() {
                 found.words.push(Suggestion {
@@ -471,8 +472,9 @@ impl Client {
             .await
     }
 
-    /// Asks for the records behind the first `offset` ones. `items` and `total`
-    /// are what the endpoint calls them and the number of all there are.
+    /// Requests the records after the first `offset` ones. `items` and `total`
+    /// are the endpoint's names for the list and for the total number of
+    /// results.
     async fn find<R: DeserializeOwned, T>(
         self: &Arc<Self>,
         request: &Request,
@@ -494,7 +496,8 @@ impl Client {
             .and_then(|total| optional_number(&mut Deserializer::from_str(total)).ok())
             .flatten()
             .and_then(|total| u32::try_from(total).ok());
-        // Not every endpoint tells, and `more` can be false where there is more.
+        // Not every endpoint sends `hasMore`, and `more` can be false even if
+        // there is more.
         let more = field("hasMore")
             .and_then(|more| serde_json::from_str(more).ok())
             .unwrap_or_else(|| {

@@ -23,7 +23,7 @@ struct Home {
     clock: Clock,
     settings: DownloadSettings,
     downloads: Option<Downloads>,
-    /// Goes last: nothing in it can be deleted while it is open.
+    /// Dropped last, because files in it cannot be deleted while they are open.
     dir: tempfile::TempDir,
 }
 
@@ -31,7 +31,7 @@ impl Home {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("music");
-        // One that comes later is only noticed after a while.
+        // A folder that is created later is only noticed after a while.
         fs::create_dir(&folder).unwrap();
         let mut home = Self {
             settings: DownloadSettings::new(folder),
@@ -48,7 +48,7 @@ impl Home {
         testing::database(self.dir.path().join("test.db"), SCHEMA)
     }
 
-    /// Again, if it is open.
+    /// Opens the downloads, or closes and reopens them.
     fn open(&mut self) {
         self.downloads = None;
         let service = Arc::new(self.service.clone());
@@ -78,7 +78,7 @@ impl Home {
         self.downloads().set_settings(self.settings.clone());
     }
 
-    /// The service has a file for a song, a different one for each.
+    /// Gives the service a file for a song, a different one for each.
     fn sell(&self, id: u64) -> Vec<u8> {
         let file = testing::mp3(20 + id as u32);
         self.service
@@ -97,7 +97,7 @@ impl Home {
         block_on(self.downloads().add(items, Quality::ExHigh)).unwrap()
     }
 
-    /// A download that has come this far and gets no further.
+    /// Starts a download that stops at this offset.
     #[track_caller]
     fn begun(&self, id: u64, place: u64) -> JobId {
         self.sell(id);
@@ -105,7 +105,7 @@ impl Home {
             .change(|shop| shop.stop_at.insert(track(id), place));
         let job = self.add([id])[0];
         let is_there = |shop: &testing::Shop| shop.stopped.contains(&track(id));
-        self.service.until("this place", is_there);
+        self.service.until("the transfer to stop", is_there);
         job
     }
 
@@ -113,7 +113,7 @@ impl Home {
         self.service.change(|shop| shop.stop_at.clear());
     }
 
-    /// Where the transfers of a song began.
+    /// The offsets at which the transfers of a song began.
     fn starts(&self, id: u64) -> Vec<u64> {
         let ranges = self
             .service
@@ -121,7 +121,7 @@ impl Home {
         ranges.iter().flatten().map(|range| range.start).collect()
     }
 
-    /// How often its address was asked for, which may count for a limit.
+    /// How often the URL of a song was requested, which may count toward a quota.
     fn asked(&self, id: u64) -> usize {
         self.service
             .see(|shop| shop.asked.get(&track(id)).copied().unwrap_or(0))
@@ -154,7 +154,7 @@ impl Home {
         }
     }
 
-    /// What is in the folder, with paths below it.
+    /// The files in the folder, as paths relative to it.
     fn files(&self) -> Vec<String> {
         let root = &self.settings.folder;
         let mut dirs = vec![root.clone()];
@@ -171,7 +171,7 @@ impl Home {
         files
     }
 
-    /// Every file is where the state says, and is what it was.
+    /// Checks that every file is where the state says, and is still the same.
     #[track_caller]
     fn all_here(&self) {
         for file in self.downloads().state().files().iter() {
@@ -214,7 +214,7 @@ fn a_song_arrives_with_everything_that_belongs_to_it() {
     assert_eq!((noted.id, noted.md5), (SongId(1), Some(md5(&sound).into())));
     assert_eq!(tags::cover(&file.path).unwrap().unwrap(), COVER);
 
-    // It is not loaded twice.
+    // The song is not downloaded twice.
     let again = home.add_items(vec![Item::Song(song(1, "x"))]);
     assert_eq!((again.jobs.len(), again.already), (0, 1));
 }
@@ -239,7 +239,7 @@ fn what_the_service_keeps_sealed_stays_sealed() {
     assert_eq!(file.cover().unwrap().unwrap(), COVER);
     let noted = Note::parse(file.note().unwrap()).unwrap().song().unwrap();
     assert_eq!(noted.id, SongId(1));
-    // The sound has its tags, but not what is in front of it.
+    // The audio inside has the tags, but not the note, which comes before it.
     let mut inside = vec![0; file.size() as usize];
     file.read_at(0, &mut inside).unwrap();
     assert!(inside.windows(sound.len()).any(|window| window == sound));
@@ -286,7 +286,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
     home.add_items(vec![
         Item::Episode(episode),
         Item::Cloud(cloud(1, true, "a.MP3")),
-        // Not everything after a point is an extension.
+        // Not everything after a dot is an extension.
         Item::Cloud(cloud(2, false, "01. A Title?")),
     ]);
     let state = home.done(3);
@@ -297,7 +297,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
     let noted = Note::parse(&note).unwrap().episode().unwrap();
     assert_eq!((noted.id, noted.podcast.id), (EpisodeId(5), PodcastId(6)));
 
-    // The user's own file only gets the note, or nothing at all.
+    // The user's own file only gets the note, or nothing if it is not matched.
     assert!(path(track(1)).ends_with("歌手 - a.MP3.MP3"));
     let info = tags::read(&path(track(1))).unwrap();
     let noted = Note::parse(&info.note.unwrap()).unwrap().song().unwrap();
@@ -315,7 +315,7 @@ fn a_transfer_that_breaks_is_taken_up_where_it_was() {
     home.service.change(|shop| {
         let places = [0, 20_000, 20_000, 300_001];
         shop.break_at.insert(track(1), places.into());
-        // Too often in the same place.
+        // Fails too often at the same offset.
         shop.break_at.insert(track(2), [5000; 6].into());
     });
     home.add([1]);
@@ -326,7 +326,7 @@ fn a_transfer_that_breaks_is_taken_up_where_it_was() {
     assert_eq!(home.failed(job), FailureKind::Service);
     home.downloads().retry_all();
     home.done(2);
-    // The address still works, and what was there was not loaded again.
+    // The URL is still valid, and the data received before was not loaded again.
     assert_eq!((home.asked(1), home.asked(2)), (1, 1));
     assert_eq!(home.starts(2).last(), Some(&5000));
 }
@@ -339,7 +339,7 @@ fn an_address_that_stops_working_is_renewed() {
     home.add([1]);
     home.done(1);
     assert_eq!(home.asked(1), 2);
-    // But not for ever.
+    // The number of new URLs is limited.
     home.service.change(|shop| shop.expired = u64::MAX);
     home.sell(2);
     let job = home.add([2])[0];
@@ -354,7 +354,7 @@ fn a_download_goes_on_after_a_restart() {
     let state = home.downloads().state();
     assert_eq!(state_of(&state, job), Some(JobState::Paused));
     home.go_on();
-    // Asking for it again is as good as going on with it.
+    // Adding the song again resumes its download.
     assert_eq!(home.add([1]), [job]);
     home.done(1);
     assert_eq!(home.starts(1), [0, 100_000]);
@@ -402,18 +402,20 @@ fn only_a_few_are_loaded_at_once() {
         let is_running = |job: &JobId| state_of(state, *job) == Some(JobState::Running);
         (1..=6).filter(|at| is_running(&jobs[at - 1])).collect()
     };
-    home.until("three", |state| running(state) == [1, 2, 3]);
-    // The last one makes room.
+    home.until("three running", |state| running(state) == [1, 2, 3]);
+    // The last download makes room.
     home.downloads().load_first(jobs[5]);
     home.until("the chosen one", |state| running(state) == [1, 2, 6]);
     home.settings.at_once = 1;
     home.downloads().set_settings(home.settings.clone());
-    home.until("one", |state| running(state) == [6]);
+    home.until("one running", |state| running(state) == [6]);
     home.downloads().hold(true);
-    home.until("none", |state| state.held && running(state).is_empty());
+    home.until("none running", |state| {
+        state.held && running(state).is_empty()
+    });
     home.go_on();
     home.downloads().hold(false);
-    // One after the other, in the order of the list.
+    // One at a time, in the order of the list.
     let state = home.done(6);
     let order: Vec<_> = state.files().iter().map(|file| file.item.track()).collect();
     assert_eq!(order, [6, 1, 2, 3, 4, 5].map(track));
@@ -471,7 +473,7 @@ fn everything_waits_for_the_network() {
     (1..=3).for_each(|id| drop(home.sell(id)));
     home.service.change(|shop| shop.offline = true);
     let job = home.add([1])[0];
-    // But not for ever.
+    // The number of retries is limited.
     (0..3).for_each(|_| home.clock.pass(OUTAGE));
     assert_eq!(home.failed(job), FailureKind::Network);
 
@@ -510,17 +512,17 @@ fn a_cancelled_download_leaves_nothing() {
     let job = home.begun(1, 100_000);
     home.downloads().cancel(vec![job]);
     home.clock.pass(hub::REGRET);
-    // What had come was given up before this is answered.
+    // The partial data has been discarded once this is answered.
     home.add([]);
     home.go_on();
     home.downloads().restore_jobs(vec![job]);
     home.done(1);
     assert_eq!(home.starts(1), [0, 0]);
 
-    // Nor is there anything to regret after the end.
+    // Closing also discards the data of canceled downloads.
     let job = home.begun(2, 100_000);
     home.downloads().cancel(vec![job]);
-    // The transfer has let go of it once this is answered.
+    // The transfer has released its files once this is answered.
     home.add([]);
     home.downloads = None;
     assert_eq!(home.files(), ["歌手 - 歌1.mp3"]);
@@ -537,7 +539,7 @@ fn a_new_database_gets_everything_again() {
     let job = home.begun(2, 10_000);
     let database = home.downloads().worker.ask(|hub| hub.database().clone());
     testing::damage(&block_on(database).unwrap());
-    home.until("the news", |state| {
+    home.until("the replaced database", |state| {
         matches!(state.opened, Opened::Replaced(_))
     });
     home.open();
@@ -557,12 +559,12 @@ fn a_file_that_could_not_be_written_down_is_not_lost() {
     run(
         &home,
         "CREATE TRIGGER refuse BEFORE INSERT ON download_files
-         BEGIN SELECT RAISE(ABORT, 'as the test wants it'); END",
+         BEGIN SELECT RAISE(ABORT, 'simulated failure'); END",
     );
     home.add([1]);
     home.done(1);
     run(&home, "DROP TRIGGER refuse");
-    // The second time it is written down.
+    // The second time, the record has been saved.
     for _ in 0..2 {
         home.open();
         let state = home.downloads().state();
@@ -583,7 +585,7 @@ fn records_of_the_first_version_are_read() {
                 "duration":{{"secs":61,"nanos":0}},"released_at":null,
                 "access":{{"play":"Playable","greyed":false,"tag":null,"best":null}}}}}}"#
         )
-        // As it was written.
+        // The records were written without line breaks.
         .replace("\n                ", "")
     };
     let job = format!(
@@ -620,7 +622,7 @@ fn records_of_the_first_version_are_read() {
     }
 }
 
-// Files that are here.
+// Finished files.
 
 #[test]
 fn files_of_the_user_are_not_replaced() {
@@ -671,13 +673,14 @@ fn lyrics_of_the_user_stay_where_they_are() {
     assert_eq!(home.files(), ["歌手 - 歌1.lrc"]);
     assert_eq!(fs::read(&mine).unwrap(), b"mine");
 
-    // One that went another way does not keep the others in the bin.
+    // A file that is no longer in the bin does not stop the others from being
+    // restored.
     let lost = state.file_of(track(1)).unwrap();
     paths::unrecycle(vec![((), lost.path.to_path_buf())]);
     fs::remove_file(&lost.path).unwrap();
     let failed = block_on(home.downloads().restore(ids)).unwrap();
     assert_eq!((failed.len(), failed[0].0), (1, lost.id));
-    home.until("the loss", |state| {
+    home.until("the missing file", |state| {
         state.file_of(track(1)).is_none() && state.file_of(track(2)).is_some()
     });
     assert_eq!(
@@ -693,7 +696,7 @@ fn files_can_be_removed_and_loaded_again() {
     home.add([1]);
     let old = home.done(1).files()[0].id;
 
-    // Another quality takes the place of the file.
+    // The file in the new quality replaces the old one.
     block_on(home.downloads().redo(vec![old], Some(Quality::Lossless))).unwrap();
     let state = home.until("the new file", |state| {
         state.jobs.is_empty() && state.files().iter().all(|new| new.id != old)
@@ -710,23 +713,23 @@ fn files_can_be_removed_and_loaded_again() {
     assert_eq!(home.files().len(), 1);
     assert_eq!(home.downloads().state().files().len(), 1);
 
-    // Taken away by somebody else.
+    // Someone else deletes the file.
     fs::remove_file(&file.path).unwrap();
     home.open();
-    home.until("the loss", |state| state.files()[0].missing);
+    home.until("the missing file", |state| state.files()[0].missing);
     assert_eq!(home.add([1]).len(), 1);
     home.until("the new file", |state| {
         state.jobs.is_empty() && state.files().len() == 1 && !state.files()[0].missing
     });
 }
 
-// Into another folder.
+// Moving to another folder.
 
 impl Home {
-    /// Moves everything into the folder of the settings, to the end.
+    /// Moves all files into the folder from the settings and waits for the end.
     #[track_caller]
     fn move_all(&self) -> Moving {
-        // What was asked for before has begun once this is answered.
+        // Earlier requests have started once this is answered.
         self.add_items(Vec::new());
         let elsewhere = self.downloads().state().elsewhere();
         self.downloads().move_files(elsewhere);
@@ -746,7 +749,7 @@ impl Home {
 
 #[test]
 fn files_go_along_into_another_folder() {
-    // Within a disk, and to another one.
+    // Within a disk, and to another disk.
     for new in ["new", paths::OTHER_DISK] {
         let mut home = Home::new();
         home.settings.subfolders = Subfolders::ArtistAlbum;
@@ -766,11 +769,11 @@ fn files_go_along_into_another_folder() {
         let mine = old.join(r"群星\专辑\歌手 - 歌3.lrc");
         fs::write(&mine, "mine").unwrap();
 
-        // Until then they play from the old one.
+        // Until they are moved, the files are played from the old folder.
         home.use_folder(new);
         home.until("the folder", |state| state.elsewhere().len() == 3);
         home.all_here();
-        // A name that is taken, and a song that is playing.
+        // A name that is taken, and a song that is being played.
         let taken = home.settings.folder.join(r"群星\专辑\歌手 - 歌1.lrc");
         fs::create_dir_all(taken.parent().unwrap()).unwrap();
         fs::write(&taken, "mine").unwrap();
@@ -792,7 +795,7 @@ fn files_go_along_into_another_folder() {
                 r"群星\专辑\歌手 - 歌3.mp3",
             ]
         );
-        // What belongs to somebody else is still there, and no empty directory.
+        // The files of the user are still there, and empty directories are gone.
         assert_eq!(fs::read(&taken).unwrap(), b"mine");
         assert_eq!(fs::read(&mine).unwrap(), b"mine");
         assert!(!old.join("VipSongsDownload").exists());
@@ -814,7 +817,7 @@ fn a_file_that_cannot_go_stays() {
     home.add([1, 2]);
     let state = home.done(2);
     let file = state.file_of(track(1)).unwrap().clone();
-    // Others may read it, but not take it away.
+    // Others may read the file, but not delete it.
     let mut options = fs::File::options();
     let options = options.read(true).share_mode(READ);
     let open = options.open(&file.path).unwrap();
@@ -843,9 +846,9 @@ fn a_move_goes_on_after_a_restart() {
     let new = home.dir.path().join("new");
     fs::create_dir_all(new.join(".lapis")).unwrap();
     home.downloads = None;
-    // As if the power had failed: one is there, one is in both places, one has
-    // not left, one finds a file of the user in its place, and one was only
-    // going to have its turn.
+    // As after a power failure: the first file has been moved, the second is in
+    // both places, the third is only partly copied, the fourth has a file of the
+    // user at its target, and the fifth is still waiting.
     let to = |at: usize| new.join(files[at].path.file_name().unwrap());
     fs::rename(&files[0].path, to(0)).unwrap();
     fs::copy(&files[1].path, to(1)).unwrap();
@@ -893,7 +896,7 @@ fn a_move_can_be_interrupted_in_the_middle_of_a_file() {
     home.until("the first one", |state| {
         state.files().iter().any(|file| file.path.starts_with(&new))
     });
-    // The next one is wanted for something else.
+    // The next file is needed for something else.
     let kept = block_on(home.downloads().remove(vec![ids[1]], true)).unwrap();
     assert!(kept.is_empty());
     home.downloads().pause_move();
@@ -901,7 +904,7 @@ fn a_move_can_be_interrupted_in_the_middle_of_a_file() {
         state.moving.as_ref().unwrap().state != MoveState::Running
     });
     home.all_here();
-    // In one place only.
+    // Every file is in one place only.
     let count = |home: &Home| {
         let there = old.iter().filter(|file| file.path.exists());
         home.files().len() + there.count()
@@ -928,15 +931,15 @@ fn what_is_on_its_way_ends_up_in_the_new_folder() {
     home.go_on();
     home.done(2);
     assert_eq!(home.files(), ["歌手 - 歌1.mp3", "歌手 - 歌2.mp3"]);
-    // It went on where it was, from the same address.
+    // It continued where it had stopped, from the same URL.
     assert_eq!((home.asked(2), home.starts(2)), (1, vec![0, 300_000]));
     assert_eq!(fs::read_dir(old).unwrap().count(), 0);
 }
 
-// Files that somebody else put into the folder.
+// Files in the folder that were not downloaded here.
 
 impl Home {
-    /// A file as the service's client leaves it.
+    /// Creates a file like the ones saved by the official client.
     fn put_noted(&self, name: &str, id: u64, sound: &[u8]) -> PathBuf {
         let json = format!(
             r#"{{"musicId":{id},"musicName":"歌{id}","artist":[["歌手",20]],"album":"专辑"}}"#
@@ -950,7 +953,7 @@ impl Home {
         fs::write(&bare, sound).unwrap();
         let path = self.settings.folder.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        // It is not there before all of it is.
+        // The file only appears in the folder once it is complete.
         let ready = self.dir.path().join("ready");
         let tags = NewTags {
             title: "标签",
@@ -1010,19 +1013,19 @@ fn files_of_the_services_client_are_downloads() {
     let state = home.listed(&["a.mp3", "b.flac"]);
     home.others(&["mine.mp3"]);
     let id = state.file_of(track(1)).unwrap().id;
-    // It is here already.
+    // The song is already downloaded.
     let again = home.add_items(vec![Item::Song(song(1, "x"))]);
     assert_eq!((again.jobs.len(), again.already), (0, 1));
     home.open();
     let state = home.listed(&["a.mp3", "b.flac"]);
     assert_eq!(state.file_of(track(1)).unwrap().id, id);
 
-    // Those that others take away or change are followed.
+    // Files that others delete or change are noticed.
     fs::remove_file(&path).unwrap();
     home.listed(&["b.flac"]);
     home.put_noted("mine.mp3", 3, &testing::mp3(11));
     home.listed(&["b.flac", "mine.mp3"]);
-    // The best one of a song counts, and then the next best.
+    // The best file of a song is listed, and the next best once that is gone.
     let better = home.put_noted("better.flac", 3, &testing::flac(60));
     home.listed(&["b.flac", "better.flac"]);
     home.others(&["mine.mp3"]);
@@ -1065,7 +1068,7 @@ fn what_was_taken_off_the_list_does_not_come_up_again() {
     let unwanted = [1, 2].map(|id| state.file_of(track(id)).unwrap().id);
     block_on(home.downloads().remove(unwanted.into(), false)).unwrap();
     home.listed(&["c.mp3"]);
-    // Nor under another name.
+    // Renaming the file does not bring it back.
     fs::rename(&path, path.with_file_name("b.mp3")).unwrap();
     home.put_noted("d.mp3", 4, &testing::mp3(10));
     home.listed(&["c.mp3", "d.mp3"]);
@@ -1073,7 +1076,7 @@ fn what_was_taken_off_the_list_does_not_come_up_again() {
     home.put_noted("e.mp3", 5, &testing::mp3(10));
     home.listed(&["c.mp3", "d.mp3", "e.mp3"]);
 
-    // Until the user wants it again.
+    // It comes back when the user adds the song again.
     let again = home.add_items(vec![Item::Song(song(1, "x"))]);
     assert_eq!((again.jobs.len(), again.already), (0, 1));
     home.listed(&["b.mp3", "c.mp3", "d.mp3", "e.mp3"]);
@@ -1089,7 +1092,7 @@ fn an_upgrade_takes_the_place_of_the_old_file() {
     assert_eq!(home.upgrade(1).len(), 1);
     home.listed(&["歌手 - 歌1.mp3"]);
     assert_eq!(home.files(), ["歌手 - 歌1.mp3"]);
-    // There is nothing to do any more.
+    // The song already has the requested quality.
     assert!(home.upgrade(1).is_empty());
 }
 
@@ -1108,7 +1111,7 @@ fn a_file_in_another_place_stays_when_there_is_a_better_one() {
 #[test]
 fn an_upgrade_that_is_none_changes_nothing() {
     let mut home = Home::new();
-    // What comes after something begins when that is over.
+    // With one download at a time, each one starts when the previous one ends.
     home.settings.at_once = 1;
     home.downloads().set_settings(home.settings.clone());
     (1..=3).for_each(|id| drop(home.sell(id)));
@@ -1123,7 +1126,7 @@ fn an_upgrade_that_is_none_changes_nothing() {
     home.add([2]);
     home.listed(&["a.mp3", "歌手 - 歌2.mp3"]);
     assert_eq!(home.asked(1), 2);
-    // And it is not tried again and again.
+    // The upgrade is not tried again.
     home.upgrade_quietly(1);
     home.add([3]);
     home.listed(&["a.mp3", "歌手 - 歌2.mp3", "歌手 - 歌3.mp3"]);

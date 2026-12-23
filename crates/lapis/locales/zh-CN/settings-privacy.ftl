@@ -1,21 +1,21 @@
-### Settings, 隐私. `.hint` is below the name of an item; `.words` are other words
-### it is found by, and nobody sees them.
+### Settings, 隐私. `.hint` is shown below the name of an item. `.words` are hidden
+### keywords for the settings search.
 
 settings-privacy-report = 上报播放记录
     .hint-on = 在 lapis 播放的歌曲会记入账号的最近播放
     .hint-off = 在 lapis 播放的歌曲不会记入账号的最近播放
     .words = 历史 听歌 隐私 上传
 
-# Friends and members of the same servers see it there.
+# Visible to friends and to members of the same Discord servers.
 settings-privacy-discord = 在 Discord 中显示正在播放的内容
     .hint = 开启后，其他人可在你的 Discord 资料中看到你在听的歌曲或播客，以及播放进度
     .words = 动态 状态 活动 好友 正在听 Rich Presence RPC
 
-# There is no switch for this one: it is always off.
+# This item has no switch: it is always off.
 settings-privacy-telemetry = 使用数据和日志
     .hint = lapis 不收集使用数据和日志，此项无法开启
     .words = 遥测 统计 埋点 上传 崩溃
-    .off = 一直关闭
+    .off = 始终关闭
 
 settings-privacy-device = 随机设备标识
     .hint = 登录时不使用本机的硬件信息。切换后需要重新扫码登录。

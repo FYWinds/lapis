@@ -1,4 +1,5 @@
-//! Texts of somebody else, which know how their ideographs are drawn.
+//! Texts from outside the interface, with the script that decides how their
+//! ideographs are drawn.
 
 use std::panic::Location;
 
@@ -10,8 +11,8 @@ use lapis_text::Script;
 
 use crate::Theme;
 
-/// A text and its script. It goes wherever a plain text goes, and is measured
-/// and drawn in the same font.
+/// A text and its script. It can be used wherever a plain text can, and is
+/// measured and drawn in the same font.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Wording {
     text: SharedString,
@@ -45,7 +46,7 @@ impl<T: Into<SharedString>> From<T> for Wording {
     }
 }
 
-/// For an element with texts that do not say it themselves.
+/// Sets the script for an element whose texts do not have one themselves.
 pub trait Scripted: Styled {
     fn script(mut self, script: Script) -> Self {
         if script != Script::Usual {
@@ -80,7 +81,7 @@ impl Element for Wording {
             font_fallbacks: Some(Theme::fallbacks(self.script)),
             ..TextStyleRefinement::default()
         });
-        // The font is settled here; what comes after only draws the lines.
+        // The font is only needed for layout; the later phases draw the lines.
         window.with_text_style(style, |window| {
             self.text.request_layout(id, inspector_id, window, cx)
         })

@@ -26,7 +26,7 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           next=$(sed -n '/^\[workspace\.package\]/,/^$/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
           if [ "$version" != "$next" ]; then
-            echo "::error::The tag says $version, and Cargo.toml $next."
+            echo "::error::The tag is $version, but the version in Cargo.toml is $next."
             exit 1
           fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then

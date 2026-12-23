@@ -1,16 +1,16 @@
-//! The colours of a cover, and how they are brought into a range the theme
-//! can stand behind text.
+//! The colors of a cover, and how they are adjusted so that the theme can use
+//! them behind text.
 
 use gpui::{Hsla, Rgba, hsla};
 
 use crate::Appearance;
 
-/// sRGB, from 0 to 1.
+/// An sRGB color with channels from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb(pub [f32; 3]);
 
 impl Rgb {
-    /// How bright it looks, from 0 to 1.
+    /// Perceived brightness, from 0 to 1.
     pub fn luminance(self) -> f32 {
         let [r, g, b] = self.0;
         0.2126 * r + 0.7152 * g + 0.0722 * b
@@ -21,7 +21,7 @@ impl Rgb {
         r.max(g).max(b) - r.min(g).min(b)
     }
 
-    /// Part of the way to another colour, as the eye sees it.
+    /// Interpolates toward another color in OKLab, so the steps look even.
     pub fn blend(self, other: Self, amount: f32) -> Self {
         let (from, to) = (oklab(self), oklab(other));
         let part = |at: usize| from[at] + (to[at] - from[at]) * amount;
@@ -50,26 +50,26 @@ impl From<Hsla> for Rgb {
     }
 }
 
-/// What a colour of a cover is used for. Each use has its own range of
-/// lightness and a limit on how colourful it may be, which is what keeps
-/// white, black and loud covers equally readable under the theme's text.
+/// What a color of a cover is used for. Each use has its own range of
+/// lightness and a chroma limit, so that text of the theme is equally readable
+/// on white, black and very colorful covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    /// The faint light behind the whole window.
+    /// The faint tint behind the whole window.
     Wash,
-    /// The colour that fades out from the top of a page.
+    /// The color that fades out from the top of a page.
     Header,
-    /// Between the colours behind a whole page, and at its edges.
+    /// Between the colors behind a whole page, and at the edges of the page.
     Base,
     Edge,
-    /// What lies over a picture so that text can stand on it.
+    /// An overlay on a picture that keeps text on it readable.
     Scrim,
-    /// The same as glass.
+    /// The tint of glass on a picture.
     Pane,
 }
 
 impl Tone {
-    /// Lowest lightness, span of lightness, most chroma, all in OKLab.
+    /// Minimum lightness, span of lightness and maximum chroma, all in OKLab.
     fn range(self, appearance: Appearance) -> [f32; 3] {
         match (self, appearance) {
             (Tone::Wash, Appearance::Dark) => [0.24, 0.24, 0.14],
@@ -87,13 +87,14 @@ impl Tone {
         }
     }
 
-    /// `color` with its hue kept and everything else brought into range.
+    /// Brings lightness and chroma of `color` into range and keeps its hue.
     pub fn apply(self, color: Rgb, appearance: Appearance) -> Rgb {
         self.place(color, oklab(color)[0], appearance)
     }
 
-    /// Several colours of one cover. One of nearly the same tones all over still
-    /// gives lighter and darker ones.
+    /// Applies the tone to several colors of one cover. Their lightness is
+    /// spread over the range, so that even a cover with nearly uniform tones
+    /// gives lighter and darker colors.
     pub fn apply_all<const N: usize>(self, colors: [Rgb; N], appearance: Appearance) -> [Rgb; N] {
         let lightness = colors.map(|color| oklab(color)[0]);
         let (low, high) = (lightness.into_iter()).fold((1_f32, 0_f32), |(low, high), it| {
@@ -110,7 +111,7 @@ impl Tone {
         })
     }
 
-    /// `lightness` says where in the range it goes, from 0 to 1.
+    /// `lightness` is the position within the lightness range, from 0 to 1.
     fn place(self, color: Rgb, lightness: f32, appearance: Appearance) -> Rgb {
         let [lowest, span, most] = self.range(appearance);
         let [_, a, b] = oklab(color);
@@ -119,8 +120,8 @@ impl Tone {
     }
 }
 
-/// The colour of this lightness and hue, as colourful as sRGB lets it be up to
-/// `chroma`.
+/// Returns a color of this lightness and hue, reducing `chroma` until it fits
+/// into sRGB.
 fn within_srgb(lightness: f32, mut chroma: f32, hue: f32) -> Rgb {
     for _ in 0..12 {
         let linear = from_oklab([lightness, chroma * hue.cos(), chroma * hue.sin()]);
@@ -132,29 +133,29 @@ fn within_srgb(lightness: f32, mut chroma: f32, hue: f32) -> Rgb {
     encode(from_oklab([lightness, 0., 0.]))
 }
 
-/// The colours that stand for a cover.
+/// The representative colors of a cover.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
-    /// Its three heaviest colours, heaviest first.
+    /// The three colors with the largest shares of the picture, largest first.
     pub main: [Rgb; 3],
-    /// All of them with their shares of the picture, heaviest first; the rest,
-    /// if there are fewer, have none.
+    /// All colors with their shares of the picture, largest first. If there
+    /// are fewer, the remaining entries have a share of 0.
     pub colors: [(Rgb, f32); COLORS],
-    /// The one people would name: colourful and neither very dark nor very
-    /// light. A grey cover gives a grey.
+    /// The most striking color: colorful and neither very dark nor very
+    /// light. Gray for a gray cover.
     pub vibrant: Rgb,
-    /// The cover as [`MESH`] by [`MESH_ROWS`] large pixels, row by row: enough
-    /// to draw it blurred beyond recognition.
+    /// The cover scaled down to [`MESH`] by [`MESH_ROWS`] pixels, row by row,
+    /// for drawing it blurred beyond recognition.
     pub mesh: [Rgb; MESH * MESH_ROWS],
 }
 
-/// How many colours across, and down, a [`Palette::mesh`] has.
+/// Number of columns and rows in a [`Palette::mesh`].
 pub(crate) const MESH: usize = 5;
 pub(crate) const MESH_ROWS: usize = 3;
 
-/// Colours the pixels are sorted into.
+/// Maximum number of colors the pixels are grouped into.
 const COLORS: usize = 8;
-/// How many of them count for the light behind a page.
+/// How many of them are used for the light behind a page.
 const FIELD: usize = 6;
 
 struct Swatch {
@@ -164,7 +165,7 @@ struct Swatch {
 }
 
 impl Palette {
-    /// For what has no picture and no colour of its own.
+    /// For items without a picture or a color of their own.
     pub const NEUTRAL: Self = Self {
         main: [
             Rgb([0.36, 0.36, 0.39]),
@@ -181,8 +182,8 @@ impl Palette {
         mesh: [Rgb([0.36, 0.36, 0.39]); MESH * MESH_ROWS],
     };
 
-    /// From the BGRA pixels of a square picture. A few thousand say as much as a
-    /// million: shrink the picture first.
+    /// Calculates the palette from the BGRA pixels of a square picture. Shrink
+    /// the picture first: a few thousand pixels are as good as a million.
     pub fn from_bgra(pixels: &[u8]) -> Self {
         let mut colors: Vec<[u8; 3]> = pixels
             .as_chunks::<4>()
@@ -231,19 +232,19 @@ impl Palette {
         }
     }
 
-    /// How bright the whole picture is, from 0 to 1.
+    /// Average brightness of the picture, from 0 to 1.
     pub fn luminance(&self) -> f32 {
         let sum: f32 = self.mesh.iter().map(|color| color.luminance()).sum();
         sum / self.mesh.len() as f32
     }
 
-    /// A dark ground in the hue of the cover, whatever that is like.
+    /// A dark background color in the hue of the cover, however bright that is.
     pub fn deep(&self) -> Rgb {
         let Hsla { h, s, .. } = self.vibrant.into();
         hsla(h, s.min(0.45), 0.15, 1.).into()
     }
 
-    /// Part of the way from `self` to `other`.
+    /// Interpolates from `self` to `other`.
     pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut main = self.main;
         for (color, other) in main.iter_mut().zip(other.main) {
@@ -266,23 +267,23 @@ impl Palette {
         }
     }
 
-    /// Four colours for the light under a whole page: what lies under the
-    /// others, the brightest one, which stands where there are no words, and
-    /// two more. Text of the theme can be read on all of them.
+    /// Returns four colors for the light behind a whole page: the base below
+    /// the others, the brightest one for areas without text, and two more. The
+    /// theme's text is readable on all of them.
     pub fn field(&self, appearance: Appearance) -> [Rgb; 4] {
         let is_light = appearance == Appearance::Light;
-        // The lightest shares are noise.
+        // The smallest shares are noise.
         let heavy: [_; FIELD] = std::array::from_fn(|at| self.colors[at]);
         let mut colors = heavy.map(|(color, share)| {
             let [lightness, a, b] = oklab(color);
             let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.));
-            // Yellow made dark looks like mud, so it turns towards amber.
+            // Dark yellow looks muddy, so it is shifted toward amber.
             let mud = if is_light {
                 0.
             } else {
                 (1. - (hue - 95.).abs() / 45.).clamp(0., 1.)
             };
-            // The colourful ones count for more than there is of them.
+            // Colorful swatches count for more than their share.
             let weight = share * (0.15 + chroma * 4.) * (1. - 0.35 * mud);
             (
                 [lightness, chroma * (1. - 0.2 * mud), hue - 38. * mud],
@@ -294,8 +295,8 @@ impl Palette {
         let last = last.unwrap_or(0);
         let tone = |index: usize, lift: f32| {
             let [lightness, chroma, hue] = colors[index.min(last)].0;
-            // Without a colour of its own a cover leaves the page clean: nearly
-            // white, or nearly black.
+            // A cover without color gives a neutral page: nearly white or
+            // nearly black.
             let grey = 1. - (chroma / 0.05).clamp(0., 1.);
             let (lightness, chroma) = if is_light {
                 let lightness = 0.895 + 0.04 * lightness + lift + 0.045 * grey;
@@ -315,10 +316,10 @@ impl Palette {
     }
 }
 
-/// The two colours of the placeholder for a seed; the same seed always gives
-/// the same pair.
+/// The two placeholder colors for a seed; the same seed always gives the same
+/// pair.
 pub(crate) fn seed_colors(seed: u64) -> (Hsla, Hsla) {
-    // The golden angle spreads consecutive seeds around the colour wheel.
+    // The golden angle spreads consecutive seeds around the color wheel.
     let hue = (seed as f64 * 137.508).rem_euclid(360.) as f32 / 360.;
     (
         hsla(hue, 0.46, 0.52, 1.),
@@ -326,7 +327,7 @@ pub(crate) fn seed_colors(seed: u64) -> (Hsla, Hsla) {
     )
 }
 
-/// The average of each part of a square picture.
+/// Averages the pixels in each cell of the mesh, for a square picture.
 fn mesh(pixels: &[u8]) -> [Rgb; MESH * MESH_ROWS] {
     let pixels = pixels.as_chunks::<4>().0;
     let side = pixels.len().isqrt();
@@ -349,8 +350,8 @@ fn liveliness(swatch: &Swatch) -> f32 {
     swatch.color.chroma() * middling.max(0.05) * (0.35 + swatch.weight)
 }
 
-/// Sorts pixels into at most [`COLORS`] groups by halving the most varied one
-/// again and again; gives the mean of each, heaviest first.
+/// Groups pixels into at most [`COLORS`] swatches by repeatedly splitting the
+/// most varied group. Returns the mean color of each, largest first.
 fn median_cut(pixels: &mut [[u8; 3]]) -> Vec<Swatch> {
     if pixels.is_empty() {
         return Vec::new();
@@ -383,7 +384,7 @@ fn median_cut(pixels: &mut [[u8; 3]]) -> Vec<Swatch> {
         }
         let group = groups.swap_remove(index);
         group.sort_unstable_by_key(|pixel| pixel[channel]);
-        // Between two different values, so that a flat area is not torn apart.
+        // Cut between two different values, so that a flat area is not split.
         let middle = group[group.len() / 2][channel];
         let mut cut = group.partition_point(|pixel| pixel[channel] < middle);
         if cut == 0 {
@@ -412,7 +413,7 @@ fn median_cut(pixels: &mut [[u8; 3]]) -> Vec<Swatch> {
     swatches
 }
 
-/// How different two colours look.
+/// Perceived difference between two colors: their distance in OKLab.
 pub(crate) fn distance(one: Rgb, other: Rgb) -> f32 {
     let (one, other) = (oklab(one), oklab(other));
     let square = |at: usize| (one[at] - other[at]).powi(2);
@@ -437,7 +438,7 @@ fn oklab(color: Rgb) -> [f32; 3] {
     ]
 }
 
-/// To linear RGB, which may be out of range.
+/// Converts to linear RGB, which may be out of range.
 fn from_oklab([lightness, a, b]: [f32; 3]) -> [f32; 3] {
     let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);

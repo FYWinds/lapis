@@ -1,52 +1,52 @@
-//! What a made-up phone does with the code on the screen, and how the made-up
-//! service ends a session.
+//! How a made-up phone reacts to the login code on the screen, and how the
+//! made-up service ends a session.
 
 use async_channel::{Receiver, Sender};
 use lapis_model::{Error, ErrorKind, SessionEnd, SessionEnds};
 
-/// What comes of the next code.
+/// How a login with a code turns out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Phone {
-    /// Scans after a while and agrees after another.
+    /// Scans the code after a while and confirms a little later.
     #[default]
     Agrees,
-    /// The same, but it is somebody else's.
+    /// The same, but with another account.
     IsAnothers,
-    /// Nobody scans it.
+    /// Never scans the code.
     Ignores,
     LetsItExpire,
-    /// Scans and does not decide.
+    /// Scans the code but never confirms.
     Hesitates,
     Declines,
-    /// There never is a code.
+    /// The code never finishes loading.
     WaitsForCode,
     Offline,
-    /// The connection is lost once the code is there.
+    /// The connection is lost after the code was loaded.
     LosesConnection,
     ServerFails,
-    /// The service says itself what is wrong.
+    /// The service returns its own error message.
     ServerSpeaks,
     Verification,
 }
 
 impl Phone {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 12] = [
         (Self::Agrees, "agrees", "扫码并确认"),
-        (Self::IsAnothers, "anothers", "另一个账号扫码"),
-        (Self::Ignores, "ignores", "一直没人扫"),
-        (Self::LetsItExpire, "expires", "没人扫，过期"),
-        (Self::Hesitates, "hesitates", "扫了不确认"),
-        (Self::Declines, "declines", "扫了又取消"),
-        (Self::WaitsForCode, "no-code", "取不到码"),
+        (Self::IsAnothers, "anothers", "用另一个账号扫码"),
+        (Self::Ignores, "ignores", "一直不扫码"),
+        (Self::LetsItExpire, "expires", "不扫码，二维码过期"),
+        (Self::Hesitates, "hesitates", "扫码后不确认"),
+        (Self::Declines, "declines", "扫码后取消"),
+        (Self::WaitsForCode, "no-code", "二维码一直在加载"),
         (Self::Offline, "offline", "没有网络"),
-        (Self::LosesConnection, "drops", "取到码以后断网"),
+        (Self::LosesConnection, "drops", "显示二维码后断网"),
         (Self::ServerFails, "server", "服务器出错"),
-        (Self::ServerSpeaks, "notice", "服务器说了原因"),
-        (Self::Verification, "verification", "要过安全验证"),
+        (Self::ServerSpeaks, "notice", "服务器出错并说明原因"),
+        (Self::Verification, "verification", "需要安全验证"),
     ];
 
-    /// What asking for a code ends with, if not with one.
+    /// The error for the request for a code, if it fails.
     pub fn failure(self) -> Option<Error> {
         let kind = match self {
             Self::Offline => ErrorKind::Offline,
@@ -54,14 +54,14 @@ impl Phone {
             Self::Verification => ErrorKind::Verification,
             _ => return None,
         };
-        let mut error = Error::new(kind, "made up");
+        let mut error = Error::new(kind, "simulated error");
         if self == Self::ServerSpeaks {
             error.notice = Some("登录功能正在维护，预计今晚恢复".into());
         }
         Some(error)
     }
 
-    /// What is known after the code was looked at so many times.
+    /// The state of the code after it was polled `times` times.
     pub fn look(self, times: u32) -> Look {
         match (self, times) {
             (Self::LosesConnection, 2..) => Look::Offline,
@@ -93,10 +93,14 @@ pub fn ways_to_end() -> [(&'static str, &'static str, SessionEnd); 4] {
         ..SessionEnd::default()
     };
     [
-        ("unknown", "不再认这次登录", end(SessionEndCause::Unknown)),
+        (
+            "unknown",
+            "登录失效，原因未知",
+            end(SessionEndCause::Unknown),
+        ),
         (
             "removed",
-            "在别处被移除，服务器说了原因",
+            "被移除，服务器说明原因",
             SessionEnd {
                 title: Some("你的账号已在这台设备上退出".into()),
                 message: Some(
@@ -107,12 +111,12 @@ pub fn ways_to_end() -> [(&'static str, &'static str, SessionEnd); 4] {
         ),
         (
             "other-device",
-            "换了设备身份",
+            "设备标识改变",
             end(SessionEndCause::OtherDevice),
         ),
         (
             "queue",
-            "同时要求清空队列",
+            "被移除，同时要求清空队列",
             SessionEnd {
                 clear_queue: true,
                 ..end(SessionEndCause::Removed)
@@ -121,7 +125,7 @@ pub fn ways_to_end() -> [(&'static str, &'static str, SessionEnd); 4] {
     ]
 }
 
-/// Where the end of a session is waited for.
+/// Delivers the ends of sessions to the app.
 pub struct Ends(Sender<SessionEnd>, Receiver<SessionEnd>);
 
 impl Default for Ends {
@@ -133,7 +137,7 @@ impl Default for Ends {
 
 impl Ends {
     pub fn happen(&self, end: SessionEnd) {
-        // Fails only when nobody is left to hear of it.
+        // Fails only if there is no receiver left.
         let _ = self.0.try_send(end);
     }
 

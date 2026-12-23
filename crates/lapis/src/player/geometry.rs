@@ -1,5 +1,5 @@
-//! Where everything on the full page goes, from the size of the window alone.
-//! Transitions read here where things are and where they will be.
+//! The layout of the full page, calculated from the window size alone.
+//! Transitions use it to look up start and end positions.
 
 use gpui::{Bounds, Pixels, bounds, point, px, size};
 use lapis_store::settings::PageStyle;
@@ -7,15 +7,15 @@ use lapis_ui::motion::mix;
 
 use crate::lyrics::Metrics;
 
-/// How high the strip along the top is.
+/// The height of the strip along the top.
 pub const STRIP: f32 = 52.;
-/// The height of the glass with the controls under a cover that fills the page.
+/// The height of the glass panel with the controls on a full-page cover.
 const DOCK: f32 = 96.;
-/// The line with the reason why there are no lyrics.
+/// The height of the notice that explains why there are no lyrics.
 const STATUS: f32 = 32.;
-/// The seek bar with the times under it.
+/// The height of the seek bar including the times below it.
 const SEEK: f32 = 38.;
-/// A row of small buttons.
+/// The height of a row of small buttons.
 pub const SMALL_ROW: f32 = 34.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -57,7 +57,7 @@ impl Rect {
         (self.x + self.width / 2., self.y + self.height / 2.)
     }
 
-    /// Part of the way to another one.
+    /// Interpolates towards another rectangle.
     pub fn toward(self, other: Self, part: f32) -> Self {
         let mix = |from: f32, to: f32| mix(from, to, part);
         Self {
@@ -68,7 +68,7 @@ impl Rect {
         }
     }
 
-    /// About its middle.
+    /// Scales the rectangle around its center.
     pub fn scaled(self, scale: f32) -> Self {
         let (x, y) = self.middle();
         let (width, height) = (self.width * scale, self.height * scale);
@@ -83,28 +83,29 @@ impl Rect {
     }
 }
 
-/// The column with the cover and the controls, beside lyrics or alone.
+/// The column with the cover and the controls, either beside the lyrics or on
+/// its own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Column {
     pub cover: Rect,
-    /// Why there are no lyrics, where there are none.
+    /// The notice that explains why there are no lyrics.
     pub status: Rect,
     pub title: Rect,
     /// The font size of the title.
     pub font: f32,
     pub seek: Rect,
-    /// The play button and what is beside it.
+    /// The play button and the buttons beside it.
     pub transport: Rect,
-    /// The small buttons, left and right.
+    /// The small buttons on the left. Those on the right are in `tools`.
     pub track: Rect,
     pub tools: Rect,
-    /// The play button.
+    /// The size of the play button.
     pub play: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Split {
-    /// Beside the lyrics.
+    /// The column when there are lyrics beside it.
     pub beside: Column,
     pub alone: Column,
     edge: f32,
@@ -116,11 +117,12 @@ pub struct Split {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Verses {
     pub edge: f32,
-    /// How high the controls are.
+    /// The height of the controls.
     pub bar: f32,
-    /// Of the lyrics, and of the title in their place.
+    /// The font size of the lyrics. The title shown in their place is sized
+    /// relative to it.
     pub font: f32,
-    /// The cover in the place of the lyrics.
+    /// The size of the cover shown in place of the lyrics.
     pub cover: f32,
     pub small_cover: Rect,
 }
@@ -128,7 +130,7 @@ pub struct Verses {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Picture {
     pub edge: f32,
-    /// The glass with the lyrics.
+    /// The glass panel with the lyrics.
     pub panel: Rect,
     /// The font size of the title.
     pub title: f32,
@@ -139,14 +141,14 @@ pub struct Picture {
 pub struct Geometry {
     pub width: f32,
     pub height: f32,
-    /// How wide what lies over the right side is.
+    /// The width of the sheet over the right side.
     pub sheet: f32,
     pub split: Split,
     pub verses: Verses,
     pub picture: Picture,
 }
 
-/// The lyrics are placed so in a style.
+/// The area and dimensions of the lyrics in a style.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stand {
     pub area: Rect,
@@ -220,7 +222,7 @@ fn split(width: f32, height: f32) -> Split {
         - play
         - 8.)
         .clamp(220., 640.);
-    // Clear of the island in the corner.
+    // Leaves room for the island in the corner.
     let room_beside = width - 2. * (132. + edge + 8.);
     let wide = (side * 1.6)
         .max(room_beside.min(600.))
@@ -282,7 +284,7 @@ fn verses(width: f32, height: f32) -> Verses {
         116.
     };
     let between = height - STRIP - bar;
-    // Under the line of the seek bar, and above the edge of the window.
+    // Between the seek bar and the bottom edge of the window.
     let row = height - bar + 30. + (bar - 30. - 10. - 56.) / 2.;
     Verses {
         edge,
@@ -308,7 +310,7 @@ impl Geometry {
             verses: verses(width, height),
             picture: Picture {
                 edge,
-                // As wide as the sheet, which covers it.
+                // The same width as the sheet, which covers it.
                 panel: Rect::new(width - edge - sheet, STRIP, sheet, height - STRIP - edge),
                 title: (height * 0.053).clamp(30., 52.).round(),
                 font: (sheet / 16.5).clamp(20., 30.),
@@ -371,7 +373,7 @@ impl Geometry {
         }
     }
 
-    /// How far the island is from the right and from the bottom.
+    /// Returns the distance of the island from the right and bottom edges.
     pub fn island(&self, style: PageStyle, bare: bool) -> (f32, f32) {
         let edge = self.picture.edge;
         match style {
@@ -382,7 +384,7 @@ impl Geometry {
         }
     }
 
-    /// Where the queue or the comments lie over the page.
+    /// Returns the area of the sheet with the queue or the comments.
     pub fn sheet(&self, style: PageStyle) -> Rect {
         let (top, right, bottom) = match style {
             PageStyle::Split => (56., 16., self.split.bottom),
@@ -397,8 +399,8 @@ impl Geometry {
         )
     }
 
-    /// Where the free part of a page filled by a cover ends. `open` says how
-    /// much of the glass with the lyrics is there.
+    /// Returns the right edge of the free area on a full-page cover. `open` is
+    /// how far the panel with the lyrics is open, from 0 to 1.
     pub fn free(&self, open: f32) -> f32 {
         self.width - open * (self.picture.edge + self.picture.panel.width)
     }
@@ -413,7 +415,7 @@ impl Geometry {
         )
     }
 
-    /// The large cover where the lyrics would be.
+    /// Returns the area of the large cover shown in place of the lyrics.
     pub fn hero(&self) -> Rect {
         let Verses {
             edge, bar, cover, ..
@@ -429,7 +431,7 @@ mod tests {
 
     #[test]
     fn nothing_leaves_the_window_or_lies_on_something_else() {
-        // The smallest there is, and a large one.
+        // The minimum window size and a large one.
         for (width, height) in [(960., 600.), (2560., 1400.)] {
             let geometry = Geometry::new(width, height);
             for column in [geometry.split.beside, geometry.split.alone] {

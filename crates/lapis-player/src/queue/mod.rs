@@ -1,16 +1,17 @@
-//! What plays now and what plays after it.
+//! The playback queue: the current track and the ones after it.
 //!
-//! [`Queue`] holds no sound and asks nobody for anything. Whoever plays tells
-//! it what happened (a track ended, a button was pressed) and does the [`Step`]
-//! it answers with. It holds two things to play from: a list, gone through in
-//! one of the play modes, and [`Roam`], which the service feeds. Before either
-//! goes on comes the line: tracks the user put there one by one, see
-//! [`Queue::line_up`].
+//! [`Queue`] is pure state without audio or I/O. The player tells it what
+//! happened (a track ended, a button was pressed) and carries out the [`Step`]
+//! it returns. A queue plays from one of two sources: a list, played in one of
+//! the play modes, or [`Roam`], a stream of songs chosen by the service. The
+//! line takes precedence over both: it holds tracks the user added
+//! individually, see [`Queue::line_up`].
 //!
-//! What it says comes next is what will play: every choice, random ones too, is
-//! made before the interface can ask for it.
+//! The upcoming tracks the queue shows are the ones that will be played: all
+//! choices, including random ones, are made before the interface can ask for
+//! them.
 //!
-//! Times are milliseconds since the epoch.
+//! Timestamps are milliseconds since the epoch.
 
 mod line;
 mod lineup;
@@ -37,47 +38,48 @@ use line::{Added, Line};
 use lineup::{Blocked, Lineup, Note, Order};
 use roam::{Stopover, Waiting};
 
-/// How far back "previous" remembers what was played.
+/// How many played tracks are remembered for "previous".
 const PAST: usize = 500;
-/// Playing gives up after this many failures in a row, or after as many as
+/// Playback stops after this many consecutive failures, or after as many as
 /// there are tracks.
 const FAILURES: usize = 100;
 
-/// What to do now.
+/// What the player has to do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Step {
-    /// Play this from the start, even if it is what played before.
+    /// Play this track from the start, even if it is already the current one.
     Play(Track),
-    /// The same, and [ask for more songs](Self::Restock) meanwhile.
+    /// Play this track and also [request more songs](Self::Restock).
     PlayAndRestock(Track),
-    /// Ask for more songs to roam and hand the answer to [`Queue::restock`],
-    /// which says what to do then. Whatever plays goes on.
+    /// Request more songs for roaming and pass the response to
+    /// [`Queue::restock`], which returns the next step. Playback continues.
     Restock,
-    /// The same, but nothing can play until they are there.
+    /// The same, but nothing can be played until the songs arrive.
     RunDry,
-    /// Go on with whatever is going on.
+    /// Nothing to do.
     Stay,
-    /// Nothing comes after the last track, or too many in a row failed.
+    /// The last track has ended, or too many tracks in a row failed.
     Stop,
 }
 
-/// Why a list was not started. The queue is as it was.
+/// Why a list was not started. The queue is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
-    /// There is nothing in the list.
+    /// The list is empty.
     Empty,
-    /// The track asked for does not play, or none in the list does; then this
-    /// is what is wrong with the first.
+    /// The selected track cannot be played, or none in the list can. In the
+    /// latter case, this is the reason for the first one.
     Blocked(Block),
 }
 
-/// The liked song that recommendations are asked for by.
+/// The liked song that the recommendations are based on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seed {
     pub song: SongId,
-    /// It was playing when the mode was turned on. Otherwise that song is not a
-    /// liked one, and this is a random one that does not get played.
+    /// The song was playing when the mode was turned on. If false, the current
+    /// song is not a liked one, and the seed is a random liked song that is not
+    /// played.
     pub was_playing: bool,
 }
 
@@ -85,83 +87,84 @@ pub struct Seed {
 #[must_use]
 pub enum Heartbeat {
     Started,
-    /// No usable recommendations. The queue is as it was, in
+    /// There were no usable recommendations. The queue is unchanged and in
     /// [`PlayMode::LoopAll`].
     Failed,
-    /// Nobody waits for this answer any more.
+    /// The response is for a request that is no longer current.
     Outdated,
 }
 
-/// What "play next" does with tracks. What was added stays where it is when
-/// this changes.
+/// What "play next" does. Changing it does not move tracks that were already
+/// added.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Adding {
-    /// They come right after the current track, the latest ones first; see
+    /// Insert tracks right after the current one, most recently added first; see
     /// [`Queue::play_next`].
     #[default]
     Next,
-    /// They wait in line, the latest ones last; see [`Queue::line_up`].
+    /// Append tracks to the line, most recently added last; see
+    /// [`Queue::line_up`].
     Line,
 }
 
-/// The two parts of what is to come. The same track can be in both.
+/// The two parts of the upcoming tracks. The same track can be in both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
-    /// What [`Queue::line`] shows.
+    /// The tracks returned by [`Queue::line`].
     Line,
-    /// What [`Queue::upcoming`] shows.
+    /// The tracks returned by [`Queue::upcoming`].
     List,
 }
 
-/// How it was with the track that is left. "Previous" leads back only to one
-/// that was heard, and only such a one starts over when it is alone.
+/// Whether the track being left was audible. "Previous" only returns to audible
+/// tracks, and a track that is alone in the queue only repeats if it was
+/// audible.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Left {
     Heard,
     Unheard,
 }
 
-/// A queue can be saved and loaded with serde; it goes on where it was, except
-/// that questions still open when it was saved are forgotten. After loading,
-/// call [`Queue::expire_roam`].
+/// A queue can be saved and loaded with serde. It continues where it was, except
+/// that requests that were pending when it was saved are dropped. Call
+/// [`Queue::expire_roam`] after loading.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct Queue {
-    /// The user's choice. It stays while something plays that has modes of its
-    /// own or none.
+    /// The mode selected by the user. It is kept while something is playing that
+    /// has its own modes or none.
     order: Order,
     lineup: Lineup,
-    /// Plays before the lineup or the roaming goes on, whichever it is.
+    /// Played before the lineup or roaming continues.
     #[serde(default)]
     line: Line,
     heart: Option<Heart>,
-    /// The heartbeat mode is turned on and its songs are on their way.
+    /// Set while heartbeat mode is turned on but its songs have not arrived.
     #[serde(skip)]
     asked: Option<Seed>,
     roam: Roam,
-    /// Whether `roam` is what plays, and not `lineup`.
+    /// Whether the queue plays from `roam` instead of `lineup`.
     roaming: bool,
-    /// What was played from the lineup and in between, the latest last. May
-    /// hold tracks that have left the lineup since. Not for roaming.
+    /// The tracks played from the lineup and the line, latest last. Can contain
+    /// tracks that have since been removed from the lineup. Not used for roaming.
     past: VecDeque<Past>,
     #[serde(with = "save::pairs")]
     blocked: Blocked,
-    /// Of the episodes that came with one.
+    /// The podcasts of episodes that were added with one.
     #[serde(default, with = "save::pairs")]
     podcasts: HashMap<Track, PodcastId>,
-    /// In a row.
+    /// Number of consecutive failures.
     #[serde(skip)]
     failures: usize,
     #[serde(with = "save::rng")]
     rng: Rng,
 }
 
-/// The heartbeat mode. Its songs are a lineup of their own.
+/// Heartbeat mode. Its songs form a separate lineup.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Heart {
     seed: Seed,
-    /// What comes back when the mode ends, at the track that played when it
-    /// began.
+    /// Restored when the mode ends, positioned at the current track.
     before: Lineup,
 }
 
@@ -195,9 +198,9 @@ impl<'de> Deserialize<'de> for Queue {
     }
 }
 
-/// What there is to see.
+/// Reading the state.
 impl Queue {
-    /// An empty queue. The same seed makes the same random choices.
+    /// Creates an empty queue. The same seed produces the same random choices.
     pub fn new(seed: u64) -> Self {
         Self {
             order: Order::default(),
@@ -234,35 +237,35 @@ impl Queue {
         entry
     }
 
-    /// Whether the current track is one that waited in [line](Queue::line).
+    /// Whether the current track came from the [line](Queue::line).
     pub fn is_from_line(&self) -> bool {
         self.line.current.is_some()
     }
 
-    /// Which track of the list given to [`Queue::play`] the current one is,
-    /// from 0, and how many were in that, also counting the ones that cannot
-    /// play or were taken out since. One that was in it more than once counts
-    /// as the first. `None` for what did not come with the list: tracks the
-    /// user added, and those of the heartbeat mode and of roaming.
+    /// The index of the current track in the list passed to [`Queue::play`],
+    /// starting at 0, and the length of that list. Both include tracks that
+    /// cannot be played or have since been removed. For a track that occurs more
+    /// than once, returns the first index. `None` for tracks that were not in the
+    /// list: those added by the user, and those from heartbeat mode and roaming.
     pub fn place(&self) -> Option<(u32, u32)> {
         self.lineup.place()
     }
 
-    /// The tracks that wait in line, in the order they will play, right after
-    /// the current track and before [`Queue::upcoming`]. Also while roaming.
+    /// The tracks waiting in the line, in playback order. They play after the
+    /// current track and before [`Queue::upcoming`], even while roaming.
     pub fn line(&self) -> impl Iterator<Item = Entry<'_>> {
         let waiting = self.line.upcoming(&self.blocked);
         waiting.map(|added| self.with_podcast(added.entry()))
     }
 
-    /// What plays of the list after the current track and the
-    /// [line](Queue::line), in that order, if nobody interferes. The current
-    /// track is not in it, although it may play again: when the list goes
-    /// round, or over and over in [`PlayMode::LoopOne`], where this is what
-    /// pressing next leads to.
+    /// The tracks of the list that play after the current track and the
+    /// [line](Queue::line), in playback order. The current track is not included,
+    /// even if it will play again because the list repeats. In
+    /// [`PlayMode::LoopOne`], these are the tracks that "next" leads to.
     ///
-    /// Shuffled, it ends with the round, and a new round shows up with the last
-    /// track of the old one. While roaming it is empty: nobody is to know.
+    /// When shuffled, the list ends with the current round, and a new round is
+    /// added when the last track of the old one starts. Empty while roaming,
+    /// because upcoming songs are not revealed.
     pub fn upcoming(&self) -> impl Iterator<Item = Entry<'_>> {
         (!self.roaming)
             .then(|| self.lineup.upcoming(self.flow(), &self.blocked))
@@ -271,8 +274,8 @@ impl Queue {
             .map(|track| self.with_podcast(self.lineup.entry(track)))
     }
 
-    /// What plays when the current track ends, for getting it ready in time.
-    /// Not for showing while roaming.
+    /// The track that plays when the current one ends, for preloading. Must not
+    /// be shown while roaming.
     pub fn following(&self) -> Option<Track> {
         if self.starts_over() {
             return self.track();
@@ -286,9 +289,9 @@ impl Queue {
         self.next_track().or_else(|| self.wraps_to_itself())
     }
 
-    /// Where pressing previous leads. Shuffled, that is what really played
-    /// before; otherwise it is the track before in the list, unless one from
-    /// the line played in between.
+    /// The track "previous" leads to. When shuffled, this is the track that was
+    /// actually played before; otherwise it is the previous one in the list,
+    /// unless a track from the line was played in between.
     pub fn preceding(&self) -> Option<Track> {
         self.behind().map(|past| past.track())
     }
@@ -322,8 +325,8 @@ impl Queue {
         }
     }
 
-    /// All of the list, if that is the order it plays in; empty otherwise. Also
-    /// has what is [passed over](Queue::is_blocked).
+    /// The whole list if it is played in its own order, otherwise empty.
+    /// Includes [blocked](Queue::is_blocked) tracks.
     pub fn in_order(&self) -> &[Track] {
         let goes_on = matches!(self.flow(), Order::Sequence | Order::LoopAll);
         if goes_on && !self.roaming && self.heart.is_none() {
@@ -333,14 +336,15 @@ impl Queue {
         }
     }
 
-    /// The list that plays. `None` while roaming, or with nothing to play.
+    /// The source of the current list. `None` while roaming or if the queue is
+    /// empty.
     pub fn source(&self) -> Option<&Source> {
         self.lineup.source.as_deref()
     }
 
-    /// What the mode button shows. [`PlayMode::Heartbeat`] from the moment it is
-    /// turned on, although the queue changes only when the songs arrive. It has
-    /// no effect on episodes and on roaming.
+    /// The mode shown on the mode button. [`PlayMode::Heartbeat`] as soon as it
+    /// is turned on, although the queue changes only when the songs arrive. The
+    /// mode has no effect on episodes and roaming.
     pub fn mode(&self) -> PlayMode {
         if self.heartbeat().is_some() {
             PlayMode::Heartbeat
@@ -349,7 +353,7 @@ impl Queue {
         }
     }
 
-    /// Where a track in the queue comes from, as the service sees it.
+    /// The scene of a track in the queue, for requests to the service.
     pub fn scene(&self, track: Track) -> Scene {
         let current = self.line.current.as_ref();
         if let Some(added) = current.filter(|added| added.track == track) {
@@ -367,14 +371,14 @@ impl Queue {
         let note = self.lineup.notes.get(&track);
         let added = note.is_some_and(|note| note.source.is_some());
         if self.heart.is_some() && !added {
-            // The song it began with included.
+            // Also applies to the song that was playing when the mode started.
             return Scene::Heartbeat;
         }
         let source = self.lineup.entry(track).source;
         source.map_or(Scene::default(), |source| source.scene)
     }
 
-    /// The song the heartbeat mode was turned on with.
+    /// The seed heartbeat mode was turned on with.
     pub fn heartbeat(&self) -> Option<Seed> {
         self.asked.or(self.heart.as_ref().map(|heart| heart.seed))
     }
@@ -388,11 +392,11 @@ impl Queue {
     }
 }
 
-/// Going from track to track.
+/// Navigation.
 impl Queue {
-    /// Starts a list, in place of everything that played before. What waits in
-    /// line stays there, and comes after the first track. The list begins with
-    /// the track at `start`; without one, at the beginning, or anywhere when
+    /// Starts a list and replaces everything that was playing. The line is kept
+    /// and continues after the first track. Starts with the track at `start`. If
+    /// that is `None`, starts with the first track, or a random one when
     /// shuffled.
     pub fn play(
         &mut self,
@@ -438,7 +442,7 @@ impl Queue {
         Ok(step)
     }
 
-    /// The current track played to its end.
+    /// Call this when the current track has played to its end.
     pub fn finished(&mut self) -> Step {
         self.failures = 0;
         let Some(track) = self.track() else {
@@ -451,17 +455,18 @@ impl Queue {
         }
     }
 
-    /// The current track cannot be played, or broke off. Not for a missing
-    /// output device: the next track would fail just the same.
+    /// Call this when the current track cannot be played or was interrupted. Do
+    /// not call it if the output device is missing, because the next track would
+    /// fail as well.
     ///
-    /// If the track itself is at fault, [`Queue::update`] first: then it does
-    /// not come up again.
+    /// If the track itself is the problem, call [`Queue::update`] first so that
+    /// it is not played again.
     pub fn failed(&mut self) -> Step {
         if self.track().is_none() {
             return Step::Stay;
         }
-        // One from the line does not come up again, so those need no counting to
-        // come to an end.
+        // Tracks from the line are not repeated, so they do not need to be
+        // counted to avoid an endless loop.
         if self.line.current.is_none() {
             self.failures += 1;
         }
@@ -477,8 +482,8 @@ impl Queue {
         }
     }
 
-    /// The user wants the next track. At the end of a list that does not go
-    /// round, the last one just goes on.
+    /// Skips to the next track. At the end of a list that does not repeat, the
+    /// last track keeps playing.
     pub fn next(&mut self, now: i64) -> Step {
         let is_ready = self.next_in_line().is_some();
         if self.roaming && !self.roam.press(now, is_ready) {
@@ -488,8 +493,9 @@ impl Queue {
         self.advance(Left::Heard).unwrap_or(Step::Stay)
     }
 
-    /// The user wants the track before. The one that played comes next again
-    /// then: one from the line first of all, one of the list after the line.
+    /// Goes back to the previous track. The track that was playing comes up again
+    /// afterwards: at the front of the line if it came from there, otherwise after
+    /// the line.
     pub fn previous(&mut self) -> Step {
         let Some(back) = self.behind() else {
             return Step::Stay;
@@ -514,9 +520,9 @@ impl Queue {
         Step::Play(track)
     }
 
-    /// The user picks one of the tracks to come, or any other of the list. In
-    /// line, those before it are passed over: they leave without having played.
-    /// When it is one of the list, all of the line goes on waiting.
+    /// Jumps to an upcoming track or any other track of the list. In the line,
+    /// the tracks before it are removed without being played. Jumping to a track
+    /// of the list leaves the line unchanged.
     pub fn jump(&mut self, section: Section, track: Track) -> Step {
         let is_there = match section {
             Section::Line => self.line.find(track).is_some(),
@@ -537,13 +543,13 @@ impl Queue {
     }
 }
 
-/// Changing what is in it.
+/// Editing.
 impl Queue {
-    /// Puts tracks right behind the current one: into the list, where they stay
-    /// after they were played, or to the front of the line if anything waits
-    /// there. Ones that are there already move; the current one stays where it
-    /// is. With nothing in the queue they are the list, and the first one
-    /// plays.
+    /// Inserts tracks right after the current one. They become part of the list
+    /// and stay there after being played, unless tracks are waiting in the line;
+    /// then they go to the front of the line. Tracks that are already there are
+    /// moved, except the current one. If the queue is empty, they become the
+    /// list, and the first one plays.
     pub fn play_next(
         &mut self,
         tracks: impl IntoIterator<Item = Candidate>,
@@ -579,7 +585,7 @@ impl Queue {
         }
         self.lineup.source.get_or_insert_with(|| source.clone());
         let tracks = tracks.into_iter().map(|track| {
-            // A recommended song stays one when the user moves it ahead.
+            // A recommended song keeps that status when the user moves it.
             let note = Note {
                 source: Some(source.clone()),
                 ..self.lineup.notes.get(&track).cloned().unwrap_or_default()
@@ -592,12 +598,11 @@ impl Queue {
         Step::Stay
     }
 
-    /// Puts tracks at the end of the line. They play in the order they came,
-    /// each once, before the list or the roaming goes on where it is; other
-    /// lists and play modes make no difference to them. The list keeps its own
-    /// tracks, so one that is taken from there plays there as well. Those that
-    /// are in line already stay where they are. With nothing in the queue the
-    /// first one plays.
+    /// Adds tracks to the end of the line. They play once each, in the order they
+    /// were added, before the list or roaming continues. Starting another list or
+    /// changing the play mode does not affect them. Tracks that are also in the
+    /// list play there as well. Tracks that are already in the line keep their
+    /// place. If the queue is empty, the first one plays.
     pub fn line_up(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) -> Step {
         let source = Arc::new(source);
         let waiting = self.line.waiting.iter().map(|added| added.track);
@@ -615,7 +620,7 @@ impl Queue {
         }
     }
 
-    /// Takes tracks out. The current one stays.
+    /// Removes tracks from a section, except the current one.
     pub fn remove(&mut self, section: Section, tracks: impl IntoIterator<Item = Track>) {
         let mut tracks: HashSet<_> = tracks.into_iter().collect();
         if section == Section::Line {
@@ -632,16 +637,17 @@ impl Queue {
         }
     }
 
-    /// Moves a track to come so that it is number `place` in a section, which
-    /// may be the other one: in the line it is one the user added from then on,
-    /// and leaves the list. Roaming has no list to move anything to. Shuffled,
-    /// the list keeps its own order for when it is no longer.
+    /// Moves an upcoming track to index `place` of a section, which can be the
+    /// other one. A track moved to the line is removed from the list and counts
+    /// as added by the user. While roaming there is no list to move tracks to.
+    /// When shuffled, only the shuffled order changes, not the list itself.
     pub fn move_upcoming(&mut self, from: Section, track: Track, to: Section, place: usize) {
         let mut shown = match from {
             Section::Line => self.line().any(|entry| entry.track == track),
             Section::List => self.upcoming().any(|entry| entry.track == track),
         };
-        // The other one of the same track cannot make room for it.
+        // The list may already contain the track as its current one, which cannot
+        // be moved.
         shown &= to == Section::Line || !self.roaming && self.stands_at() != Some(track);
         if !shown {
             return;
@@ -673,8 +679,8 @@ impl Queue {
         self.settle();
     }
 
-    /// Puts a track in the place of another, like a new recommendation for one
-    /// the user did not like. Tells to play it if it is the current one.
+    /// Replaces a track with another one, such as a new recommendation for one
+    /// the user disliked. Returns [`Step::Play`] if it was the current track.
     pub fn replace(&mut self, old: Track, new: impl Into<Candidate>) -> Step {
         let new = new.into();
         if self.roaming || self.judge(new).is_some() {
@@ -691,9 +697,9 @@ impl Queue {
         }
     }
 
-    /// Takes everything out of a section, and out of the list also what was
-    /// played before. The current track stays. While roaming, other songs are
-    /// asked for in place of its own.
+    /// Clears a section. Clearing the list also removes the tracks that were
+    /// already played, but not the current one. While roaming, the upcoming songs
+    /// are dropped and new ones are requested.
     pub fn clear(&mut self, section: Section) {
         match section {
             Section::Line => self.line.waiting.clear(),
@@ -705,7 +711,7 @@ impl Queue {
         }
     }
 
-    /// The tracks that are passed over.
+    /// The tracks that are skipped because they cannot be played.
     pub fn blocked(&self) -> impl Iterator<Item = Track> {
         self.blocked.keys().copied()
     }
@@ -714,9 +720,9 @@ impl Queue {
         self.blocked.contains_key(&track)
     }
 
-    /// What became known about playing some tracks. Blocked ones stay in the
-    /// queue but do not come up, until they are said to be playable. The
-    /// current one is not left: that is what [`Queue::failed`] is for.
+    /// Updates the playability of tracks. Blocked tracks stay in the queue but
+    /// are skipped until they are reported as playable. Does not skip the current
+    /// track; use [`Queue::failed`] for that.
     pub fn update(&mut self, known: impl IntoIterator<Item = Candidate>) {
         let mut bad = HashMap::new();
         for candidate in known {
@@ -744,12 +750,12 @@ impl Queue {
     }
 }
 
-/// The play modes.
+/// Play modes.
 impl Queue {
-    /// Goes on from the current track in another mode. Leaves the heartbeat
-    /// mode: the queue from before comes back behind the current track.
+    /// Changes the play mode, continuing from the current track. Turns off
+    /// heartbeat mode: the previous queue is restored after the current track.
     ///
-    /// Setting [`PlayMode::Heartbeat`] does nothing. That one needs songs:
+    /// Setting [`PlayMode::Heartbeat`] has no effect, because it needs songs; use
     /// [`Queue::start_heartbeat`].
     pub fn set_mode(&mut self, mode: PlayMode) {
         let Some(order) = Order::of(mode) else {
@@ -764,12 +770,13 @@ impl Queue {
         self.settle();
     }
 
-    /// Turns the heartbeat mode on. Ask for recommendations by the seed and
-    /// hand the answer to [`Queue::finish_heartbeat`]; the queue goes on as it
-    /// is until then. `liked` is the playlist of liked songs.
+    /// Turns on heartbeat mode. Request recommendations for the returned seed and
+    /// pass the response to [`Queue::finish_heartbeat`]; the queue stays
+    /// unchanged until then. `liked` is the playlist of liked songs.
     ///
-    /// `None` if the mode is on already or cannot be: without a song playing,
-    /// with episodes, while roaming, and without a liked song to go by.
+    /// `None` if the mode is already on or not possible: it needs a current song
+    /// and at least one liked song, and does not work with episodes or while
+    /// roaming.
     pub fn start_heartbeat(&mut self, liked: impl IntoIterator<Item = Candidate>) -> Option<Seed> {
         if self.roaming || self.lineup.episodes || self.heartbeat().is_some() {
             return None;
@@ -796,8 +803,8 @@ impl Queue {
         self.asked
     }
 
-    /// The recommendations for a seed, or `None` if they could not be had. They
-    /// follow whatever is the current track by now.
+    /// Adds the recommendations for a seed after the current track. `answer` is
+    /// `None` if the request failed.
     pub fn finish_heartbeat(&mut self, seed: Seed, answer: Option<Vec<Pick>>) -> Heartbeat {
         if self.asked != Some(seed) || self.track().is_none() {
             return Heartbeat::Outdated;
@@ -806,7 +813,7 @@ impl Queue {
         let picks = answer.unwrap_or_default();
         let mut list = Vec::with_capacity(picks.len() + 1);
         let mut notes = HashMap::with_capacity(picks.len() + 1);
-        // One from the line plays, and does not become a part of this.
+        // If a track from the line is playing, it does not join this list.
         let current = self.lineup.current();
         if let Some(current) = current {
             list.push(current);
@@ -845,8 +852,8 @@ impl Queue {
         Heartbeat::Started
     }
 
-    /// Goes back to the mode and the queue from before the heartbeat mode. The
-    /// current track plays on.
+    /// Restores the mode and the queue from before heartbeat mode. The current
+    /// track keeps playing.
     pub fn leave_heartbeat(&mut self) {
         self.set_mode(self.order.mode());
     }
@@ -856,7 +863,7 @@ impl Queue {
             return;
         };
         let mut lineup = mem::take(&mut self.lineup);
-        // What the user put in and did not get to hear yet.
+        // Keep the tracks the user added that have not been played yet.
         let added = lineup.ahead().iter().filter_map(|track| {
             let note = lineup.notes.get(track)?;
             note.source.is_some().then(|| (*track, note.clone()))
@@ -878,8 +885,8 @@ impl Queue {
 
 /// Roaming.
 impl Queue {
-    /// Whether songs have to be asked for to have some when roaming starts with
-    /// this `like`. Does nothing while roaming.
+    /// Prepares roaming with this `like`. Returns whether songs have to be
+    /// requested. Has no effect on the seed songs while roaming.
     pub fn prepare_roam(&mut self, like: Vec<SongId>) -> bool {
         if !self.roaming {
             self.roam.set_like(like, false);
@@ -887,13 +894,13 @@ impl Queue {
         self.roam.track().is_none()
     }
 
-    /// Goes on roaming where it was left, in place of the list that plays. If
-    /// there are no songs yet, that list goes on until they are there.
+    /// Resumes roaming where it was left, replacing the current list. If there
+    /// are no songs yet, the list keeps playing until they arrive.
     ///
-    /// `like` is for [`Recommendations::roam`](lapis_model::Recommendations::roam), now and
-    /// whenever more songs are asked for. Another one than before drops the
-    /// songs that were chosen by that; while roaming, the current song plays on
-    /// and what comes after it is asked for anew.
+    /// `like` is passed to [`Recommendations::roam`](lapis_model::Recommendations::roam), now and
+    /// whenever more songs are requested. Changing it drops the songs chosen
+    /// with the old value. While roaming, the current song keeps playing and the
+    /// upcoming songs are requested again.
     pub fn start_roam(&mut self, like: Vec<SongId>) -> Step {
         if self.roaming {
             return match self.roam.set_like(like, true) {
@@ -911,9 +918,9 @@ impl Queue {
         Step::Play(track)
     }
 
-    /// The answer to a question for more songs, `None` if there was none. Also
-    /// takes songs nobody waits for: a page can get the first ones ahead of
-    /// time.
+    /// Adds the songs from a response; `None` if the request failed. Also accepts
+    /// songs before roaming has started, because a page can load the first ones
+    /// in advance.
     pub fn restock(&mut self, answer: Option<Vec<Pick>>, now: i64) -> Step {
         let answer = answer.map(|picks| {
             let given = picks.len();
@@ -942,7 +949,7 @@ impl Queue {
             }
             self.enter_roam();
         }
-        // What was put in line in the meantime plays before that.
+        // Tracks added to the line in the meantime play first.
         if waiting == Waiting::Next
             && let Some(track) = self.next_in_line()
         {
@@ -952,8 +959,8 @@ impl Queue {
         self.roam.resume(waiting, &self.blocked)
     }
 
-    /// The user does not like the current song: on to the next one. `goes` is
-    /// asked about songs that would have come, whether they are to go as well.
+    /// Dislikes the current song and skips to the next one. `goes` decides which
+    /// of the upcoming songs are removed as well.
     pub fn dislike(&mut self, now: i64, goes: impl Fn(Track) -> bool) -> Step {
         let is_other = !self.roaming || self.line.current.is_some();
         if is_other || !self.roam.press(now, false) {
@@ -964,8 +971,8 @@ impl Queue {
         self.advance(Left::Unheard).unwrap_or(Step::Stay)
     }
 
-    /// Lets a disliked song come up again, and goes back to it if roaming still
-    /// plays and has it.
+    /// Allows a disliked song to be played again. Returns to it if roaming is
+    /// still active and still has the song.
     pub fn undo_dislike(&mut self, track: Track) -> Step {
         match self.roam.undo_dislike(track) {
             Some(at) if self.roaming => {
@@ -977,13 +984,13 @@ impl Queue {
         }
     }
 
-    /// Whether a roamed song starts over when it ends. Apart from the play
-    /// modes, which roaming does not have.
+    /// Sets whether a roaming song repeats when it ends. Independent of the play
+    /// modes, which do not apply to roaming.
     pub fn set_roam_repeat(&mut self, repeat: bool) {
         self.roam.set_repeat(repeat);
     }
 
-    /// Forgets songs the service chose too long ago. Call it after loading a
+    /// Drops songs that the service chose too long ago. Call this after loading a
     /// saved queue.
     pub(crate) fn expire_roam(&mut self, now: i64) {
         self.roam.expire(now, self.roaming);
@@ -1007,8 +1014,8 @@ impl Queue {
         added.map(|added| added.track).or_else(|| self.stands_at())
     }
 
-    /// Where the list or the roaming is. While one from the line plays, the
-    /// list is between two tracks.
+    /// The current position of the list or of roaming. While a track from the
+    /// line is playing, the list is between two tracks.
     fn stands_at(&self) -> Option<Track> {
         if self.roaming {
             self.roam.track()
@@ -1022,7 +1029,7 @@ impl Queue {
         next.map(|added| added.track)
     }
 
-    /// The order the lineup is really gone through in.
+    /// The order in which the lineup is actually played.
     fn flow(&self) -> Order {
         if self.heart.is_some() {
             Order::LoopAll
@@ -1037,8 +1044,8 @@ impl Queue {
         self.lineup.upcoming(self.flow(), &self.blocked).next()
     }
 
-    /// Whether the current track is repeated when it ends. Episodes never are:
-    /// while one plays there is no mode button to stop that with.
+    /// Whether the current track repeats when it ends. Episodes never do, because
+    /// the mode button is not available while one is playing.
     fn starts_over(&self) -> bool {
         let repeats = if self.roaming {
             self.roam.repeats()
@@ -1053,15 +1060,15 @@ impl Queue {
                 .is_some_and(|track| !is_episode(track) && !self.blocked.contains_key(&track))
     }
 
-    /// The current track, if the list goes round and there is no other in it.
+    /// The current track, if the list repeats and contains no other playable one.
     fn wraps_to_itself(&self) -> Option<Track> {
         self.lineup
             .current()
             .filter(|track| self.flow() != Order::Sequence && !self.blocked.contains_key(track))
     }
 
-    /// What is wrong with a track that is about to be put in.
-    /// Why a track may not be put in, if so.
+    /// Returns why a track cannot be added, if so. Also updates the stored
+    /// playability and podcast.
     fn judge(&mut self, candidate: Candidate) -> Option<Block> {
         let block = match candidate.play {
             Some(Playability::Blocked(block)) => Some(block),
@@ -1080,8 +1087,7 @@ impl Queue {
         block
     }
 
-    /// Those of the tracks that may be put in and were not `seen` yet, each
-    /// once.
+    /// Filters out tracks that cannot be added, duplicates and tracks in `seen`.
     fn admit(
         &mut self,
         tracks: impl IntoIterator<Item = Candidate>,
@@ -1119,7 +1125,7 @@ impl Queue {
         Step::Play(first)
     }
 
-    /// `None` with nowhere to go.
+    /// `None` if there is no next track.
     fn advance(&mut self, left: Left) -> Option<Step> {
         if let Some(track) = self.next_in_line() {
             self.go_in_line(track, left);
@@ -1139,7 +1145,7 @@ impl Queue {
         Some(Step::Play(track))
     }
 
-    /// To a track of the list.
+    /// Goes to a track of the list.
     fn go(&mut self, track: Track, left: Left) {
         if self.lineup.current() != Some(track) {
             self.leave(left);
@@ -1148,7 +1154,7 @@ impl Queue {
         self.settle();
     }
 
-    /// To a track that waits in line.
+    /// Goes to a track in the line.
     fn go_in_line(&mut self, track: Track, left: Left) {
         self.leave(left);
         self.line.current = self.line.take(track);
@@ -1163,7 +1169,7 @@ impl Queue {
     fn leave(&mut self, left: Left) {
         let added = self.line.current.take().map(Past::Line);
         let past = added.or_else(|| self.lineup.current().map(Past::List));
-        // There is no way back while roaming.
+        // Roaming has no "previous".
         if let Some(past) = past.filter(|_| left == Left::Heard && !self.roaming) {
             if self.past.len() >= PAST {
                 self.past.pop_front();
@@ -1172,7 +1178,7 @@ impl Queue {
         }
     }
 
-    /// To be called after every change: what comes next must be known.
+    /// Must be called after every change, so that the next track is always known.
     fn settle(&mut self) {
         if self.flow() == Order::Shuffle {
             self.lineup.draw(&self.blocked, &mut self.rng);

@@ -1,4 +1,4 @@
-//! Files and folders that are dragged over the window from outside.
+//! Drag and drop of files and folders from outside the window.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use gpui::{
 use gpui_base::{spring, transition};
 use lapis_ui::{ActiveTheme, Glass, Icon, IconName, PageRoom, metrics, motion};
 
-/// What letting go would do.
+/// Describes what dropping the files would do.
 #[derive(Clone)]
 pub struct Offer {
     pub icon: IconName,
@@ -18,22 +18,22 @@ pub struct Offer {
     pub text: SharedString,
 }
 
-/// Which of the paths are folders goes with them.
+/// Each dragged path, and whether it is a folder.
 pub type Dragged = Vec<(PathBuf, bool)>;
 type Offering = Rc<dyn Fn(&Dragged) -> Offer>;
 type Dropped = Rc<dyn Fn(Dragged, &mut App)>;
 
-/// A frame over a page while something is dragged over the window.
+/// An overlay shown on a page while files are dragged over the window.
 pub struct DropZone {
     offering: Offering,
     dropped: Dropped,
-    /// What is over the window, once it is known what it is.
+    /// The dragged paths. `offer` is `None` until their types are known.
     paths: Vec<PathBuf>,
     offer: Option<Offer>,
     is_over: bool,
 }
 
-/// Looks at the disk.
+/// Checks on a background thread which paths are folders.
 async fn told_apart(paths: Vec<PathBuf>, cx: &gpui::AsyncApp) -> Dragged {
     cx.background_executor()
         .spawn(async move {
@@ -92,7 +92,7 @@ impl DropZone {
         .detach();
     }
 
-    /// Goes over the page.
+    /// Returns the overlay, to be drawn above the page.
     pub fn layer(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
         let (over, offer) = {
             let this = this.read(cx);
@@ -102,7 +102,7 @@ impl DropZone {
         let grown = spring("drop-size", shown, motion::quick(), window, cx);
         let shown = transition("drop-shown", shown, motion::fade(), window, cx);
         let (moving, dropping, leaving) = (this.clone(), this.clone(), this.clone());
-        // It hears of the end of a drag wherever that is.
+        // The drag can end anywhere, so listen on the whole window.
         let leave = canvas(
             |_, _, _| {},
             move |_, (), window, _| {

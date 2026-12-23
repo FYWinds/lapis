@@ -1,36 +1,35 @@
-### Outside of the window: the icon in the notification area and its menu, the
-### buttons on the taskbar, the notifications of the system, and what Discord
-### shows.
+### Everything outside the main window: the tray icon and its menu, the taskbar
+### buttons, system notifications, and the Discord status.
 
-# In place of a title: in the menu of the icon, in the mini player and in the
-# lyrics on the desktop.
+# Shown instead of a title in the tray menu, the mini player and the desktop
+# lyrics.
 desktop-nothing-playing = 未在播放
 
-# The menu of the icon. The first three have a switch beside them.
+# The tray menu. The first three items have a switch.
 desktop-tray-lock-lyrics = 锁定桌面歌词
 desktop-tray-mini = 迷你播放器
 desktop-tray-open = 打开 lapis
 
-# Said once, when the window is closed for the first time.
+# Shown once, the first time the window is closed.
 desktop-still-here = lapis 仍在运行
     .text = 点击托盘图标可打开窗口，右键点击可退出。也可以在设置中改为直接退出。
 
-# The title of the notification when all downloads are done: only songs, only
-# episodes, or both.
+# Notification title when all downloads have finished: songs only, episodes only,
+# or both.
 desktop-downloaded-songs = 已下载 { $count } 首歌曲
 desktop-downloaded-episodes = 已下载 { $count } 期节目
 desktop-downloaded-items = 已下载 { $count } 项
 
-# Below it are the titles of up to three of them. This is between two titles.
+# The notification lists up to three titles. This goes between two of them.
 desktop-downloaded-separator = 、
 
-# $titles are the first three, there are more.
+# Used when there are more than three. $titles is the first three.
 desktop-downloaded-more = { $titles }……
 
-# Below "it could not be changed", for the switch that starts lapis together
-# with the system.
+# Shown below app-not-changed when the setting to start lapis with Windows could
+# not be changed.
 desktop-autostart-refused = Windows 拒绝修改启动项
 
-# A button beside what plays that others see in Discord. It opens the page of
-# the song. At most 32 characters.
+# Button shown to others next to the current track in Discord. Opens the song's
+# page. At most 32 characters.
 desktop-discord-open = 在网易云音乐中打开

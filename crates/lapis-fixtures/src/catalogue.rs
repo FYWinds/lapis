@@ -1,5 +1,5 @@
-//! The invented songs and playlists. Everything follows from its number, so it
-//! is the same on every run and nothing has to be kept.
+//! The invented songs and playlists. Everything is derived from the ids, so it
+//! is the same on every run and nothing has to be stored.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -120,7 +120,7 @@ const ALBUM_TAILS: [&str; 14] = [
 ];
 pub const ALBUMS: u64 = 420;
 
-/// Songs start here; the ones from [`PLAIN`] on have covers of one colour.
+/// Id of the first song. Songs from [`PLAIN`] on have covers in a single color.
 const FIRST: u64 = 100_000;
 const SONGS: u64 = 12_000;
 const PLAIN: u64 = 200_000;
@@ -134,7 +134,7 @@ struct Outline {
     count: usize,
     kind: PlaylistKind,
     owner: &'static str,
-    /// Hours between two songs being added.
+    /// Hours between two added songs.
     pace: i64,
     plays: u64,
 }
@@ -168,7 +168,7 @@ const fn kept(
     }
 }
 
-/// The one with the songs of [`abroad`].
+/// The playlist with the songs of [`abroad`].
 const OVERSEAS: &str = "海的那一边";
 
 const PLAYLISTS: [Outline; 12] = [
@@ -212,7 +212,7 @@ const PLAYLISTS: [Outline; 12] = [
     ),
 ];
 
-/// A well mixed number for `value`.
+/// Hashes `value` to an evenly distributed number.
 pub fn mix(value: u64) -> u64 {
     let mut mixed = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -228,7 +228,7 @@ pub fn picture(name: impl std::fmt::Display) -> Artwork {
     Artwork::Remote(format!("made-up:{name}").into())
 }
 
-/// Songs the service would choose after this one, the same ones each time.
+/// Songs the service would play after this one. The same ones each time.
 pub fn picks(after: SongId, count: u64) -> Picks {
     let songs: Vec<_> = (1..)
         .map(|step| SongId(FIRST + mix(after.0 + step * 7_919) % SONGS))
@@ -264,7 +264,7 @@ pub fn me() -> UserRef {
     }
 }
 
-/// A few of the numbers no longer have a song.
+/// `None` for a few ids, as if the songs had been removed.
 pub fn song(id: SongId) -> Option<Song> {
     if let Some(song) = super::albums::song(id) {
         return Some(song);
@@ -370,14 +370,14 @@ pub fn song(id: SongId) -> Option<Song> {
         access: Access {
             best,
             hears,
-            // Not everything that plays is given away as a file.
+            // Some playable songs cannot be downloaded.
             keeps: hears.filter(|_| !dice.is_multiple_of(11)),
             ..access
         },
     })
 }
 
-/// `album` counts from zero.
+/// `album` is zero-based.
 pub fn album_ref(album: u64) -> AlbumRef {
     AlbumRef {
         id: Some(AlbumId(1 + album)),
@@ -395,7 +395,7 @@ pub fn album_ref(album: u64) -> AlbumRef {
     }
 }
 
-/// The artist of an album, both by their ids.
+/// Returns the id of the artist for the id of an album.
 pub fn album_artist(album: u64) -> u64 {
     1 + mix(album - 1) % ARTISTS.len() as u64
 }
@@ -404,7 +404,7 @@ pub fn artist_name(artist: u64) -> &'static str {
     pick(&ARTISTS, artist - 1)
 }
 
-/// One song or another; a few numbers have none.
+/// A song derived from a number. `None` for a few numbers.
 pub fn some_song(dice: u64) -> Option<Song> {
     song(SongId(FIRST + dice % SONGS))
 }
@@ -439,11 +439,11 @@ fn summary(index: usize, outline: &Outline, count: usize) -> PlaylistSummary {
     }
 }
 
-/// How the lists are to be, apart from what is written above.
+/// Overrides the number of songs in the playlists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Usual,
-    /// The liked songs are ten thousand.
+    /// There are ten thousand liked songs.
     Long,
     Empty,
 }
@@ -465,7 +465,7 @@ pub fn summaries(size: Size) -> Vec<PlaylistSummary> {
         .collect()
 }
 
-/// `now` in milliseconds since the epoch: the newest songs were just added.
+/// `now` is in milliseconds since the epoch. The newest songs were just added.
 pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
     let index = usize::try_from(id.0.checked_sub(1)?).ok()?;
     let outline = PLAYLISTS.get(index)?;
@@ -476,8 +476,8 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
             let song = match outline.title {
                 "黑白" => SongId(PLAIN + position),
                 OVERSEAS => abroad::at(position),
-                // Seven has no factor in common with the number of songs, so
-                // no song comes twice.
+                // 7 has no factor in common with the number of songs, so no
+                // song occurs twice.
                 _ => SongId(FIRST + (position * 7 + index as u64 * 613) % SONGS),
             };
             let jitter = (mix(position + 77) % pace as u64) as i64;

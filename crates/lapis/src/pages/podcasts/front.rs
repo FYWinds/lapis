@@ -1,6 +1,6 @@
-//! The front page of the podcasts: what one is in the middle of, what is new in
-//! the subscriptions, and what there is besides. Each part is a question of its
-//! own and can fail alone.
+//! The podcast front page: unfinished episodes, updates from subscribed
+//! podcasts, suggestions, categories and charts. Each section has its own
+//! request and can fail on its own.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,40 +39,40 @@ use crate::things::episodes::{self, Group};
 
 static META: ComponentMeta = component_meta!("PodcastsPage");
 
-/// Of the episode that was left last.
+/// Cover size of the unfinished episode that was played last.
 const COVER: f32 = 148.;
-/// The rows beside that.
+/// Number of rows beside that episode.
 const MORE: usize = 3;
-/// It is not wider than this without them.
+/// Maximum width of that episode when there are no rows beside it.
 const ALONE: f32 = 640.;
-/// A narrower page has nothing beside each other.
+/// At or below this page width, sections use a single column.
 const NARROW: f32 = 760.;
 const NEWS: usize = 6;
 const PICKS: usize = 12;
-/// How many rows of episodes stand above each other on a shelf.
+/// Number of episode rows in each column of a shelf.
 const STACK: usize = 3;
 const PLACES: usize = 5;
-/// Below this the two charts stand above each other.
+/// At or below this page width, the two charts are stacked.
 const HALVES: f32 = 660.;
 
 pub struct FrontPage {
-    /// `None` without an account.
+    /// `None` when signed out.
     updates: Option<Entity<Asked<Piece<Episode>>>>,
     picks: Entity<Asked<Option<HomeSection>>>,
     music: Entity<Asked<Option<HomeSection>>>,
     categories: Entity<Asked<Vec<PodcastCategory>>>,
     top_podcasts: Entity<Asked<Vec<PodcastSummary>>>,
     top_episodes: Entity<Asked<Vec<Episode>>>,
-    /// What is drawn of all that. `None` where there is nothing.
+    /// The content to render, taken from the requests above. `None` if empty.
     going: Option<Group>,
     news: Option<Group>,
     suggested: Option<Group>,
     about_music: Option<Group>,
     best: Option<Rc<[PodcastSummary]>>,
     hottest: Option<Group>,
-    /// Waits for another batch.
+    /// Waits for the next batch of suggestions.
     another: Option<Subscription>,
-    /// The subscriptions the news are of.
+    /// The podcasts the user was subscribed to when `updates` was requested.
     subscribed: Option<Vec<u64>>,
     scroll: PageScroll,
 }
@@ -196,7 +196,7 @@ impl FrontPage {
         this
     }
 
-    /// Something was heard, here or elsewhere.
+    /// Called when the playback progress changes, here or elsewhere.
     fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
         let Heard::Further { episode, .. } = heard else {
             let going = services(cx).listened.read(cx).unfinished(cx);
@@ -218,7 +218,7 @@ impl FrontPage {
         }
     }
 
-    /// Other subscriptions have other news.
+    /// Reloads the updates when the subscriptions have changed.
     fn collected(&mut self, cx: &mut Context<Self>) {
         let shelf = services(cx).collection.read(cx).shelf::<PodcastSummary>();
         let Some(items) = shelf.items().value() else {
@@ -234,7 +234,7 @@ impl FrontPage {
         cx.notify();
     }
 
-    /// Asks for another batch, and says so if there is none.
+    /// Requests another batch of suggestions. Shows a toast if there is none.
     fn another_batch(&mut self, cx: &mut Context<Self>) {
         if self.another.is_some() {
             return;
@@ -252,14 +252,14 @@ impl FrontPage {
         cx.notify();
     }
 
-    // Drawing.
+    // Rendering.
 
     fn resume(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let page = page_width(window, cx);
         let is_narrow = page <= px(NARROW);
         let right = if is_narrow { metrics::GUTTER } else { 20. };
         let room = page - px(metrics::GUTTER + right);
-        // As high as the rows beside it.
+        // The same height as the rows beside it.
         let height = |rows: usize| px(if is_narrow { 0. } else { 64. * rows as f32 });
         let is_pending = services(cx).listened.read(cx).unfinished(cx).is_none();
         let Some(group) = &self.going else {
@@ -283,7 +283,7 @@ impl FrontPage {
         Some(continuing(main, rows, room, is_narrow).into_any_element())
     }
 
-    /// The episode that was left last.
+    /// The unfinished episode that was played last.
     fn latest(
         &self,
         group: &Group,
@@ -341,7 +341,7 @@ impl FrontPage {
             .child(
                 div()
                     .id("actions")
-                    // A button that does nothing now does not open the page.
+                    // Clicking a disabled button must not open the page.
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .mt(px(8.))
                     .flex()
@@ -437,7 +437,7 @@ impl FrontPage {
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
                 cards::episode(&group, at, CardShape::Square, width, window, cx).into_any_element()
             };
-            // Another batch comes where the last one goes.
+            // The old batch fades out while the next one loads.
             let shown = f32::from(self.another.is_none());
             let shown = gpui_base::transition(
                 "suggested-batch",
@@ -484,7 +484,7 @@ impl FrontPage {
             let build = move |column: usize, width, window: &mut Window, cx: &mut App| {
                 let rows = column * STACK..count.min((column + 1) * STACK);
                 let rows: Vec<_> = rows.map(|at| row(at, window, cx)).collect();
-                // What is under the pointer reaches beyond the column.
+                // The hover background extends beyond the column.
                 let rows = div().w(width + px(16.)).ml(px(-8.)).children(rows);
                 div().w(width).child(rows).into_any_element()
             };
@@ -619,7 +619,7 @@ impl FrontPage {
         Some(charts.child(halves))
     }
 
-    /// The first places of one of the charts.
+    /// The top entries of one of the charts.
     fn half<T: Clone + Send + 'static>(
         &self,
         name: &'static str,
@@ -662,7 +662,7 @@ impl FrontPage {
             (Some(rows), ..) => rows,
             (None, true, _) => return None,
             (None, false, None) => (0..PLACES).map(EpisodeRow::loading).collect(),
-            // All of them say the same then; see `offline`.
+            // `offline` shows a single message for all sections.
             (None, false, Some(_)) if services(cx).network.read(cx).is_offline() => return None,
             (None, false, Some(_)) => {
                 let asked = asked.clone();
@@ -674,7 +674,7 @@ impl FrontPage {
         Some(half.children(rows).into_any_element())
     }
 
-    /// How a part is, with what there is to draw of it.
+    /// The state of a section, with the content to render.
     fn stand<T: Clone + Send + 'static>(
         asked: &Entity<Asked<T>>,
         body: Option<AnyElement>,
@@ -682,7 +682,7 @@ impl FrontPage {
     ) -> Stand<Option<AnyElement>> {
         match Stand::of(asked, cx) {
             Stand::There(_, came) => Stand::There(body, came),
-            // All of them say the same then; see `offline`.
+            // `offline` shows a single message for all sections.
             Stand::Failed(_) if services(cx).network.read(cx).is_offline() => {
                 Stand::There(None, None)
             }
@@ -690,7 +690,7 @@ impl FrontPage {
         }
     }
 
-    /// One line for all that could not be had without a network.
+    /// A single message for everything that could not be loaded while offline.
     fn offline(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !services(cx).network.read(cx).is_offline() {
             return None;
@@ -715,7 +715,7 @@ impl FrontPage {
         })
     }
 
-    /// Asks again for all that could not be had.
+    /// Retries all failed requests.
     fn again(&mut self, cx: &mut Context<Self>) {
         fn again<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &mut App) {
             if asked.read(cx).load().error().is_some() {
@@ -733,7 +733,7 @@ impl FrontPage {
     }
 }
 
-/// The songs heard in it, in a few words.
+/// A short summary of the songs in the episode.
 fn songs_in(episode: &Episode) -> Option<String> {
     Some(match &episode.songs[..] {
         [] => return None,
@@ -781,7 +781,7 @@ fn main_pending(height: Pixels, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The large one, and the others beside it or below.
+/// The main card, with the other episodes beside or below it.
 fn continuing(main: AnyElement, rows: Vec<AnyElement>, room: Pixels, is_narrow: bool) -> gpui::Div {
     let line = div()
         .pl(px(metrics::GUTTER))
@@ -805,7 +805,7 @@ fn continuing(main: AnyElement, rows: Vec<AnyElement>, room: Pixels, is_narrow: 
     line.child(div().w(left).child(main)).child(rows)
 }
 
-/// What the service calls its categories, and what stands for them.
+/// The icon for a category, based on the category name from the service.
 fn sign(category: &str) -> IconName {
     match category {
         name if name.contains("音乐") => IconName::Music,
@@ -835,7 +835,7 @@ fn tile(category: &PodcastCategory, window: &mut Window, cx: &mut App) -> Option
     let ring = focus_ring(&focus, cx.theme().radius_lg, window, cx);
     let theme = cx.theme();
     let hover = theme.ink(0.07);
-    // The first one stands for all of them.
+    // The first part stands for the whole category.
     let parts: Vec<_> = (category.parts.iter().skip(1))
         .map(|part| &*part.name)
         .collect();

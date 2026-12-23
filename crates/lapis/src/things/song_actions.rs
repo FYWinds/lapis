@@ -1,6 +1,5 @@
-//! What one can do with songs wherever they are listed: hear them next, keep
-//! them, download them, find out more about them. Every list says and does it
-//! the same way.
+//! Actions for songs, wherever they are listed: play next, save, download, open
+//! the album or artist. Wording and behavior are the same in every list.
 
 use std::sync::Arc;
 
@@ -19,17 +18,17 @@ use crate::shell::route::Route;
 use crate::text::{common, song_actions as text};
 use crate::{dialogs, words};
 
-/// A song that was picked from a list.
+/// A track selected from a list.
 #[derive(Clone)]
 pub struct Pick {
     pub track: Track,
     pub song: Arc<Song>,
-    /// Of an episode.
+    /// Set for episodes.
     pub podcast: Option<PodcastId>,
 }
 
 impl Pick {
-    /// Its number in the catalogue, if it is there.
+    /// The song's ID in the catalog, if it is there.
     pub fn id(&self) -> Option<SongId> {
         match self.track {
             Track::Song(id) => (!self.song.is_only_in_cloud()).then_some(id),
@@ -51,7 +50,7 @@ impl Pick {
     }
 }
 
-/// What several of them are called and counted in.
+/// What several items are called in messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Noun {
     Songs,
@@ -66,7 +65,7 @@ pub fn liked_words(liked: bool) -> &'static str {
     }
 }
 
-/// Likes a song or takes it back, and says so.
+/// Likes or unlikes a song, and shows a toast.
 pub fn like(song: SongId, liked: bool, cx: &mut App) {
     let library = services(cx).library.clone();
     library.update(cx, |library, cx| library.set_liked(song, liked, cx));
@@ -82,8 +81,8 @@ fn waits_in_line(cx: &App) -> bool {
     services(cx).settings.read(cx).playback.play_next == PlayNext::Line
 }
 
-/// What hearing a song next is called: that depends on where the user wants
-/// such songs to go.
+/// The icon and label of the "play next" action. They depend on where the user's
+/// settings add such songs to the queue.
 pub fn next_words(cx: &App) -> (IconName, &'static str) {
     if waits_in_line(cx) {
         (IconName::ListEnd, text::add_to_queue())
@@ -92,7 +91,7 @@ pub fn next_words(cx: &App) -> (IconName, &'static str) {
     }
 }
 
-/// Puts songs before the rest of the queue, and says so.
+/// Adds songs to the queue where the user's settings say, and shows a toast.
 pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
     let playable: Vec<_> = picks.iter().filter(|pick| pick.is_playable(cx)).collect();
     let [first, rest @ ..] = &*playable else {
@@ -119,7 +118,7 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
     toast(cx, Toast::new(said).icon(icon));
 }
 
-/// The same with everything that is in something of this name.
+/// Same as [`play_next`], for all tracks of the item called `title`.
 pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
     let blocked = |it: &Candidate| {
         let is_blocked = matches!(it.play, Some(Playability::Blocked(_)));
@@ -138,7 +137,7 @@ pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) 
     toast(cx, Toast::new(said).icon(icon));
 }
 
-/// Downloads songs in the quality the user has chosen, and says how that went.
+/// Downloads songs in the quality set by the user, and shows the result.
 pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
     let Some(first) = songs.first() else {
         return;
@@ -151,8 +150,8 @@ pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
     download_items(items, one, Noun::Songs, cx);
 }
 
-/// The same with anything there is to download. `one` is its title if it is
-/// only one, `noun` what several are.
+/// Downloads any kind of item. `one` is the title if there is only one, `noun` is
+/// what several are called.
 pub fn download_items(items: Vec<Item>, one: Option<Arc<str>>, noun: Noun, cx: &mut App) {
     if items.is_empty() {
         return toast(cx, Toast::new(text::nothing_to_download()));
@@ -204,26 +203,26 @@ fn downloading(
         .action(common::see(), |_, cx| navigator::go(Route::Downloads, cx))
 }
 
-/// Where something of the catalogue is on the web.
+/// The web address of an item in the catalog.
 pub fn web_address(kind: &str, id: u64) -> String {
     format!("https://music.163.com/{kind}?id={id}")
 }
 
-/// Puts the address of something on the web into the clipboard, for who says so
-/// by other means than [`copy_link`].
+/// Copies an item's web address to the clipboard without a toast, for callers
+/// that confirm it in another way than [`copy_link`].
 pub fn put_link(kind: &str, id: u64, cx: &mut App) {
     clipboard::write(web_address(kind, id), cx);
 }
 
-/// Puts the address of something on the web into the clipboard.
+/// Copies an item's web address to the clipboard, and shows a toast.
 pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
     put_link(kind, id, cx);
     let copied = Toast::new(text::link_copied(title));
     toast(cx, copied.icon(IconName::Link));
 }
 
-/// Puts what is in the catalogue of these into a playlist. `why_not` says what
-/// is wrong if none is.
+/// The menu item that saves songs to a playlist, which only works for those in
+/// the catalog. `why_not` is the hint shown if there are none.
 pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
     let ids: Vec<SongId> = picks.iter().filter_map(Pick::id).collect();
     let keep = MenuItem::new(common::save_to_playlist()).icon(IconName::ListPlus);
@@ -237,7 +236,7 @@ pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> Men
     needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
 }
 
-/// Greyed out if there is no such page.
+/// Opens `page` when selected, or is disabled if there is no such page.
 fn lead(item: MenuItem, page: Option<Route>) -> MenuItem {
     match page {
         Some(page) => item.on_select(move |_, cx| navigator::go(page, cx)),
@@ -245,7 +244,7 @@ fn lead(item: MenuItem, page: Option<Route>) -> MenuItem {
     }
 }
 
-/// The ways from a song to its album and to who made it.
+/// Adds the items that open the song's album and artists.
 pub fn leads(menu: Menu, song: &Song) -> Menu {
     let album = MenuItem::new(text::see_album()).icon(IconName::Album);
     let menu = menu.item(lead(album, song.album.id.map(Route::Album)));
@@ -260,7 +259,8 @@ pub fn leads(menu: Menu, song: &Song) -> Menu {
     })
 }
 
-/// Keeping and downloading songs, and where one of them leads to.
+/// Adds the items that save and download songs and, for a single song, the ones
+/// that copy its link and open its album and artists.
 pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let songs: Vec<_> = (picks.iter())
         .filter(|pick| pick.is_playable(cx) && matches!(pick.track, Track::Song(_)))
@@ -289,7 +289,7 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     leads(menu.separator(), song)
 }
 
-/// The menu of one song or of several. `play` starts them.
+/// The menu of one or more songs. `play` starts them.
 pub fn menu(picks: Vec<Pick>, source: Source, play: impl Fn(&mut App) + 'static, cx: &App) -> Menu {
     let blocked = !picks.iter().any(|pick| pick.is_playable(cx));
     let (icon, label) = next_words(cx);

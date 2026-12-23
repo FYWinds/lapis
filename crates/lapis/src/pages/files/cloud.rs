@@ -1,4 +1,4 @@
-//! The cloud drive: the user's own files, kept by the service.
+//! The cloud drive: the user's own files, stored by the service.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -51,10 +51,12 @@ use crate::{login, words};
 
 static META: ComponentMeta = component_meta!("CloudPage");
 
-/// So many of the latest are kept for the next time: as many as come at once.
+/// How many of the latest files are cached for the next visit: one page of the
+/// API.
 const KEPT: usize = 200;
 
-/// Below this the drive counts as full, and as nearly full.
+/// With less free space than `NOTHING` the drive counts as full, with less than
+/// `LITTLE` as nearly full.
 const NOTHING: u64 = 5 * 1024 * 1024;
 const LITTLE: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -67,24 +69,24 @@ enum Tab {
 type Known = Rc<RefCell<HashMap<SongId, Arc<CloudFile>>>>;
 
 pub struct CloudPage {
-    /// The latest first.
+    /// Newest first.
     files: Load<Vec<Arc<CloudFile>>>,
-    /// They are the first ones from last time, and there may be others by now.
+    /// `files` is the cached first page and may be out of date.
     is_old: bool,
     known: Known,
     space: Option<CloudSpace>,
-    /// How many there are, before all of them were asked for.
+    /// The total count from the service, known before all pages are loaded.
     total: Option<usize>,
     next: Option<Cursor>,
-    /// What was asked for last, the first of them or those after that.
+    /// The state of the latest page request, for the first or a later page.
     piece: Load<()>,
     asking: Task<()>,
     all: Entity<SongList>,
     unmatched: Entity<SongList>,
     transfers: Entity<Transfers>,
-    /// The uploads that were heard of when they were done.
+    /// How many finished uploads have been handled.
     finished: usize,
-    /// The service said that there is no room.
+    /// Uploads stopped because the drive is full.
     is_full: bool,
     following: Option<Task<()>>,
     tab: Tab,
@@ -309,7 +311,7 @@ impl CloudPage {
         this
     }
 
-    // What is in the drive.
+    // Loading and deleting files.
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.files.begin();
@@ -322,7 +324,7 @@ impl CloudPage {
         self.piece.begin();
         let is_first = from.is_none();
         let answer = services(cx).ask(|it| it.cloud_files(from));
-        // Somebody else may be signed in when the answer is there.
+        // Another account may be signed in by the time the answer arrives.
         let profile = services(cx).engine.profile();
         let kept = (is_first && self.files.value().is_none())
             .then(|| profile.cached(CacheKey::cloud_files()));
@@ -354,7 +356,7 @@ impl CloudPage {
 
     fn show_kept(&mut self, kept: CloudFiles, cx: &mut Context<Self>) {
         if kept.page.items.is_empty() {
-            // The page would say that the drive is empty.
+            // An empty list would make the page say that the drive is empty.
             return;
         }
         self.is_old = true;
@@ -364,7 +366,7 @@ impl CloudPage {
         self.show(files, Moves::Jump, cx);
     }
 
-    /// Writes down the first of them as they are by now.
+    /// Caches the first page in its current state.
     fn keep(&self, profile: &Profile) {
         let (Some(files), Some(space)) = (self.files.value(), self.space) else {
             return;
@@ -373,10 +375,10 @@ impl CloudPage {
         let page = Piece {
             items: items.collect(),
             total: self.total.map(|total| total as u32),
-            // It would lead nowhere the next time.
+            // A cached cursor would no longer be valid.
             next: None,
         };
-        // It is written whether or not anybody waits.
+        // The write completes even if the returned future is dropped.
         drop(profile.cache(CacheKey::cloud_files(), CloudFiles { page, space }));
     }
 
@@ -387,7 +389,8 @@ impl CloudPage {
             Some(files) if !is_first => std::mem::take(files),
             _ => Vec::new(),
         };
-        // One that was uploaded meanwhile moved the rest along.
+        // An upload since the last request shifts the offsets, so the new page
+        // can repeat files.
         let mut there: HashSet<SongId> = files.iter().map(|file| file.song.id).collect();
         files.extend(new.filter(|file| there.insert(file.song.id)));
         self.space = Some(answer.space);
@@ -414,7 +417,7 @@ impl CloudPage {
         self.unmatched
             .update(cx, |list, cx| list.renew(unmatched, moves, cx));
         match self.files.value_mut() {
-            // How asking for the others goes is still to be told.
+            // Keep the phase: the request for current files is still running.
             Some(there) if self.is_old => *there = files,
             _ if self.is_old => self.files = Load::kept(files),
             _ => self.files = Load::ready(files),
@@ -422,8 +425,8 @@ impl CloudPage {
         cx.notify();
     }
 
-    /// Asks for the next piece. After one that could not be had somebody has to
-    /// [say so](Self::retry).
+    /// Requests the next page. After a failed request, nothing is sent until
+    /// [`retry`](Self::retry) is called.
     fn go_on(&mut self, cx: &mut Context<Self>) {
         if self.piece.is_loading() || self.piece.error().is_some() {
             return;
@@ -442,8 +445,8 @@ impl CloudPage {
         self.go_on(cx);
     }
 
-    /// Asks for all of them when the rows are to be in an order that depends on
-    /// that.
+    /// Loads the remaining pages if the current view needs the complete list,
+    /// for example to sort it.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if self.next.is_some() && self.needs_all(cx) {
             self.go_on(cx);
@@ -510,7 +513,7 @@ impl CloudPage {
                 (None, None) => return,
             },
         );
-        // What waits for room can go on.
+        // Uploads waiting for free space can continue.
         services(cx)
             .engine
             .uploads(|uploads| uploads.drive_changed());
@@ -538,7 +541,7 @@ impl CloudPage {
         let stopped = state.stopped.as_ref().map(|failure| failure.kind);
         let is_full = stopped == Some(UploadFailureKind::DriveFull);
         if is_full && !self.is_full && self.room() > LITTLE {
-            // Somebody else has put something in.
+            // Something was uploaded elsewhere, so `space` is out of date.
             self.load(cx);
         }
         self.is_full = is_full;
@@ -592,7 +595,7 @@ impl CloudPage {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        // Room may have been made elsewhere since last time.
+        // Cached data does not count: space may have been freed elsewhere since.
         if !self.is_old && self.room() < NOTHING {
             let this = cx.entity().downgrade();
             let capacity = self.space.map_or(0, |space| space.capacity);
@@ -651,7 +654,8 @@ impl CloudPage {
         .detach();
     }
 
-    /// Everything from the largest on, to pick what can go.
+    /// Sorts all files by size, largest first, and starts selection mode, so the
+    /// user can pick what to delete.
     fn largest(&mut self, cx: &mut Context<Self>) {
         self.turn_to(Tab::All, cx);
         let largest = Sorting {
@@ -665,7 +669,7 @@ impl CloudPage {
         cx.notify();
     }
 
-    // The page.
+    // Rendering.
 
     fn list(&self) -> &Entity<SongList> {
         match self.tab {
@@ -772,7 +776,7 @@ impl CloudPage {
         if count > 0 {
             row = row.count(Tab::All, thousands(count));
         }
-        // Before all of them are there nobody knows.
+        // The count is unknown until all pages are loaded.
         if unmatched > 0 && self.is_whole() {
             row = row.count(Tab::Unmatched, thousands(unmatched));
         }
@@ -783,7 +787,7 @@ impl CloudPage {
         .tools(FindField::new("find", &self.find))
     }
 
-    /// The rest is on its way, and the order may change with it.
+    /// Shown while the remaining pages load, because the order may still change.
     fn fetching(&self, cx: &App) -> Option<AnyElement> {
         if !self.piece.is_loading() || !self.needs_all(cx) {
             return None;
@@ -996,7 +1000,7 @@ mod tests {
         made_up::until(cx, "the failure", |cx| {
             page.read(cx).piece.error().is_some()
         });
-        // The list asks whenever it is drawn.
+        // The list calls `go_on` every time it is drawn.
         page.update(cx, CloudPage::go_on);
         page.read_with(cx, |page, _| {
             assert!(!page.is_whole() && !page.piece.is_loading());
@@ -1004,7 +1008,7 @@ mod tests {
 
         world.backend.set_scene(Scene::Usual);
         page.update(cx, CloudPage::retry);
-        made_up::until(cx, "more of them", |cx| count(page.read(cx)) > first);
+        made_up::until(cx, "more files", |cx| count(page.read(cx)) > first);
     }
 
     #[gpui::test]
@@ -1033,7 +1037,7 @@ mod tests {
         second.read_with(window, |page, _| {
             assert_eq!(names(page), seen);
             assert!(page.space.is_some() && page.total > Some(seen.len()));
-            // There are more, and nobody knows whether these are still there.
+            // There are more files, and the cached ones may no longer exist.
             assert!(page.is_old && !page.is_whole());
         });
     }

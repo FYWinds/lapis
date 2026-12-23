@@ -10,7 +10,7 @@ macro_rules! ids {
         pub struct $name(pub u64);
 
         impl $name {
-            /// For sources that write zero when there is none.
+            /// For sources that use zero to mean "none".
             pub fn nonzero(number: u64) -> Option<Self> {
                 (number != 0).then_some(Self(number))
             }
@@ -25,8 +25,8 @@ macro_rules! ids {
 }
 
 ids! {
-    /// Zero for a song the catalogue does not have (an unmatched file on this
-    /// machine). Then only the file tells it from others.
+    /// Zero for a song that is not in the catalog (an unmatched local file).
+    /// Such songs can only be told apart by their file.
     SongId,
     AlbumId,
     ArtistId,
@@ -35,17 +35,17 @@ ids! {
     PodcastId,
     /// One episode of a podcast.
     EpisodeId,
-    /// A song in the music library of this machine, or a part of a file that
-    /// holds several. Nobody else knows it.
+    /// A song in the local music library, or one track of a file that contains
+    /// several. Only valid on this machine.
     FileId,
-    /// A folder of that library.
+    /// A folder in the local music library.
     FolderId,
     CommentId,
 }
 
-/// Of a podcast category, or of one of the parts it is divided into. Not a
-/// number, though it is made of digits: some begin with zeros, and the service
-/// does not know them without.
+/// The ID of a podcast category or subcategory. It consists of digits but is
+/// not a number: some IDs have leading zeros, and the service does not recognize
+/// them without.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PodcastCategoryId(pub Arc<str>);

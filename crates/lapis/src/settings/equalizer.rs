@@ -1,5 +1,4 @@
-//! Ten bands, each turned up or down on a curve, and sets of them that have a
-//! name.
+//! The equalizer: ten bands that are adjusted on a curve, and named presets.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -64,22 +63,23 @@ const PRESETS: [(Say, [f32; BANDS]); 9] = [
         [-5., -4., -2., 0., 1.5, 2., 1.5, 0., -2., -4.],
     ),
 ];
-/// Letters of the name of a preset.
+/// The maximum length of a preset name.
 const LONGEST_NAME: usize = 12;
-/// How long the curve takes to become another one.
+/// Duration of the animation from one curve to another.
 const TURNS: Duration = Duration::from_millis(420);
-/// A band is turned in steps of this, in dB, and by the keys of whole pages.
+/// The step for the gain of a band, in dB. Page Up and Page Down use [`LEAP`].
 const STEP: f32 = 0.5;
 const LEAP: f32 = 3.;
-/// What can be taken around a point, and the point itself, across.
+/// Diameter of the area around a point that can be grabbed, and of the point
+/// itself.
 const REACH: f32 = 28.;
 const POINT: f32 = 13.;
-/// Left of the curve is the scale.
+/// The space to the left of the curve contains the scale.
 const LEFT: f32 = 44.;
 const RIGHT: f32 = 16.;
 const ABOVE: f32 = 14.;
 
-/// Which preset it is set to, counted through those of the user as well.
+/// The index of the active preset. The user's presets follow the built-in ones.
 fn preset(equalizer: &Equalizer) -> Option<usize> {
     let own = equalizer.presets.iter().map(|preset| preset.gains.0);
     let mut all = PRESETS.iter().map(|preset| preset.1).chain(own);
@@ -93,7 +93,7 @@ fn preset_name(index: usize, equalizer: &Equalizer) -> SharedString {
     }
 }
 
-/// What it does now, in a word.
+/// The name of the active preset, or a label if it is off or customized.
 pub fn name(equalizer: &Equalizer) -> SharedString {
     if !equalizer.enabled {
         return text::off().into();
@@ -120,22 +120,23 @@ fn signed(gain: f32) -> String {
     format!("{sign}{}", decibels(gain))
 }
 
-/// The pointer has hold of a band.
+/// The band that is being dragged.
 #[derive(Clone, Copy)]
 struct Held {
     band: usize,
-    /// From the pointer down to the point: it stays where it was taken.
+    /// Vertical distance from the pointer to the point. It stays the same during
+    /// the drag.
     off: Pixels,
 }
 
 pub struct Content {
     shown: Blend<BANDS>,
     held: Option<Held>,
-    /// Whose point was pressed the last time, if one was.
+    /// The band whose point was hit by the last press, if any.
     pressed: Option<usize>,
     hovered: Option<usize>,
     points: [FocusHandle; BANDS],
-    /// Where the curve is, from the lowest to the highest gain.
+    /// The bounds of the curve, covering the full range of gains.
     plot: Rc<Cell<Bounds<Pixels>>>,
     name: Entity<InputState>,
     is_naming: bool,
@@ -166,7 +167,7 @@ impl Content {
         }
     }
 
-    /// Whoever turns a band wants to hear it.
+    /// Also turns the equalizer on, so that the change is audible.
     fn turn(&mut self, band: usize, gain: f32, cx: &mut Context<Self>) {
         let gain = (gain / STEP).round() * STEP;
         change(cx, |settings| {
@@ -186,7 +187,7 @@ impl Content {
             )
     }
 
-    /// The band under a position, and the gain at its height.
+    /// The band and the gain at a position.
     fn at(&self, position: Point<Pixels>) -> (usize, f32) {
         let plot = self.plot.get();
         let from = position - plot.origin;
@@ -200,7 +201,7 @@ impl Content {
         let is_on_point = from.x.as_f32().hypot(from.y.as_f32()) <= REACH / 2.;
         let was_pressed = std::mem::replace(&mut self.pressed, is_on_point.then_some(band));
         self.points[band].focus(window, cx);
-        // Nothing around it takes the focus away again.
+        // Keeps surrounding elements from taking the focus away again.
         window.prevent_default();
         cx.stop_propagation();
         if is_on_point && event.click_count == 2 && was_pressed == Some(band) {
@@ -254,7 +255,7 @@ impl Content {
         cx.stop_propagation();
     }
 
-    /// Asks what to call what it is set to now.
+    /// Opens the dialog that asks for the name of a new preset.
     fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.name
             .update(cx, |name, cx| name.set_value("", window, cx));
@@ -304,8 +305,8 @@ impl Content {
             .on_close(close)
     }
 
-    /// Follows the pointer once it has hold of a band, wherever it goes and
-    /// whether or not the settings are still open.
+    /// Tracks the pointer during a drag, even outside of the plot or after the
+    /// settings have been closed.
     fn following(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (this, is_held) = (cx.weak_entity(), self.held.is_some());
         canvas(
@@ -332,7 +333,7 @@ impl Content {
     }
 }
 
-/// Deletes one of the user's own, and offers to undo that.
+/// Deletes one of the user's presets and offers to undo it.
 fn delete(own: usize, cx: &mut App) {
     let Some(preset) = parts::now(cx).equalizer.presets.get(own).cloned() else {
         return;
@@ -352,7 +353,7 @@ fn delete(own: usize, cx: &mut App) {
     );
 }
 
-/// The curve with all that belongs to it, as it is drawn once.
+/// The curve with its header and labels, and the state to draw it once.
 struct Board {
     this: WeakEntity<Content>,
     equalizer: Equalizer,
@@ -410,7 +411,7 @@ impl Board {
             .children(act.map(|act| act.variant(ButtonVariant::Ghost)))
     }
 
-    /// The lines behind the curve, and what the level ones stand for.
+    /// The grid behind the curve, and the labels of its horizontal lines.
     fn grid(cx: &App) -> impl Iterator<Item = Div> + use<> {
         const EVERY: f32 = 6.;
         let theme = cx.theme();
@@ -451,7 +452,7 @@ impl Board {
         level.chain(upright)
     }
 
-    /// The point of a band, which is what takes the keys for it.
+    /// The point of a band. It takes the keyboard focus for the band.
     fn point(&self, band: usize, gain: f32, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let half = window.box_length(px(REACH)) / 2.;
         let is_on = self.equalizer.enabled;

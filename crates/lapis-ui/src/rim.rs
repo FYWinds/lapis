@@ -1,6 +1,6 @@
-//! The progress of what plays, as light running along the rim of the player
-//! bar: from its left corner along the top edge and round the right corner.
-//! Pointing at the rim brings out a handle; a click or a drag along it seeks.
+//! The playback progress as light along the rim of the player bar: from its
+//! left corner along the top edge and around the right corner. Pointing at the
+//! rim shows a handle; clicking it or dragging along it seeks.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::panic::Location;
@@ -18,19 +18,19 @@ use crate::seek_bar::Progress;
 use crate::theme::mix;
 use crate::{ActiveTheme, motion};
 
-/// Width of the line, and radius of its head, while nothing is done with it.
+/// Width of the line, and radius of its head, while the pointer is elsewhere.
 const WIDTH: f32 = 2.;
 const HEAD: f32 = 2.2;
-/// How much of both is added with the pointer at it.
+/// How much is added to each while the pointer is at the line.
 const WIDER: f32 = 1.25;
 const HANDLE: f32 = 3.1;
-/// This far to either side of the line the pointer takes hold of it.
+/// Distance from the line within which the pointer can grab it.
 const REACH: f32 = 9.;
-/// How awake the light is with the pointer at it, and while it is dragged.
+/// How active the light is with the pointer at it, and while it is dragged.
 const NEAR: f32 = 1.;
 const HELD: f32 = 1.7;
 
-/// The line along the rim of a bar at the origin, in logical pixels.
+/// The line along the rim of a bar placed at the origin, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Line {
     left: f32,
@@ -62,7 +62,7 @@ impl Line {
         2. * self.quarter() + self.straight()
     }
 
-    /// The point this far along.
+    /// The point at a distance of `along` from the start of the line.
     fn at(self, along: f32) -> (f32, f32) {
         let (r, quarter) = (self.radius, self.quarter());
         let around = |x: f32, angle: f32| (x + r * angle.cos(), self.top + r + r * angle.sin());
@@ -76,7 +76,7 @@ impl Line {
         }
     }
 
-    /// How far along the point of the line nearest to a pointer is.
+    /// Distance from the start of the line to its point nearest to `x`, `y`.
     fn project(self, x: f32, y: f32) -> f32 {
         let (r, quarter) = (self.radius, self.quarter());
         let low = y - self.top - r;
@@ -97,16 +97,16 @@ impl Line {
         }
     }
 
-    /// Whether a pointer is close enough to take hold of the line.
+    /// Whether the pointer is close enough to grab the line.
     fn is_near(self, x: f32, y: f32) -> bool {
         let (px, py) = self.at(self.project(x, y));
         (x - px).hypot(y - py) <= REACH
     }
 }
 
-/// Takes hold of the light. Mount it in the `relative` player bar, which it
-/// covers without catching anything but what happens at the rim; [`Self::light`]
-/// goes into the bar's glass.
+/// Pointer input for the light. Mount it in the `relative` player bar: it covers
+/// the bar, but only reacts at the rim. [`Self::light`] goes into the bar's
+/// glass.
 #[derive(IntoElement)]
 pub struct ProgressRim {
     id: ElementId,
@@ -118,7 +118,7 @@ pub struct ProgressRim {
 }
 
 impl ProgressRim {
-    /// `on_seek` is called once, when the user lets go.
+    /// `on_seek` is called once, when the user releases the handle.
     pub fn new(
         id: impl Into<ElementId>,
         progress: Progress,
@@ -141,8 +141,8 @@ impl ProgressRim {
         self
     }
 
-    /// The light as it is now: it wakes under the pointer, and more so when it
-    /// is dragged, and is dimmer while nothing plays.
+    /// Returns the light for this frame. It is stronger under the pointer, more
+    /// so while it is dragged, and dimmer while playback is paused.
     pub fn light(
         &self,
         is_playing: bool,
@@ -224,7 +224,7 @@ struct RimElement {
     on_seek: SeekHandler,
 }
 
-/// Where the pointer is along the line of a bar, and whether it is at it.
+/// Maps pointer positions to the line of a bar.
 #[derive(Clone, Copy)]
 struct Rim {
     line: Line,
@@ -293,8 +293,8 @@ impl Element for RimElement {
         window: &mut Window,
         _cx: &mut App,
     ) -> Vec<Hitbox> {
-        // Half of the reach lies over the page: what is there must not react
-        // to the pointer, but still scrolls.
+        // Half of the reach lies over the page. Elements there must not react
+        // to the pointer, but scrolling still has to work.
         let reach = px(REACH);
         let corner = px(self.corner);
         let top = Bounds::new(

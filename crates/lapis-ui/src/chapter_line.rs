@@ -1,6 +1,6 @@
-//! The progress of one episode on its page: a line cut where its introduction
-//! names a time, and what is heard there. Unlike the bar of the player it is
-//! there for an episode that does not play as well.
+//! The progress line on an episode page. It is divided at the timestamps in the
+//! episode's description and shows the name of the current chapter. Unlike the
+//! player's seek bar, it also works for an episode that is not playing.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,15 +21,15 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, format, mo
 static META: ComponentMeta = component_meta!("ChapterLine");
 
 const HEIGHT: f32 = 20.;
-/// Between two parts.
+/// Gap between two chapters.
 const CUT: f32 = 3.;
 const THUMB: f32 = 14.;
-/// What an arrow key moves by.
+/// How far an arrow key seeks.
 const STEP: Duration = Duration::from_secs(15);
 
 type SeekHandler = Rc<dyn Fn(Duration, &mut Window, &mut App)>;
 
-/// A part of an episode: where it begins, and its name if it has one.
+/// A chapter of an episode: its start time, and its name, which may be empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
     pub at: Duration,
@@ -41,7 +41,7 @@ pub struct ChapterLine {
     id: ElementId,
     at: Duration,
     length: Duration,
-    /// In order; the first begins at zero.
+    /// Sorted by time; the first starts at zero.
     parts: Rc<[Part]>,
     speed: f32,
     finished: bool,
@@ -70,13 +70,13 @@ impl ChapterLine {
         }
     }
 
-    /// How fast it plays, which decides how long the rest takes.
+    /// Playback speed, used to compute the remaining time.
     pub fn speed(mut self, speed: f32) -> Self {
         self.speed = speed;
         self
     }
 
-    /// It was heard to its end, and does not play now.
+    /// Set if the episode was played to the end and is not playing now.
     pub fn finished(mut self, finished: bool) -> Self {
         self.finished = finished;
         self
@@ -166,12 +166,12 @@ impl RenderOnce for ChapterLine {
                 })),
             }),
             focus: Some(focus.clone()),
-            // The very end is where the next one begins.
+            // Seeking to the very end would skip to the next episode.
             on_seek: Rc::new(move |to, window, cx| {
                 sought(length.mul_f32(to.min(0.9995)), window, cx);
             }),
         };
-        // Two presses may come before it is drawn again.
+        // The key can be pressed again before the next render updates `at`.
         let (on_seek, from) = (self.on_seek, Cell::new(self.at));
         let line = div()
             .id(self.id)
@@ -208,7 +208,7 @@ impl RenderOnce for ChapterLine {
             )
             .children(ring);
 
-        // Nobody is in the first part before it was begun.
+        // No chapter name until the episode has been started.
         let name = (!at.is_zero()).then(|| self.parts[part_at(&self.parts, at)].name.clone());
         let rest = if self.finished {
             format!("{} · {}", text::heard_to_end(), format::clock(length))

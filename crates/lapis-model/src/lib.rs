@@ -1,12 +1,12 @@
-//! The vocabulary shared by the network layer, the player and the interface.
+//! Data types shared by the network layer, the player and the interface.
 //!
-//! Nothing here knows about gpui, HTTP or the shape of a server's answer. The
-//! network layer turns answers into these types; the interface only ever sees
-//! these types, through [`Backend`].
+//! This crate does not depend on gpui, HTTP or the format of server responses.
+//! The network layer converts responses into these types, and the interface
+//! accesses them only through [`Backend`].
 //!
-//! Text is `Arc<str>`: records are cloned into views on every frame, and gpui's
-//! `SharedString` takes an `Arc<str>` without copying. Points in time are
-//! milliseconds since the epoch.
+//! Text is stored as `Arc<str>`: records are cloned into views on every frame,
+//! and gpui's `SharedString` accepts an `Arc<str>` without copying. Timestamps
+//! are milliseconds since the epoch.
 
 mod accounts;
 mod backend;

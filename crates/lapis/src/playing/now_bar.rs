@@ -17,15 +17,16 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::shell::side_panel::SidePanel;
 
-/// The player bar: what plays, and the controls for it.
+/// The player bar: the current track and its controls.
 pub struct NowBar {
     panel: Entity<SidePanel>,
-    /// The whole bar: what opens from it opens above it.
+    /// The whole bar. Menus opened from its buttons appear above it.
     region: FloatRegion,
-    /// Where the cover is, and whether it is on its way to the full page.
+    /// Where the cover is, and whether it is hidden while it moves to or from
+    /// the full page.
     cover: FloatRegion,
     is_away: bool,
-    /// Where the heart is, which a key gives as well.
+    /// Where the like button is. The like shortcut shows its message there.
     heart: TipAnchor,
     controls: Entity<Controls>,
     _watching: [Subscription; 5],
@@ -92,12 +93,12 @@ impl NowBar {
         }
     }
 
-    /// What the full page has the same buttons from.
+    /// The state of the buttons, which the full page shares.
     pub fn controls(&self) -> &Entity<Controls> {
         &self.controls
     }
 
-    /// Where the bar and the cover on it were drawn last.
+    /// Where the bar was last drawn.
     pub fn place(&self) -> Bounds<Pixels> {
         self.region.bounds()
     }
@@ -112,8 +113,8 @@ impl NowBar {
         }
     }
 
-    /// What the key for it does: gives the heart or takes it back, and says so
-    /// there.
+    /// Handles the like shortcut: toggles the like and shows a message above
+    /// the button.
     pub fn like(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(now) = Now::get(cx) else {
             return;
@@ -124,7 +125,7 @@ impl NowBar {
         if now.song.is_some() {
             self.heart.flash(said, window, cx);
         } else {
-            // There is no heart for a podcast to say it over.
+            // The bar has no like button for podcasts to show the message at.
             toast(cx, Toast::new(said).icon(IconName::ThumbsUp));
         }
     }

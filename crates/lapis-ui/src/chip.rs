@@ -9,7 +9,7 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("Chip");
 
-/// A tag one can choose, or that is chosen and can be taken off.
+/// A tag that can be selected, or a selected one that can be removed.
 #[derive(IntoElement)]
 pub struct Chip {
     id: ElementId,
@@ -44,13 +44,13 @@ impl Chip {
         self
     }
 
-    /// Something that has a picture, which stands before its name.
+    /// Shows a cover before the label.
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = Some(art.into());
         self
     }
 
-    /// How much there is with this tag.
+    /// Number of items with this tag.
     pub fn count(mut self, count: impl Into<SharedString>) -> Self {
         self.count = Some(count.into());
         self
@@ -61,7 +61,7 @@ impl Chip {
         self
     }
 
-    /// Shows that a click takes it off.
+    /// Shows a cross to indicate that a click removes the chip.
     pub fn removable(mut self) -> Self {
         self.removable = true;
         self
@@ -81,7 +81,7 @@ impl RenderOnce for Chip {
             .h(px(28.))
             .px(px(12.))
             .gap(px(5.))
-            // A name of its own can be of any length.
+            // Chips with a cover show names, which can be of any length.
             .when(cover.is_some(), |chip| {
                 chip.pl(px(4.)).gap(px(7.)).max_w(px(200.))
             })
@@ -103,8 +103,8 @@ impl RenderOnce for Chip {
                     .text_color(theme.text_secondary)
                 }
             })
-            // Without one while it is chosen, it would not notice that the
-            // pointer leaves, and stay bright.
+            // Set a hover style even when selected. Without one the chip does
+            // not notice the pointer leaving and stays highlighted.
             .hover(move |style| {
                 if chosen {
                     style

@@ -10,7 +10,7 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("FindField");
 
-/// A small capsule that narrows down what is beside it as one types.
+/// A small capsule-shaped field that filters the adjacent content while typing.
 #[derive(IntoElement)]
 pub struct FindField {
     id: ElementId,
@@ -76,7 +76,7 @@ impl RenderOnce for FindField {
             .text_size(theme.text_small)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focus.focus(window, cx);
-                // Keeps a focusable ancestor from taking the focus back.
+                // Keeps a focusable ancestor from taking the focus.
                 window.prevent_default();
             })
             .child(

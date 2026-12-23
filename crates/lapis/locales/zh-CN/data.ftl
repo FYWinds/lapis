@@ -1,7 +1,7 @@
-### What is said when something the user keeps has changed, wherever they changed
-### it, and how days are written. `.said` appears once something is done.
+### Confirmations and errors for changes to the user's library, wherever they are
+### made, and date formats. `.said` is shown after the action succeeds.
 
-# The sidebar. $name is what is pinned there.
+# The sidebar. $name is the pinned item.
 data-pin = { common-pin }
     .said = 已将「{ $name }」固定到侧栏
 data-unpin = { common-unpin }
@@ -13,32 +13,32 @@ data-album-unsaved = 已取消收藏专辑
 data-album-not-saved = 收藏失败
 data-album-not-unsaved = 取消收藏失败
 
-# Artists and other people. $name is theirs.
+# Artists and users. $name is their name.
 data-followed = 已关注「{ $name }」
 data-unfollowed = 已取消关注「{ $name }」
 data-not-followed = 关注失败
 data-not-unfollowed = 取消关注失败
 
-# Podcasts. $name is the title of one.
+# Podcasts. $name is the podcast's title.
 data-subscribed = 已订阅「{ $name }」
 data-unsubscribed = 已取消订阅
 data-not-subscribed = 订阅失败
 data-not-unsubscribed = 取消订阅失败
 
-# Songs the user likes.
+# Liked songs.
 data-not-liked = 添加到我喜欢的音乐失败
 data-not-unliked = 取消喜欢失败
 
-# On an episode that was heard in part. $time is a length like 12 分钟.
+# On an episode that has been partly played. $time is a duration, e.g. 12 分钟.
 data-time-left = 剩余 { $time }
 
-# In place of the title of a song the service no longer has.
+# Shown instead of the title when the service no longer has the song.
 data-song-gone = 歌曲已不存在
 
 # $month and $day are numbers.
 data-date = { $month } 月 { $day } 日
 
-# Days of the week. `.short` is where there is room for a letter or two.
+# Weekdays. `.short` is for places with room for one or two characters.
 data-monday = 星期一
     .short = 一
 data-tuesday = 星期二

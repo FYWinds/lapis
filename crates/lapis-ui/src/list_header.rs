@@ -1,5 +1,5 @@
-//! The top of a page that is a list of the user's own: its title, what there is
-//! of it, and what one can do with all of that.
+//! The header of a page that shows one of the user's own lists: the title, a few
+//! figures, and actions for the whole list.
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString,
@@ -14,7 +14,7 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("ListHeader");
 
-/// A page narrower than this has no room for something beside the title.
+/// Pages up to this width have no space for an element next to the title.
 const NARROW: f32 = 660.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -61,14 +61,14 @@ impl ListHeader {
         }
     }
 
-    /// Whether there is no room for something beside the title.
+    /// Whether the page is too narrow for an element next to the title.
     pub fn is_narrow(window: &Window, cx: &App) -> bool {
         page_width(window, cx) <= px(NARROW)
     }
 
-    /// The title of the other half of the page, `before` this one or after it,
-    /// and what a click on it does. `count` is a number at its corner and what
-    /// that means.
+    /// Adds the title of the other half of the page, placed `before` this one or
+    /// after it. Clicking it calls `open`. `count` is a number at its corner and
+    /// the tooltip for it.
     pub fn other(
         mut self,
         title: impl Into<SharedString>,
@@ -85,13 +85,13 @@ impl ListHeader {
         self
     }
 
-    /// A number worth knowing, already in words.
+    /// Adds a figure, already formatted as text.
     pub fn fact(mut self, fact: impl Into<SharedString>) -> Self {
         self.facts.push(fact.into());
         self
     }
 
-    /// Stands where the facts do, for as long as there is something to tell.
+    /// A line shown instead of the facts, such as a status message.
     pub fn line(mut self, line: impl IntoElement) -> Self {
         self.line = Some(line.into_any_element());
         self
@@ -102,14 +102,14 @@ impl ListHeader {
         self
     }
 
-    /// At the right end, or below all else in a narrow page.
+    /// An element at the right end, or below everything else on a narrow page.
     pub fn aside(mut self, aside: impl IntoElement) -> Self {
         self.aside = Some(aside.into_any_element());
         self
     }
 
-    /// Something so small that there is always room for it beside the title,
-    /// on the same middle.
+    /// Like [`Self::aside`], for an element small enough to always fit next to
+    /// the title. It is vertically centered.
     pub fn beside(mut self, aside: impl IntoElement) -> Self {
         self.is_steady = true;
         self.aside(aside)
@@ -125,7 +125,7 @@ fn big(theme: &Theme) -> gpui::Div {
         .font_weight(FontWeight::BOLD)
 }
 
-/// The title of the other half of the page, which leads there.
+/// The title of the other half of the page, which opens it.
 fn half(other: Other, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
     let ink = theme.text_secondary;

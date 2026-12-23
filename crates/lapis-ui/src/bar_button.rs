@@ -1,4 +1,4 @@
-//! The round buttons of the player bar and of what belongs to it.
+//! Round buttons for the player bar and related controls.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,36 +25,36 @@ type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
 enum Face {
     Icon(IconName, Pixels),
-    /// Some seconds back or on: an arrow around their number.
+    /// Skip back (`true`) or forward: a circular arrow around the seconds.
     Leap(bool, Pixels),
     Text(SharedString),
 }
 
-/// How long the arrow of a leap turns, how far, and how large its number is.
+/// Duration and angle of the skip arrow's turn, and the font size of its number.
 const TURN: Duration = Duration::from_millis(360);
 const TURNED: f32 = 40. / 360.;
 const SECONDS: f32 = 8.;
 
-/// When a button that leaps was last pressed.
+/// When a skip button was last pressed.
 #[derive(Clone)]
 struct Leap(Rc<Cell<Option<Instant>>>);
 
 impl Leap {
-    /// That of the button with this id. Only while drawing.
+    /// Returns the state of the button with this id. Call only while drawing.
     fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
         let pressed = window.use_keyed_state((id.clone(), "leap"), cx, |_, _| Self(Rc::default()));
         pressed.read(cx).clone()
     }
 
-    /// The arrow turns now.
+    /// Starts the arrow's turn.
     fn press(&self, window: &mut Window) {
         self.0.set(Some(Instant::now()));
         window.refresh();
     }
 }
 
-/// Fifteen seconds back, or on: an arrow around the number, which turns a
-/// little when its button is pressed.
+/// The icon for skipping 15 seconds back or forward: a circular arrow around
+/// the number, which turns slightly when the button is pressed.
 #[derive(IntoElement)]
 struct LeapIcon {
     back: bool,
@@ -75,7 +75,7 @@ impl LeapIcon {
         }
     }
 
-    /// Another colour while the pointer is over this group.
+    /// Uses another color while the pointer is over `group`.
     pub fn hovered(mut self, group: SharedString, color: Hsla) -> Self {
         self.hovered = Some((group, color));
         self
@@ -129,11 +129,11 @@ impl RenderOnce for LeapIcon {
     }
 }
 
-/// What the icon of a round button goes by to know the pointer is there.
+/// Hover group that lets the icon react to the pointer being over its button.
 const GROUP: &str = "lapis-bar-button";
 
-/// A round button on the player bar. Its icon becomes clearer under the
-/// pointer, and takes the accent colour while what it stands for is on.
+/// A round button on the player bar. Its icon gets more contrast on hover and
+/// uses the accent color while the button is on.
 #[derive(IntoElement)]
 pub struct BarButton {
     id: ElementId,
@@ -151,14 +151,13 @@ impl BarButton {
         Self::with_face(id, Face::Icon(icon, px(16.)))
     }
 
-    /// With a word on it instead of an icon.
+    /// Shows text instead of an icon.
     #[track_caller]
     pub fn text(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self::with_face(id, Face::Text(text.into()))
     }
 
-    /// Fifteen seconds back, or on. The arrow turns a little when it is
-    /// pressed.
+    /// Skips 15 seconds back or forward. The arrow turns slightly on press.
     #[track_caller]
     pub fn leap(id: impl Into<ElementId>, back: bool) -> Self {
         Self::with_face(id, Face::Leap(back, px(21.)))
@@ -194,13 +193,13 @@ impl BarButton {
         self
     }
 
-    /// What it stands for is on.
     pub fn on(mut self, on: bool) -> Self {
         self.on = on;
         self
     }
 
-    /// What `act` returns shows above the button for a moment.
+    /// Runs `act` on click and briefly shows the text it returns above the
+    /// button.
     pub fn act(
         mut self,
         act: impl Fn(&mut Window, &mut App) -> Option<SharedString> + 'static,
@@ -227,8 +226,8 @@ impl RenderOnce for BarButton {
                 icon @ (IconName::VolumeX | IconName::Volume1 | IconName::Volume2),
                 size,
             ) => {
-                // The loudspeaker stays and its waves come and go, so it would
-                // jump to make room for them.
+                // The volume icons are centered individually, so the speaker
+                // would jump when the number of waves changes. Animate it.
                 let way = window.pixel_snap(icon.centering(size).x);
                 let id = (self.id.clone(), "centering");
                 let way = spring(id, way, motion::quick(), window, cx);
@@ -292,11 +291,11 @@ impl RenderOnce for BarButton {
     }
 }
 
-/// The heart. It jumps when it is given.
+/// The like button. Its heart bounces when it changes to liked.
 #[derive(IntoElement)]
 pub struct LikeButton {
     id: ElementId,
-    /// What it is about. Another one's heart does not jump.
+    /// The id of the liked item. Switching items does not animate the heart.
     about: u64,
     liked: bool,
     size: Pixels,
@@ -307,7 +306,7 @@ pub struct LikeButton {
 }
 
 impl LikeButton {
-    /// What `act` returns shows above the button for a moment.
+    /// The text `act` returns is briefly shown above the button.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -341,7 +340,7 @@ impl LikeButton {
         self
     }
 
-    /// Of an empty heart, instead of that of text on glass.
+    /// Color of the empty heart. The default is the text color on glass.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
@@ -398,7 +397,7 @@ impl RenderOnce for LikeButton {
     }
 }
 
-/// The mark for the quality of what plays, which opens the choice of one.
+/// Shows the quality of the current track and opens the quality menu.
 #[derive(IntoElement)]
 pub struct QualityMark {
     label: SharedString,
@@ -424,7 +423,7 @@ impl QualityMark {
         }
     }
 
-    /// The menu opens above this region instead of below the mark.
+    /// Opens the menu above this region instead of below the mark.
     pub fn over(mut self, region: &FloatRegion) -> Self {
         self.region = Some(region.clone());
         self

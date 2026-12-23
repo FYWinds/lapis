@@ -1,4 +1,4 @@
-//! What is uploaded, a piece at a time.
+//! The content of an upload, read one piece at a time.
 
 use std::{fs::File, io, ops::Range, os::windows::fs::FileExt, path::Path};
 
@@ -13,7 +13,7 @@ const DIGEST_PIECE: u64 = 1024 * 1024;
 
 pub enum Content {
     Bytes(Bytes),
-    /// With its size. Never in memory as a whole.
+    /// The file and its size. Never loaded into memory as a whole.
     File(File, u64),
 }
 
@@ -34,7 +34,7 @@ impl Content {
         }
     }
 
-    /// `range` has to be within the size, and small.
+    /// `range` must be within the content, and small.
     pub fn piece(&self, range: Range<u64>) -> Result<Bytes> {
         match self {
             Self::Bytes(bytes) => Ok(bytes.slice(range.start as usize..range.end as usize)),
@@ -47,7 +47,7 @@ impl Content {
         }
     }
 
-    /// Lower-case hex. Can be given up between two pieces.
+    /// Returns lowercase hex. Can be canceled between two pieces.
     pub async fn md5(&self) -> Result<String> {
         let mut digest = Md5::new();
         let mut start = 0;
@@ -62,12 +62,12 @@ impl Content {
     }
 }
 
-/// Several pieces can be read at the same time: none of them depends on where
-/// the file stands.
+/// Reads at a given offset. Several pieces can be read concurrently, because
+/// none of them depends on the file's current position.
 fn read_at(file: &File, mut piece: &mut [u8], mut at: u64) -> io::Result<()> {
     while !piece.is_empty() {
         match file.seek_read(piece, at) {
-            // Somebody cut it short in the meantime.
+            // The file was truncated in the meantime.
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(length) => {
                 piece = &mut piece[length..];

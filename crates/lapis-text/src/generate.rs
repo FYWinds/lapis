@@ -1,8 +1,8 @@
-//! From messages to functions.
+//! Generates functions from Fluent messages.
 //!
-//! Of Fluent it takes text, places, other messages and terms put in, attributes,
-//! and choices by a number or by a word. There are no functions such as
-//! `NUMBER`: the client writes numbers and dates itself, and puts them in.
+//! Supports text, variables, references to messages and terms, attributes, and
+//! selectors on a number or a word. Fluent functions such as `NUMBER` are not
+//! supported: the client formats numbers and dates itself and passes them in.
 
 use std::{
     collections::BTreeMap,
@@ -17,45 +17,46 @@ use fluent_syntax::{
     parser,
 };
 
-/// The languages [`is_one`](crate::is_one) knows how to count in.
+/// Languages whose singular [`is_one`](crate::is_one) handles.
 const COUNTED: [&str; 4] = ["zh", "ja", "ko", "en"];
 
-/// The places that say how many there are. A number is written there in groups of
-/// digits, unlike a year or the number of an episode.
+/// Variables that contain an amount. Their digits are grouped, unlike those of a
+/// year or an episode number.
 const AMOUNTS: [&str; 9] = [
     "count", "all", "left", "moved", "known", "there", "here", "whole", "total",
 ];
 
-/// Makes the functions of all messages in `locales`, a directory of the crate
-/// that is built. They are in `text.rs` in the directory for that. `base` is the
-/// language that has them all; what another one lacks is said in this one.
+/// Generates the functions for all messages in `locales`, a directory of the
+/// crate being built, and writes them to `text.rs` in `OUT_DIR`. `base` is the
+/// language that has every message. Messages missing in another language fall
+/// back to it.
 ///
 /// # Panics
 ///
-/// When something in the files cannot be said, with all there is to repair.
+/// If the files contain errors. The panic message lists all of them.
 pub fn generate(base: &str) {
     let dir = Path::new("locales");
     println!("cargo::rerun-if-changed={}", dir.display());
     let made = make(dir, base).unwrap_or_else(|problems| {
-        panic!("the messages cannot be used:\n{}", problems.join("\n"));
+        panic!("the messages contain errors:\n{}", problems.join("\n"));
     });
     for missing in &made.missing {
         println!("cargo::warning={missing}");
     }
     let to = env::var_os("OUT_DIR").expect("this runs in a build script");
-    fs::write(PathBuf::from(to).join("text.rs"), made.code).expect("the output can be written");
+    fs::write(PathBuf::from(to).join("text.rs"), made.code).expect("the output is writable");
 }
 
 #[derive(Debug)]
 struct Made {
     code: String,
-    /// What is not there in every language.
+    /// Warnings about messages that a language does not have.
     missing: Vec<String>,
 }
 
 type Problems = Vec<String>;
 
-/// The files of a language by their names.
+/// A language and its files, keyed by file name without extension.
 struct Language {
     name: String,
     files: BTreeMap<String, Resource<String>>,
@@ -75,7 +76,7 @@ fn make(dir: &Path, base: &str) -> Result<Made, Problems> {
         .iter()
         .map(|language| Messages::new(language, &mut problems))
         .collect();
-    let (first, others) = said.split_first().expect("there is the base");
+    let (first, others) = said.split_first().expect("the base language exists");
 
     let mut missing = Vec::new();
     let mut modules: BTreeMap<&str, String> = BTreeMap::new();
@@ -85,7 +86,7 @@ fn make(dir: &Path, base: &str) -> Result<Made, Problems> {
             ways.push(match other.functions.get(id) {
                 Some(message) => other.way(message),
                 None => {
-                    missing.push(format!("{}: `{}` is not there", other.language.name, id.1));
+                    missing.push(format!("{}: `{}` is missing", other.language.name, id.1));
                     Err(String::new())
                 }
             });
@@ -111,13 +112,14 @@ fn make(dir: &Path, base: &str) -> Result<Made, Problems> {
         return Err(problems);
     }
 
-    // It is not used otherwise as long as there is one language.
+    // Otherwise the dependency is unused while there is only one language.
     let mut code = "use ::lapis_text as _;\n".to_owned();
     for (name, functions) in modules {
-        // Nobody reads this, but what nobody uses is still to be told.
+        // Style lints do not matter in generated code. Lints for unused code
+        // stay enabled to report unused messages.
         let _ = write!(
             code,
-            "#[allow(clippy::all, clippy::allow_attributes, unreachable_pub, reason = \"made\")]\n\
+            "#[allow(clippy::all, clippy::allow_attributes, unreachable_pub, reason = \"generated\")]\n\
              pub mod {} {{\n{functions}}}\n",
             identifier(name)
         );
@@ -125,7 +127,7 @@ fn make(dir: &Path, base: &str) -> Result<Made, Problems> {
     Ok(Made { code, missing })
 }
 
-/// The names of the directories, that of the base first.
+/// Returns the names of the language directories, with the base first.
 fn languages(dir: &Path, base: &str) -> Result<Vec<String>, String> {
     let entries = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let mut names: Vec<String> = entries
@@ -135,7 +137,7 @@ fn languages(dir: &Path, base: &str) -> Result<Vec<String>, String> {
         .collect();
     names.sort_by_key(|name| (name != base, name.clone()));
     if names.first().is_none_or(|name| name != base) {
-        return Err(format!("{}: there is no {base}", dir.display()));
+        return Err(format!("{}: `{base}` is missing", dir.display()));
     }
     Ok(names)
 }
@@ -171,12 +173,13 @@ fn read(dir: &Path, problems: &mut Problems) -> BTreeMap<String, Resource<String
     files
 }
 
-/// Everything that is said in one language.
+/// All messages of one language.
 struct Messages<'a> {
     language: &'a Language,
-    /// By the file and the name of the function.
+    /// Keyed by file name and function name.
     functions: BTreeMap<(&'a str, String), &'a Pattern<String>>,
-    /// What can be put into others, as it is written there.
+    /// Messages and terms that can be referenced, keyed by their identifier in a
+    /// reference.
     parts: BTreeMap<String, &'a Pattern<String>>,
 }
 
@@ -201,22 +204,22 @@ impl<'a> Messages<'a> {
         let (id, value, attributes) = match entry {
             Entry::Message(it) => (it.id.name.clone(), it.value.as_ref(), &it.attributes),
             Entry::Term(it) => (format!("-{}", it.id.name), Some(&it.value), &it.attributes),
-            Entry::Junk { content } => return Err(format!("this is no message: {content}")),
+            Entry::Junk { content } => return Err(format!("not a valid message: {content}")),
             _ => return Ok(()),
         };
         if let Some(value) = value
             && self.parts.insert(id.clone(), value).is_some()
         {
-            return Err(format!("`{id}` is there twice"));
+            return Err(format!("`{id}` is defined twice"));
         }
         if id.starts_with('-') {
             return Ok(());
         }
-        // For a translator the names of all files stand side by side.
+        // Translators see the identifiers of all files in one list.
         let own = id
             .strip_prefix(file)
             .and_then(|rest| rest.strip_prefix('-'));
-        let own = own.ok_or_else(|| format!("`{id}` does not begin with `{file}-`"))?;
+        let own = own.ok_or_else(|| format!("`{id}` does not start with `{file}-`"))?;
         let whole = value.map(|value| (own.to_owned(), value));
         let attributes = attributes
             .iter()
@@ -227,7 +230,7 @@ impl<'a> Messages<'a> {
                 .insert((file, name.clone()), pattern)
                 .is_some()
             {
-                return Err(format!("`{file}-{name}` is there twice"));
+                return Err(format!("`{file}-{name}` is defined twice"));
             }
         }
         Ok(())
@@ -250,7 +253,7 @@ impl<'a> Messages<'a> {
         depth: usize,
     ) -> Result<Pieces, String> {
         if depth > 8 {
-            return Err("it is put into itself".to_owned());
+            return Err("references are circular or nested too deeply".to_owned());
         }
         let mut pieces = Pieces::default();
         for element in &pattern.elements {
@@ -276,7 +279,7 @@ impl<'a> Messages<'a> {
             Expression::Select { selector, variants } => (selector, variants),
         };
         let InlineExpression::VariableReference { id } = selector else {
-            return Err("only what is put in can decide".to_owned());
+            return Err("a selector must be a variable".to_owned());
         };
         let place = identifier(&id.name);
         let is_number = |key: &VariantKey<String>| match key {
@@ -286,7 +289,7 @@ impl<'a> Messages<'a> {
         let counts = variants.iter().any(|it| is_number(&it.key));
         let name = &self.language.name;
         if counts && !COUNTED.iter().any(|known| name.starts_with(known)) {
-            return Err(format!("nobody has written how {name} counts"));
+            return Err(format!("counting in {name} is not implemented"));
         }
         note(
             places,
@@ -311,7 +314,7 @@ impl<'a> Messages<'a> {
                     format!("::lapis_text::is_one({name:?}, ::lapis_text::Count::count(&{place}))")
                 }
                 VariantKey::Identifier { name: key } if counts => {
-                    return Err(format!("no language here has [{key}]"));
+                    return Err(format!("the plural category [{key}] is not supported"));
                 }
                 VariantKey::Identifier { name: key } => {
                     format!("::std::convert::AsRef::<str>::as_ref(&{place}) == {key:?}")
@@ -319,7 +322,7 @@ impl<'a> Messages<'a> {
             };
             let _ = write!(code, "if {condition} {{ {value} }} else ");
         }
-        let rest = rest.ok_or("nothing is said otherwise")?;
+        let rest = rest.ok_or("the selector has no default variant")?;
         pieces.code(format!("{code}{{ {rest} }}"));
         Ok(())
     }
@@ -356,16 +359,16 @@ impl<'a> Messages<'a> {
                 attribute,
                 arguments: None,
             } => (format!("-{}", id.name), attribute),
-            _ => return Err("there are no functions".to_owned()),
+            _ => return Err("functions and term arguments are not supported".to_owned()),
         };
         let part = self.parts.get(&id).filter(|_| attribute.is_none());
-        let part = part.ok_or_else(|| format!("`{id}` is not there"))?;
+        let part = part.ok_or_else(|| format!("the reference to `{id}` cannot be resolved"))?;
         pieces.add(self.pattern(part, places, depth + 1)?);
         Ok(())
     }
 }
 
-/// What a place is for.
+/// How a message uses a variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Shown,
@@ -377,7 +380,7 @@ fn is_amount(place: &str) -> bool {
     AMOUNTS.contains(&place)
 }
 
-/// Remembers a place where it stands first.
+/// Adds a variable to the list, which is in the order of first use.
 fn note(places: &mut Vec<(String, Kind)>, name: &str, kind: Kind) {
     match places.iter_mut().find(|(known, _)| known == name) {
         Some((_, known)) => *known = kind.max(*known),
@@ -385,18 +388,18 @@ fn note(places: &mut Vec<(String, Kind)>, name: &str, kind: Kind) {
     }
 }
 
-/// How something is said in one language.
+/// A message in one language.
 struct Way {
     code: String,
-    /// The same for a reader.
+    /// The text for the doc comment of the function.
     text: String,
     places: Vec<(String, Kind)>,
 }
 
-/// Text, and code for what is put in.
+/// Text, and the code of the values inserted into it.
 #[derive(Default)]
 struct Pieces {
-    /// For `format!`.
+    /// The format string for `format!`.
     format: String,
     plain: String,
     values: Vec<String>,
@@ -428,7 +431,7 @@ impl Pieces {
         )
     }
 
-    /// What can stand alone if nothing is put in.
+    /// A string literal if no values are inserted, otherwise a `format!` call.
     fn code_or_text(&self) -> String {
         if self.values.is_empty() {
             format!("{:?}", self.plain)
@@ -447,7 +450,7 @@ impl Pieces {
 }
 
 fn function(name: &str, ways: Vec<Result<Way, String>>) -> Result<String, String> {
-    // An empty problem stands for a language that lacks this.
+    // An empty error means that the language does not have this message.
     let mut said = Vec::new();
     for (index, way) in ways.into_iter().enumerate() {
         match way {
@@ -460,7 +463,7 @@ fn function(name: &str, ways: Vec<Result<Way, String>>) -> Result<String, String
     for (_, way) in &said[1..] {
         for (place, kind) in &way.places {
             if places.iter().all(|(known, _)| known != place) {
-                return Err(format!("not every language has ${place}"));
+                return Err(format!("the base language does not use ${place}"));
             }
             note(&mut places, place, *kind);
         }
@@ -493,7 +496,7 @@ fn function(name: &str, ways: Vec<Result<Way, String>>) -> Result<String, String
             format!("::std::string::String::from({})", way.code)
         }
     };
-    let (first, others) = said.split_first().expect("the base has it");
+    let (first, others) = said.split_first().expect("the base has every message");
     let body = if others.is_empty() {
         value(&first.1)
     } else {
@@ -512,7 +515,7 @@ fn function(name: &str, ways: Vec<Result<Way, String>>) -> Result<String, String
     ))
 }
 
-/// A message on one line, for a reader.
+/// The message on one line, for the doc comment.
 fn written(pattern: &Pattern<String>) -> String {
     let mut text = String::new();
     for element in &pattern.elements {

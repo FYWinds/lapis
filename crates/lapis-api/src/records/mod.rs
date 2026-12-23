@@ -1,8 +1,8 @@
-//! Records that come back from many endpoints, and what they are turned into.
+//! Records that many endpoints return, and what they are converted to.
 //!
-//! Each file has the record as the service writes it and the conversion to the
-//! type of the model. What only one endpoint has belongs next to the code that
-//! asks it.
+//! Each file contains the record as the service sends it and the conversion to
+//! the type in the model. Records of a single endpoint belong next to the code
+//! that requests them.
 
 pub mod access;
 pub mod albums;

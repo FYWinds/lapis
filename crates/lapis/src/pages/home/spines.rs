@@ -1,12 +1,13 @@
-//! Songs that stand side by side like records on a shelf: each a strip of its
-//! cover, and one pulled out, with what there is to say about it. Whichever the
-//! pointer is at is pulled out.
+//! Songs side by side like records on a shelf. Each song shows a strip of its
+//! cover. The strip under the pointer is open: it shows the whole cover and
+//! details about the song.
 //!
-//! There are two layouts. The one everything goes to is plain sums, and tells
-//! which one the pointer is at. The one on screen gives every strip a spring of
-//! its own from there, all alike; as their aims always add up to one, so do
-//! they, and the row keeps its length however many of them move. The pointer is
-//! never asked about the second, so nothing jumps back and forth under it.
+//! There are two layouts. The target layout is calculated directly and
+//! determines which strip is under the pointer. In the visible layout every
+//! strip follows its target with an identical spring. The targets always add up
+//! to one, so the springs do as well, and the row keeps its length however many
+//! strips move. Hit testing never uses the visible layout, so strips do not
+//! jump back and forth under the pointer.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -39,30 +40,30 @@ use crate::things::song_marks;
 use crate::things::song_rows::Group;
 use crate::words;
 
-/// Of the springs, all critically damped.
+/// Stiffness of the springs, which are all critically damped.
 const PULL: f32 = 30.;
-/// The narrowest a strip gets; past that the row is scrolled.
+/// Minimum width of a strip. If the strips do not fit, the row scrolls.
 const THIN: f32 = 22.;
-/// How long the hand has to rest before there are words.
+/// How long the pointer must rest before the text appears.
 const REST: Duration = Duration::from_millis(80);
 const FADE: Duration = Duration::from_millis(150);
-/// Room above and below for what is not clipped.
+/// Space above and below the row for content that must not be clipped.
 const AIR: f32 = 4.;
 const GROUP: &str = "spines";
 
-/// How large everything is, for the room there is.
+/// Layout sizes for the available width.
 #[derive(Clone, Copy, PartialEq, Default)]
 struct Layout {
-    /// The side of the covers.
+    /// Side length of the covers.
     high: f32,
     gap: f32,
     view: f32,
     thin: f32,
-    /// From one strip to the next.
+    /// Distance from the start of one strip to the next.
     pitch: f32,
-    /// Of the one that is pulled out.
+    /// Width of the open strip.
     wide: f32,
-    /// How far the row can be scrolled.
+    /// Maximum scroll offset.
     end: f32,
 }
 
@@ -78,8 +79,8 @@ impl Layout {
         let view = page - 2. * metrics::GUTTER;
         let least = high + info;
         let others = count.saturating_sub(1).max(1) as f32;
-        // Whole pixels keep the edges sharp; what is left over goes to the one
-        // that is pulled out.
+        // Whole pixels keep the edges sharp. The remainder goes to the open
+        // strip.
         let thin = (((view - least) / others).floor() - gap).clamp(THIN, high);
         let pitch = thin + gap;
         let row = count.saturating_sub(1) as f32 * pitch;
@@ -106,11 +107,11 @@ struct Moving {
 
 pub struct Spines {
     group: Option<Group>,
-    /// Why each was chosen, or its place.
+    /// Why each song was recommended, or its rank.
     why: Vec<Option<SharedString>>,
     layout: Layout,
     now: usize,
-    /// The one before, and how much was seen of its words.
+    /// The previously open strip, and how far its text had faded in.
     last: Option<(usize, f32)>,
     picked: Option<Instant>,
     moving: Moving,
@@ -123,7 +124,7 @@ impl Spines {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let playback = services(cx).playback.clone();
         cx.subscribe(&playback, |this, playback, _: &Turned, cx| {
-            // What plays from here is what is looked at.
+            // Open the current track if it is played from this row.
             let track = playback.read(cx).track();
             if this.playing(cx).is_some()
                 && let Some(at) = this.at_track(track)
@@ -149,7 +150,7 @@ impl Spines {
         }
     }
 
-    /// The songs that stand there. One that plays is pulled out.
+    /// Sets the songs. Opens the current track if it is played from this row.
     pub fn set(&mut self, group: Group, why: Vec<Option<SharedString>>, cx: &mut Context<Self>) {
         let is_same = self.group.as_ref().is_some_and(|before| {
             before.source.origin == group.source.origin
@@ -190,14 +191,14 @@ impl Spines {
         }
     }
 
-    // Where things are, and which one is pulled out.
+    // Positions and selection.
 
-    /// Which one lies there once everything has come to rest.
+    /// Returns the strip at `x` in the target layout.
     fn at(&self, x: Pixels) -> usize {
         let layout = &self.layout;
         let x = (x - self.area.get().left()).as_f32() - metrics::GUTTER;
-        // The margins count as the edge of what is between them. There the row
-        // would go one farther with every pixel.
+        // The margins count as the edge of the row. Otherwise the row would
+        // move on by one strip for every pixel the pointer moves there.
         let u = x.clamp(0., layout.view - 1.) + self.moving.aim;
         let open = self.now as f32 * layout.pitch;
         let at = if u < open {
@@ -209,8 +210,8 @@ impl Spines {
         (at.max(0.) as usize).min(self.count().saturating_sub(1))
     }
 
-    /// As little as shows all of the one that is pulled out. The pointer that
-    /// pulled it stays over it: it was in view, and so is all of it now.
+    /// Scrolls just far enough to show all of the open strip. It stays under
+    /// the pointer that opened it, because that part was already visible.
     fn reach(&mut self) {
         let layout = &self.layout;
         let start = self.now as f32 * layout.pitch;
@@ -237,7 +238,7 @@ impl Spines {
         (since / FADE.as_secs_f32()).clamp(0., 1.)
     }
 
-    /// Goes on with all of the springs. Whether something still moves.
+    /// Advances all springs. Returns whether something is still moving.
     fn step(&mut self, reduced: bool) -> bool {
         let count = self.count();
         if self.moving.open.len() != count {
@@ -269,7 +270,8 @@ impl Spines {
         moves
     }
 
-    /// Everything is where it goes, so that a menu belongs to what is seen.
+    /// Moves everything to its target immediately, so that a menu belongs to
+    /// the strip that is visible under the pointer.
     fn settle(&mut self) {
         for (at, spring) in self.moving.open.iter_mut().enumerate() {
             *spring = Spring::at(f32::from(u8::from(at == self.now)));
@@ -279,7 +281,7 @@ impl Spines {
     }
 
     fn hovered(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
-        // What is scrolled under a pointer that rests is not what it is at.
+        // Ignore strips that scroll under a resting pointer.
         if self.pointer.replace(event.position.x) == Some(event.position.x)
             || is_anything_open(window, cx)
             || event.pressed_button.is_some()
@@ -440,7 +442,7 @@ impl Spines {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let layout = self.layout;
-        let group = self.group.as_ref().expect("there is something to draw");
+        let group = self.group.as_ref().expect("a drawn spine has a group");
         let pick = &group.picks[at];
         let song = pick.song.clone();
         let is_open = at == self.now;
@@ -473,7 +475,7 @@ impl Spines {
                 .child(self.words(at, &song, seen, cx))
         });
         let theme = cx.theme();
-        // The edge of a sleeve: a little light from the left, a little shade at
+        // The edge of a record sleeve: a highlight on the left and a shadow on
         // the right.
         let edge = (part < 1.).then(|| {
             let light = linear_gradient(
@@ -559,7 +561,7 @@ impl Spines {
             .into_any_element()
     }
 
-    /// The same row while nothing is known.
+    /// Placeholder for the row while the songs are loading.
     pub fn loading(window: &Window, cx: &App) -> AnyElement {
         const COUNT: usize = 30;
         let layout = Layout::of(page_width(window, cx).as_f32(), COUNT);
@@ -604,7 +606,7 @@ impl Spines {
             .into_any_element()
     }
 
-    /// How high the row is at this width.
+    /// Height of the row at the current page width.
     pub fn high(window: &Window, cx: &App) -> f32 {
         Layout::of(page_width(window, cx).as_f32(), 30).high
     }
@@ -719,7 +721,7 @@ impl Render for Spines {
                     this.leaf(by, cx);
                 }))
         };
-        // In the margins, clear of the words of the one that is pulled out.
+        // In the margins, so that they do not cover the text of the open strip.
         let back = before.then(|| button("back", IconName::ChevronLeft, -1.).left(px(2.)));
         let on = after.then(|| button("on", IconName::ChevronRight, 1.).right(px(2.)));
         div()

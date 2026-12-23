@@ -1,5 +1,5 @@
-//! Things of others, collected for a moment. Their makers can see the number of
-//! people who did go up and down.
+//! Adds playlists, albums, artists and podcasts to the library for a short
+//! time. Their creators can see the number of followers go up and down.
 
 use lapis_model::{
     AlbumId, ArtistId, Catalog, Library, PlaylistId, PodcastFee, PodcastId, Podcasts, SongId,
@@ -14,12 +14,12 @@ const ALBUMS: &str = "read   /api/album/sublist           (every page)";
 const ARTISTS: &str = "read   /api/user/follow/users/mixed/get/v2  (every page)";
 const PODCASTS: &str = "read   /api/djradio/get/subed";
 
-/// Songs of the chart that are looked at for their albums and artists.
+/// Number of songs from the chart that are searched for albums and artists.
 const SONGS_ASKED: usize = 50;
 
 pub const STEPS: [Step; 6] = [
     Step {
-        what: "Look at what is collected, and choose things that are not",
+        what: "Load the library, and choose items that are not in it",
         requests: &[
             LISTS,
             ALBUMS,
@@ -34,7 +34,7 @@ pub const STEPS: [Step; 6] = [
         run: Walk::choose,
     },
     Step {
-        what: "Collect a chart, then no longer",
+        what: "Subscribe to a chart, then unsubscribe",
         requests: &[
             "CHANGE /api/playlist/subscribe",
             LISTS,
@@ -44,7 +44,7 @@ pub const STEPS: [Step; 6] = [
         run: |walk| walk.collect(0),
     },
     Step {
-        what: "Collect the album of a song from the chart, then no longer",
+        what: "Save the album of a song from the chart, then remove it",
         requests: &[
             "CHANGE /api/album/sub",
             ALBUMS,
@@ -54,7 +54,7 @@ pub const STEPS: [Step; 6] = [
         run: |walk| walk.collect(1),
     },
     Step {
-        what: "Follow the artist of a song from the chart, then no longer",
+        what: "Follow the artist of a song from the chart, then unfollow",
         requests: &[
             "CHANGE /api/artist/sub",
             ARTISTS,
@@ -64,7 +64,7 @@ pub const STEPS: [Step; 6] = [
         run: |walk| walk.collect(2),
     },
     Step {
-        what: "Subscribe to a podcast from the chart, then no longer",
+        what: "Subscribe to a podcast from the chart, then unsubscribe",
         requests: &[
             "CHANGE /api/djradio/sub",
             PODCASTS,
@@ -74,7 +74,7 @@ pub const STEPS: [Step; 6] = [
         run: |walk| walk.collect(3),
     },
     Step {
-        what: "Look at the devices once more",
+        what: "Check the devices again",
         requests: &[DEVICES],
         run: |walk| walk.no_new_devices(),
     },
@@ -88,7 +88,7 @@ pub enum Thing {
     Podcast(PodcastId),
 }
 
-/// The numbers of what is collected, in the order the service lists it.
+/// The IDs of the items in the library, in the order the service lists them.
 #[derive(Default)]
 pub struct Collected {
     playlists: Vec<u64>,
@@ -118,10 +118,12 @@ impl Thing {
 
     pub fn by_hand(self) -> &'static str {
         match self {
-            Self::Playlist(_) => "The newest collected playlist may have to go by hand.",
-            Self::Album(_) => "The newest collected album may have to go by hand.",
-            Self::Artist(_) => "The artist followed last may have to go by hand.",
-            Self::Podcast(_) => "The podcast subscribed to last may have to go by hand.",
+            Self::Playlist(_) => {
+                "The latest playlist subscription may have to be removed manually."
+            }
+            Self::Album(_) => "The latest saved album may have to be removed manually.",
+            Self::Artist(_) => "The latest followed artist may have to be unfollowed manually.",
+            Self::Podcast(_) => "The latest podcast subscription may have to be removed manually.",
         }
     }
 }
@@ -165,15 +167,15 @@ impl Walk {
             .find(|id| !before.podcasts.contains(&id.0));
         self.things = vec![
             Thing::Playlist(chart.summary.id),
-            Thing::Album(album.ok_or("every album on the chart is collected")?),
-            Thing::Artist(artist.ok_or("every artist on the chart is followed")?),
+            Thing::Album(album.ok_or("every album on the chart is already saved")?),
+            Thing::Artist(artist.ok_or("every artist on the chart is already followed")?),
             Thing::Podcast(podcast.ok_or("every free podcast on the chart is subscribed to")?),
         ];
         self.before.collected = before;
         Ok(())
     }
 
-    /// Everything of the kind of `thing`.
+    /// Returns everything in the library of the same kind as `thing`.
     fn collected(&self, thing: Thing) -> Outcome<Vec<u64>> {
         let api = &self.api;
         Ok(match thing {
@@ -213,14 +215,14 @@ impl Walk {
         let mut now = self.collected(thing)?;
         let count = now.len();
         now.retain(|&number| number != thing.number());
-        expect(count == now.len() + 1, "it is in the list, once")?;
+        expect(count == now.len() + 1, "it is in the list exactly once")?;
         expect(
             now == self.collected_before(thing),
-            "the others are the same",
+            "the other items are unchanged",
         )?;
         self.set_collected(thing, false)?;
         let now = self.collected(thing)?;
-        expect(now == self.collected_before(thing), "the list is as it was")?;
+        expect(now == self.collected_before(thing), "the list is as before")?;
         self.undos.pop();
         Ok(())
     }

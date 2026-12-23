@@ -1,4 +1,4 @@
-//! What is asked about artists in more than one place.
+//! Artist requests that are used in more than one place.
 
 use gpui::Context;
 use lapis_model::{ArtistId, ArtistSummary, Artwork};
@@ -6,8 +6,8 @@ use lapis_store::CacheKey;
 
 use crate::data::asked::{Asked, DAY};
 
-/// The picture of an artist. The service has it only with all there is to know
-/// about them, which is too much to be kept for that.
+/// The picture of an artist. The service returns it only as part of the full
+/// artist details, which are too large to cache just for this.
 pub fn portrait(id: ArtistId, cx: &mut Context<Asked<Artwork>>) -> Asked<Artwork> {
     Asked::lasting(
         DAY,

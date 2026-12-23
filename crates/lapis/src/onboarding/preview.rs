@@ -1,5 +1,5 @@
-//! What the chosen home page and the chosen page of the current song look like:
-//! the window of the application itself, small and with an example in it.
+//! A live preview of the chosen home page and now playing page: the app's own
+//! window, scaled down and filled with sample content.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,8 +23,8 @@ use crate::settings::now;
 use crate::shell::navigator::Navigator;
 use crate::shell::parts::{self, Parts};
 
-/// The window that is shown. It grows with the one around it where it would
-/// not be drawn much smaller than it is.
+/// Size of the previewed window. It grows with the space available, so that it
+/// is never drawn at more than `LARGEST` of its size.
 const WIDTH: f32 = 1180.;
 const HEIGHT: f32 = 760.;
 const LARGEST: f32 = 0.8;
@@ -44,7 +44,8 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// `pictures` are those of the example. `None` when the window is gone.
+    /// `pictures` are the example's image files. Returns `None` if the window
+    /// is gone.
     pub fn new(pictures: Vec<Bytes>, cx: &mut AsyncWindowContext) -> Option<Self> {
         let services = cx.update(|_, cx| {
             let content = example::content(now(cx), pictures);
@@ -71,13 +72,13 @@ impl Preview {
         })
     }
 
-    /// Goes there, as one does in the application.
+    /// Navigates to the view, with the same transition as in the app.
     pub fn show(&mut self, view: View, cx: &App) {
         self.view = view;
         self.follow(cx);
     }
 
-    /// Has it be as the settings say now.
+    /// Applies the current settings.
     pub fn follow(&self, cx: &App) {
         self.go(now(cx), cx);
     }
@@ -87,8 +88,8 @@ impl Preview {
         let view = self.view;
         cx.spawn(async move |cx| {
             elsewhere.run(cx, |cx| {
-                // One after the other: a page that is not open yet need not turn
-                // into another one on its way.
+                // Separate updates: the settings apply before the player
+                // opens, so it doesn't change its style while opening.
                 pages.update(cx, |pages, cx| pages.take(settings, cx));
                 pages.update(cx, |pages, cx| pages.show(view, cx));
             });
@@ -104,7 +105,7 @@ impl Preview {
             .into_any_element()
     }
 
-    /// The pictures take room on the graphics card until they are given up.
+    /// Frees the pictures, which stay in GPU memory until they are dropped.
     pub fn let_go(&self, cx: &mut App) {
         self.artwork.update(cx, ArtworkCache::drop_all);
         let player = self.pages.read(cx).parts.player.clone();
@@ -112,7 +113,7 @@ impl Preview {
     }
 }
 
-/// The frame it stands in, which is there before it.
+/// The frame around the preview. It is shown before the preview is ready.
 pub fn frame(width: f32, preview: Option<&Preview>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -141,8 +142,8 @@ pub fn frame(width: f32, preview: Option<&Preview>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// All of the window. It is made, told of something and drawn with the services
-/// of the example.
+/// The whole previewed window. It is created, updated and drawn with the
+/// example's services.
 struct Pages {
     parts: Parts,
     settings: Entity<Arc<Settings>>,
@@ -166,7 +167,7 @@ impl Pages {
             settings,
             home,
             data,
-            // What plays says so every second.
+            // A playing song notifies its observers every second.
             _ticking: cx.spawn(async move |_, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -184,7 +185,8 @@ impl Pages {
                 cx.notify();
             }
         });
-        // The application has no way from one to another that could be seen.
+        // The app has no transition between home pages, so the page is simply
+        // replaced.
         if std::mem::replace(&mut self.home, home) != home {
             let page = pages::home(home, self.data.clone(), cx);
             let navigator = self.parts.navigator.clone();
@@ -220,7 +222,7 @@ mod tests {
     use super::*;
     use crate::made_up;
 
-    /// A window with nothing else in it.
+    /// A window that contains only the preview.
     #[derive(Default)]
     struct Alone(Option<Preview>);
 
@@ -230,15 +232,15 @@ mod tests {
         }
     }
 
-    /// Whatever would ask the services of the application for something, or
-    /// change something there, finds none here and ends the test.
+    /// The app's services aren't installed here, so anything that tries to read
+    /// or change them fails the test.
     #[gpui::test]
     fn it_has_nothing_to_do_with_the_application(cx: &mut TestAppContext) {
         let (_world, engine, _) = made_up::engine(Scene::Usual, cx);
         let mut picture = Cursor::new(Vec::new());
         RgbImage::new(4, 4)
             .write_to(&mut picture, ImageFormat::Png)
-            .expect("it is written to memory");
+            .expect("writing to memory cannot fail");
         let pictures = vec![picture.into_inner().into(); example::PICTURES];
         let settings = Settings::default();
         let content = example::content(Arc::new(settings.clone()), pictures);
@@ -258,11 +260,11 @@ mod tests {
             change(&mut settings);
             let settings = Arc::new(settings.clone());
             alone.update(cx, |alone, cx| {
-                let preview = alone.0.as_mut().expect("it was put there");
+                let preview = alone.0.as_mut().expect("the preview was set above");
                 preview.view = view;
                 preview.go(settings, cx);
             });
-            // The way there, and a second of the song.
+            // Lets the change apply, then plays one second of the song.
             cx.run_until_parked();
             cx.executor().advance_clock(Duration::from_secs(1));
             cx.run_until_parked();

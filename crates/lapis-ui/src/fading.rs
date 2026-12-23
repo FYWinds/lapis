@@ -6,12 +6,12 @@ use gpui::{
     div, mask_stop, point, prelude::*, px, with_effect,
 };
 
-/// Fades what it holds out towards its lower end, instead of cutting it off
-/// there. It fills its parent.
+/// Fades its child out towards the bottom edge instead of clipping it there. It
+/// fills its parent.
 #[derive(IntoElement)]
 pub struct FadingEnd {
     length: Pixels,
-    /// Where it begins to show at the upper end, and where it is all there.
+    /// Where the fade at the top starts, and where the child is fully visible.
     start: Option<(Pixels, Pixels)>,
     child: AnyElement,
 }
@@ -25,8 +25,8 @@ impl FadingEnd {
         }
     }
 
-    /// Fades its upper end as well, over `length` below what covers `covered`
-    /// of it.
+    /// Also fades the top edge. The fade is `length` high and starts `covered`
+    /// below the top, where something else covers the content.
     pub fn start(mut self, covered: Pixels, length: Pixels) -> Self {
         self.start = Some((covered, covered + length));
         self
@@ -44,7 +44,7 @@ impl RenderOnce for FadingEnd {
             canvas(
                 move |bounds: Bounds<Pixels>, window, _| {
                     if measured.replace(bounds.size.height) != bounds.size.height {
-                        // A redraw asked for while drawing is dropped.
+                        // Refresh requests made while drawing are dropped.
                         window.on_next_frame(|window, _| window.refresh());
                     }
                 },

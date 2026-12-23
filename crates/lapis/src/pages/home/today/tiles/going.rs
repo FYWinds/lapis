@@ -1,4 +1,4 @@
-//! Tiles to go on with something, and those with episodes.
+//! Tiles for resuming playback, and tiles that list episodes.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -21,7 +21,7 @@ use crate::shell::route::Route;
 use crate::text::{common, home_today as text};
 use crate::things::episodes;
 
-/// How far something was heard, around the button that goes on with it.
+/// A play button inside a ring that shows how much has been played.
 fn ring(
     id: usize,
     part: f32,
@@ -64,7 +64,7 @@ fn ring(
         .into_any_element()
 }
 
-/// A row that goes on where it was left.
+/// A row that plays or resumes an item.
 struct Go {
     cover: CoverArt,
     title: SharedString,
@@ -72,7 +72,7 @@ struct Go {
     part: f32,
     playing: Option<bool>,
     tip: &'static str,
-    /// It cannot be heard now.
+    /// The item needs the network, which is offline.
     is_away: bool,
     act: Rc<dyn Fn(&mut App)>,
 }
@@ -119,7 +119,7 @@ impl Go {
             .id(("go-row", at))
             .map(|row| {
                 if is_wide {
-                    // They share out what room there is.
+                    // The rows share the available height.
                     row.flex_1().max_h(px(62.))
                 } else {
                     row.h(px(56.))
@@ -149,7 +149,7 @@ fn go_cover(frame: &Frame) -> gpui::Pixels {
     px(if frame.size == Size::Wide { 34. } else { 40. })
 }
 
-/// How many of them there is room for.
+/// How many rows fit into the tile.
 fn go_count(frame: &Frame) -> usize {
     match frame.size {
         Size::Large => ((frame.h - 58.) / 52.).floor() as usize,
@@ -172,7 +172,7 @@ fn go_list(rows: Vec<AnyElement>, frame: &Frame) -> Div {
     }
 }
 
-/// In the morning and late at night talk goes first.
+/// Spoken content comes first in the morning and late at night.
 fn resumed(period: Period, frame: &Frame, cx: &App) -> Option<Vec<Left>> {
     let mut all = going::all(frame.data.read(cx), cx)?;
     if period.is_quiet() {
@@ -284,7 +284,7 @@ fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn
     some_episodes(text::podcasts(), first, &group, frame, window, cx)
 }
 
-/// `about` is what a small one says of the first.
+/// `about` is the text below the first episode's name in a small tile.
 fn some_episodes(
     title: &'static str,
     about: String,

@@ -1,4 +1,4 @@
-//! Work that goes on beside the program, on a thread of its own.
+//! Background work on a dedicated thread.
 
 use std::{
     rc::Rc,
@@ -15,20 +15,20 @@ use crate::paths;
 
 type Work<H> = Box<dyn FnOnce(&Rc<H>) + Send>;
 
-/// What lives on the thread and does the work.
+/// The state that lives on the worker thread and does the work.
 pub(crate) trait Hub: Sized + 'static {
-    /// The hub must not own it: what waits in there owns the hub.
+    /// The hub must not own the executor, because its tasks own the hub.
     fn executor(&self) -> Rc<LocalExecutor<'static>>;
 
     fn database(&self) -> &Database;
 
     async fn open(self: &Rc<Self>);
 
-    /// The database is another file now. Nothing of what was written before is
-    /// in it.
+    /// Called when the database was replaced with another file, which has none of
+    /// the records saved before.
     async fn write_all(self: &Rc<Self>);
 
-    /// Puts everything away.
+    /// Saves and cleans up everything before the thread ends.
     async fn close(self: &Rc<Self>);
 
     fn spawn<F: Future<Output = ()> + 'static>(self: &Rc<Self>, work: impl FnOnce(Rc<Self>) -> F) {
@@ -38,7 +38,7 @@ pub(crate) trait Hub: Sized + 'static {
 
 enum News<H> {
     Work(Work<H>),
-    /// Of the database.
+    /// The database was replaced.
     Replaced,
     Closed,
 }
@@ -68,7 +68,7 @@ async fn run<H: Hub>(hub: &Rc<H>, inbox: Receiver<Work<H>>) {
 }
 
 pub(crate) struct Worker<H> {
-    /// Closed to end the thread.
+    /// Closing it ends the thread.
     inbox: Sender<Work<H>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -87,7 +87,7 @@ impl<H: Hub> Worker<H> {
         let thread = thread::Builder::new().name(name.into()).spawn(run);
         Self {
             inbox,
-            thread: Some(thread.expect("a thread")),
+            thread: Some(thread.expect("failed to spawn a thread")),
         }
     }
 
@@ -114,11 +114,11 @@ impl<H: Hub> Worker<H> {
         });
         Box::pin(async move {
             let answer = answer.recv().await;
-            answer.unwrap_or_else(|_| Err(paths::storage("it was closed")))
+            answer.unwrap_or_else(|_| Err(paths::storage("the worker is closed")))
         })
     }
 
-    /// Waits until everything is put away.
+    /// Closes the hub and waits for the thread to end.
     pub fn stop(&mut self) {
         self.inbox.close();
         if let Some(thread) = self.thread.take() {

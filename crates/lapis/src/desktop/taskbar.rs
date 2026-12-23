@@ -1,5 +1,5 @@
 //! The buttons under the main window's thumbnail and the progress on its
-//! taskbar button. They come and go with the main window.
+//! taskbar button. Both exist only as long as the main window.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -37,7 +37,7 @@ pub enum Does {
 impl Does {
     pub const ALL: [Self; 5] = [Self::Like, Self::Back, Self::Play, Self::On, Self::Lyrics];
 
-    /// Among the commands of the window.
+    /// The command ID of the button in `WM_COMMAND`.
     fn id(self) -> u32 {
         0x100 + self as u32
     }
@@ -57,7 +57,8 @@ pub struct Taskbar {
 struct State {
     hwnd: HWND,
     list: ITaskbarList3,
-    /// The taskbar has made the window's button; before that it takes nothing.
+    /// Whether the window has a taskbar button. Calls before that have no
+    /// effect.
     ready: Cell<bool>,
     created: u32,
     buttons: Cell<Vec<Button>>,
@@ -66,8 +67,8 @@ struct State {
 }
 
 impl Taskbar {
-    /// `clicks` gets the button pressed. To be called where gpui builds the
-    /// root view: the window is not on the taskbar yet.
+    /// Button clicks are sent to `clicks`. Call this where gpui builds the root
+    /// view, before the window is on the taskbar.
     pub fn new(hwnd: HWND, buttons: Vec<Button>, clicks: Sender<Event>) -> Result<Self> {
         unsafe {
             let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
@@ -81,7 +82,7 @@ impl Taskbar {
                 progress: Cell::new(None),
                 clicks,
             });
-            // The window's own reference, released with the window.
+            // The subclass holds its own reference until the window is destroyed.
             let owned = Rc::into_raw(state.clone());
             if !SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS, owned as usize).as_bool() {
                 drop(Rc::from_raw(owned));
@@ -95,8 +96,8 @@ impl Taskbar {
         self.state.ready.get()
     }
 
-    /// Changes icons, tips and states; there are always the same buttons as
-    /// there were at first.
+    /// Updates icons, tooltips and states. The set of buttons has to stay the
+    /// same as in [`Self::new`].
     pub fn set_buttons(&self, buttons: Vec<Button>) -> Result<()> {
         let shown = buttons_data(&buttons);
         self.state.buttons.set(buttons);
@@ -110,7 +111,8 @@ impl Taskbar {
         }
     }
 
-    /// From 0 to 1, and whether it is paused; `None` takes it away.
+    /// The progress from 0 to 1 and whether playback is paused. `None` removes
+    /// the progress.
     pub fn set_progress(&self, progress: Option<(f32, bool)>) -> Result<()> {
         self.state.progress.set(progress);
         if self.is_ready() {
@@ -134,8 +136,8 @@ impl State {
         }
     }
 
-    /// The taskbar has a new button for the window: at first, and whenever
-    /// Explorer has started again.
+    /// Called when the taskbar has created a button for the window: at startup
+    /// and whenever Explorer has restarted.
     fn show_all(&self) -> Result<()> {
         self.ready.set(true);
         let buttons = self.buttons.take();
@@ -180,7 +182,7 @@ unsafe extern "system" fn subclass_proc(
         let state = &*pointer;
         let (low, high) = ((wparam.0 & 0xffff) as u32, (wparam.0 >> 16) as u32);
         if message == state.created {
-            // Without the buttons the window still works.
+            // The window works without the buttons.
             _ = state.show_all();
         } else if message == WM_COMMAND
             && high == THBN_CLICKED

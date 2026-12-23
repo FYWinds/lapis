@@ -1,22 +1,22 @@
-//! MP4 files made here, as the ways to say what is in them differ in a few
-//! bytes.
+//! Builds MP4 files in code, because the ways to signal their contents only
+//! differ in a few bytes.
 
 use super::super::mp4;
 
-/// Samples in a packet of HE-AAC, of which the plain stream has half.
+/// Samples per HE-AAC packet. The AAC-LC core has half as many.
 pub const PACKET: usize = 2048;
 pub const RATE: u32 = 44_100;
 
-/// What the file says about what the encoder has added.
+/// How the file describes the encoder delay and padding.
 #[derive(Default)]
 pub struct Gaps {
-    /// How long, in thousandths of a second, and from where in the track.
+    /// Duration in milliseconds and start position in the track.
     pub edits: Vec<[u32; 2]>,
-    /// What iTunes says: samples to skip, and those of the recording.
+    /// The iTunes tag: samples to skip and length of the recording in samples.
     pub note: Option<[u32; 2]>,
 }
 
-/// The packets of a file without a container.
+/// Returns the packets of a file without a container.
 pub fn packets(name: &str) -> Vec<Vec<u8>> {
     const HEADER: usize = 7;
     let file = crate::testing::audio(name);
@@ -112,11 +112,11 @@ fn gaps_come_from_itunes_or_the_edit_list_or_the_tables() {
         let mp4 = mp4::read(std::io::Cursor::new(file)).unwrap();
         (mp4.skip, mp4.length)
     };
-    // All of the track, as closely as milliseconds can say it.
+    // The whole track, as closely as milliseconds can express it.
     assert_eq!(gaps(&[[4598, 1024]], None), (1024, Some(101_376)));
-    // Clearly less than the track.
+    // Clearly shorter than the track.
     assert_eq!(gaps(&[[1000, 1024]], None), (1024, Some(22_050)));
-    // An empty stretch comes first.
+    // With an empty section first.
     let edits = [[50, u32::MAX], [1000, 2112]];
     assert_eq!(gaps(&edits, None), (2112, Some(22_050)));
     let note = Some([2112, 98_304]);

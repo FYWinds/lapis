@@ -1,4 +1,4 @@
-//! What the two lines on the desktop say at a moment.
+//! The content of the two desktop lyrics lines at a given moment.
 
 use std::sync::Arc;
 
@@ -12,10 +12,10 @@ use crate::playing::now::{self, Now};
 use crate::services::services;
 use crate::text::{common, desktop, desktop_lyrics as text};
 
-/// How a line is lit.
+/// How a line is highlighted.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Light {
-    /// Not at all.
+    /// Not highlighted.
     Plain,
     Dim,
     Full,
@@ -28,9 +28,10 @@ pub enum Light {
 pub struct Row {
     pub text: Wording,
     pub light: Light,
-    /// Three dots tell how much of a gap has passed: after the text, or alone.
+    /// Shows three dots for the progress of a gap, after the text or alone.
     pub has_dots: bool,
-    /// When it is sung, in seconds. What is too long slides along with that.
+    /// When the line is sung, in seconds. Text that is too long scrolls during
+    /// this time.
     pub span: Option<(f32, f32)>,
 }
 
@@ -56,9 +57,9 @@ impl Row {
 pub struct Scene {
     pub first: Row,
     pub second: Option<Row>,
-    /// The sentence that the first line sings.
+    /// Index of the lyric line that is shown as the current one.
     pub sings: Option<usize>,
-    /// The sentence that the second line announces.
+    /// Index of the upcoming lyric line shown in the second row.
     pub announces: Option<usize>,
 }
 
@@ -72,7 +73,7 @@ impl Scene {
         }
     }
 
-    /// Whether the second line of the one before becomes the first of this.
+    /// Whether the second line of `before` is now the first line.
     pub fn follows(&self, before: &Self) -> bool {
         self.sings.is_some() && self.sings == before.announces
     }
@@ -87,7 +88,8 @@ impl Scene {
         let Some(now) = Now::get(cx) else {
             return Self::still(Row::new(common::loading(), Light::Dim), None);
         };
-        // A title, with what there is to say about it below or behind it.
+        // The title, with `below` on the second line. If the second line is
+        // turned off, `behind` follows the title instead.
         let titled = |below: Wording, behind: Option<Wording>| {
             if has_second {
                 let first = Row::new(now.title.clone(), Light::Full);
@@ -113,7 +115,7 @@ impl Scene {
                     Self::still(Row::new(why, Light::Full), None)
                 };
             }
-            // While more of the file comes, the words stay.
+            // Keep the lyrics while buffering in the middle of a song.
             PlayState::Loading if playback.position(cx).at.is_zero() => {
                 return titled(common::loading().into(), None);
             }
@@ -175,14 +177,14 @@ impl Scene {
     }
 }
 
-/// Both on one line, which is in one script.
+/// Joins both on one line, which can only use a single script.
 fn joined(first: &Wording, second: &Wording) -> Wording {
     let (first, script) = (first.text(), first.script());
     let script = script.of_beside([&**first, &**second.text()]);
     Wording::new(format!("{first} · {}", second.text()), script)
 }
 
-/// The title of what plays next, unless nobody can know.
+/// The title of the next track, or `None` if it is not known.
 fn next_title(cx: &App) -> Option<Arc<str>> {
     let queue = &services(cx).playback.read(cx).snapshot().queue;
     if queue.is_roaming() {

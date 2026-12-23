@@ -1,5 +1,5 @@
-//! What this program is, whether there is a newer one, and what of others is in
-//! it.
+//! The app version, available updates and the licenses of third-party
+//! projects.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -28,15 +28,15 @@ use crate::seams;
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
 
-/// The height of a project in the list.
+/// The height of a project row.
 const ROW: f32 = 44.;
 
-/// The projects of others, while they are looked at.
+/// The page that lists the third-party projects.
 struct Page {
     licenses: Rc<Licenses>,
-    /// Which of them are searched for.
+    /// Indices of the projects that match the search.
     shown: Rc<[usize]>,
-    /// The one that is unfolded, and its text.
+    /// The expanded project and its license text.
     open: Option<(usize, SharedString)>,
 }
 
@@ -170,7 +170,7 @@ impl Page {
     }
 }
 
-/// `MIT OR Apache-2.0` for reading.
+/// Formats a license expression such as `MIT OR Apache-2.0` for display.
 fn terms(license: &str) -> String {
     license
         .replace(" OR ", text::or())
@@ -186,7 +186,7 @@ struct List {
 }
 
 impl List {
-    /// The rows, and the text of the open one below it.
+    /// Draws the rows, with the license text below the expanded one.
     fn draw(self, window: &Window, cx: &App) -> AnyElement {
         let count = self.shown.len();
         let open = self.open.as_ref();
@@ -205,7 +205,8 @@ impl List {
                 .child(SelectableText::new(("license-text", *open), text.clone()))
         });
         div()
-            // Below the ground of the last one as much is left as beside it.
+            // Leaves as much space below the hover background of the last row as
+            // there is at its sides.
             .pb(px(3.))
             .child(self.clone().rows(0..split, window))
             .children(text)
@@ -213,7 +214,7 @@ impl List {
             .into_any_element()
     }
 
-    /// Only the rows that can be seen are made: there are hundreds.
+    /// Builds only the visible rows, because there are hundreds.
     fn rows(self, range: Range<usize>, window: &Window) -> impl IntoElement {
         let row_height = window.box_length(px(ROW));
         let height = row_height * range.len() as f32;
@@ -231,7 +232,8 @@ impl List {
                 let pointed = bounds.contains(&mouse).then(|| row(mouse.y) as usize);
                 (first..end)
                     .map(|at| {
-                        // Close to a ground a line would look like an edge of it.
+                        // Next to the hover background a divider would look like
+                        // its border.
                         let is_parted = pointed.is_none_or(|it| it != at && it + 1 != at);
                         let mut row = self.row(range.start + at, is_parted, window, cx);
                         row.layout_as_root(room, window, cx);
@@ -345,7 +347,7 @@ fn why(trouble: Trouble) -> &'static str {
     }
 }
 
-/// The program, and at the end how it stands with newer ones.
+/// The app version and the update status.
 fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let ago = asked_at.map(|at| Calendar::now().ago(at));
@@ -458,7 +460,7 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// `size` is what there is to load, in bytes, and `part` how much of it is here.
+/// `size` is the download size in bytes, `part` the fraction loaded so far.
 fn new_version(
     release: &Release,
     end: AnyElement,
@@ -528,7 +530,6 @@ fn new_version(
         .children(before)
 }
 
-/// The changes of one kind.
 fn section(section: &Section, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let items = section.changes.iter().map(|change| {
@@ -605,7 +606,8 @@ impl Shows for Content {
             text::channel_hint()
         })
         .words(text::channel_words());
-        // Whoever has put another copy where it is chooses its versions.
+        // Copies installed by other means, such as a package manager, do not
+        // update themselves.
         let channel = seams::updates_itself(cx).then_some(channel);
 
         let this = cx.weak_entity();

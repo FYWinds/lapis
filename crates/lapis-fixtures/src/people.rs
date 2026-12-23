@@ -1,5 +1,5 @@
-//! Invented people: what they made and collected, whom they follow, and what
-//! they listen to. The first few each show something special.
+//! Invented people: their playlists, the people they follow, and what they
+//! listen to. The first few each show a special case.
 
 use std::sync::Arc;
 
@@ -53,7 +53,7 @@ const LISTS: [&str; 12] = [
     "倒数第二站",
 ];
 
-/// The second account, whose owner keeps the ranking to themselves.
+/// The second account, whose listening ranking is private.
 const OTHER_ME: u64 = 2;
 const FOLLOWS_BACK: u64 = 3;
 const LONG: u64 = 4;
@@ -62,10 +62,11 @@ const GONE: u64 = 6;
 const NEW: u64 = 7;
 const COLLECTOR: u64 = 8;
 
-/// Lists people made have who made them in their number.
+/// The numbers of people's playlists start here. They contain the id of the
+/// person.
 const MADE: u64 = 1_000_000;
 
-/// One of the many who are nobody in particular.
+/// A person without a special case.
 pub fn somebody(number: u64) -> UserRef {
     reference(UserId(500 + number))
 }
@@ -128,7 +129,7 @@ pub fn profile(id: UserId, kept: &Kept<UserId>) -> Option<UserProfile> {
     })
 }
 
-/// The public ones of somebody else.
+/// The public playlists of another user.
 pub fn playlists(id: UserId) -> Vec<PlaylistSummary> {
     let (made, collected) = match id.0 {
         NEW => (0, 0),
@@ -159,7 +160,7 @@ pub fn followed(id: UserId, kept: &Kept<UserId>) -> Vec<Person> {
     match id.0 {
         1 => kept.all().into_iter().map(|id| person(id, kept)).collect(),
         NEW => Vec::new(),
-        // Hundreds, as some do.
+        // Some users follow hundreds of people.
         COLLECTOR => (0..640)
             .map(|place| person(UserId(900 + place), kept))
             .collect(),

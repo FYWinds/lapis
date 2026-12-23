@@ -1,17 +1,17 @@
-### Settings, 均衡器. `.hint` is below the name of an item; `.words` are other
-### words it is found by, and nobody sees them.
+### Settings, 均衡器. `.hint` is shown below the name of an item. `.words` are
+### hidden keywords for the settings search.
 
 settings-equalizer-curve = { common-equalizer }
     .words = EQ 低音 高音 频段 音效 dB
 
-# What it is set to. The first is also the hint of its button at the player, the
-# second stands over the curve.
+# The current state. The first one is also the tooltip of the equalizer button in
+# the player, the second one is shown above the curve.
 settings-equalizer-off = 关
 settings-equalizer-turned-off = 已关闭
 settings-equalizer-own = 自定义
 
-# `.save` is a button and the title of the dialog that asks for a name; `.keep`
-# is the button there.
+# `.save` is a button and the title of the dialog that asks for a name. `.keep` is
+# the button in that dialog.
 settings-equalizer-presets = 预设
     .save = 存为预设
     .keep = 保存
@@ -19,7 +19,7 @@ settings-equalizer-presets = 预设
     .deleted = 已删除预设「{ $name }」
     .words = 均衡器 低音 人声 摇滚 电子 古典 平直
 
-# The presets that are always there.
+# Built-in presets.
 settings-equalizer-preset-flat = 平直
 settings-equalizer-preset-bass = 低音
 settings-equalizer-preset-vocal = 人声
@@ -30,7 +30,7 @@ settings-equalizer-preset-electronic = 电子
 settings-equalizer-preset-classical = 古典
 settings-equalizer-preset-late-night = 深夜
 
-# `.hint-now` is there while it does something. $amount is a number.
+# `.hint-now` is shown while the volume is being reduced. $amount is a number.
 settings-equalizer-clipping = 防止破音
     .hint = 提升频段时等量降低整体音量，避免失真
     .hint-now = 当前整体降低 { $amount } dB

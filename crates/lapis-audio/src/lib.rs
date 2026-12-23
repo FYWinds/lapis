@@ -1,17 +1,16 @@
-//! Plays audio files that may still be loading.
+//! Plays audio files, including files that are still being downloaded.
 //!
-//! An [`Engine`] is told what to play now and what comes next; it decodes,
-//! joins or crossfades the tracks, evens out their loudness, applies the
-//! equalizer and follows the output devices as they come and go. It knows
-//! nothing about songs, queues or the network: tracks are numbers with a
-//! [`ByteSource`].
+//! An [`Engine`] is given the current and the next track. It decodes them, joins
+//! or crossfades them, normalizes their loudness, applies the equalizer and
+//! switches outputs when devices are added or removed. It does not know about
+//! songs, queues or the network: a track is a number with a [`ByteSource`].
 //!
-//! Every track is decoded on a thread of its own into a ring buffer. The output
-//! thread takes the samples from there and never waits for anything. A third
-//! kind of thread, one per engine, takes the orders and tells about events.
+//! Every track is decoded on its own thread into a ring buffer. The output
+//! thread reads the samples from there and never blocks. In addition, every
+//! engine has one thread that handles commands and reports events.
 //!
-//! [`measure`] finds out how loud a file is, for the engine to go by later, and
-//! [`probe`] what it is.
+//! [`measure`] determines the loudness of a file, which the engine needs for
+//! loudness normalization, and [`probe`] determines its format.
 
 mod deck;
 mod decode;

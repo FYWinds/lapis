@@ -1,10 +1,10 @@
-//! Where the service's own client puts what it downloads. It does not say so in
-//! a file that others could read, but its records give it away: one has whole
-//! paths of music files, the other the paths of the downloads from that folder
-//! on.
+//! Finds the download folder of the official client. The client does not store
+//! the setting in a file that others can read, but its databases reveal it: one
+//! has absolute paths of music files, the other has the paths of the downloads
+//! relative to the folder.
 //!
-//! The records are its own. They are only read, and left alone when they are in
-//! use.
+//! The databases belong to the client. They are only read, and skipped while they
+//! are in use.
 
 use std::{
     collections::BTreeMap,
@@ -20,23 +20,23 @@ use lapis_store::rusqlite::{Connection, OpenFlags, Result};
 
 use crate::paths;
 
-/// Below the directory for the data of programs.
+/// Relative to the local application data directory.
 const RECORDS: &str = r"NetEase\CloudMusic\Library";
-/// How long to wait for somebody who writes to them.
+/// How long to wait while the client writes to a database.
 const WAIT: Duration = Duration::from_millis(200);
-/// So many downloads tell which folder it is.
+/// Number of downloads that are checked to identify the folder.
 const SAMPLE: usize = 64;
 
-/// The folder that the service's own client downloads into.
+/// The download folder of the official client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfficialFolder {
     pub path: PathBuf,
-    /// How many of its downloads are there.
+    /// Number of the client's downloads that are in the folder.
     pub songs: usize,
 }
 
-/// `None` if that client was never here or downloaded nothing, if it uses its
-/// records right now, or if the disk of the folder is not connected.
+/// Returns `None` if the client was never installed or has no downloads, if its
+/// databases are in use, or if the disk of the folder is not connected.
 pub fn official_folder() -> impl Future<Output = Option<OfficialFolder>> {
     unblock(|| {
         let data = env::var_os("LOCALAPPDATA")?;
@@ -49,9 +49,9 @@ fn find(records: &Path, wait: Duration) -> Option<OfficialFolder> {
         .and_then(|file| texts(&file, "SELECT DISTINCT parentdir FROM track").ok())?;
     let file = open(&records.join("webdb.dat"), wait)?;
     let downloads = [
-        // An index has all of this. The rows themselves are large.
+        // Covered by an index. The rows themselves are large.
         "SELECT newRelativePath FROM offlineTrack ORDER BY newRelativePath",
-        // Of the versions before 3.
+        // Used by versions before 3.
         "SELECT relative_path FROM web_offline_track",
     ];
     let downloads = downloads
@@ -63,7 +63,7 @@ fn find(records: &Path, wait: Duration) -> Option<OfficialFolder> {
     let mut folders = BTreeMap::new();
     for dir in &dirs {
         let around = Path::new(dir).ancestors();
-        // Nothing goes into the root of a disk.
+        // The root of a disk is never used as the download folder.
         for folder in around.filter(|dir| dir.is_absolute() && dir.parent().is_some()) {
             folders.entry(paths::key(folder)).or_insert(folder);
         }
@@ -81,10 +81,10 @@ fn find(records: &Path, wait: Duration) -> Option<OfficialFolder> {
     })
 }
 
-/// `None` when nothing can be read without changing anything.
+/// Returns `None` if the file cannot be read without changing anything.
 fn open(path: &Path, wait: Duration) -> Option<Connection> {
-    /// Where the header says that there is a log beside the file. Whoever reads
-    /// one of those makes files, too.
+    /// Offset of the header byte that tells whether the database uses a
+    /// write-ahead log. Even reading such a database creates files.
     const LOGGED: usize = 18;
     let mut head = [0; 20];
     File::open(path).ok()?.read_exact(&mut head).ok()?;
@@ -97,7 +97,7 @@ fn open(path: &Path, wait: Duration) -> Option<Connection> {
     Some(file)
 }
 
-/// The first column, without what is empty.
+/// Returns the non-empty values of the first column.
 fn texts(file: &Connection, query: &str) -> Result<Vec<String>> {
     let mut statement = file.prepare(query)?;
     let rows = statement.query_map([], |row| row.get::<_, Option<String>>(0))?;
@@ -105,11 +105,11 @@ fn texts(file: &Connection, query: &str) -> Result<Vec<String>> {
     Ok(texts.filter(|text| !text.is_empty()).collect())
 }
 
-/// The records have some paths in lower case.
+/// Restores the actual case of a path. Some paths in the databases are lowercase.
 fn as_written(folder: &Path) -> PathBuf {
     let real = fs::canonicalize(folder).ok();
     let real = real.and_then(|real| Some(PathBuf::from(real.to_str()?.strip_prefix(r"\\?\")?)));
-    // It may lead to another place.
+    // A link resolves to a different path.
     real.filter(|real| paths::key(real) == paths::key(folder))
         .unwrap_or_else(|| folder.to_path_buf())
 }
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn the_folder_is_where_most_of_the_downloads_are() {
         let dir = tempfile::tempdir().unwrap();
-        // It may be given in the short form that Windows has for long names.
+        // The path may be in the short form (8.3) of Windows.
         let dir = fs::canonicalize(dir.path()).unwrap();
         let dir = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
         assert_eq!(find(dir, Duration::ZERO), None);
@@ -140,7 +140,7 @@ mod tests {
             "BEGIN; CREATE TABLE track (parentdir TEXT);
             INSERT INTO track VALUES ('{}'), ('{}'); COMMIT",
             dir.join("elsewhere").display(),
-            // Some are in lower case.
+            // Some paths are lowercase.
             folder.join("vipsongsdownload").display(),
         );
         library.execute_batch(&tables).unwrap();
@@ -152,11 +152,11 @@ mod tests {
         let found = find(dir, Duration::ZERO).unwrap();
         assert_eq!((&found.path, found.songs), (&folder, 2));
 
-        // The client is at work.
+        // The client is running and writing.
         client.execute_batch("BEGIN EXCLUSIVE").unwrap();
         assert_eq!(find(dir, Duration::ZERO), None);
         client.execute_batch("COMMIT").unwrap();
-        // Reading beside a log would leave files there.
+        // Reading a database with a write-ahead log would create files.
         client.execute_batch("PRAGMA journal_mode = WAL").unwrap();
         assert_eq!(find(dir, Duration::ZERO), None);
     }

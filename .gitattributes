@@ -1,2 +1,2 @@
-# The same on every system, whatever its Git is set to.
+# Use LF everywhere, regardless of core.autocrlf.
 * text=auto eol=lf

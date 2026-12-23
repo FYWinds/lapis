@@ -1,4 +1,4 @@
-//! Telling the service what was played.
+//! Reporting playback to the service.
 
 use std::{
     io::Write,
@@ -26,7 +26,7 @@ struct Upload {
     name: String,
     cookies: Value,
     first: u32,
-    /// Without the time: what happened, and the rest.
+    /// Without the time: the event and the other fields.
     reports: Vec<(String, Value)>,
 }
 
@@ -119,7 +119,7 @@ impl Bench {
     }
 
     pub fn report(&self, report: PlayReport) {
-        block_on(self.api.report(report)).expect("written down");
+        block_on(self.api.report(report)).expect("saved");
     }
 
     fn uploaded(&self) -> Vec<Upload> {
@@ -128,7 +128,7 @@ impl Bench {
         requests.flat_map(uploads).collect()
     }
 
-    /// Lets one round of sending happen.
+    /// Runs one round of sending.
     pub fn round(&self) {
         self.clock.pass(PAUSE);
         self.round_ends();
@@ -139,10 +139,10 @@ impl Bench {
         eventually("the next pause", is_waiting);
     }
 
-    /// Stops telling, and forgets what was not told.
+    /// Turns reporting off, which discards the unsent reports.
     fn stop_reporting(&self) {
         block_on(self.api.set_reporting(false)).expect("off");
-        eventually("it stops", || !self.clock.is_asleep(PAUSE));
+        eventually("sending stops", || !self.clock.is_asleep(PAUSE));
     }
 
     fn attempts(&self) -> usize {
@@ -153,7 +153,7 @@ impl Bench {
 #[test]
 fn a_report_looks_like_those_of_the_original() {
     let bench = Bench::reporting();
-    // Its fee becomes known on the way.
+    // Its fee is loaded before the report is sent.
     let song = json!({"code": 200, "songs": [{"id": 1}], "privileges": [{"id": 1, "fee": 8}]});
     bench.service.say("/api/v3/song/detail", Say::json(song));
     bench.report(started(1));
@@ -173,7 +173,7 @@ fn a_report_looks_like_those_of_the_original() {
     for (name, value) in sent {
         cookies += &format!("{name}={};", value.as_str().expect("text"));
     }
-    assert_eq!(request.cookie(), cookies, "sorted, and the same in both");
+    assert_eq!(request.cookie(), cookies, "sorted and the same in both");
     assert!(sent.contains_key("MUSIC_U"));
 }
 
@@ -185,7 +185,7 @@ fn nothing_is_told_while_it_is_off() {
     block_on(bench.api.count_playlist_play(PlaylistId(12))).expect("nothing");
     assert_eq!(bench.service.seen().len(), sent);
 
-    // What waits is thrown away, and the numbers go on.
+    // Unsent reports are discarded, but the numbers continue.
     bench.service.say(PATH, Say::Goodbye);
     block_on(bench.api.set_reporting(true)).expect("on");
     bench.report(started(2));
@@ -199,7 +199,7 @@ fn nothing_is_told_while_it_is_off() {
     let told = files
         .iter()
         .map(|file| (file.first, &file.reports[0].1["id"]));
-    // The first was not even written down.
+    // The first report was not even saved.
     let told: Vec<_> = told.collect();
     assert_eq!(told, [(0, &json!("2")), (1, &json!("3"))]);
 }
@@ -215,13 +215,13 @@ fn a_file_is_sent_until_it_is_taken() {
         names.extend(files.iter().map(|file| (file.name.clone(), file.first)));
         match names.len() {
             1 => Say::Goodbye,
-            // Understood, and not taken.
+            // Answered, but not accepted.
             2 => answer(&[]),
             _ => answer(&files.into_iter().map(|file| file.name).collect::<Vec<_>>()),
         }
     });
     bench.report(started(1));
-    // The last one finds nothing left to send.
+    // The last round has nothing left to send.
     for _ in 0..4 {
         bench.round();
     }
@@ -258,7 +258,7 @@ fn reports_go_out_as_those_of_who_listened() {
     bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
     bench.round();
-    // One is in a file by now, the other is not.
+    // The first report is already in a file, the second is not.
     bench.report(started(2));
     block_on(bench.api.sign_out()).expect("signed out");
     bench.service.usual(PATH);
@@ -275,7 +275,7 @@ fn reports_go_out_as_those_of_who_listened() {
     );
     assert!(files[0].cookies.get("MUSIC_U").is_none());
 
-    // What was heard before follows once its listener is back.
+    // The earlier reports are sent once their user is signed in again.
     bench.sign_in();
     bench.round();
     let files = bench.uploaded();
@@ -287,10 +287,11 @@ fn reports_go_out_as_those_of_who_listened() {
 #[test]
 fn a_service_that_wants_no_reports_is_left_alone() {
     let mut bench = Bench::signed_in();
-    // Lets the last round happen that there should be.
+    // Runs what should be the last round.
     let last_round = |bench: &Bench, with_sender: usize| {
         bench.clock.pass(PAUSE);
-        // Nobody tells that the sender has ended, but it lets go of the client.
+        // Nothing reports that the sender has ended, but it drops the client
+        // then.
         let has_ended = || Arc::strong_count(&bench.api.client) < with_sender;
         let goes_on = || bench.clock.is_asleep(PAUSE);
         poll_until("the round ends", || has_ended() || goes_on());
@@ -308,10 +309,10 @@ fn a_service_that_wants_no_reports_is_left_alone() {
     bench.round();
     last_round(&bench, sender);
     assert_eq!(bench.attempts(), 3);
-    // Written down for later all the same.
+    // Still saved for later.
     bench.report(started(2));
 
-    // From then on one attempt a run.
+    // From then on, there is one attempt per run.
     bench.reopen(SignerConfig::default(), STILL);
     let sender = begin(&bench);
     last_round(&bench, sender);
@@ -331,9 +332,9 @@ fn what_was_chosen_counts_where_the_file_is_the_lossless_one() {
     let media = json!({"code": 200, "data": [item]});
     let path = "/api/song/enhance/player/url/v1";
     bench.service.say(path, Say::json(media));
-    // The usual song with a quality the service's own client makes itself.
+    // The usual song, with a quality that the official client creates itself.
     let wanted = super::sound(6, Quality::JyEffect, Scene::Elsewhere);
-    let media = block_on(bench.api.media(wanted)).expect("an address");
+    let media = block_on(bench.api.media(wanted)).expect("a URL");
     assert_eq!(media.quality, Quality::Lossless);
     bench.report(PlayReport {
         quality: Quality::Lossless,

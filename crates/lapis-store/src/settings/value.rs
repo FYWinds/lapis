@@ -1,8 +1,8 @@
 //! How settings are read from and written to the text file.
 //!
-//! Every setting is read on its own: one that makes no sense has its default
-//! and takes nothing else with it. Only what changed is written, so everything
-//! that is not understood here stays in the file as it is.
+//! Every setting is read on its own: an invalid one gets its default and does not
+//! affect the others. Only changes are written, so everything that cannot be
+//! interpreted here stays in the file as it is.
 
 use std::{
     borrow::Cow,
@@ -14,33 +14,34 @@ use std::{
 use lapis_model::Quality;
 use toml_edit::{Array, Item, Table, TableLike, Value as Toml};
 
-/// What one key of the file holds.
+/// The value of one key in the file.
 pub(super) trait Value: Sized {
-    /// Has to be encrypted; see [`seal`](super::seal), which only finds those
-    /// that are fields of a [`Group`].
+    /// Whether the value must be encrypted. See [`seal`](super::seal), which only
+    /// finds secrets that are fields of a [`Group`].
     const SECRET: bool = false;
-    /// `None` if it makes no sense.
+    /// Returns `None` if the value is invalid.
     fn read(value: &Toml) -> Option<Self>;
     fn write(&self) -> Toml;
-    /// What to put in the place of `old`, which said `known`. `None` for taking
-    /// it out.
+    /// Returns the value that replaces `old`, which was read as `known`. `None`
+    /// removes the key.
     fn update(&self, _known: &Self, default: &Self, _old: Option<&Toml>) -> Option<Toml>
     where
         Self: PartialEq,
     {
         (self != default).then(|| self.write())
     }
-    /// Brings a value set by the program within its limits.
+    /// Limits a value that was set by the program to its valid range.
     fn tidy(&mut self) {}
 }
 
-/// Settings that share a table of the file.
+/// Settings that share a table in the file.
 pub(super) trait Group: Default {
-    /// The names of the settings, and which are [`Value::SECRET`].
+    /// The names of the settings, and whether they are [`Value::SECRET`].
     const FIELDS: &[(&str, bool)];
     fn read(name: &str, table: &dyn TableLike) -> Self;
-    /// Writes what is different from `known`, which is what the table says
-    /// already. A default is not written: it may be another one some day.
+    /// Writes the settings that differ from `known`, which is what the table
+    /// already contains. Defaults are not written, because they may change in a
+    /// later version.
     fn write(&self, known: &Self, table: &mut dyn TableLike);
     fn tidy(&mut self);
 }
@@ -73,13 +74,13 @@ pub(super) fn read_value<V: Value>(group: &str, key: &str, table: &dyn TableLike
     let value = value_of(table.get(key)?)?;
     let value = V::read(&value);
     if value.is_none() {
-        // Not what it says: there are passwords among the settings.
-        log::warn!("the setting {group}.{key} makes no sense, its default is used");
+        // The value is not logged, because some settings are passwords.
+        log::warn!("the setting {group}.{key} is invalid, using its default");
     }
     value
 }
 
-/// However it is written: `[[a.b]]` is the same as `b = [{ … }]`.
+/// Accepts both notations: `[[a.b]]` is the same as `b = [{ … }]`.
 fn value_of(item: &Item) -> Option<Cow<'_, Toml>> {
     match item {
         Item::Value(value) => Some(Cow::Borrowed(value)),
@@ -101,7 +102,7 @@ pub(super) fn update_value<V: Value + PartialEq>(
     }
 }
 
-/// Comments around the old value stay.
+/// Keeps the comments around the old value.
 pub(super) fn write_value(key: &str, value: Option<Toml>, table: &mut dyn TableLike) {
     let Some(mut value) = value else {
         table.remove(key);
@@ -124,7 +125,7 @@ pub(super) fn limit<T: PartialOrd + Copy>(value: &mut T, range: RangeInclusive<T
     } else if *value > *range.end() {
         *value = *range.end();
     } else if !range.contains(value) {
-        // Not a number.
+        // NaN.
         *value = default;
     }
 }
@@ -185,7 +186,7 @@ macro_rules! group {
     };
 }
 
-/// One of several, by its name in the file.
+/// An enum that is stored in the file as the name of the variant.
 macro_rules! choice {
     ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident = $text:literal,)* }) => {
         $(#[$meta])*
@@ -195,7 +196,7 @@ macro_rules! choice {
         }
 
         impl $name {
-            /// In the order to offer them.
+            /// In the order in which they are shown.
             pub const ALL: &[Self] = &[$(Self::$variant,)*];
         }
 
@@ -216,7 +217,7 @@ macro_rules! choice {
     };
 }
 
-/// Several values that only make sense together.
+/// Several values that are only valid together.
 macro_rules! record {
     ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $field:ident: $type:ty,)* }) => {
         $(#[$meta])*
@@ -292,7 +293,7 @@ impl Value for f32 {
     }
 
     fn write(&self) -> Toml {
-        // By its shortest text: a plain conversion makes 0.1 into
+        // Converted through text, because a plain conversion turns 0.1 into
         // 0.10000000149011612.
         let text = self.to_string();
         text.parse().unwrap_or(f64::from(*self)).into()
@@ -319,7 +320,7 @@ impl Value for PathBuf {
     }
 }
 
-/// Empty text stands for nothing.
+/// Empty text stands for `None`.
 impl<V: Value> Value for Option<V> {
     const SECRET: bool = V::SECRET;
 
@@ -341,7 +342,7 @@ impl<V: Value> Value for Option<V> {
     }
 }
 
-/// Entries that make no sense are left out, but stay in the file.
+/// Invalid entries are skipped, but stay in the file.
 impl<V: Value + PartialEq> Value for Vec<V> {
     const SECRET: bool = {
         assert!(!V::SECRET);
@@ -356,7 +357,8 @@ impl<V: Value + PartialEq> Value for Vec<V> {
         self.iter().map(V::write).collect::<Array>().into()
     }
 
-    /// Entry by entry: there may be some that nobody here put there or can read.
+    /// Updates entry by entry, because the file may contain entries that were
+    /// added by hand or cannot be read.
     fn update(&self, known: &Self, _default: &Self, old: Option<&Toml>) -> Option<Toml> {
         let old = old.and_then(Toml::as_array);
         let mut found: Vec<(&Toml, Option<V>)> = old
@@ -371,7 +373,7 @@ impl<V: Value + PartialEq> Value for Vec<V> {
                 .position(|(_, entry)| entry.as_ref() == Some(value));
             match same {
                 Some(at) => entries.push(found.remove(at).0.clone()),
-                None if known.contains(value) => {} // Taken out of the file by hand.
+                None if known.contains(value) => {} // Removed from the file by hand.
                 None => entries.push(value.write()),
             }
         }
@@ -380,7 +382,7 @@ impl<V: Value + PartialEq> Value for Vec<V> {
             !removed
         });
         entries.extend(others.map(|(entry, _)| entry.clone()));
-        // None is the default of every list here.
+        // Every list here is empty by default, and defaults are not written.
         if entries.is_empty() {
             return None;
         }

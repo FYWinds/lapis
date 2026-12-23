@@ -1,4 +1,4 @@
-//! Where things were left.
+//! Playback positions in episodes and lists.
 
 use std::{iter, sync::Arc, time::Duration};
 
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::Reply;
 
-/// Lists that are remembered.
+/// Maximum number of lists to remember.
 const LISTS: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct EpisodeProgress {
     pub episode: EpisodeId,
     pub podcast: PodcastId,
     pub position: Duration,
-    /// Of the whole episode.
+    /// Duration of the whole episode.
     pub duration: Duration,
     pub finished: bool,
     /// When it was last listened to.
@@ -29,12 +29,12 @@ pub struct EpisodeProgress {
 }
 
 impl EpisodeProgress {
-    /// Less than this at the beginning is not listening yet.
+    /// Playing less than this from the beginning does not count as listening.
     pub const BEGUN: Duration = Duration::from_secs(5);
-    /// Less than this at the end is not worth coming back for.
+    /// If less than this is left, the episode counts as finished.
     pub const REST: Duration = Duration::from_secs(15);
 
-    /// Where to go on: what was finished begins again.
+    /// Returns where to resume. A finished episode starts from the beginning.
     pub fn resume_at(&self) -> Duration {
         if self.finished {
             Duration::ZERO
@@ -44,7 +44,7 @@ impl EpisodeProgress {
     }
 }
 
-/// An episode to go on with.
+/// An episode that can be resumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnfinishedEpisode {
     pub progress: EpisodeProgress,
@@ -52,14 +52,14 @@ pub struct UnfinishedEpisode {
     pub episode: Option<Episode>,
 }
 
-/// Where a list is.
+/// The playback position in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListSpot {
     pub track: Track,
-    /// Which one of the list it is, counted from zero.
+    /// Index of the track in the list, starting at zero.
     pub index: u32,
     pub count: u32,
-    /// In the track.
+    /// Position in the track.
     pub position: Duration,
 }
 
@@ -73,7 +73,7 @@ pub struct ListProgress {
     pub at: i64,
 }
 
-/// What a list looks like among others.
+/// The title and artwork of a list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ListFace {
     pub title: Arc<str>,
@@ -81,8 +81,8 @@ pub struct ListFace {
 }
 
 impl Profile {
-    /// Cheap enough for every few seconds. The first five seconds of an episode
-    /// change nothing, and with less than fifteen left it is finished.
+    /// Fast enough to call every few seconds. Does nothing in the first five
+    /// seconds of an episode. With less than fifteen left, it is finished.
     pub fn save_episode(
         &self,
         episode: EpisodeId,
@@ -101,7 +101,7 @@ impl Profile {
         self.put_episodes((position >= EpisodeProgress::BEGUN).then_some(progress))
     }
 
-    /// Puts an episode back to how it was, after [`Self::forget_episode`].
+    /// Restores the progress of an episode after [`Self::forget_episode`].
     pub fn restore_episode(&self, progress: EpisodeProgress) -> Reply<()> {
         self.put_episodes(Some(progress))
     }
@@ -134,7 +134,7 @@ impl Profile {
         })
     }
 
-    /// Those of the episodes that were listened to, in any order.
+    /// Returns the progress of the episodes that were listened to, in any order.
     pub fn episodes(&self, ids: Vec<EpisodeId>) -> Reply<Vec<EpisodeProgress>> {
         self.run(move |file, owner| {
             let mut query =
@@ -148,7 +148,7 @@ impl Profile {
         })
     }
 
-    /// Every episode of a podcast that was listened to, the latest first.
+    /// Returns every episode of a podcast that was listened to, latest first.
     pub fn episodes_of(&self, podcast: PodcastId) -> Reply<Vec<EpisodeProgress>> {
         self.run(move |file, owner| {
             let mut query = file.prepare_cached(
@@ -160,7 +160,7 @@ impl Profile {
         })
     }
 
-    /// What can be gone on with, the latest first.
+    /// Returns the episodes that can be resumed, latest first.
     pub fn unfinished_episodes(&self, limit: u32) -> Reply<Vec<UnfinishedEpisode>> {
         let unfinished = self.run(move |file, owner| {
             let mut query = file.prepare_cached(
@@ -183,7 +183,7 @@ impl Profile {
         })
     }
 
-    /// Something from the cache for each of the keys, as far as it is there.
+    /// Returns the cached value for each of the keys, if there is one.
     async fn look_up<T>(&self, keys: Vec<Option<String>>) -> Vec<Option<T>>
     where
         T: DeserializeOwned + Send + 'static,
@@ -197,13 +197,13 @@ impl Profile {
                 })
                 .collect()
         });
-        // It goes without, too.
+        // The cached values are optional, so an error is ignored.
         found
             .await
             .unwrap_or_else(|_| iter::repeat_with(|| None).take(count).collect())
     }
 
-    /// Notes how far a playlist or an album was played. As cheap as
+    /// Saves the playback position in a playlist or an album. As fast as
     /// [`Self::save_episode`].
     pub fn save_list(&self, origin: Origin, spot: ListSpot) -> Reply<()> {
         let at = self.now();
@@ -236,7 +236,7 @@ impl Profile {
         })
     }
 
-    /// It was played to its end, or is gone.
+    /// Removes a list that was played to its end or no longer exists.
     pub fn forget_list(&self, origin: Origin) -> Reply<()> {
         self.run(move |file, owner| {
             file.execute(
@@ -247,9 +247,9 @@ impl Profile {
         })
     }
 
-    /// The latest first.
+    /// Returns the lists that can be resumed, latest first.
     pub fn lists(&self, limit: u32) -> Reply<Vec<ListProgress>> {
-        // All of them begin with this, and nothing else of them is needed.
+        // All of them contain this, and nothing else in them is needed.
         #[derive(Deserialize)]
         struct Content {
             summary: ListFace,
@@ -272,10 +272,10 @@ impl Profile {
                     at: row.get(5)?,
                 })
             })?;
-            // Another version may have written what this one does not know.
+            // Another version may have written values that are unknown here.
             rows.filter(|row| match row {
                 Err(error @ rusqlite::Error::FromSqlConversionFailure(..)) => {
-                    log::warn!("left out where a list was: {error}");
+                    log::warn!("skipped the position in a list: {error}");
                     false
                 }
                 _ => true,

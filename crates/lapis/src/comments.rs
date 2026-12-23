@@ -1,6 +1,6 @@
-//! What people wrote about something, and the line to write in: a list that is
-//! part of whatever shows it and scrolls with that, or a [pane](CommentsPane)
-//! that scrolls by itself.
+//! The comments on a song, playlist or other item, with a field to write one.
+//! [`Comments`] is a list that scrolls with the page it is on;
+//! [`CommentsPane`] scrolls by itself.
 
 mod pane;
 
@@ -37,13 +37,13 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::{login, text, words};
 
-/// Longer texts are folded to so many lines.
+/// Longer comments are collapsed to this many lines.
 const FOLDED: usize = 5;
 const TEXT_LINE: f32 = 1.6;
-/// How long one may be.
+/// Maximum length of a comment, in characters.
 const LONGEST: usize = 140;
 
-/// The comments in one order, as far as they are loaded.
+/// The comments loaded so far, in one sort order.
 #[derive(Default)]
 struct Lane {
     items: Load<Vec<Comment>>,
@@ -52,29 +52,29 @@ struct Lane {
 }
 
 pub struct Comments {
-    /// `None` where there is nothing to write about.
+    /// `None` if there is nothing to comment on.
     thread: Option<Thread>,
-    /// The most liked ones, and the newest.
+    /// Sorted by popularity and by date.
     hot: Lane,
     latest: Lane,
     order: CommentOrder,
     count: u64,
     asking: [Task<()>; 2],
-    /// Whose likes are shown.
+    /// The account whose likes are shown.
     user: Option<UserId>,
     telling: Telling<(Thread, CommentId)>,
     unfolded: HashSet<CommentId>,
     popped: Option<(CommentId, Instant)>,
-    /// Was just written here.
+    /// The comment the user has just posted.
     fresh: Option<(CommentId, Instant)>,
     input: Entity<InputState>,
     answering: Option<(CommentId, Arc<str>)>,
     sending: bool,
     deleting: Option<CommentId>,
     is_asking_to_delete: bool,
-    /// How wide the page has it.
+    /// Available width on the page.
     width: Pixels,
-    /// In a pane.
+    /// Only used in a [`CommentsPane`].
     scroll: ScrollHandle,
     _watching: [Subscription; 2],
 }
@@ -87,7 +87,7 @@ impl Comments {
         this
     }
 
-    /// About nothing yet; see [`Self::turn_to`].
+    /// Without a thread. Set one with [`Self::turn_to`].
     pub fn empty(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(text::comments::write()));
         input.update(cx, |input, cx| {
@@ -121,7 +121,7 @@ impl Comments {
         }
     }
 
-    /// Signing in changes what one can do here, and which of them one likes.
+    /// Reloads when the account changes, because likes and permissions differ.
     fn follow_account(
         &mut self,
         library: Entity<Library>,
@@ -138,14 +138,14 @@ impl Comments {
         cx.notify();
     }
 
-    /// Goes on with what people wrote about something else, from the
-    /// beginning. What was typed and not sent stays, but answers nobody.
+    /// Switches to another thread and scrolls to the top. An unsent draft is
+    /// kept, but no longer as a reply.
     pub fn turn_to(&mut self, thread: Option<Thread>, window: &mut Window, cx: &mut Context<Self>) {
         if self.thread == thread {
             return;
         }
         self.thread = thread;
-        // What was asked for is about the other one.
+        // Cancel the requests for the previous thread.
         self.asking = [Task::ready(()), Task::ready(())];
         (self.hot, self.latest) = (Lane::default(), Lane::default());
         (self.order, self.count) = (CommentOrder::Hot, 0);
@@ -161,12 +161,12 @@ impl Comments {
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
-    /// Lays texts out for a page that gives it so much room.
+    /// Sets the width available for the text layout.
     pub fn set_width(&mut self, width: Pixels) {
         self.width = width;
     }
 
-    /// How many there are, once that is known.
+    /// The number of comments, once loaded.
     pub fn count(&self) -> Option<u64> {
         let is_known = self.hot.items.value().is_some() || self.latest.items.value().is_some();
         is_known.then_some(self.count)
@@ -194,7 +194,7 @@ impl Comments {
                     this.lane(order).next = comments.page.next;
                     comments.page.items
                 });
-                // Nothing stands out yet: then the newest are all there is.
+                // Without popular comments, show the latest ones.
                 let is_plain =
                     order == CommentOrder::Hot && matches!(&answer, Ok(items) if items.is_empty());
                 this.lane(order).items.finish(answer);
@@ -239,7 +239,7 @@ impl Comments {
                     Ok(comments) => {
                         lane.next = comments.page.next;
                         if let Some(items) = lane.items.value_mut() {
-                            // Some may have moved from one page to the next.
+                            // Comments can move to the next page between requests.
                             let there: HashSet<_> = items.iter().map(|it| it.id).collect();
                             let new = comments.page.items.into_iter();
                             items.extend(new.filter(|comment| !there.contains(&comment.id)));
@@ -309,11 +309,11 @@ impl Comments {
                         this.order = CommentOrder::Latest;
                         match this.latest.items.value_mut() {
                             Some(items) => items.insert(0, comment),
-                            // It comes with the others.
+                            // The new comment is part of the response.
                             None => this.load(CommentOrder::Latest, cx),
                         }
                     }
-                    // What was written stays in the field.
+                    // The text stays in the field.
                     Err(error) => toast(cx, words::failed(text::comments::not_sent(), &error)),
                 }
                 cx.notify();
@@ -355,9 +355,9 @@ impl Comments {
         .detach();
     }
 
-    // Drawing.
+    // Rendering.
 
-    /// The line to write in, or the way to be able to.
+    /// The input field, or a sign-in button when signed out.
     fn compose(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let me = services(cx).library.read(cx).user().cloned();
         let theme = cx.theme();
@@ -396,7 +396,7 @@ impl Comments {
         line.cursor_text()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focus.focus(window, cx);
-                // Keeps a focusable ancestor from taking the focus back.
+                // Prevents a focusable ancestor from taking the focus back.
                 window.prevent_default();
             })
             .child(account::avatar(&me.user, 28., window, cx))
@@ -464,12 +464,13 @@ impl Comments {
             })
     }
 
-    /// Whether a text is longer than what is shown of it.
+    /// Whether a comment has more than `FOLDED` lines.
     fn is_long(&self, text: &str, script: Script, window: &Window, cx: &App) -> bool {
         let theme = cx.theme();
-        // Beside the avatar, and within the margins of the list.
+        // Subtract the avatar and its gap.
         let width = self.width - px(32. + 10.);
-        // Most are far from it, also with nothing but wide characters.
+        // Skip the layout for short texts: they fit even if every character is
+        // full width.
         let most = text.chars().count() as f32 * theme.text_body.as_f32();
         if !text.contains('\n') && most <= width.as_f32() * FOLDED as f32 {
             return false;
@@ -566,7 +567,7 @@ impl Comments {
         let quote = comment.quote.as_ref().map(|quote| {
             let text: Wording = match &quote.text {
                 Some(text) => {
-                    // The name is on the same line.
+                    // The name is on the same line, so it affects the script.
                     let script = scripts::sentence(text, cx).of_beside([&*quote.author.name]);
                     Wording::new(text::comments::quote(&quote.author.name, text), script)
                 }
@@ -699,7 +700,7 @@ impl Comments {
             .into_any_element()
     }
 
-    /// What comes after the last one.
+    /// The footer of the list: a button to load more, or an end marker.
     fn end(&self, lane: &Lane, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.theme();
         let is_hot = self.order == CommentOrder::Hot;
@@ -841,7 +842,6 @@ impl Comments {
         Body::List(div().child(section).children(rows).child(end))
     }
 
-    /// Asks before one is deleted.
     fn question(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, close) = (cx.entity(), cx.entity());
         ConfirmDialog::new("delete-comment", self.is_asking_to_delete)
@@ -859,9 +859,9 @@ impl Comments {
     }
 }
 
-/// What there is instead of the comments, or they themselves.
+/// The comments, or a placeholder.
 enum Body {
-    /// Rows of the same shape.
+    /// Skeleton rows while loading.
     Pending(Div),
     Note(Message),
     List(Div),

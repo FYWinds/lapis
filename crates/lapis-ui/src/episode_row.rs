@@ -1,5 +1,5 @@
-//! One episode of a podcast, or a podcast on a chart. Unlike a song in a row
-//! it has a page of its own, which a click opens; its cover plays it.
+//! A row for a podcast episode, or for a podcast on a chart. Unlike a song row
+//! it opens a page when clicked, and its cover is the play button.
 
 use std::rc::Rc;
 
@@ -75,8 +75,7 @@ impl EpisodeRow {
         }
     }
 
-    /// Before it is known which one it is. `index` tells the lengths of its
-    /// bars.
+    /// A placeholder row. `index` varies the lengths of its bars.
     #[track_caller]
     pub fn loading(index: usize) -> Self {
         Self {
@@ -94,37 +93,37 @@ impl EpisodeRow {
         self
     }
 
-    /// Between its edge and what is in it, at both sides.
+    /// Horizontal padding.
     pub fn padding(mut self, padding: Pixels) -> Self {
         self.padding = padding.as_f32();
         self
     }
 
-    /// Its place on a chart, from one.
+    /// Position on a chart, starting at one.
     pub fn rank(mut self, rank: u32) -> Self {
         self.rank = Some(rank);
         self
     }
 
-    /// Without one there is nothing to play it with.
+    /// The cover is also the play button, so a row without one cannot be played.
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = Some(art.into());
         self
     }
 
-    /// What stands under the title.
+    /// The line under the title.
     pub fn line(mut self, line: LinkText) -> Self {
         self.line = line;
         self
     }
 
-    /// A small drawing before that, which says what it is about.
+    /// A small icon before the line that shows what the line is about.
     pub fn sign(mut self, sign: IconName) -> Self {
         self.sign = Some(sign);
         self
     }
 
-    /// A short word before the line: what it costs.
+    /// A short label before the line, such as the price.
     pub fn mark(mut self, mark: Option<Badge>) -> Self {
         self.mark = mark.map(Badge::small);
         self
@@ -135,25 +134,25 @@ impl EpisodeRow {
         self
     }
 
-    /// It cannot be heard, and why.
+    /// Marks the episode as not playable, with the reason.
     pub fn blocked(mut self, why: Option<SharedString>) -> Self {
         self.blocked = why;
         self
     }
 
-    /// It is what plays; `moving` while that is not paused.
+    /// Set if this is the current episode; `true` unless it is paused.
     pub fn playing(mut self, playing: Option<bool>) -> Self {
         self.playing = playing;
         self
     }
 
-    /// The page is about this one already.
+    /// Set if the current page is already the page of this episode.
     pub fn here(mut self, here: bool) -> Self {
         self.is_here = here;
         self
     }
 
-    /// Stands at the right end.
+    /// An element at the right end of the row.
     pub fn end(mut self, end: impl IntoElement) -> Self {
         self.end = Some(end.into_any_element());
         self
@@ -172,7 +171,7 @@ impl EpisodeRow {
         self
     }
 
-    /// Plays it, or pauses it where it is the one playing.
+    /// Plays the episode, or pauses it if it is playing.
     pub fn on_play(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

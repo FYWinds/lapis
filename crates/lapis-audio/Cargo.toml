@@ -39,5 +39,5 @@ windows = { workspace = true, features = [
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
-# Named by what `windows::core::implement` generates.
+# Required by the code that `windows::core::implement` generates.
 windows-core = "0.62.2"

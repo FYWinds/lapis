@@ -1,19 +1,20 @@
-//! What lies behind something in a row or a column while it is pointed at,
-//! chosen or held.
+//! The background of an item in a row or column while it is hovered, selected or
+//! held.
 //!
-//! Neighbours meet, so that the pointer is always over one of them. What is
-//! drawn stays a little inside of that, the same at both ends: the grounds of
-//! two neighbours stand apart, and what is in them stays in their middle.
+//! Adjacent items touch, so the pointer is always over one of them. The
+//! background is drawn slightly smaller than the item, with the same inset at
+//! both ends. This separates the backgrounds of two neighbors and keeps the
+//! content centered.
 
 use gpui::{
     AnyElement, BoxShadow, Div, Hsla, InteractiveElement, ParentElement, Pixels, SharedString,
     Styled, div, prelude::*, px,
 };
 
-/// What an element goes by that has no name of its own for what is in it.
+/// The default hover group, for elements that do not name their own.
 const GROUP: &str = "ground";
 
-/// Goes behind an element with [`Grounded::ground`].
+/// An item's background. Add it with [`Grounded::ground`].
 pub struct Ground {
     radius: Pixels,
     beside: Pixels,
@@ -27,13 +28,14 @@ pub struct Ground {
 }
 
 impl Ground {
-    /// Between an edge and the ground, so that two grounds stand twice this
-    /// apart. Layout makes the same whole number of device pixels of it
-    /// everywhere. It is a little over one pixel for the scale of 150 %, where
-    /// one would become a single device pixel and too little to be seen.
+    /// Distance between the edge of an item and its background, so that two
+    /// backgrounds are twice as far apart. Layout rounds it to the same whole
+    /// number of device pixels everywhere. It is slightly more than one pixel
+    /// because at a scale of 150 % one pixel would become a single device pixel,
+    /// which is too small to be visible.
     pub const INSET: Pixels = px(1.1);
 
-    /// For one of several above each other.
+    /// For items stacked vertically.
     pub fn new(radius: Pixels) -> Self {
         Self {
             radius,
@@ -48,25 +50,26 @@ impl Ground {
         }
     }
 
-    /// Stays off the edges at the left and the right as well: there are others
-    /// beside it, or a panel as close as above and below.
+    /// Also adds the inset at the left and right, for items with neighbors
+    /// there or in a panel that is as close at the sides as above and below.
     pub fn all_round(self) -> Self {
         self.beside(Self::INSET)
     }
 
-    /// Stays so far off the edges at the left and the right.
+    /// Sets the inset at the left and right.
     pub fn beside(mut self, room: Pixels) -> Self {
         self.beside = room;
         self
     }
 
-    /// Names the element for whatever else in it changes under the pointer.
+    /// Names the hover group, for other parts of the element that change on
+    /// hover.
     pub fn group(mut self, name: impl Into<SharedString>) -> Self {
         self.group = Some(name.into());
         self
     }
 
-    /// What it looks like by itself. Without a colour it is not seen.
+    /// The color when idle. Without one the background is invisible.
     pub fn rest(mut self, color: impl Into<Option<Hsla>>) -> Self {
         self.rest = color.into();
         self
@@ -82,20 +85,20 @@ impl Ground {
         self
     }
 
-    /// Lies over it, whatever it looks like.
+    /// A color drawn over the background in every state.
     pub fn light(mut self, color: Option<Hsla>) -> Self {
         self.light = color;
         self
     }
 
-    /// For something that was lifted.
+    /// For an item that has been picked up.
     pub fn shadow(mut self, shadow: Vec<BoxShadow>) -> Self {
         self.shadow = shadow;
         self
     }
 
-    /// Takes a [`focus_ring`](crate::focus_ring) on its edge: around it there
-    /// is no room.
+    /// Draws a [`focus_ring`](crate::focus_ring) on the edge of the background,
+    /// because there is no space around it.
     pub fn ring(mut self, ring: Option<Div>) -> Self {
         self.ring = ring;
         self
@@ -124,7 +127,7 @@ impl Ground {
             layer.group_hover(group.clone(), move |style| style.bg(color))
         });
         match pressed {
-            // Only what has a name is told that it is pressed.
+            // `group_active` only works on elements with an id.
             Some(color) => layer
                 .id(GROUP)
                 .group_active(group, move |style| style.bg(color))
@@ -134,9 +137,9 @@ impl Ground {
     }
 }
 
-/// Something that lies on a [`Ground`].
+/// Elements that can have a [`Ground`].
 pub trait Grounded: InteractiveElement + ParentElement + Styled {
-    /// Puts it behind everything that is added from here on.
+    /// Adds the background behind all children added after this call.
     fn ground(self, ground: Ground) -> Self {
         let reacts = ground.hover.is_some() || ground.pressed.is_some();
         let group = (ground.group.clone()).or_else(|| reacts.then_some(GROUP.into()));

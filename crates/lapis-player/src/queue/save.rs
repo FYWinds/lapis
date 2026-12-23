@@ -1,6 +1,7 @@
-//! How the parts of a queue that serde cannot take as they are get saved.
+//! Custom serialization for parts of a queue.
 
-/// Tracks are not strings, which is all some formats take as keys of a map.
+/// Saves maps as lists of pairs, because some formats only allow strings as map
+/// keys.
 pub(super) mod pairs {
     use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ pub(super) mod pairs {
     }
 }
 
-/// The state of the generator is one number, and also its seed.
+/// Saves the state of the random number generator, which is also its seed.
 pub(super) mod rng {
     use fastrand::Rng;
     use serde::{Deserialize, Deserializer, Serializer};

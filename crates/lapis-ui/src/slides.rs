@@ -1,5 +1,6 @@
-//! Rows of a list, or cards in columns, that glide to their new places when the
-//! user changes them, and only then: scrolling, resizing and everything else moves them at once.
+//! Rows of a list, or cards in columns, that glide to their new positions when
+//! the user changes them. Scrolling, resizing and any other change moves them at
+//! once.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,38 +17,38 @@ use crate::motion;
 
 const GLIDE: Duration = Duration::from_millis(300);
 const ENTER: Duration = Duration::from_millis(360);
-/// How far below its place something new starts.
+/// How far below its position a new row starts.
 const RISE: f32 = 4.;
 
 #[derive(Default)]
 struct State {
-    /// Where the list begins, which moves when it is scrolled.
+    /// Origin of the list, which moves when it is scrolled.
     origin: Point<Pixels>,
-    /// How far from that every row is seen.
+    /// Visible position of every row, relative to the origin.
     places: HashMap<ElementId, Point<Pixels>>,
-    /// The same when the user changed something, and when that was.
+    /// The positions when the user changed something, and the time of that.
     before: Option<(HashMap<ElementId, Point<Pixels>>, Instant)>,
 }
 
-/// Remembers where the rows of one list are. The owner of the list keeps it.
+/// Tracks the positions of the rows of one list. The owner of the list keeps it.
 #[derive(Clone, Default)]
 pub struct Slides(Rc<RefCell<State>>);
 
 impl Slides {
-    /// To be called when the user changes the list, before that is drawn.
+    /// Call this when the user changes the list, before the change is drawn.
     pub fn begin(&self) {
         let mut state = self.0.borrow_mut();
         state.before = Some((state.places.clone(), Instant::now()));
     }
 
-    /// Goes above all the rows, into what is scrolled.
+    /// Has to be placed above all rows, inside the scrolling content.
     pub fn top(&self) -> impl IntoElement + use<> {
         let state = self.0.clone();
         canvas(
             move |bounds: Bounds<Pixels>, _, _| {
                 let mut state = state.borrow_mut();
                 state.origin = bounds.origin;
-                // Rows that are gone leave no trace.
+                // Forgets rows that no longer exist.
                 state.places.clear();
             },
             |_, _, _, _| {},
@@ -56,7 +57,7 @@ impl Slides {
         .w_full()
     }
 
-    /// A row, moved out of its place by `aside`.
+    /// A row, shifted from its position by `aside`.
     pub fn row(
         &self,
         id: ElementId,

@@ -1,27 +1,27 @@
-//! What the demuxer does not tell about an MP4 file: which codec it holds when
-//! that is one it does not know, and which part of the decoded sound is the
-//! recording and not the encoder's lead-in and padding.
+//! Reads information from an MP4 file that the demuxer does not provide: the
+//! codec, even if symphonia does not know it, and which part of the decoded
+//! audio is the recording rather than encoder delay and padding.
 
 use std::io::{Read, Seek, SeekFrom};
 
 use crate::{Error, Result};
 
-/// Far more than the tables of the longest file need.
+/// Far more than the tables of even the longest file need.
 const MAX_MOOV: u64 = 64 << 20;
-/// In units of the track, which are samples: decades of sound.
+/// In units of the track, which are samples. Far longer than any real recording.
 const MAX_LENGTH: u64 = 1 << 40;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Mp4 {
-    /// Four-character code of the sound track's samples.
+    /// Four-character code of the audio track's codec.
     pub codec: [u8; 4],
-    /// Units per second of the numbers below.
+    /// Units per second of the fields below.
     pub timescale: u32,
     pub skip: u64,
     pub length: Option<u64>,
-    /// All that is decoded, with what is skipped and the padding.
+    /// Length of all decoded audio, including the skipped part and the padding.
     pub decoded: Option<u64>,
-    /// `skip` is only what the encoder has added, and not what a decoder does.
+    /// `skip` only covers the encoder delay, not the decoder delay.
     pub skips_encoder_only: bool,
 }
 
@@ -33,7 +33,7 @@ pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
         .filter(|(kind, _)| kind == b"trak")
         .filter_map(|(_, track)| Some((track, child(track, b"mdia")?)))
         .find(|(_, media)| child(media, b"hdlr").and_then(|hdlr| hdlr.get(8..12)) == Some(b"soun"))
-        .ok_or(Error::Damaged("no sound track".into()))?;
+        .ok_or(Error::Damaged("no audio track".into()))?;
 
     let tables = path(media, &[b"minf", b"stbl"]);
     let codec = tables
@@ -48,7 +48,7 @@ pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
     let decoded = tables
         .and_then(|tables| child(tables, b"stts"))
         .and_then(total_duration)
-        // A file in fragments has its tables elsewhere.
+        // Fragmented files store their tables elsewhere.
         .filter(|&decoded| decoded > 0);
     let noted = itunes_gaps(&moov);
     let (skip, length) = noted
@@ -56,14 +56,15 @@ pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
             let edits = path(track, &[b"edts", b"elst"])?;
             first_edit(edits, timescale, movie_timescale?, decoded)
         })
-        // Nonsense, or meant for another track.
+        // Ignore values that are invalid or belong to another track.
         .filter(|&(skip, length)| {
             skip < decoded.unwrap_or(MAX_LENGTH) && length.unwrap_or(0) < MAX_LENGTH
         })
         .unwrap_or((0, None));
-    // iTunes leaves the delay of the decoder to the decoder, and so do others who
-    // write its note. Not all, but then there is not enough sound after it.
-    // Edit lists come from ffmpeg, mostly, which counts everything.
+    // iTunes does not include the decoder delay in `iTunSMPB`, and neither do
+    // other encoders that write this tag. A few do include it, but then there is
+    // not enough audio left to skip it again, which the decoder checks. Edit
+    // lists mostly come from ffmpeg, which includes all delays.
     let skips_encoder_only = noted == Some((skip, length));
     Ok(Mp4 {
         codec,
@@ -89,7 +90,7 @@ fn find_moov(file: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
             size = u64::from_be_bytes(long);
             header_len = 16;
         }
-        // Zero: the box reaches to the end of the file, so nothing follows it.
+        // Zero means that the box extends to the end of the file.
         let body = size
             .checked_sub(header_len)
             .ok_or(Error::Damaged("no movie header".into()))?;
@@ -107,7 +108,7 @@ fn find_moov(file: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
     }
 }
 
-/// The boxes in `data`, up to the first one that does not fit.
+/// Iterates over the boxes in `data`, up to the first one that does not fit.
 fn children(mut data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     std::iter::from_fn(move || {
         let size = u32_at(data, 0)? as usize;
@@ -136,7 +137,7 @@ fn u64_at(data: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(data.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// Of a movie or media header; both begin alike.
+/// Reads the timescale from a movie or media header, which start the same way.
 fn timescale(header: &[u8]) -> Option<u32> {
     let at = if header.first()? == &1 { 20 } else { 12 };
     u32_at(header, at).filter(|&scale| scale > 0)
@@ -150,7 +151,8 @@ fn total_duration(stts: &[u8]) -> Option<u64> {
     })
 }
 
-/// iTunes' own note about the gaps, in samples: exact, so it comes first.
+/// Reads the gap information that iTunes writes, in samples. It is exact, so it
+/// takes priority over the edit list.
 fn itunes_gaps(moov: &[u8]) -> Option<(u64, Option<u64>)> {
     let meta = path(moov, &[b"udta", b"meta"])?;
     let items = child(meta.get(4..)?, b"ilst")?;
@@ -168,8 +170,8 @@ fn itunes_gaps(moov: &[u8]) -> Option<(u64, Option<u64>)> {
     (length > 0).then_some((delay, Some(length)))
 }
 
-/// The part of the track the movie shows. More than one part does not occur in
-/// music files; the first is taken.
+/// Returns the part of the track that the edit list selects. Music files do not
+/// have more than one such part, so only the first one is used.
 fn first_edit(
     elst: &[u8],
     timescale: u32,
@@ -189,7 +191,7 @@ fn first_edit(
                 )
             })
         })
-        // A negative start is an empty stretch before the sound.
+        // A negative start marks an empty section before the audio.
         .find(|&(_, start)| start >= 0)?;
     let skip = start as u64;
     if duration == 0 {
@@ -200,8 +202,9 @@ fn first_edit(
         (u128::from(ticks) * u128::from(timescale)).div_ceil(u128::from(movie_timescale)) as u64
     };
     let length = scale(duration);
-    // The movie often counts in milliseconds, too coarse to cut at. When the
-    // edit ends where the track does, give or take that, the track is meant.
+    // The movie timescale is often in milliseconds, which is too coarse for an
+    // exact cut. If the edit ends within one such unit of the end of the track,
+    // use the end of the track.
     let rest = decoded.map(|decoded| decoded.saturating_sub(skip));
     Some((
         skip,

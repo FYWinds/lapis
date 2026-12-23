@@ -1,4 +1,4 @@
-//! Who sings the most of the songs in a playlist.
+//! The most frequent artists in a playlist.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use crate::shell::route::Route;
 use crate::song_list::{Knowledge, SongList};
 use crate::text;
 
-/// So many artists are named, and only those with more than one song.
+/// Maximum number of artists shown. Artists with a single song are left out.
 const ARTISTS: usize = 10;
 
 #[derive(Clone, PartialEq)]
@@ -30,10 +30,10 @@ struct Singer {
 pub struct Often {
     songs: Entity<SongList>,
     singers: Vec<Singer>,
-    /// What was known of the songs when they were counted.
+    /// What was known about the songs when they were last counted.
     counted: Option<Knowledge>,
-    /// The pictures of the artists, asked for one by one. Without one a colour
-    /// stands in.
+    /// The photos of the artists, requested one by one. A color is shown for
+    /// artists without a photo.
     photos: HashMap<ArtistId, Entity<Asked<Artwork>>>,
     _watching: Subscription,
 }
@@ -51,9 +51,9 @@ impl Often {
         this
     }
 
-    /// Who is in it the most.
+    /// Counts the songs of each artist.
     fn count(&mut self, cx: &mut Context<Self>) {
-        // The list tells of everything that happens to it, and it can be long.
+        // The list notifies on every change, and it can be long.
         let known = self.songs.read(cx).known();
         if self.counted.replace(known) == Some(known) {
             return;
@@ -63,7 +63,7 @@ impl Often {
         let named = named.flat_map(|song| song.artists.iter());
         let named = named.filter_map(|artist| Some((artist.id?, &artist.name)));
         for (place, (id, name)) in named.enumerate() {
-            // The one that comes first goes first among equals.
+            // Artists with the same count are sorted by first appearance.
             let entry = times.entry(id).or_insert((0, place, name));
             entry.0 += 1;
         }
@@ -79,7 +79,7 @@ impl Often {
             })
             .collect();
         self.singers = singers;
-        // While songs still arrive others may turn out to be there more often.
+        // The ranking may still change while songs are being loaded.
         if known.missing == 0 {
             self.ask_for_photos(cx);
         }

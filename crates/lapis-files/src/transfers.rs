@@ -1,4 +1,4 @@
-//! What downloads and uploads have in common.
+//! Types shared by downloads and uploads.
 
 use std::{
     collections::VecDeque,
@@ -9,31 +9,31 @@ use std::{
 use lapis_model::Error;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// Until the service is tried again after it could not be reached.
+/// Delay before a retry after the service could not be reached.
 pub(crate) const OUTAGE: Duration = Duration::from_secs(30);
-/// Speed is that of these last seconds.
+/// Time window over which the speed is measured.
 const SPEED_OVER: Duration = Duration::from_secs(4);
 
-/// How far a transfer has come.
+/// Progress of a transfer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
-    /// Bytes that have arrived.
+    /// Bytes transferred.
     pub done: u64,
-    /// Zero until it is known.
+    /// Total bytes. Zero while it is unknown.
     pub size: u64,
-    /// Bytes per second, over the last few seconds. Zero when nothing comes.
+    /// Bytes per second over the last few seconds. Zero if nothing arrives.
     pub speed: u64,
 }
 
-/// Why something did not work. `Kind` is a
+/// Why a transfer failed. `Kind` is a
 /// [`FailureKind`](crate::FailureKind) or an
 /// [`UploadFailureKind`](crate::UploadFailureKind).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure<Kind = crate::FailureKind> {
     pub kind: Kind,
-    /// For logs, not for reading.
+    /// For logs, not to be shown to the user.
     pub detail: Arc<str>,
-    /// What the service wants the user to be told.
+    /// A message from the service for the user.
     pub notice: Option<Arc<str>>,
 }
 
@@ -55,22 +55,22 @@ impl<Kind> Failure<Kind> {
     }
 }
 
-/// Where a download or an upload is.
+/// State of a download or an upload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TransferState<Kind> {
-    /// For others that come first, or for what holds up all of them.
+    /// Waiting for earlier transfers, or for a problem that stops all of them.
     Waiting,
     Running,
-    /// All of it has arrived and the service is busy with it. Only cancelling
-    /// ends this. Downloads are never here.
+    /// All data was sent and the service is processing it. This can only be
+    /// canceled. Downloads are never in this state.
     Processing,
-    /// By the user, or because the program was closed.
+    /// Paused by the user, or because the program was closed.
     Paused,
     Failed(Failure<Kind>),
 }
 
 impl<Kind> TransferState<Kind> {
-    /// Nothing has to be done for it to be done some time.
+    /// Whether the transfer will continue without user action.
     pub fn goes_on(&self) -> bool {
         matches!(self, Self::Waiting | Self::Running)
     }
@@ -80,22 +80,22 @@ impl<Kind> TransferState<Kind> {
     }
 }
 
-/// What a failure means for the others.
+/// How a failure affects the queue.
 pub(crate) trait Reason: Copy + PartialEq + Serialize + DeserializeOwned {
-    /// It could not be reached.
+    /// The service could not be reached.
     const NETWORK: Self;
 
-    /// Whether the same can end well another time.
+    /// Whether a retry can succeed.
     fn can_retry(self) -> bool;
 
-    /// Whether every other one would fail the same way.
+    /// Whether all other transfers would fail the same way.
     fn stops_all(self) -> bool;
 
-    /// Whether the one that found out waits like the others, and has not
-    /// failed.
+    /// Whether the transfer that hit the failure goes back to waiting instead of
+    /// being marked as failed.
     fn keeps_waiting(self) -> bool;
 
-    /// Whether to go on after a while without being told to.
+    /// Whether to retry automatically after a while.
     fn passes(self) -> bool;
 }
 
@@ -123,7 +123,7 @@ impl Meter {
             return 0;
         };
         let sum: u64 = self.0.iter().map(|(_, bytes)| bytes).sum();
-        // Not a wild guess from the first few bytes.
+        // Avoids an extreme value from the first few bytes.
         let time = first.elapsed().max(SPEED_OVER / 8);
         (sum as f64 / time.as_secs_f64()) as u64
     }

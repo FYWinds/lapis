@@ -1,5 +1,5 @@
 //! The other storage the service uses, rented from Alibaba Cloud. Small files
-//! go there at once, others in parts that need not wait for each other.
+//! are uploaded in one request, others in parts that can be sent concurrently.
 
 use std::{collections::BTreeMap, fmt::Write, time::SystemTime};
 
@@ -25,7 +25,7 @@ const PART: u64 = 1024 * 1024;
 const PARTS_AT_ONCE: usize = 3;
 const ATTEMPTS: u32 = 3;
 
-/// Where a file goes, and what allows to put it there for a while.
+/// The destination of a file, with temporary credentials for it.
 pub struct Slot<'a> {
     pub endpoint: &'a str,
     pub bucket: &'a str,
@@ -35,8 +35,8 @@ pub struct Slot<'a> {
     pub token: &'a str,
 }
 
-/// An upload in parts, and those that are there: each with the storage's name
-/// for what is in it.
+/// A multipart upload and its completed parts, each with the ETag the storage
+/// returned for it.
 #[derive(Clone)]
 pub struct Parts {
     pub upload: String,
@@ -44,9 +44,9 @@ pub struct Parts {
 }
 
 pub enum News<'a> {
-    /// The storage's name for the upload.
+    /// The storage's ID for the upload.
     Begun(&'a str),
-    /// A part, by its number and its own name.
+    /// The number and the ETag of a part.
     Arrived(u32, &'a str),
 }
 
@@ -56,12 +56,12 @@ struct Received {
 }
 
 impl Client {
-    /// `parts` are those of an earlier attempt. `heard` is told of everything
-    /// new, with how many bytes are there; of a small file there is nothing to
-    /// tell before its end.
+    /// `parts` are the parts of an earlier attempt. `heard` is called for every
+    /// change with the number of bytes stored so far. It is not called for
+    /// small files.
     ///
-    /// Fails with [`NotFound`](ErrorKind::NotFound) when the storage has
-    /// forgotten the earlier attempt.
+    /// Fails with [`NotFound`](ErrorKind::NotFound) if the storage no longer
+    /// has the earlier attempt.
     pub async fn put_parts(
         &self,
         slot: &Slot<'_>,
@@ -92,8 +92,9 @@ impl Client {
         heard(News::Begun(&upload), sent);
 
         let count = u32::try_from(size.div_ceil(PART))
-            .map_err(|_| refused(ErrorKind::Refused, "too large a file"))?;
-        // Made ahead of the stream, for the reason given at `batches::collect`.
+            .map_err(|_| refused(ErrorKind::Refused, "the file is too large"))?;
+        // Created before the stream, for the reason given at
+        // `batches::collect`.
         let missing: Vec<_> = (1..=count)
             .filter(|number| !done.contains_key(number))
             .map(|number| self.put_part(slot, content, range(number), number, &upload))
@@ -131,7 +132,7 @@ impl Client {
             .and_then(|(_, rest)| rest.split_once("</UploadId>"))
             .map(|(name, _)| name.trim().to_owned());
         name.filter(|name| !name.is_empty())
-            .ok_or_else(|| refused(ErrorKind::Protocol, "the upload has no name"))
+            .ok_or_else(|| refused(ErrorKind::Protocol, "the upload has no ID"))
     }
 
     async fn put_part(
@@ -142,16 +143,16 @@ impl Client {
         number: u32,
         upload: &str,
     ) -> Result<(u32, String)> {
-        // Read when it is its turn, so that only a few are in memory.
+        // Read only when it is sent, so that only a few parts are in memory.
         let piece = content.piece(range)?;
         let query = format!("partNumber={number}&uploadId={upload}");
         let received = self.ask_storage(slot, Method::PUT, &query, piece).await?;
         let tag = received.headers.get(ETAG).and_then(|tag| tag.to_str().ok());
-        let tag = tag.ok_or_else(|| refused(ErrorKind::Protocol, "a part has no tag"))?;
+        let tag = tag.ok_or_else(|| refused(ErrorKind::Protocol, "a part has no ETag"))?;
         Ok((number, tag.to_owned()))
     }
 
-    /// `query` has its names in alphabetical order.
+    /// The names in `query` must be in alphabetical order.
     async fn ask_storage(
         &self,
         slot: &Slot<'_>,
@@ -162,7 +163,8 @@ impl Client {
         let url = self.reach(&address(slot, query))?;
         let mut attempt = 1;
         loop {
-            // Anew each time: a signature is good for a few minutes only.
+            // Signed for each attempt: a signature is only valid for a few
+            // minutes.
             let date = httpdate::fmt_http_date(SystemTime::now());
             let signature = sign(
                 slot.secret,
@@ -225,7 +227,7 @@ async fn receive(
     Ok((status, Received { headers, body }))
 }
 
-/// Encrypted whatever the service wrote.
+/// Always uses HTTPS, regardless of the scheme the service sent.
 fn address(slot: &Slot, query: &str) -> String {
     let endpoint = slot
         .endpoint
@@ -249,7 +251,8 @@ fn text_to_sign(slot: &Slot, method: &str, date: &str, query: &str) -> String {
         bucket, key, token, ..
     } = slot;
     let mark = if query.is_empty() { "" } else { "?" };
-    // The empty lines are for a digest and a type, which these requests lack.
+    // The empty lines are for a digest and a content type, which these requests
+    // do not have.
     format!("{method}\n\n\n{date}\nx-oss-security-token:{token}\n/{bucket}/{key}{mark}{query}")
 }
 

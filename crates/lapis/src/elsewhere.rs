@@ -1,5 +1,5 @@
-//! Views of the application with other services than those: the first start shows
-//! its pages with an example.
+//! Runs views of the application with a different set of services. The
+//! onboarding uses this to show real pages with example data.
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -12,11 +12,11 @@ use gpui::{
 
 use crate::services::Services;
 
-/// The services of an example. They take the place of those of the application
-/// while its views are worked on: made, told of something, or drawn.
+/// The services of an example. They replace the services of the application
+/// while the example's views are created, updated or drawn.
 ///
-/// What such a view leaves to be done later finds the services of the
-/// application, so nothing may come of it but that it is drawn again.
+/// Tasks that such a view starts run later, with the services of the
+/// application, so they must not do more than redraw the view.
 #[derive(Clone)]
 pub struct Elsewhere(Rc<Cell<Option<Services>>>);
 
@@ -25,7 +25,7 @@ impl Elsewhere {
         Self(Rc::new(Cell::new(Some(services))))
     }
 
-    /// Changes their places.
+    /// Exchanges the current services with the stored ones.
     fn swap(&self, cx: &mut App) {
         let here = cx
             .has_global::<Services>()
@@ -35,10 +35,10 @@ impl Elsewhere {
         }
     }
 
-    /// Does something to the views. Whoever follows what that changes is told
-    /// only after it: see [`Self::run`].
+    /// Runs `work` on the views. Observers are only notified afterwards, with the
+    /// services of the application; see [`Self::run`].
     fn with<R>(&self, cx: &mut App, work: impl FnOnce(&mut App) -> R) -> R {
-        // It draws while something else is done here.
+        // Already swapped if a view is drawn during `run`.
         if cx
             .try_global::<Services>()
             .is_some_and(Services::is_example)
@@ -51,16 +51,16 @@ impl Elsewhere {
         result
     }
 
-    /// Does something to the views, with everything that comes of it at once.
+    /// Runs `work` on the views, including the observers it triggers.
     pub fn run<R>(&self, cx: &mut AsyncApp, work: impl FnOnce(&mut AsyncApp) -> R) -> R {
-        // The end of each of these is when the others are told.
+        // Observers are notified at the end of each `update`.
         cx.update(|cx| self.swap(cx));
         let result = work(cx);
         cx.update(|cx| self.swap(cx));
         result
     }
 
-    /// Draws one of the views.
+    /// Wraps a view so that it is drawn with the services of the example.
     pub fn draw(&self, view: impl IntoElement) -> impl IntoElement {
         Drawn {
             elsewhere: self.clone(),

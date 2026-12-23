@@ -1,5 +1,5 @@
-//! The clipboard. A run with made-up data has one of its own, as nobody wants
-//! to lose what is in theirs to a test.
+//! Clipboard access. When the client runs with fake data it uses its own
+//! clipboard, so that tests do not overwrite the user's.
 
 use gpui::{App, ClipboardItem, Div, Entity, Global, InteractiveElement};
 use gpui_base::input::{Copy, Cut, InputBaseState, InputModeKind, Paste};
@@ -9,7 +9,7 @@ struct Pretended(Option<String>);
 
 impl Global for Pretended {}
 
-/// From now on nothing here touches the clipboard of the system.
+/// Switches to the internal clipboard and leaves the system one untouched.
 pub fn pretend(cx: &mut App) {
     cx.set_global(Pretended::default());
 }
@@ -30,8 +30,8 @@ pub fn read(cx: &App) -> Option<String> {
     }
 }
 
-/// Has an input inside of `around` copy to and paste from here. By itself it
-/// only knows the clipboard of the system.
+/// Makes an input inside `around` use this module for copy, cut and paste. By
+/// default it uses the system clipboard directly.
 pub fn serve<M: InputModeKind>(around: Div, state: &Entity<InputBaseState<M>>, cx: &App) -> Div {
     if !cx.has_global::<Pretended>() {
         return around;

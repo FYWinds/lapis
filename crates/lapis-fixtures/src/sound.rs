@@ -1,4 +1,4 @@
-//! Recordings of nothing, and an output that plays them to nobody.
+//! Silent audio files, and a simulated audio output.
 
 use std::{
     ops::Range,
@@ -18,12 +18,12 @@ use lapis_disk::{Signal, Watch};
 const RATE: u32 = 8_000;
 const HEADER: u64 = 44;
 
-/// The size of the file of something this long, in bytes.
+/// The size in bytes of a file with this duration.
 pub fn size(length: Duration) -> u64 {
     HEADER + (length.as_secs_f64() * f64::from(RATE)) as u64 * 2
 }
 
-/// A part of that file: 16-bit samples of one channel, all of them zero.
+/// Returns part of that file: 16-bit mono samples, all of them zero.
 pub fn part(size: u64, range: Range<u64>) -> Bytes {
     let mut header = Vec::with_capacity(HEADER as usize);
     let samples = (size - HEADER) as u32;
@@ -31,7 +31,7 @@ pub fn part(size: u64, range: Range<u64>) -> Bytes {
     header.extend((samples + 36).to_le_bytes());
     header.extend(b"WAVEfmt ");
     header.extend(16_u32.to_le_bytes());
-    // Plain samples, one channel.
+    // PCM, one channel.
     header.extend([1, 0, 1, 0]);
     header.extend(RATE.to_le_bytes());
     header.extend((RATE * 2).to_le_bytes());
@@ -45,14 +45,14 @@ pub fn part(size: u64, range: Range<u64>) -> Bytes {
     part.into()
 }
 
-/// Outputs that take the samples as fast as they would be heard and throw them
-/// away. One of them can be pulled out.
+/// Outputs that consume samples at playback speed and discard them. One of them
+/// can be unplugged.
 #[derive(Clone, Default)]
 pub struct Silence(Arc<Mutex<Outputs>>);
 
 #[derive(Default)]
 struct Outputs {
-    /// Something more was played.
+    /// Notified after each played block.
     played: Arc<Signal>,
     is_unplugged: bool,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -63,7 +63,7 @@ impl Silence {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells whenever a moment more was played, or nothing for as long.
+    /// Notifies after each block, whether or not a track was playing.
     pub fn watch(&self) -> Watch {
         self.outputs().played.watch()
     }
@@ -72,7 +72,7 @@ impl Silence {
         self.outputs().is_unplugged
     }
 
-    /// Pulls the headphones out, or puts them back.
+    /// Unplugs the headphones, or plugs them back in.
     pub fn set_unplugged(&self, is_unplugged: bool) {
         let changed = {
             let mut outputs = self.outputs();
@@ -135,8 +135,8 @@ impl Host for Silence {
             while goes_on.load(Ordering::Relaxed) {
                 renderer.render(&mut block, 2, Duration::ZERO);
                 played.notify();
-                // What is late is not caught up: nothing is played faster than
-                // it would be heard.
+                // Do not catch up after a delay, so that playback is never
+                // faster than real time.
                 due = (due + Duration::from_secs(1) * FRAMES / RATE).max(Instant::now());
                 thread::sleep(due.saturating_duration_since(Instant::now()));
             }

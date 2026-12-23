@@ -1,5 +1,5 @@
-//! One chart: its first three places apart, then the rest with how each came
-//! to its place, and what people wrote about it.
+//! A chart page: cards for the top three songs, the other songs with their
+//! rank changes, and the comments.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -43,7 +43,7 @@ use crate::{dialogs, text, words};
 
 static META: ComponentMeta = component_meta!("ChartPage");
 
-/// So many stand apart from the list.
+/// Number of top songs shown as cards above the list.
 const APART: usize = 3;
 const PENDING: usize = 10;
 
@@ -60,7 +60,7 @@ fn tabs() -> [(Tab, &'static str); 2] {
     ]
 }
 
-/// Which places are shown.
+/// Filter for the songs of the chart.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Which {
     All,
@@ -97,13 +97,13 @@ pub struct ChartPage {
     id: PlaylistId,
     asked: Entity<Asked<Arc<Playlist>>>,
     chart: Option<Arc<Playlist>>,
-    /// Getting the songs that are not on screen.
+    /// Loads songs that are missing or outdated.
     completing: Task<()>,
-    /// The list of all charts, which knows how often this one changes.
+    /// All charts, for the update schedule of this one.
     charts: Entity<Asked<Vec<ChartGroup>>>,
     listing: Listing,
     moves: Moves,
-    /// The chart tells where its songs were before.
+    /// Whether the chart has the previous ranks of its songs.
     tells: bool,
     which: Which,
     counts: [usize; 4],
@@ -125,7 +125,7 @@ impl ChartPage {
         };
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
-        // Whether it is subscribed to, and which songs are liked.
+        // The library has the saved state of the chart and the liked songs.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&library, |this, _, event: &LibraryEvent, cx| {
             if matches!(event, LibraryEvent::Songs(id) if *id == this.id) {
@@ -177,7 +177,7 @@ impl ChartPage {
         let ranked = || chart.entries.iter().zip(1..);
         let entry = |(entry, rank): (&lapis_model::TrackEntry, u32)| Entry {
             number: Some(rank),
-            // A new one came the farthest.
+            // Sort new entries as the biggest climbers.
             climbed: match entry.last_rank {
                 LastRank::At(last) => Some(last as i32 - rank as i32),
                 LastRank::New => Some(i32::MAX),
@@ -271,7 +271,7 @@ impl ChartPage {
         cx.notify();
     }
 
-    /// Where what plays is.
+    /// Scrolls to the current track, which may be one of the top cards.
     fn reveal(&mut self, cx: &mut Context<Self>) {
         self.turn_to(Tab::Songs, cx);
         let playing = match services(cx).playback.read(cx).track() {
@@ -287,7 +287,7 @@ impl ChartPage {
         }
     }
 
-    // What the header offers.
+    // Header actions.
 
     fn thing(&self) -> Thing {
         let summary = self.chart.as_ref().map(|chart| &chart.summary);
@@ -316,7 +316,7 @@ impl ChartPage {
         }
     }
 
-    /// How often it changes, and when it did last.
+    /// Describes the update schedule and the date of the last update.
     fn updated(&self, chart: &Playlist, cx: &App) -> String {
         let groups = self.charts.read(cx).value().map_or(&[][..], Vec::as_slice);
         let mut all = groups.iter().flat_map(|group| &group.charts);
@@ -527,7 +527,7 @@ impl ChartPage {
     }
 }
 
-/// How large the three are in the room there is.
+/// Sizes of the top three cards for the current page width.
 fn place_sizes(window: &Window, cx: &App) -> [PlaceSize; APART] {
     let width = page_width(window, cx).as_f32();
     if width <= 620. {
@@ -552,7 +552,7 @@ fn places(sizes: [PlaceSize; APART], cards: Vec<PlaceCard>) -> gpui::Div {
         .items_stretch()
         .gap(px(gap))
         .children(cards.map(|(card, share)| {
-            // Each takes its share, whatever is in it.
+            // Fixed shares of the width, regardless of the content.
             div()
                 .flex_basis(px(0.))
                 .flex_grow(share)

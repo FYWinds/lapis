@@ -1,7 +1,7 @@
-//! How large the whole interface is: what the user has chosen, on top of the
-//! scale of the system, as far as the screen has room for it. The main window,
-//! the mini player and the menu of the icon follow. The lyrics on the desktop do
-//! not: they are no part of the interface, and have a size of their own.
+//! The interface scale: the user's setting, applied on top of the system scale
+//! and limited by the size of the screen. It applies to the main window, the
+//! mini player and the tray menu. The desktop lyrics have their own size
+//! setting.
 
 use gpui::{App, Bounds, Global, Pixels, Size, Window, point, px, size};
 use lapis_ui::{ShownToast, Toast, show_toast};
@@ -10,23 +10,23 @@ use crate::services::services;
 use crate::settings;
 use crate::text::app as text;
 
-/// What there is to choose from, in percent.
+/// The available scales, in percent.
 pub const STEPS: [u8; 7] = [75, 80, 90, 100, 110, 125, 150];
 const USUAL: u8 = 100;
-/// The smallest main window that everything has a place in.
+/// The smallest main window that fits the whole interface.
 pub const LEAST: Size<Pixels> = size(px(960.), px(600.));
 
-/// The scale that everything has now.
+/// The current scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
     pub percent: u8,
-    /// The largest that the screen of the main window has room for.
+    /// The largest scale that fits on the screen of the main window.
     pub most: u8,
 }
 
 impl Global for Scale {}
 
-/// The largest step that will do, or else the smallest there is.
+/// The largest step that satisfies `will_do`, or else the smallest step.
 fn largest(will_do: impl Fn(u8) -> bool) -> u8 {
     let mut steps = STEPS.into_iter().rev();
     steps.find(|step| will_do(*step)).unwrap_or(STEPS[0])
@@ -44,10 +44,10 @@ impl Default for Scale {
 }
 
 impl Scale {
-    /// `screen` is what a window can have of it.
+    /// `screen` is the usable size of the screen.
     fn on(screen: Size<Pixels>, chosen: u8) -> Self {
         let room = screen.map(|side| side.as_f32() * 100.);
-        // Not divided: 110 % of a length is not exact.
+        // Compare without dividing: 110 % of a length is not exact.
         let most = largest(|step| {
             let least = LEAST.map(|side| side.as_f32() * f32::from(step));
             least.width <= room.width && least.height <= room.height
@@ -62,13 +62,13 @@ impl Scale {
         f32::from(self.percent) / 100.
     }
 
-    /// How large something of the interface is in pixels of the system, which
-    /// windows are placed in.
+    /// Converts a size from interface pixels to system pixels, which are used to
+    /// place windows.
     pub fn outside(self, size: Size<Pixels>) -> Size<Pixels> {
         size.map(|side| side * self.factor())
     }
 
-    /// Whether there are larger ones, but not on this screen.
+    /// Whether the screen is too small for some of the larger scales.
     pub fn is_limited(self) -> bool {
         STEPS.last().is_some_and(|last| self.most < *last)
     }
@@ -78,19 +78,19 @@ pub fn now(cx: &App) -> Scale {
     *cx.global()
 }
 
-/// Call before there is any window. `room` is what the main window can have of
-/// its screen.
+/// Call this before opening any window. `room` is the usable size of the main
+/// window's screen.
 pub fn begin(chosen: u8, room: Option<Size<Pixels>>, cx: &mut App) -> Scale {
     let scale = Scale::on(room.unwrap_or(LEAST), chosen);
     cx.set_global(scale);
     scale
 }
 
-/// Gives the main window the scale it is to have, and the size it needs for
-/// that. Call whenever the setting, the window or the screen has changed.
+/// Applies the scale to the main window and enlarges the window if necessary.
+/// Call this whenever the setting, the window or the screen has changed.
 pub fn follow(window: &mut Window, cx: &mut App) {
     let chosen = services(cx).settings.read(cx).appearance.scale;
-    // Without a screen it keeps the one it has.
+    // Without a screen, keep the current scale.
     let Some(screen) = window.display(cx) else {
         return;
     };
@@ -101,7 +101,7 @@ pub fn follow(window: &mut Window, cx: &mut App) {
     }
     let is_small = grown(scale, window, cx).is_some();
     if is_new || is_small {
-        // Whoever has called hears of the window as well, and is busy now.
+        // The caller also observes the window and is being updated right now.
         window.defer(cx, |window, cx| {
             let scale = now(cx);
             window.set_content_scale(scale.factor(), cx);
@@ -113,9 +113,10 @@ pub fn follow(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Where the main window goes if it is too small for what is in it.
+/// The new bounds of the main window if it is too small for the interface.
 fn grown(scale: Scale, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-    // It keeps its place under these, and is asked again when it returns there.
+    // The window keeps its restored bounds in these states. This is called again
+    // when it returns to them.
     if window.is_maximized() || window.is_fullscreen() {
         return None;
     }
@@ -123,8 +124,8 @@ fn grown(scale: Scale, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
     with_room(window.bounds(), scale.outside(LEAST), screen)
 }
 
-/// `None` if it has the room already. It grows to the right and down, and moves
-/// only where the screen ends.
+/// Returns `None` if the window is large enough. Otherwise it grows to the right
+/// and down, and only moves if it would leave the screen.
 fn with_room(
     now: Bounds<Pixels>,
     least: Size<Pixels>,
@@ -132,7 +133,7 @@ fn with_room(
 ) -> Option<Bounds<Pixels>> {
     let along = |start: Pixels, length: Pixels, least: Pixels, from: Pixels, to: Pixels| {
         let least = least.min(to - from);
-        // On the way through whole pixels a part of one gets lost.
+        // Converting to whole pixels can lose a fraction of a pixel.
         if length + px(1.) >= least {
             (start, length)
         } else {
@@ -157,7 +158,7 @@ fn with_room(
     (grown != now).then_some(grown)
 }
 
-/// What the keys do.
+/// What the zoom shortcuts do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
     Up,
@@ -165,7 +166,7 @@ pub enum Turn {
     Back,
 }
 
-/// The step after a scale; `None` at the end.
+/// The next scale in that direction, or `None` at the end.
 fn next(scale: Scale, turn: Turn) -> Option<u8> {
     let mut steps = STEPS.into_iter().filter(|step| *step <= scale.most);
     match turn {
@@ -175,7 +176,7 @@ fn next(scale: Scale, turn: Turn) -> Option<u8> {
     }
 }
 
-/// Goes on to another scale, and says to which.
+/// Changes the scale and shows the new value in a toast.
 pub fn turn(turn: Turn, cx: &mut App) {
     let mut scale = now(cx);
     if let Some(chosen) = next(scale, turn) {
@@ -195,7 +196,7 @@ pub fn turn(turn: Turn, cx: &mut App) {
     }
 }
 
-/// The note, which the next one takes the place of.
+/// The last toast. The next one replaces it.
 struct Said(ShownToast);
 
 impl Global for Said {}
@@ -212,7 +213,7 @@ mod tests {
             let least = scale.outside(LEAST);
             assert_eq!(least.min(&screen), least, "{width}×{height}");
         }
-        // What was chosen counts where there is room for it.
+        // The chosen scale is used if the screen is large enough.
         let small = size(px(1100.), px(700.));
         assert_eq!(Scale::on(small, 90).percent, 90);
     }
@@ -226,11 +227,11 @@ mod tests {
         let least = size(px(1440.), px(900.));
         let grow = |now| with_room(now, least, work);
 
-        // Large enough, but for a rounding.
+        // Large enough except for rounding.
         assert_eq!(grow(bounds(-300., 60., 1439.5, 899.5)), None);
         let low_right = bounds(700., 300., 960., 600.);
         assert_eq!(grow(low_right), Some(bounds(266., 28., 1440., 900.)));
-        // Only the way that is too short.
+        // Only the side that is too short grows.
         let wide = bounds(-50., 20., 1800., 700.);
         assert_eq!(grow(wide), Some(bounds(-50., 20., 1800., 900.)));
     }

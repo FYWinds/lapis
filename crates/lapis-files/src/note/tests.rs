@@ -11,7 +11,7 @@ fn a_note_is_read_and_written_the_same() {
         let note = Note::parse(text).unwrap();
         assert_eq!(note.json, vector["json"].as_str().unwrap());
         assert_eq!(note.text(), text);
-        // One that was cut off is none.
+        // A truncated note is invalid.
         for length in 0..text.len() {
             assert_eq!(Note::parse(&text[..length]), None, "{length}");
         }

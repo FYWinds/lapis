@@ -1,5 +1,5 @@
-//! Today's songs: what day it is, and the list with why each of them was
-//! chosen. One that is not liked is exchanged on the spot.
+//! Daily recommendations: the date, and the songs with the reason for each one.
+//! A disliked song is replaced immediately.
 
 mod date;
 
@@ -42,20 +42,20 @@ use crate::{dialogs, text, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
 
-/// Rows drawn while nothing is known.
+/// Number of placeholder rows shown while loading.
 const PENDING: usize = 10;
-/// A page narrower than this has a smaller day.
+/// At or below this page width, the day number is smaller.
 const NARROW: f32 = 620.;
 
 pub struct DailyPage {
     day: Date,
     daily: Entity<Asked<Vec<DailySong>>>,
-    /// As they are on screen: what is exchanged is in here first.
+    /// The songs on screen. Replacements are applied here first.
     songs: Vec<DailySong>,
     listing: Listing,
     reasons: HashMap<SongId, roaming::Reasons>,
     drawing: Task<()>,
-    /// What the day was last drawn for.
+    /// The number and scale factor for which an image was last requested.
     drawn: Option<(Number, f32)>,
     scroll: PageScroll,
 }
@@ -68,7 +68,7 @@ impl DailyPage {
         };
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
-        // Whether they were saved, and the playlist is still there.
+        // The save button shows whether the playlist exists in the library.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let scroll = PageScroll::new();
         let mut this = Self {
@@ -171,10 +171,10 @@ impl DailyPage {
         self.songs[self.at(song)?].reason.clone()
     }
 
-    // Another one instead.
+    // Replacing songs.
 
-    /// The menu that asks what is wrong with a song. What can be wrong the
-    /// service says, once it is asked.
+    /// The menu for choosing why the user dislikes a song. The reasons come from
+    /// the service and are requested when first needed.
     fn choose_reason(&mut self, song: SongId, cx: &mut Context<Self>) -> Menu {
         let reasons = (self.reasons.entry(song))
             .or_insert_with(|| roaming::dislike_reasons(song, MetIn::Daily, cx));
@@ -248,8 +248,8 @@ impl DailyPage {
         toast(cx, said.action(text::common::undo(), back));
     }
 
-    /// One song takes the place of another here, in what is kept of today, and
-    /// in the queue where that comes from here.
+    /// Replaces a song on the page, in the cached recommendations, and in the
+    /// queue if it was started from this page.
     fn exchange(&mut self, old: &DailySong, new: DailySong, cx: &mut Context<Self>) {
         let Some(at) = self.at(old.song.id) else {
             return;
@@ -299,13 +299,13 @@ impl DailyPage {
             .update(cx, |daily, cx| daily.change(|kept| *kept = songs, cx));
     }
 
-    // What the header offers.
+    // Header actions.
 
     fn name(&self) -> String {
         text::daily::playlist_name(days::date(self.day))
     }
 
-    /// The playlist they were saved to today.
+    /// The playlist to which today's songs were saved.
     fn saved(&self, cx: &App) -> Option<PlaylistId> {
         let name = self.name();
         let mut own = services(cx).library.read(cx).own_playlists();
@@ -362,7 +362,7 @@ impl DailyPage {
             )
     }
 
-    // Drawing.
+    // Rendering.
 
     fn number(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let (size, above, below, left) = if narrow(window, cx) {
@@ -379,7 +379,7 @@ impl DailyPage {
             self.drawing = date::make(number.clone(), &songs, scale, cx);
             self.drawn = of;
         }
-        // Its foot stands where the buttons do, and it is as tall as a cover.
+        // The bottom aligns with the buttons, and the height matches a cover.
         div()
             .relative()
             .flex_none()
@@ -474,7 +474,7 @@ impl DailyPage {
         };
         let this = cx.entity();
         let pick = (!narrow).then(|| {
-            // It is in the menu as well.
+            // This action is also in the menu.
             listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
         });
         div()
@@ -498,7 +498,7 @@ impl DailyPage {
             ))
     }
 
-    /// In place of the list.
+    /// The message shown instead of the list.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
             return Some(common::signed_out(text::daily::signed_out()).block());

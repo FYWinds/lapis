@@ -1,5 +1,5 @@
-//! One album, artist or folder of the music on this machine: only what is here
-//! of it, with the way to the whole in the catalogue.
+//! The page of a local album, artist or folder. Lists only songs on this
+//! machine, with a link to the full page in the catalog.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,8 +36,8 @@ pub struct PartPage {
     part: LocalPart,
     opened: Option<Opened>,
     list: Option<Entity<SongList>>,
-    /// The album as it is in the catalogue. What is here can be listened to
-    /// without knowing.
+    /// The full album from the catalog. The local songs can be played before
+    /// it has loaded.
     whole: Option<Entity<Asked<Arc<Album>>>>,
     shows_playing: bool,
     scroll: PageScroll,
@@ -76,7 +76,7 @@ impl PartPage {
         if !matches!(self.part, LocalPart::Album(_)) {
             return Some(entries);
         }
-        // Their places on the album, where the files say so.
+        // Use the track numbers from the file tags, if present.
         let numbered = entries.iter().zip(songs.iter()).map(|(entry, song)| Entry {
             number: Some(song.tags.number).filter(|number| *number > 0),
             ..entry.clone()
@@ -197,7 +197,7 @@ impl PartPage {
     }
 }
 
-/// Where one came from, if that was the library.
+/// Goes back if the previous page was the library, otherwise opens the library.
 fn back(cx: &mut App) {
     let Some(navigator) = navigator::installed(cx) else {
         return;

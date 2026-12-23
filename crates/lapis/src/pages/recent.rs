@@ -1,4 +1,4 @@
-//! What the account played lately, on whatever machine.
+//! What the account played recently, on any device.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,7 +40,7 @@ use crate::things::{cards, episodes, song_marks};
 static META: ComponentMeta = component_meta!("RecentPage");
 
 const PENDING: usize = 14;
-/// So many days with today are the last week.
+/// Number of days in the last week, including today.
 const WEEK: i32 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +60,7 @@ fn tabs() -> [(Tab, &'static str); 4] {
     ]
 }
 
-/// How far back one looks.
+/// The time range of the songs in the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Range {
     All,
@@ -87,7 +87,7 @@ const DAYS: [fn() -> &'static str; 4] = [
     text::recent::earlier,
 ];
 
-/// Which of these days something was on.
+/// Returns the index in [`DAYS`] for a timestamp.
 fn day(at: i64, calendar: &Calendar) -> u32 {
     match calendar.days_since(at) {
         ..=0 => 0,
@@ -122,7 +122,7 @@ fn source() -> Source {
     }
 }
 
-/// What stands before the rows of a day.
+/// The heading above the rows of a day.
 fn heading(group: Group, _: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
     let name = DAYS.get(group.group as usize).map_or("", |name| name());
@@ -150,7 +150,7 @@ fn spec() -> ListSpec {
     spec
 }
 
-/// Where the user can have what is played here be noted.
+/// Opens the setting for reporting plays to the service.
 fn to_reporting() -> Button {
     Button::new("report-setting", text::recent::to_setting())
         .on_click(|_, _, cx| settings::open_at(settings::Section::Privacy, "report-plays", cx))
@@ -237,7 +237,7 @@ impl RecentPage {
         self.episodes.update(cx, |it, cx| it.again(cx));
     }
 
-    /// Puts the songs of the chosen time in the list.
+    /// Updates the list with the songs of the selected time range.
     fn list_songs(&mut self, cx: &mut Context<Self>) {
         let Some(all) = self.songs.read(cx).value() else {
             return;
@@ -322,7 +322,7 @@ impl RecentPage {
         (self.songs.read(cx).value()).is_some_and(|songs| !songs.is_empty())
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(&self, cx: &mut Context<Self>) -> ListHeader {
         let header = ListHeader::new("header", &self.scroll, text::common::recent_plays());
@@ -379,7 +379,8 @@ impl RecentPage {
         common::section().child(row)
     }
 
-    /// What is there when nothing was played, or cannot be told.
+    /// The placeholder, error or empty message, if there are no records to
+    /// show.
     fn missing<T: Clone + Send + 'static>(
         &self,
         records: &Records<T>,
@@ -551,7 +552,7 @@ impl Page for RecentPage {
     fn returned(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.again(cx);
-            // It may be another day by now.
+            // The day may have changed, which affects the groups.
             this.list_songs(cx);
             this.list_episodes(cx);
         });

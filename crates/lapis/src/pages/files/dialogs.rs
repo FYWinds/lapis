@@ -1,5 +1,5 @@
-//! Dialogs about files: whether to take them off a list, what one of them is,
-//! and which song it is.
+//! Dialogs for files: removing, file information, download folders, upgrades,
+//! and matching a file to a song.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -29,26 +29,27 @@ use crate::words;
 
 type Then = Rc<dyn Fn(bool, &mut App)>;
 
-/// Taking something off a list, and whether its file goes with it.
+/// Removing items from a list, optionally together with their files.
 #[derive(Clone)]
 pub struct Removal {
     pub title: String,
-    /// Of the files that are there. Without any there is no choice.
+    /// The total size of the existing files. If zero, the dialog does not offer
+    /// to delete them.
     pub bytes: u64,
-    /// The files go as well.
+    /// Whether to delete the files too.
     pub files: bool,
-    /// What happens to them, if they stay and if they go.
+    /// What happens to the files if they are kept, and if they are deleted.
     pub keep: SharedString,
     pub drop: SharedString,
     pub ok: &'static str,
     pub then: Then,
 }
 
-/// What there is to know about a file.
+/// Information about a file.
 #[derive(Clone)]
 pub struct Facts {
     pub rows: Vec<(&'static str, SharedString)>,
-    /// Where it is, if it is there.
+    /// The location of the file, if it exists.
     pub path: Option<PathBuf>,
 }
 
@@ -57,11 +58,11 @@ enum Which {
     Facts(Facts),
     Folder(Choice),
     Upgrade(Upgrading),
-    /// Whether to go on in the folder of the service's own client.
+    /// Whether to continue in the download folder of the official client.
     Official(OfficialFolder),
 }
 
-/// How far looking for better files is.
+/// Progress of the search for better files.
 #[derive(Clone)]
 enum Upgrading {
     Looks { done: usize, all: usize },
@@ -94,7 +95,7 @@ fn dialogs(cx: &mut App) -> Entity<FileDialogs> {
     dialogs
 }
 
-/// Is drawn with the other dialogs.
+/// Returns the view of these dialogs. It is drawn with the other dialogs.
 pub fn layer(cx: &mut App) -> AnyView {
     dialogs(cx).into()
 }
@@ -115,12 +116,12 @@ pub fn tell(facts: Facts, cx: &mut App) {
     open(Which::Facts(facts), cx);
 }
 
-/// Asks whether the files go along into another folder for the downloads.
+/// Asks whether to move the existing files to the new download folder.
 pub fn take_along(choice: Choice, cx: &mut App) {
     open(Which::Folder(choice), cx);
 }
 
-/// Looks for better files of these, and asks whether to have them.
+/// Looks for better versions of these files and asks whether to download them.
 pub fn upgrade(files: Vec<(SongId, Quality)>, cx: &mut App) {
     let all = files.len();
     open(Which::Upgrade(Upgrading::Looks { done: 0, all }), cx);
@@ -142,12 +143,12 @@ pub fn upgrade(files: Vec<(SongId, Quality)>, cx: &mut App) {
     self::dialogs(cx).update(cx, |this, _| this.looking = looking);
 }
 
-/// Asks whether to use the folder of the service's own client.
+/// Asks whether to use the download folder of the official client.
 pub fn ask_for_official(folder: OfficialFolder, cx: &mut App) {
     open(Which::Official(folder), cx);
 }
 
-/// Asks which song of the catalogue a file is.
+/// Asks which catalog song a file is.
 pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
     navigator::in_window(cx, move |window, cx| {
         let matching = cx.new(|cx| Matching::new(song, window, cx));
@@ -215,7 +216,8 @@ impl FileDialogs {
                         let (then, files) = (removal.then.clone(), removal.files);
                         let files = files && removal.bytes > 0;
                         this.close(cx);
-                        // It may ask something of this very layer.
+                        // `then` may open another dialog in this entity, which
+                        // is still being updated.
                         cx.defer(move |cx| then(files, cx));
                     })),
             )
@@ -331,7 +333,8 @@ impl FileDialogs {
                         this.close(cx);
                         if let Some(Which::Official(folder)) = &this.which {
                             let folder = folder.path.clone();
-                            // It may ask something of this very layer.
+                            // This may open another dialog in this entity,
+                            // which is still being updated.
                             cx.defer(move |cx| official::start_using(folder, cx));
                         }
                     })),
@@ -380,7 +383,7 @@ impl FileDialogs {
     }
 }
 
-/// The path of a folder that the question is about.
+/// Shows the path of the folder the dialog is about.
 fn place_of(folder: &Path, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     let icon = Icon::new(IconName::Folder)

@@ -1,4 +1,4 @@
-//! Files: the music on this machine, what was downloaded, and the cloud drive.
+//! Files: local music, downloads, and the cloud drive.
 
 mod cloud;
 pub mod dialogs;
@@ -37,7 +37,7 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{files, files_upgrade};
 
-/// The last part of a path, or all of it for the root of a disk.
+/// Returns the last component of a path, or the whole path for a drive root.
 pub fn name_of(path: &Path) -> String {
     match path.file_name() {
         Some(name) => name.to_string_lossy().into_owned(),
@@ -45,12 +45,12 @@ pub fn name_of(path: &Path) -> String {
     }
 }
 
-/// A path as Windows writes it.
+/// Formats a path with backslashes, as Windows does.
 fn shown(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\")
 }
 
-/// The letter of the disk a path is on, if that has one.
+/// Returns the drive letter of a path, if it has one.
 pub fn disk(path: &Path) -> Option<char> {
     let Component::Prefix(prefix) = path.components().next()? else {
         return None;
@@ -61,12 +61,12 @@ pub fn disk(path: &Path) -> Option<char> {
     Some(letter.to_ascii_uppercase().into())
 }
 
-/// The disk of a path in words: `D 盘`.
+/// The drive of a path as display text, such as `D 盘`.
 fn disk_of(path: &Path) -> String {
     disk(path).map_or_else(|| files::unknown_disk().to_owned(), files::disk)
 }
 
-/// Has the user choose, and calls `then` unless nothing was chosen.
+/// Opens a file picker and calls `then`, unless the user chose nothing.
 fn choose_paths(
     wanted: Wanted,
     button: &'static str,
@@ -87,14 +87,14 @@ fn go_to_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
 }
 
-/// Beside the buttons for a whole list of files.
+/// The header button that upgrades a whole list of files.
 fn upgrade_button(act: fn(&mut App)) -> IconButton {
     IconButton::new("upgrade-all", IconName::ArrowUp)
         .tooltip(files_upgrade::all())
         .on_click(move |_, _, cx| act(cx))
 }
 
-/// A square with an icon, for what has no picture.
+/// A square icon tile, used where there is no cover.
 fn tile(icon: IconName, side: Pixels, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     let is_small = side < px(50.);
@@ -117,7 +117,7 @@ fn tile(icon: IconName, side: Pixels, cx: &App) -> gpui::Div {
         )
 }
 
-/// A line of text with an arrow that shows more of something, or less.
+/// A text line with an arrow that expands or collapses a list.
 fn more_line(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -147,7 +147,7 @@ fn more_line(
         .child(Icon::new(icon).size(px(14.)).color(ink))
 }
 
-/// Two lines: what it is called, and a quiet one about it.
+/// A title with a smaller, dimmed line below it.
 fn two_lines(
     title: impl Into<Wording>,
     under: impl IntoElement,
@@ -177,14 +177,16 @@ fn two_lines(
         )
 }
 
-/// How much room is taken: words over a bar.
+/// Storage usage: two labels above a bar.
 struct Meter {
     big: SharedString,
     small: SharedString,
-    /// Of all the room, what is taken by what this page shows, and by the rest.
+    /// Fractions of the total capacity used by this page's files and by
+    /// everything else.
     used: f32,
     other: f32,
-    /// There is hardly any left; `true` if it is the big words that say so.
+    /// Set when space is running low. `true` colors the `big` label, `false`
+    /// the `small` one.
     low: Option<bool>,
     action: Option<AnyElement>,
 }
@@ -269,7 +271,7 @@ impl Meter {
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A small button of words under a [`Meter`].
+/// A small text button below a [`Meter`].
 #[derive(IntoElement)]
 struct PlaceButton {
     id: &'static str,
@@ -292,7 +294,7 @@ impl PlaceButton {
         }
     }
 
-    /// A menu opens from it.
+    /// Marks the button as one that opens a menu.
     fn opens(mut self) -> Self {
         self.opens = true;
         self

@@ -1,4 +1,4 @@
-//! Where else the made-up account is signed in.
+//! The devices on which the made-up account is signed in.
 
 use std::{collections::HashSet, future};
 
@@ -6,32 +6,32 @@ use lapis_model::{Answer, Device, DeviceKey, DeviceKind, Devices, ErrorKind, Mem
 
 use super::backend::{after, failed, now};
 
-/// How asking for the devices goes.
+/// How requests about the devices turn out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Listing {
     #[default]
     Few,
-    /// As many as there may be.
+    /// As many devices as the account is allowed to have.
     Full,
     Loading,
     Fails,
     Offline,
-    /// They can be seen, but removing one takes a text message.
+    /// The list loads, but removing a device requires a text message code.
     WantsCode,
-    /// They can be seen, but not removed.
+    /// The list loads, but removing a device fails.
     Stays,
 }
 
 impl Listing {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 7] = [
         (Self::Few, "few", "四台"),
-        (Self::Full, "full", "满了"),
+        (Self::Full, "full", "数量已满"),
         (Self::Loading, "loading", "一直在加载"),
-        (Self::Fails, "fails", "取不到"),
+        (Self::Fails, "fails", "加载失败"),
         (Self::Offline, "offline", "没有网络"),
-        (Self::WantsCode, "code", "移除要短信验证"),
-        (Self::Stays, "stays", "移除不掉"),
+        (Self::WantsCode, "code", "移除时需要短信验证"),
+        (Self::Stays, "stays", "无法移除"),
     ];
 }
 

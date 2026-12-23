@@ -1,4 +1,4 @@
-//! Drawn covers, or the ones in the folder `LAPIS_DEV_COVERS` names.
+//! Generated covers, or the images in the folder set in `LAPIS_DEV_COVERS`.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -9,7 +9,7 @@ use bytes::Bytes;
 use image::{ImageFormat, Rgb, RgbImage};
 use lapis_model::{Answer, Error, ErrorKind};
 
-/// The files of the folder, in order of their names.
+/// The images in the folder, sorted by name.
 static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
     let mut files: Vec<_> = std::env::var_os("LAPIS_DEV_COVERS")
         .and_then(|folder| std::fs::read_dir(folder).ok())
@@ -27,39 +27,40 @@ static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
 
 const SIDE: u32 = 320;
 
-/// How pictures come from the network. Those on the disk are there as ever.
+/// How pictures load from the network. Cached pictures are not affected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PictureLine {
     #[default]
     Usual,
-    /// Each takes a while.
+    /// Every picture is delayed.
     Slow,
-    /// One in three fails twice before it comes.
+    /// One in three fails twice before it loads.
     Shaky,
-    /// None comes.
+    /// No picture loads.
     Cut,
 }
 
 impl PictureLine {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 4] = [
-        (Self::Usual, "usual", "平常"),
-        (Self::Slow, "slow", "每张慢 0.8 秒"),
-        (Self::Shaky, "shaky", "三张里有一张先失败两次"),
-        (Self::Cut, "cut", "断线，一张都取不到"),
+        (Self::Usual, "usual", "正常"),
+        (Self::Slow, "slow", "每张延迟 0.8 秒"),
+        (Self::Shaky, "shaky", "每三张有一张先失败两次"),
+        (Self::Cut, "cut", "断网，全部加载失败"),
     ];
 }
 
-/// Where the pictures of the made-up service come from.
+/// The source of the pictures of the made-up service.
 #[derive(Default)]
 pub struct Gallery {
     pub line: PictureLine,
-    /// How often a picture failed.
+    /// How often each picture failed.
     failed: HashMap<Arc<str>, u8>,
 }
 
 impl Gallery {
-    /// How many milliseconds the next answer takes, and what is wrong with it.
+    /// Returns the delay of the next answer in milliseconds, and its error if it
+    /// fails.
     pub fn next(&mut self, address: &Arc<str>) -> (u64, Option<ErrorKind>) {
         match self.line {
             PictureLine::Usual => (0, None),
@@ -83,13 +84,13 @@ impl Gallery {
     }
 }
 
-/// The file behind the address of a made-up picture.
+/// Loads the picture at a made-up address.
 pub fn load(address: Arc<str>) -> Answer<Bytes> {
     Box::pin(async move {
         let missing = || Error::new(ErrorKind::NotFound, address.clone());
         let name = address.strip_prefix("made-up:").ok_or_else(missing)?;
         let picture = match name {
-            // Not quite one colour, like a scanned sleeve.
+            // Not pure white and black, like a scanned sleeve.
             "white" => RgbImage::from_pixel(SIDE, SIDE, Rgb([252, 252, 250])),
             "black" => RgbImage::from_pixel(SIDE, SIDE, Rgb([6, 6, 8])),
             _ => {
@@ -108,7 +109,7 @@ pub fn load(address: Arc<str>) -> Answer<Bytes> {
     })
 }
 
-/// A sleeve in three colours: a ground, a shape on it, and a band.
+/// Draws a sleeve in three colors: a background, a circle and a band.
 fn draw(number: u64) -> RgbImage {
     let hue = (number as f32 * 0.381_966) % 1.;
     let dark = !number.is_multiple_of(3);

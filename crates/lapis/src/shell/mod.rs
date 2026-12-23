@@ -36,10 +36,10 @@ use crate::shell::route::Route;
 
 static META: ComponentMeta = component_meta!("Shell");
 
-/// The main window: its parts, what can cover them, and the keys for all of it.
+/// The main window: its parts, the layers above them, and the window-wide keys.
 pub struct Shell {
     parts: Parts,
-    /// Takes the keyboard focus when the user presses on nothing in particular.
+    /// Takes the keyboard focus when the user clicks empty space.
     focus: FocusHandle,
     settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
@@ -52,7 +52,7 @@ impl Shell {
         lapis_ui::set_title_bar(window, px(TOP_BAR), cx);
         let navigator = navigator::install(route, window, cx);
         let focus = cx.focus_handle();
-        // The keys have to land somewhere from the start.
+        // Key events need a focused element from the start.
         window.focus(&focus, cx);
         let settings = services(cx).settings.clone();
         let engine = &services(cx).engine;
@@ -61,7 +61,7 @@ impl Shell {
         place::begin(window, cx);
         desktop::tell_player(cx);
         let parts = Parts::new(navigator, window, cx);
-        // There is one of each to turn to.
+        // Only one of each exists, so make them available globally.
         parts.sidebar.update(cx, |_, cx| installed::set(cx));
         parts.panel.update(cx, |_, cx| installed::set(cx));
         parts.player.update(cx, |_, cx| installed::set(cx));
@@ -69,7 +69,7 @@ impl Shell {
         search::install(&search, cx);
         Self {
             _watching: [
-                // Without a focus no key would arrive anywhere.
+                // Key events are not delivered while nothing has the focus.
                 cx.on_focus_lost(window, |this, window, cx| {
                     let around = window.focus_lost_restore_target(cx);
                     around.unwrap_or(this.focus.clone()).focus(window, cx);
@@ -98,7 +98,8 @@ impl Shell {
         }
     }
 
-    /// To the page before or after; the full page is one to go back from.
+    /// Goes to the next or previous page. While the full player page is open,
+    /// going back steps back within it and going forward does nothing.
     fn go(&self, forward: bool, cx: &mut Context<Self>) {
         let page = &self.parts.player;
         if page.read(cx).is_open() {
@@ -121,14 +122,14 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         seams::begin_frame(window, cx);
 
-        // What had the focus may be gone, and the keys have to land somewhere.
+        // The focused element may be gone, and key events need one.
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
         let parts = self.parts.draw(window, cx);
         let root = transport::on_keys(parts::ground(cx))
             .id("shell")
-            // A press on nothing in particular takes the focus from a field.
+            // A click on empty space takes the focus away from a text field.
             .track_focus(&self.focus)
             .key_context(keys::SHELL)
             .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go(false, cx)))
@@ -145,7 +146,7 @@ impl Render for Shell {
                     .update(cx, |bar, cx| bar.like(window, cx));
             }))
             .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
-            // Whoever is closer to the focus has had it before.
+            // Elements closer to the focus handle the key first.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let page = &this.parts.player;
                 if event.keystroke.key == "escape" && page.update(cx, PlayerPage::step_back) {
@@ -176,10 +177,11 @@ impl Render for Shell {
             .child(ToastLayer::new())
             .child(TextSelectionLayer)
             .child(parts::window_controls())
-            // Whichever menu or panel is open, above everything else.
+            // Open menus and popovers go above everything else.
             .child(FloatLayer::new())
             .children(seams::overlay(cx));
-        // Beside the shell, so that none of its keys count while it is there.
+        // The onboarding is a sibling of the shell, so that the shell's keys are
+        // inactive while it is open.
         let all = div()
             .relative()
             .size_full()

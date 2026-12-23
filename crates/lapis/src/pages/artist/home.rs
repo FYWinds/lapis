@@ -1,5 +1,4 @@
-//! What an artist is known for: the first songs and albums, and who is like
-//! them.
+//! The overview of an artist: top songs, albums and similar artists.
 
 use gpui::{App, Context, Window, div, prelude::*, px};
 use lapis_model::Artist;
@@ -13,12 +12,12 @@ use crate::things::cards;
 use crate::things::song_marks;
 use crate::words;
 
-/// Albums of so many days are marked as new.
+/// Albums are marked as new for this many days after their release.
 const FRESH: i32 = 45;
-/// Albums on the shelf.
+/// Maximum number of albums on the shelf.
 const SHELF: usize = 14;
-/// How wide a page is from which something else is beside the songs, from
-/// which that is wider, and from which there are two columns of songs.
+/// Minimum page widths for showing the latest release beside the songs, and
+/// for making its column wider.
 const BESIDE: f32 = 640.;
 const ROOMY: f32 = 860.;
 
@@ -41,7 +40,8 @@ impl ArtistPage {
                 .map(|at| {
                     let song = &hot.picks[at].song;
                     let row = hot.row(at, window, cx).rank(at as u32 + 1);
-                    // The artist goes without saying, the others do not.
+                    // Only show the artists if there are others besides the
+                    // one this page is about.
                     if song.artists.len() > 1 {
                         row
                     } else {
@@ -96,8 +96,8 @@ impl ArtistPage {
                 }
                 None => Card::loading(CardShape::Square, width, 0),
             };
-            // The section has the margin of a page, of which there is none
-            // between two columns.
+            // `Section` adds the page margin on both sides. Remove the left
+            // one, which is not needed between two columns.
             div().flex_none().w(px(beside)).child(
                 div().ml(px(-metrics::GUTTER)).child(
                     Section::new("latest", text::artist::latest_release())

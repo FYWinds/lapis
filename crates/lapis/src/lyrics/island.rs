@@ -1,5 +1,5 @@
-//! The island in a corner of the lyrics: a few buttons for how they are shown.
-//! It keeps to the background until the pointer comes near.
+//! The island in a corner of the lyrics: buttons for the display settings. It
+//! stays dimmed until the pointer comes near.
 
 use std::time::Duration;
 
@@ -21,13 +21,13 @@ use crate::{
     text::lyrics as text,
 };
 
-/// The pointer is near from here on.
+/// How close the pointer has to be for the island to light up.
 const NEAR: f32 = 120.;
 const RISE: Duration = Duration::from_millis(320);
 
 pub struct Island {
     lyrics: Entity<CurrentLyrics>,
-    /// The one in the panel is smaller, and has no way to the settings.
+    /// The island in the side panel is smaller and has no settings button.
     compact: bool,
     near: bool,
     anchors: [TipAnchor; 5],
@@ -39,7 +39,7 @@ fn change(cx: &mut App, change: impl FnOnce(&mut Lyrics)) {
     crate::settings::change(cx, |settings| change(&mut settings.lyrics));
 }
 
-/// How far a point is from the nearest edge.
+/// Returns the distance from a point to the bounds, or 0 inside them.
 fn distance(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
     let beyond =
         |from: Pixels, to: Pixels, at: Pixels| (from - at).max(at - to).max(px(0.)).as_f32();
@@ -80,9 +80,9 @@ fn alignment(alignment: LyricAlignment) -> (IconName, &'static str) {
     }
 }
 
-/// One of the buttons.
+/// The properties of a button.
 struct Key {
-    /// Which it is, for where it was drawn and for the focus.
+    /// Index into `anchors` and `focus`.
     at: usize,
     id: &'static str,
     tip: SharedString,
@@ -108,7 +108,7 @@ impl Island {
         }
     }
 
-    /// `act` says what it did.
+    /// `act` returns a message to show at the button, if any.
     fn button(
         &self,
         Key { at, id, tip, color }: Key,

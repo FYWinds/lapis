@@ -1,4 +1,4 @@
-//! Telling the service, and this machine, what was heard.
+//! Reports playback to the service and to the local statistics.
 
 use std::{mem, time::Instant};
 
@@ -7,39 +7,40 @@ use lapis_model::{PlayEvent, PlayMode};
 use super::*;
 use crate::Window;
 
-/// Knows what is heard and for how long.
+/// Tracks what is being played and for how long.
 pub(in crate::player) struct Reporter {
     pub window: Window,
     clock: Arc<dyn Clock>,
     hearing: Option<Hearing>,
-    /// Not told yet.
+    /// Not yet passed to the callback.
     heard: Vec<Heard>,
-    /// This playlist was started, and nothing of it was heard yet.
+    /// A playlist that was started but of which nothing has been audible yet.
     uncounted: Option<PlaylistId>,
     reports: Sender<PlayReport>,
-    /// The other end, to take back what is still there.
+    /// The receiving end, used to discard reports that have not been processed.
     unreported: Receiver<PlayReport>,
 }
 
-/// The current track, once there was sound.
+/// The current track, from the moment it became audible.
 struct Hearing {
-    /// Whom the statistics take it for, and how long it is.
+    /// The track and duration for the local statistics.
     track: Track,
     duration: Duration,
-    /// What the service was told last, if it knows the track.
+    /// The last report sent to the service, if it knows the track.
     report: Option<PlayReport>,
-    /// Since then, up to `since`.
+    /// Listening time since that report, up to `since`.
     listened: Duration,
-    /// What the statistics have not been told, up to `since`.
+    /// Listening time not yet added to the local statistics, up to `since`.
     untold: Duration,
-    /// Since when there is sound without a break.
+    /// When the current uninterrupted stretch of playback started, or was last
+    /// counted.
     since: Option<Instant>,
-    /// It has to be reported again, once there is sound.
+    /// The track has to be reported again once it is audible.
     outdated: bool,
 }
 
 impl Hearing {
-    /// Brings the times up to now.
+    /// Updates the listening times to the current moment.
     fn count(&mut self, now: Instant) {
         if let Some(since) = &mut self.since {
             let more = now.duration_since(*since);
@@ -67,22 +68,22 @@ impl Reporter {
         }
     }
 
-    /// To be called after every change, with whether there is sound now.
+    /// Must be called after every change. `sounds` is whether audio is playing.
     pub fn follow(&mut self, sounds: bool, mode: PlayMode) {
         let now = self.clock.now();
         if let Some(hearing) = &mut self.hearing {
             hearing.count(now);
             hearing.since = sounds.then_some(now);
-            // The mode a track ends in is the one from before the change that
-            // ends it.
+            // Keep the mode up to date here: the final report must contain the
+            // mode from before the change that ends the track.
             if let Some(report) = &mut hearing.report {
                 report.mode = mode;
             }
         }
     }
 
-    /// The current track can be heard from now on, maybe in another quality
-    /// than before. Tells which playlist is to be counted as played.
+    /// Called when the current track becomes audible, possibly after a quality
+    /// change. Returns the playlist whose play count should be increased.
     pub fn started(
         &mut self,
         track: Track,
@@ -110,8 +111,8 @@ impl Reporter {
             .take_if(|playlist| origin == Some(Origin::Playlist(*playlist)))
     }
 
-    /// The current track is not heard any longer. Does nothing if it never was,
-    /// or if that is known.
+    /// Reports the end of the current track. Does nothing if it was never audible
+    /// or its end has already been reported.
     pub fn ended(&mut self, why: PlayEnd) {
         self.tell_heard();
         if let Some(Hearing {
@@ -129,8 +130,8 @@ impl Reporter {
         }
     }
 
-    /// A list from there was started, by a choice of one of its tracks or as a
-    /// whole.
+    /// Called when a list is started. `by_track` is true if the user picked a
+    /// track instead of starting the whole list.
     pub fn list_started(&mut self, origin: Origin, by_track: bool) {
         let is_same = self.plays_from(origin);
         self.ended(if is_same {
@@ -139,14 +140,14 @@ impl Reporter {
             PlayEnd::Replaced
         });
         self.uncounted = match origin {
-            // Another track of the playlist that plays is no new start of it.
+            // Picking another track of the current playlist does not count again.
             Origin::Playlist(id) if !(is_same && by_track) => Some(id),
             _ => None,
         };
     }
 
-    /// Whether what is heard comes from there. Not for places where one list
-    /// looks like another.
+    /// Whether the current track was played from `origin`. Always false for
+    /// origins that do not identify a specific list.
     fn plays_from(&self, origin: Origin) -> bool {
         let is_place = match origin {
             Origin::Playlist(_)
@@ -169,7 +170,7 @@ impl Reporter {
         is_place && report.is_some_and(|report| report.origin == origin)
     }
 
-    /// How long the current track was heard since it was reported.
+    /// Listening time of the current track since it was last reported.
     pub fn listened(&self) -> Duration {
         self.hearing.as_ref().map_or(Duration::ZERO, |hearing| {
             let since = hearing.since;
@@ -178,7 +179,7 @@ impl Reporter {
         })
     }
 
-    /// What the service was told of the current track is no longer right.
+    /// Marks the last report of the current track as out of date.
     pub fn outdate(&mut self) {
         if let Some(hearing) = &mut self.hearing {
             hearing.outdated = true;
@@ -189,8 +190,8 @@ impl Reporter {
         self.hearing.as_ref().is_some_and(|it| it.outdated)
     }
 
-    /// What was played belongs to an account that is no longer there. The
-    /// service would take it for the next one's.
+    /// Discards the reports of the previous account. The service would attribute
+    /// them to the next one.
     pub fn forget_account(&mut self) {
         self.tell_heard();
         if let Some(hearing) = &mut self.hearing {
@@ -200,20 +201,19 @@ impl Reporter {
         while self.unreported.try_recv().is_ok() {}
     }
 
-    /// The current track is not heard any longer, which the service is not
-    /// told.
+    /// Stops tracking the current track without reporting its end to the service.
     pub fn stop(&mut self) {
         self.tell_heard();
         self.hearing = None;
     }
 
-    /// Takes no more reports than there are.
+    /// Accepts no further reports.
     pub fn close(&mut self) {
         self.stop();
         self.reports.close();
     }
 
-    /// Tells the statistics what was heard of the current track so far.
+    /// Adds the listening time so far to the local statistics.
     fn tell_heard(&mut self) {
         let now = self.clock.now();
         let Some(hearing) = &mut self.hearing else {
@@ -234,13 +234,13 @@ impl Reporter {
     }
 
     fn send(&self, report: PlayReport) {
-        // Fails only when the player is about to be gone.
+        // Fails only while the player is being dropped.
         let _ = self.reports.try_send(report);
     }
 }
 
 impl Core {
-    /// The current track can be heard from now on.
+    /// Called when the current track becomes audible.
     pub(super) fn hear(&mut self) {
         let (Some(entry), Some(load)) = (self.queue.current(), self.load()) else {
             return;
@@ -264,7 +264,7 @@ impl Core {
             .unwrap_or_default();
         let report = is_known.then(|| PlayReport {
             event: PlayEvent::Started,
-            // The service is told of what it gave.
+            // Report the track the service provided, which may be a stand-in.
             track: match from_file {
                 true => track,
                 false => self.knowledge.sound_of(track),
@@ -290,7 +290,7 @@ impl Core {
         let backend = self.fetcher.backend.clone();
         let work = async move {
             if let Err(error) = backend.count_playlist_play(playlist).await {
-                log::warn!("a play of a playlist was not counted: {error}");
+                log::warn!("failed to count a playlist play: {error}");
             }
         };
         self.executor.spawn(work).detach();

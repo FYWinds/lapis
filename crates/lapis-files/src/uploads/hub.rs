@@ -1,4 +1,4 @@
-//! The list of uploads, on a thread of its own.
+//! The list of uploads. Runs on its own thread.
 
 use std::{
     cell::{RefCell, RefMut},
@@ -34,16 +34,16 @@ use crate::{
 };
 
 const JOBS: &str = "upload_jobs";
-/// How many files the service may be busy with before no more are sent.
+/// How many files the service may be processing before no more are sent.
 const PROCESSING: usize = 4;
-/// More than any drive has, for a list that does not end.
+/// More pages than any drive has, in case the list never ends.
 const PAGES: usize = 5000;
 
 pub(super) type ProgressMap = Arc<Mutex<HashMap<UploadId, Progress>>>;
 
 type Outcome<T> = Result<T, Failure<Kind>>;
 
-/// What a file is known by in the drive: its name, in lower case, and its size.
+/// Identifies a file in the drive by its lowercase name and its size.
 type Key = (String, u64);
 
 fn key(path: &Path, size: u64) -> Key {
@@ -51,8 +51,8 @@ fn key(path: &Path, size: u64) -> Key {
     (name.to_string_lossy().to_lowercase(), size)
 }
 
-/// A file that is to be in the drive. Records of older versions have to stay
-/// readable: whatever is added here needs a default.
+/// A file to upload. Records of older versions must stay readable: any field added
+/// here needs a default.
 #[derive(Clone, Serialize, Deserialize)]
 struct Outgoing {
     account: UserId,
@@ -62,8 +62,8 @@ struct Outgoing {
 #[derive(Default)]
 struct Sent {
     so_far: u64,
-    /// The most of it that ever was there. What comes up to here may only have
-    /// been found there.
+    /// The highest value of `so_far`. After a restart of the transfer, data up to
+    /// here may already have been on the server.
     most: u64,
 }
 
@@ -101,7 +101,7 @@ struct Drive {
 struct Lists {
     queue: Queue<Outgoing>,
     finished: Vec<Arc<Uploaded>>,
-    /// Not known, or no longer.
+    /// `None` if the contents are unknown or may have changed.
     drive: Option<Drive>,
     looking: Option<Task<()>>,
     opened: Option<Opened>,
@@ -117,7 +117,7 @@ impl Lists {
 pub(super) struct Hub {
     config: UploadsConfig,
     clock: Arc<dyn Clock>,
-    /// Never borrowed while something is waited for.
+    /// Never borrowed across an await point.
     lists: RefCell<Lists>,
     shown: Arc<Shown<UploadsState>>,
     progress: ProgressMap,
@@ -130,7 +130,9 @@ fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Records> {
 
 impl worker::Hub for Hub {
     fn executor(&self) -> Rc<LocalExecutor<'static>> {
-        self.executor.upgrade().expect("this runs on it")
+        self.executor
+            .upgrade()
+            .expect("the executor outlives the hub")
     }
 
     fn database(&self) -> &Database {
@@ -152,7 +154,7 @@ impl worker::Hub for Hub {
 
     async fn close(self: &Rc<Self>) {
         self.stop_busy(None, &UploadState::Paused);
-        // Everything handed to the database before is done after this.
+        // Waits until all earlier database work is done.
         let _ = self.config.database.flush().await;
     }
 }
@@ -186,7 +188,7 @@ impl Hub {
         self.lists.borrow_mut()
     }
 
-    // What is written down.
+    // Saved records.
 
     async fn load(&self) {
         let (loaded, opened) = records::load(&self.config.database, load).await;
@@ -205,7 +207,7 @@ impl Hub {
         }
     }
 
-    /// Whoever has the database tells what went wrong with it.
+    /// Errors are ignored here, because the database reports them itself.
     fn save(&self, ids: &[UploadId]) {
         let rows = self.lists().queue.texts(ids);
         drop(records::save(&self.config.database, JOBS, rows));
@@ -216,7 +218,7 @@ impl Hub {
         drop(records::forget(&self.config.database, JOBS, numbers));
     }
 
-    // What is shown.
+    // Published state.
 
     fn show(&self) {
         let mut lists = self.lists();
@@ -243,9 +245,9 @@ impl Hub {
         });
     }
 
-    // Going on.
+    // Scheduling.
 
-    /// Starts what can be started.
+    /// Starts waiting uploads while there is room.
     fn pump(self: &Rc<Self>) {
         self.skip_known();
         while let Some(id) = self.next() {
@@ -260,7 +262,7 @@ impl Hub {
         self.show();
     }
 
-    /// Takes off the list what is in the drive already.
+    /// Marks waiting files as finished if they are already in the drive.
     fn skip_known(&self) {
         let ids: Vec<_> = {
             let mut guard = self.lists();
@@ -301,25 +303,25 @@ impl Hub {
         if !lists.queue.has_room() || busy.len() >= lists.queue.at_once() + PROCESSING {
             return None;
         }
-        // One that is just like another waits for it, and is known then.
+        // An identical file waits for the running one and is then skipped.
         let is_twin = |entry: &Entry| busy.iter().any(|other| other.key() == entry.key());
         let waiting = lists.queue.waiting().filter(|entry| !is_twin(entry));
         let next = waiting.min_by_key(|entry| entry.turn())?;
         let coming: u64 = busy.iter().map(|entry| entry.row.size).sum();
         if !fits(drive.space, coming.saturating_add(next.row.size)) {
-            let detail = "the drive has no room for the next file";
+            let detail = "the drive has no space for the next file";
             lists.queue.stopped = Some(Failure::new(Kind::DriveFull, detail));
             return None;
         }
         Some(next.id)
     }
 
-    /// Finds out what is in the drive.
+    /// Loads the list of files in the drive.
     async fn look(self: Rc<Self>) {
         let drive = read_drive(&*self.config.cloud).await;
         let failed = {
             let mut lists = self.lists();
-            // This runs in it.
+            // This function runs in that task, so it must not be canceled.
             if let Some(task) = lists.looking.take() {
                 task.detach();
             }
@@ -329,7 +331,7 @@ impl Hub {
                     None
                 }
                 Err(failure) => {
-                    log::warn!("the cloud drive is not known: {}", failure.detail);
+                    log::warn!("the cloud drive could not be listed: {}", failure.detail);
                     lists.queue.stopped = Some(failure.clone());
                     Some(failure.kind)
                 }
@@ -389,7 +391,7 @@ impl Hub {
                     drive.files.insert(key, file.clone());
                     drive.space.used = drive.space.used.saturating_add(size);
                 } else {
-                    // What is being looked at may not have it.
+                    // The list that is being loaded may not include the file.
                     lists.looking = None;
                 }
                 drop(lists);
@@ -408,7 +410,7 @@ impl Hub {
         self.pump();
     }
 
-    /// A file is in the drive.
+    /// Moves a completed upload to the finished files.
     fn keep(&self, id: UploadId, file: CloudFile) {
         let mut lists = self.lists();
         let entries = &mut lists.queue.entries;
@@ -426,7 +428,7 @@ impl Hub {
         self.forget(&[id]);
     }
 
-    /// Ends transfers. The service knows how far they came.
+    /// Stops transfers. The service keeps track of how much it has received.
     fn stop(&self, ids: &[UploadId], state: &UploadState) {
         let tasks = self.lists().queue.halt(ids, state);
         drop(tasks);
@@ -438,7 +440,7 @@ impl Hub {
         self.stop(&busy, state);
     }
 
-    // What the user does.
+    // User actions.
 
     pub fn add(self: &Rc<Self>, files: Vec<Candidate>) -> UploadsAdded {
         let mut added = UploadsAdded::default();
@@ -460,7 +462,7 @@ impl Hub {
                 };
                 added.jobs.push(lists.queue.add(outgoing, file.size, state));
             }
-            // The user may have been there since.
+            // The user may have changed the drive since it was listed.
             lists.drive = None;
         }
         self.save(&added.jobs);
@@ -494,7 +496,7 @@ impl Hub {
         self.pump();
     }
 
-    /// Sends this one now, if need be instead of another.
+    /// Starts this upload now, in place of another one if necessary.
     pub fn first(self: &Rc<Self>, id: UploadId) {
         if !self.lists().queue.put_first(id) {
             return;
@@ -511,7 +513,7 @@ impl Hub {
         self.pump();
     }
 
-    /// Takes back a cancellation, unless the same was asked for again since.
+    /// Undoes a cancellation, unless the same file was added again since.
     pub fn restore_jobs(self: &Rc<Self>, ids: &[UploadId]) {
         {
             let mut lists = self.lists();
@@ -536,7 +538,7 @@ impl Hub {
         if held {
             self.stop_busy(None, &UploadState::Waiting);
         } else {
-            // Something is different now.
+            // The cause of the failure may be gone.
             self.lists().queue.stopped = None;
         }
         self.pump();
@@ -558,7 +560,7 @@ impl Hub {
     }
 }
 
-/// A drive that does not say how large it is has room for everything.
+/// Whether there is room for a file. A capacity of zero means that it is unknown.
 fn fits(space: CloudSpace, size: u64) -> bool {
     space.capacity == 0 || space.used.saturating_add(size) <= space.capacity
 }
@@ -579,7 +581,7 @@ async fn read_drive(cloud: &dyn Cloud) -> Outcome<Drive> {
     }
     Err(Failure::new(
         Kind::Service,
-        "the list of the drive has no end",
+        "the file list of the drive never ends",
     ))
 }
 
@@ -589,9 +591,9 @@ async fn send(hub: &Rc<Hub>, id: UploadId) -> Outcome<CloudFile> {
         let entry = lists.queue.entry(id);
         entry.map(|entry| entry.row.what.path.clone())
     };
-    let path = path.ok_or_else(|| Failure::new(Kind::Service, "the upload was given up"))?;
+    let path = path.ok_or_else(|| Failure::new(Kind::Service, "the upload was cancelled"))?;
     let (size, upload) = unblock(move || prepare(&path)).await?;
-    // It may be another one than when it was added.
+    // The file may have changed since it was added.
     if let Some(entry) = hub.lists().queue.entry(id) {
         entry.row.size = size;
     }
@@ -601,7 +603,7 @@ async fn send(hub: &Rc<Hub>, id: UploadId) -> Outcome<CloudFile> {
             Ok(UploadStep::Sent(sent)) => hub.sent(id, sent),
             Ok(UploadStep::Processing) => hub.processing(id),
             Ok(UploadStep::Done(file)) => return Ok(*file),
-            // There are two limits: one for a file, and one for all of them.
+            // There is a limit for each file and one for the whole drive.
             Err(error) if error.kind == ErrorKind::Limit && error.notice.is_some() => {
                 let space = hub.config.cloud.cloud_files(None).await?.space;
                 let kind = if fits(space, size) {
@@ -625,7 +627,7 @@ fn cannot_read(error: &io::Error) -> Failure<Kind> {
     Failure::new(kind, error.to_string())
 }
 
-/// What the service is told about a file.
+/// Reads the information about a file that the service requires.
 fn prepare(path: &Path) -> Outcome<(u64, Upload)> {
     let size = fs::metadata(path).map_err(|e| cannot_read(&e))?.len();
     let info = tags::read(path).map_err(|e| cannot_read(&e))?;
@@ -639,7 +641,7 @@ fn prepare(path: &Path) -> Outcome<(u64, Upload)> {
 
 fn file_tags(info: FileInfo) -> FileTags {
     let (mut artist, mut album) = (info.tags.artists.first().cloned(), info.tags.album);
-    // A file from the service knows better than its tags whose song it is.
+    // For a file from the service, the note is more reliable than the tags.
     let note = info.note.as_deref().and_then(Note::parse);
     if let Some(song) = note.and_then(|note| note.song()) {
         let noted = song.artists.first().map(|artist| artist.name.clone());
@@ -656,11 +658,11 @@ fn file_tags(info: FileInfo) -> FileTags {
     }
 }
 
-/// A file that was named or found.
+/// A file that was selected directly or found in a directory.
 pub(super) struct Candidate {
     path: PathBuf,
     size: u64,
-    /// Why it cannot go.
+    /// Why the file cannot be uploaded.
     problem: Option<Failure<Kind>>,
 }
 
@@ -669,8 +671,8 @@ fn is_taken(path: &Path) -> bool {
     ending.is_some_and(|ending| ENDINGS.iter().any(|e| ending.eq_ignore_ascii_case(e)))
 }
 
-/// Finds the files that are meant by some paths. Those of a directory are in the
-/// order of their names.
+/// Finds the files to upload for the given paths. The files in a directory are
+/// sorted by path.
 pub(super) fn find(paths: Vec<PathBuf>) -> Vec<Candidate> {
     let mut found = Vec::new();
     for path in paths {
@@ -684,7 +686,7 @@ pub(super) fn find(paths: Vec<PathBuf>) -> Vec<Candidate> {
             Err(error) => Some(cannot_read(error)),
             Ok(_) if !is_taken(&path) => Some(Failure::new(
                 Kind::NotSupported,
-                "not a file the drive takes",
+                "the drive does not support this file type",
             )),
             Ok(_) => None,
         };
@@ -706,8 +708,8 @@ fn inside(dir: PathBuf) -> Vec<Candidate> {
         for entry in entries.into_iter().flatten().flatten() {
             let path = entry.path();
             match entry.file_type() {
-                // Links to directories are not followed: they can lead in
-                // circles.
+                // Links to directories are not followed, because they can form
+                // cycles.
                 Ok(kind) if kind.is_dir() => dirs.push(path),
                 Ok(_) if is_taken(&path) => files.push(Candidate {
                     size: entry.metadata().map_or(0, |meta| meta.len()),

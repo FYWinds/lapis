@@ -2,8 +2,8 @@
 
 ## Building
 
-It takes [rustup](https://rustup.rs), the C++ build tools of Visual Studio and a
-Windows SDK, whose `rc.exe` and `fxc.exe` are used.
+Requires [rustup](https://rustup.rs), the Visual Studio C++ build tools and a
+Windows SDK (the build uses its `rc.exe` and `fxc.exe`).
 
 ```
 cargo run                 # the client
@@ -12,175 +12,176 @@ cargo test --workspace --features lapis/devtools
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`. gpui comes from a fork that
-adds effect layers, glass and shaders of the application and gets over a lost
-graphics device, pinned to one commit through `[patch.crates-io]` in
+adds effect layers, glass, custom shaders and recovery from a lost graphics
+device. The fork is pinned to one commit through `[patch.crates-io]` in
 `Cargo.toml`.
 
-The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
-crates on the terminal. With `--live` they talk to the real service with the
-user's own account; without it they send nothing.
+`lapis-api`, `lapis-player` and `lapis-files` have command-line examples. With
+`--live` they talk to the real service using your own account; without it they
+send nothing.
 
 ## Crates
 
 | Crate | Purpose |
 |---|---|
-| `lapis` | The application: windows, pages, routing, what is in the taskbar and the tray. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet. The rest is sorted by what it is about: `src/app` is what the program has once, `src/data` what is known, `src/playing` what plays, `src/things` what can be done with songs and lists, `src/shell` the frame around the pages |
-| `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
-| `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. Takes care of the proxy, of the sign backend and of which device the service sees. `cargo run -p lapis-api --example console` tries it on the terminal |
-| `lapis-disk` | What everything that keeps files needs: writing them safely, encrypting them for the Windows user, one process at a time, and telling others of changes |
-| `lapis-device` | The device identity shown to the service, derived from the machine or made up |
-| `lapis-player` | The play queue and play modes, and getting the sound of the current song |
-| `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |
-| `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, downloads, and uploads to the cloud drive. `cargo run -p lapis-files --example download` tries a download |
-| `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
-| `lapis-text` | Makes functions of the texts in `locales/` when the client is built, see [Texts](#texts) |
-| `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
-| `lapis-licenses` | The licences of everything that is built into the program, collected at build time |
-| `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
-| `lapis-devtools` | Development mode. Linked only with the `devtools` feature |
-| `lapis-fixtures` | A made-up music service and an output nobody hears, for the development build and for tests |
+| `lapis` | The application. `src/engine` combines the crates below and does not depend on the UI; `src/services.rs` connects it to the UI. `src/app` holds application-wide state, `src/data` loaded data, `src/playing` the player views, `src/things` actions on songs and playlists, `src/shell` the window frame around the pages |
+| `lapis-model` | Shared types: songs, accounts, playback, and `Backend`, the only interface to a music service that the UI uses. No network or UI code |
+| `lapis-api` | The music service implementation of `Backend`: sign-in, library, catalog, search, home page, comments, podcasts, cloud drive, streaming and downloads. Also handles the proxy, the signing service and the device identity. Try it with `cargo run -p lapis-api --example console` |
+| `lapis-disk` | File utilities: atomic writes, encryption for the current Windows user, cross-process locks and change notifications |
+| `lapis-device` | The device identity sent to the service, derived from the hardware or random |
+| `lapis-player` | Play queue, play modes, and loading the audio of the current song |
+| `lapis-audio` | Audio decoding and output: gapless playback, crossfade, loudness normalization, equalizer, output devices. Knows nothing about songs or the network |
+| `lapis-files` | Local music library, tags and lyrics, downloads, and cloud drive uploads. Try a download with `cargo run -p lapis-files --example download` |
+| `lapis-store` | Persistent data: settings in a text file; search history, play history and caches in a database |
+| `lapis-text` | Generates functions from the messages in `locales/` at build time, see [Texts](#texts) |
+| `lapis-ui` | Design tokens and components. Behavior comes from `gpui-base`, styling is defined here |
+| `lapis-licenses` | Licenses of all dependencies, collected at build time |
+| `lapis-experiments` | Temporary experiments declared in code; `src/registry.rs` lists all of them |
+| `lapis-devtools` | Development tools, linked only with the `devtools` feature |
+| `lapis-fixtures` | A mock music service and a silent audio output for the development build and tests |
 | `lapis-dev-bridge` | Client of the development feedback bridge, see [`dev-bridge.md`](dev-bridge.md) |
-| `no-ureq` | Stands in for the HTTP client that Velopack brings along: what lapis loads goes by its own, with the proxy of the user |
-| `lapis-signer-api` | Wire contract between the client and a sign backend: operation codes, message types, error codes |
+| `no-ureq` | Replaces the HTTP client bundled with Velopack; lapis downloads updates with its own client so that the proxy settings apply |
+| `lapis-signer-api` | Protocol between the client and a signing service: operation codes, message types, error codes |
 
 ## Development build
 
-`cargo dev` adds, on top of the client:
+`cargo dev` adds the following to the client:
 
-- **Development panel** (`Ctrl+Shift+D`): override the treatment of any
-  experiment and see the windows follow at once; debug switches.
-- **Pick tool** (`Ctrl+Shift+C`): move the mouse to highlight an element, use
-  the wheel to move between inner and outer elements, click to select. The
-  panel shows which components the element belongs to and where they are
-  defined and used. Write a comment, add it to the list, and send the list to a
-  coding agent that implements [`dev-bridge.md`](dev-bridge.md). Each comment travels with
-  the source locations and a picture of the element.
-- **Component gallery**: a page with the theme, every component in each of its
-  states, and the motion presets side by side. Light or dark and the colour
-  scheme are switched here.
-- **Scripts**: with `LAPIS_DEV_REMOTE` set to a directory, the windows can be
-  worked and pictured from a script. `crates/lapis-devtools/src/remote.rs` lists
-  the commands.
-- The page and the window frame are remembered, so a rebuild and restart comes
-  back to the same place.
+- **Development panel** (`Ctrl+Shift+D`): override experiments, with immediate
+  effect in all windows, and toggle debug options.
+- **Pick tool** (`Ctrl+Shift+C`): hover to highlight an element, use the wheel to
+  move between inner and outer elements, click to select. The panel shows the
+  components the element belongs to and where they are defined and used. Comments
+  can be collected and sent to a coding agent that implements
+  [`dev-bridge.md`](dev-bridge.md), together with source locations and a
+  screenshot of the element.
+- **Component gallery**: a page showing the theme, all components in all states,
+  and the motion presets. Light or dark mode and the accent color can be
+  switched there.
+- **Scripting**: set `LAPIS_DEV_REMOTE` to a directory to control and screenshot
+  the windows from a script. The commands are listed in
+  `crates/lapis-devtools/src/remote.rs`.
+- The current page and window position are restored after a restart.
 
-Its files live in `%LOCALAPPDATA%\lapis\dev` (`LAPIS_DEV_DIR` overrides).
+Development files are stored in `%LOCALAPPDATA%\lapis\dev`; override this with
+`LAPIS_DEV_DIR`.
 
-It talks to the music service like the client does. With `LAPIS_DEV_DATA=made-up`,
-or the choice in the development panel, it makes everything up instead: nothing
-is sent, nothing is heard, and its data is kept in `lapis-made-up` in the
-temporary directory (or in `LAPIS_DEV_DIR`), never in the real place.
+By default the development build uses the real music service. Set
+`LAPIS_DEV_DATA=made-up`, or choose mock data in the development panel, to use
+mock data without network access or sound. Its files are stored in
+`lapis-made-up` in the temporary directory (or in `LAPIS_DEV_DIR`), separate from
+the real data.
 
-## Look
+## Design
 
-Everything visible is defined in `crates/lapis-ui`:
+Styling is defined in `crates/lapis-ui`:
 
-- `theme.rs`: the design tokens. There is a dark and a light palette, chosen
-  by hand or following the system, and a colour scheme is one accent colour
-  on top of either.
-- `motion.rs`: the timing of every animation. Positions and sizes use springs,
-  colours and opacity use timed transitions.
-- `icon.rs`: the icon set, embedded in the binary. The drawings are from
-  [Lucide](https://lucide.dev) (ISC licence, `crates/lapis-ui/assets/LICENSE-lucide`).
-- `logo.rs`: the logo, in the windows and as the pictures the system shows. Its
-  marks in `assets/marks` are our own. After a change to them
-  `cargo run -p lapis-ui --example draw-icon` draws the icon of the program anew.
-- The components: buttons, toggles, checkboxes, sliders, segmented controls
-  and tabs, a select, menus (context and dropdown), popovers, dialogs, toasts,
-  skeletons, avatars, and the larger pieces the shell is made of.
+- `theme.rs`: design tokens. There is a dark and a light palette, selected by the
+  user or by the system setting, combined with an accent color.
+- `motion.rs`: timing of all animations. Positions and sizes use springs; colors
+  and opacity use timed transitions.
+- `icon.rs`: the embedded icon set. Icons are from [Lucide](https://lucide.dev)
+  (ISC license, `crates/lapis-ui/assets/LICENSE-lucide`).
+- `logo.rs`: the logo in the windows and in the system UI. The source artwork is
+  in `assets/marks`. After changing it, regenerate the program icon with
+  `cargo run -p lapis-ui --example draw-icon`.
+- Components: buttons, toggles, checkboxes, sliders, tabs, selects, menus,
+  popovers, dialogs, toasts, skeletons, avatars, and the larger parts of the main
+  window.
 
-The interface font is Segoe UI Variable; Chinese text falls back to Noto Sans
-SC, then Microsoft YaHei UI.
+The interface font is Segoe UI Variable. Chinese text falls back to Noto Sans SC,
+then Microsoft YaHei UI.
 
 ## Texts
 
-What the interface says is not in the code. It is in
-`crates/lapis/locales/zh-CN/*.ftl` (and in `crates/lapis-ui/locales` for what
-components say by themselves), in the format of
-[Fluent](https://projectfluent.org). The build makes a function of each
-message: `common-songs` in `common.ftl` is `text::common::songs(count)`.
-A wrong name or a missing value does not compile, and a message that nobody
-uses is a warning. `crates/lapis-text` has the details.
+Interface texts are [Fluent](https://projectfluent.org) messages in
+`crates/lapis/locales/zh-CN/*.ftl` and, for text built into components, in
+`crates/lapis-ui/locales`. The build generates a function for each message:
+`common-songs` in `common.ftl` becomes `text::common::songs(count)`. A wrong name
+or a missing argument is a compile error, and an unused message is a warning. See
+`crates/lapis-text` for details.
 
-A message is a whole sentence with places in it, never a piece of one. What
-several places say is in `common.ftl`.
+Write whole sentences with placeholders instead of joining fragments. Texts used
+in several places belong in `common.ftl`.
 
-A new language is a new directory with the same files. What it lacks is said in
-Chinese, and the build lists it. Chinese is the only one so far, so the settings
-offer no choice.
+To add a language, add a directory with the same files. Missing messages fall
+back to Chinese and are listed by the build. Chinese is currently the only
+language, so there is no language setting yet.
 
 ## Experiments
 
-An experiment is a temporary choice between ways of doing one thing. Declare it
-in `crates/lapis-experiments/src/registry.rs`; read it with
-`cx.experiment::<T>()`. The first treatment is the default; a release build
-always uses it, a development build can override it. Every experiment states
-when it is to be deleted and a review date, and a test fails once that date has
-passed.
+An experiment is a temporary switch between alternative implementations. Declare
+it in `crates/lapis-experiments/src/registry.rs` and read it with
+`cx.experiment::<T>()`. The first variant is the default. Release builds always
+use the default; development builds can override it. Every experiment has a
+removal condition and a review date, and a test fails once the date has passed.
 
-## Packages
+## Packaging
 
-`packaging/pack.ps1` makes all packages of the version in `Cargo.toml` and puts
-what belongs to its release into `dist/<version>`. It takes PowerShell 7 and a
-.NET SDK, 8 or newer, for `vpk`, which it gets by itself.
+`packaging/pack.ps1` builds all packages of the version in `Cargo.toml` and writes
+the release files to `dist/<version>`. It requires PowerShell 7 and a .NET SDK 8 or
+newer; `vpk` is restored automatically.
 
-With `-Version 0.2.0-canary.12` it makes a preview. Previews are offered to those
-who have chosen them in the settings. Nobody is taken back to a lower version:
-who no longer wants previews keeps the one there is until the next version.
+Use `-Version 0.2.0-canary.12` to build a preview. Previews are offered to users
+who selected the Canary channel in the settings. lapis never downgrades: after
+switching back to the stable channel, the installed preview stays until the next
+stable release.
 
-| Package | Where the program is | Where its data is | Who updates it |
+| Package | Program | Data | Updated by |
 |---|---|---|---|
 | `…-setup.exe` | `%LOCALAPPDATA%\FYWinds.Lapis` | `%LOCALAPPDATA%\lapis` | lapis |
-| `…-portable.zip` | where it was unpacked, in `current` | beside that, in `data` | lapis |
-| `….zip`, `lapis.json` for scoop | up to the package manager or the user | `%LOCALAPPDATA%\lapis` | whoever put it there; lapis only says that there is a new version |
+| `…-portable.zip` | `current` in the extracted folder | `data` in the extracted folder | lapis |
+| `….zip`, `lapis.json` for scoop | chosen by the package manager or the user | `%LOCALAPPDATA%\lapis` | the package manager or the user; lapis only shows that a new version is available |
 
-The first two are made with [Velopack](https://velopack.io), whose `Update.exe`
-puts a new version in the place of the old one. lapis looks for one at the start,
-which can be turned off, and loads it only when asked to: what has changed since
-the version before, or all of it where that is not possible. If it cannot take
-over, the old one starts again.
+The installer and the portable package are built with
+[Velopack](https://velopack.io). lapis checks for updates at startup, which can be
+turned off, and downloads them only on request. It downloads a delta package when
+possible and the full package otherwise. If an update cannot be applied, the
+current version starts again.
 
-Uninstalling removes the program and leaves the data. A portable copy can be
-moved with all it has, but who is signed in is encrypted for the user of the
-computer: somewhere else one has to sign in again.
+Uninstalling keeps the user data. A portable copy can be moved with its data, but
+the session is encrypted for the Windows user, so moving it to another computer
+requires signing in again.
 
-An update is only small if the full `.nupkg` of the version before is in
-`dist/updates` when the new one is packed. After packing on another computer it
-has to be taken from its release first. Before a preview comes whatever is
-released before it, before any other version the last that is no preview. The
-first update of a portable copy is always all of it, as it has nothing to go on
-from.
+To build a delta package, `pack.ps1` needs the full `.nupkg` of the previous
+version in `dist/updates`. If that version was packed on another computer, download
+the file from its release first. A preview is based on the release before it, a
+stable version on the previous stable version. The first update of a portable copy
+always uses the full package because the copy does not include one to apply deltas
+to.
 
-### Trying updates
+### Testing updates
 
-Updates can be tried on one computer, with development builds:
+Updates can be tested locally with development builds:
 
 ```
-packaging/pack.ps1 -Development        # and once more with a higher -Version
-packaging/mock-github.ps1              # answers like GitHub, with what is in dist
+packaging/pack.ps1 -Development        # run again with a higher -Version
+packaging/mock-github.ps1              # serves dist like the GitHub API
 ```
 
-Unpack the portable package of the older version and start its `lapis dev.exe`
-with `LAPIS_DEV_RELEASES` set to the address that the second script prints, and with
-`LAPIS_DEV_DATA=made-up`. `Get-Help packaging/mock-github.ps1 -Detailed` tells
-which failures it can make up. A development build asks nobody for updates
-without that variable.
+Extract the portable package of the older version and start its `lapis dev.exe`
+with `LAPIS_DEV_RELEASES` set to the address printed by the second script and
+`LAPIS_DEV_DATA=made-up`. `Get-Help packaging/mock-github.ps1 -Detailed` lists the
+failures it can simulate. Development builds do not check for updates unless
+`LAPIS_DEV_RELEASES` is set.
 
-## Changes
+## Contributing
 
-Work on a branch and open a pull request: `main` only takes what has passed the
-checks. Pull requests are squashed, so the title of one is what the history says.
-It follows [Conventional Commits](https://www.conventionalcommits.org), with a
-`!` when older versions cannot read the data any more: `feat(store)!: …`.
+Work on a branch and open a pull request. `main` only accepts pull requests that
+pass the checks. They are squash-merged, so the title becomes the commit message.
+Use [Conventional Commits](https://www.conventionalcommits.org), and add `!` when
+older versions can no longer read the data: `feat(store)!: …`.
 
-The text of a release is made of these titles by
-[git-cliff](https://git-cliff.org), and lapis shows the same text for a new
-version. `cliff.toml` says how it looks. To see it without releasing anything:
+## Releases
+
+Release notes are generated from the pull request titles with
+[git-cliff](https://git-cliff.org) (configured in `cliff.toml`). lapis shows the
+same notes for a new version. To preview them:
 
 ```
 packaging/notes.ps1 -Version 0.2.0 -Before 0.1.0     # writes dist/0.2.0/notes.md
 ```
 
-Every commit of `main` is released as a preview, the Canary version. A version is
-released by a tag such as `v0.2.0` on a commit of `main` that has its number in
-`Cargo.toml`. After that the number in `Cargo.toml` goes up.
+Every commit on `main` is published as a Canary release. To publish a stable
+version, push a tag such as `v0.2.0` on a commit of `main` whose `Cargo.toml` has
+that version, then increase the version in `Cargo.toml`.

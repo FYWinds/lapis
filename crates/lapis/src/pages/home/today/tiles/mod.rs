@@ -1,5 +1,5 @@
-//! What stands in the tiles. Every kind can be drawn at all three sizes, so
-//! wherever two of them trade places all tiles are full.
+//! The content of the tiles. Every kind can be drawn in all three sizes, so any
+//! two tiles can swap places and still fill their slots.
 
 mod going;
 mod parts;
@@ -28,23 +28,23 @@ use crate::text::{common, home_today as text};
 
 use self::parts::{Head, Shape, failed, inside, pending, quiet, sub};
 
-/// Shows what only shows under the pointer.
+/// The hover group for controls that are only visible under the pointer.
 pub const GROUP: &str = "tile";
 
-/// What stands in a place: what the user put there, or what lends itself while
-/// that needs an account or the network.
+/// What a slot shows: the tile the user chose, or a replacement when that one
+/// needs an account or the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tile {
     Own(HomeTile),
     SignIn,
     Downloads,
-    /// An album of which something was downloaded.
+    /// An album with at least one downloaded song.
     Kept(AlbumId),
 }
 
 type Text = fn() -> &'static str;
 
-/// The kinds one can choose from, what each is called and what is said of it.
+/// The kinds the user can choose from, each with its icon, name and description.
 pub const KINDS: [(HomeTile, IconName, Text, Text); 9] = [
     (
         HomeTile::Daily,
@@ -97,7 +97,7 @@ pub const KINDS: [(HomeTile, IconName, Text, Text); 9] = [
     ),
 ];
 
-/// A picture and a name for it, where it is not drawn itself.
+/// The icon and name of a tile, for places that do not draw the tile itself.
 pub fn sign(tile: Tile, data: &HomeData, cx: &App) -> (IconName, SharedString) {
     let named = |title: Option<Arc<str>>, other: &'static str| match title {
         Some(title) => title.into(),
@@ -137,7 +137,7 @@ fn playlist_title(id: PlaylistId, data: &HomeData, cx: &App) -> Option<Arc<str>>
         .or_else(|| Some(data.playlist_now(id, cx)?.summary.title.clone()))
 }
 
-/// Where a tile leads, and what of it can be pinned.
+/// The page a tile opens, and what can be pinned from its menu.
 pub fn leads(tile: Tile, data: &HomeData, cx: &App) -> (Option<Route>, Option<lapis_store::Pin>) {
     use lapis_store::Pin;
     match tile {
@@ -164,7 +164,7 @@ fn top_chart(data: &HomeData, cx: &App) -> Option<PlaylistId> {
     data.ordered_charts(cx).first().map(|chart| chart.id)
 }
 
-/// The place a tile is drawn in.
+/// The slot a tile is drawn in.
 pub struct Frame {
     pub size: Size,
     pub w: f32,
@@ -173,11 +173,11 @@ pub struct Frame {
     pub data: Entity<HomeData>,
     pub today: WeakEntity<Today>,
     pub offline: bool,
-    /// Which of the new albums is shown.
+    /// Which new album to show, modulo the number of albums.
     pub release: usize,
 }
 
-/// What is in it, and whether what plays is from it.
+/// The content of a tile, and its playback state if it is the current source.
 pub struct Drawn {
     pub inside: AnyElement,
     pub playing: Option<bool>,

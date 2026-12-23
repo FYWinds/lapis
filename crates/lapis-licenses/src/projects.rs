@@ -1,13 +1,13 @@
-// Written by the build script and read by the library.
+// Shared by the build script, which writes these types, and the library.
 
 use serde::{Deserialize, Serialize};
 
-/// What is used of a project.
+/// Which part of a project the client uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Part {
     Library,
     Icons,
-    /// Code that was taken over into another language.
+    /// Code that was ported to another language.
     Code,
 }
 
@@ -15,18 +15,18 @@ pub enum Part {
 pub struct Project {
     pub name: String,
     pub part: Part,
-    /// As the project says it, like `MIT OR Apache-2.0`.
+    /// As declared by the project, like `MIT OR Apache-2.0`.
     pub license: String,
-    /// Where it comes from.
+    /// Address of the website or the repository.
     pub address: Option<String>,
-    /// Which of the texts. Empty if it came with none.
+    /// Indices into [`Licenses::texts`]. Empty if the project has no text.
     pub texts: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Licenses {
-    /// By name.
+    /// Sorted by name.
     pub projects: Vec<Project>,
-    /// Each one once, though many projects have the same.
+    /// Without duplicates, because many projects share the same text.
     pub texts: Vec<String>,
 }

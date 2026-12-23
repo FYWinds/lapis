@@ -1,4 +1,4 @@
-//! What the pages about podcasts have in common.
+//! Shared parts of the podcast pages.
 
 use gpui::{App, Context, Pixels, Window, div, prelude::*};
 use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary};
@@ -43,8 +43,8 @@ pub fn top_episodes(cx: &mut Context<Asked<Vec<Episode>>>) -> Asked<Vec<Episode>
     )
 }
 
-/// A card that says what a podcast is about. `fresh` is how many episodes came
-/// out since the user last looked.
+/// A podcast card with a description. `fresh` is the number of episodes released
+/// since the user last looked.
 pub fn card(
     podcast: &PodcastSummary,
     fresh: u32,
@@ -61,7 +61,7 @@ pub fn card(
     }
 }
 
-/// What a podcast is about, or else what there is to say of it.
+/// The first line of the description, or [`facts`] if there is none.
 pub fn about(podcast: &PodcastSummary) -> String {
     let text = podcast.description.as_deref().unwrap_or_default();
     let line = text.lines().map(str::trim).find(|line| !line.is_empty());
@@ -76,8 +76,8 @@ pub fn facts(podcast: &PodcastSummary) -> String {
     }
 }
 
-/// Whether the account subscribed to it. `told` is what the service said when
-/// the page asked; what the user did since counts more.
+/// Whether the account is subscribed to the podcast. `told` is what the service
+/// reported when the page loaded. A later change by the user takes precedence.
 pub fn is_subscribed(podcast: &PodcastSummary, told: bool, cx: &App) -> bool {
     let collection = services(cx).collection.read(cx);
     let changed = collection.shelf::<PodcastSummary>().changed(podcast.id.0);
@@ -99,7 +99,8 @@ pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
         .on_click(move |_, _, cx| collection::keep(podcast.clone(), !subscribed, cx))
 }
 
-/// The same on something that opens the podcast: a click on it never does.
+/// Wraps a button inside a clickable element, so that clicking the button never
+/// opens the podcast.
 pub fn subscribe_within(button: Button) -> impl IntoElement {
     div()
         .id("subscribe-room")
@@ -108,13 +109,13 @@ pub fn subscribe_within(button: Button) -> impl IntoElement {
         .child(button)
 }
 
-/// The line that says the most about an episode.
+/// The first non-empty line of the episode description.
 pub fn first_line(episode: &Episode) -> Option<&str> {
     let text = episode.description.as_deref()?;
     text.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
-/// A podcast on a chart, at its place. `about` stands under its name.
+/// A podcast in a chart, ranked `place`. `about` is shown below its title.
 pub fn chart_row(
     podcast: &PodcastSummary,
     place: u32,

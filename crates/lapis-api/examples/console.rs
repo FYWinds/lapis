@@ -1,8 +1,8 @@
-//! Signs in, starts again with the saved session, lists the account's
-//! playlists, opens one, gets the address of one song and downloads it if asked
-//! to, on the terminal.
+//! Signs in, restarts with the saved session, lists the account's playlists,
+//! opens one, gets the URL of a song and optionally downloads it. Runs in the
+//! terminal.
 //!
-//! Sends nothing without `--live`, and logs every request with it.
+//! Sends nothing without `--live`. With it, every request is logged.
 
 mod common;
 
@@ -32,18 +32,18 @@ cargo run -p lapis-api --example console -- [options]
 
   --live            talk to the service; without it nothing is sent
   --refresh         with --live: also exchange the saved session for a new one,
-                    which happens some seconds after the start
-  --data <dir>      where the session and the device identity are kept
+                    which happens a few seconds after the start
+  --data <dir>      the directory for the session and the device identity
                     (default: %LOCALAPPDATA%\\lapis-console)
   --playlist <n>    open the nth playlist (default: 1)
-  --song <n>        get the address of its nth playable song (default: 1)
+  --song <n>        get the URL of its nth playable song (default: 1)
   --quality <name>  standard, higher, exhigh, lossless or hires (default: exhigh)
   --save <file>     also download that song and check it; the file must not exist
-  --sign-out        forget the saved session and stop
+  --sign-out        delete the saved session and exit
 
-Signed requests, when these are set:
-  LAPIS_SIGN_LIBRARY                  absolute path of a sign library
-  LAPIS_SIGN_URL, LAPIS_SIGN_TOKEN    a sign server";
+Requests are signed if these are set:
+  LAPIS_SIGN_LIBRARY                  absolute path of a signing library
+  LAPIS_SIGN_URL, LAPIS_SIGN_TOKEN    URL and token of a signing server";
 
 struct Options {
     live: bool,
@@ -56,8 +56,8 @@ struct Options {
     sign_out: bool,
 }
 
-/// When the refresh of a saved session is over. Leaving in the middle of it
-/// could lose the new one.
+/// When the refresh of a saved session has finished. Exiting before that could
+/// lose the new session.
 const REFRESHED_AFTER: Duration = Duration::from_secs(10);
 
 fn main() -> ExitCode {
@@ -74,7 +74,7 @@ fn run(options: &Options) -> Outcome<()> {
         return Ok(());
     }
     if let Some(path) = options.save.as_ref().filter(|path| path.exists()) {
-        return Err(format!("{} exists already", path.display()).into());
+        return Err(format!("{} already exists", path.display()).into());
     }
     let mut api = start(options.data.clone(), options.refresh, |_| {})?;
     if options.sign_out {
@@ -89,11 +89,11 @@ fn run(options: &Options) -> Outcome<()> {
         }
         None => {
             let account = sign_in(&api)?;
-            println!("Signed in. Starting again with the saved session.");
+            println!("Signed in. Restarting with the saved session.");
             drop(api);
             api = open(options.data.clone(), options.refresh)?;
             if ask(api.account())?.as_ref() != Some(&account) {
-                return Err("the session was not kept".into());
+                return Err("the session was not saved".into());
             }
             account
         }
@@ -111,8 +111,8 @@ fn run(options: &Options) -> Outcome<()> {
 }
 
 fn browse(api: &Api, options: &Options) -> Outcome<()> {
-    // The first request that needs the account: it fails if the service does
-    // not take the session.
+    // The first request that needs the account. It fails if the service does
+    // not accept the session.
     let lists = ask(api.my_playlists())?;
     for (at, list) in lists.iter().enumerate() {
         println!("{}", list_line(at + 1, list));
@@ -128,7 +128,7 @@ fn browse(api: &Api, options: &Options) -> Outcome<()> {
         songs = ask(api.songs(first.map(|entry| entry.song).collect()))?;
     }
     println!(
-        "\n{}: {} entries, {} songs so far",
+        "\n{}: {} entries, {} songs loaded",
         playlist.summary.title,
         playlist.entries.len(),
         songs.len()
@@ -159,7 +159,7 @@ fn browse(api: &Api, options: &Options) -> Outcome<()> {
     Ok(())
 }
 
-/// Downloads the whole file in one go.
+/// Downloads the whole file with one request.
 fn save(api: &Api, media: Media, song: &Song, path: &Path) -> Outcome<()> {
     let mut file = File::create_new(path)
         .map_err(|error| format!("{} cannot be created: {error}", path.display()))?;
@@ -187,10 +187,10 @@ fn save(api: &Api, media: Media, song: &Song, path: &Path) -> Outcome<()> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if expected.as_deref() != Some(&*digest) {
-        return Err("the file is complete, but its MD5 is not the one announced".into());
+        return Err("the file is complete, but its MD5 does not match".into());
     }
     println!(
-        "Saved {size} bytes in {} ms to {}; the MD5 is right.",
+        "Saved {size} bytes in {} ms to {}; the MD5 matches.",
         started.elapsed().as_millis(),
         path.display()
     );
@@ -211,7 +211,7 @@ fn options() -> Result<Options, String> {
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
-        let number = |text: String| text.parse().map_err(|_| format!("{text} is no number"));
+        let number = |text: String| text.parse().map_err(|_| format!("{text} is not a number"));
         match arg.as_str() {
             "--live" => options.live = true,
             "--refresh" => options.refresh = true,
@@ -254,7 +254,7 @@ fn sign_in(api: &Api) -> Outcome<Account> {
             }
             last = Some(step);
         }
-        print!("The code expired or was turned down. Enter for a new one: ");
+        print!("The code expired or was rejected. Press Enter for a new one: ");
         confirm()?;
     }
 }
@@ -263,7 +263,8 @@ fn show(code: &LoginCode) -> Result<(), String> {
     let picture = QrCode::new(code.content.as_bytes())
         .map_err(|error| error.to_string())?
         .render::<Dense1x2>()
-        // Terminals are dark: what is printed is the light part.
+        // Terminals are usually dark, so the printed characters are the light
+        // part.
         .dark_color(Dense1x2::Light)
         .light_color(Dense1x2::Dark)
         .build();
@@ -305,7 +306,7 @@ fn song_line(number: usize, song: &Song) -> String {
     line
 }
 
-/// The address itself works for anybody who has it, so only its host is shown.
+/// The URL works for anyone who has it, so only its host is shown.
 fn media_line(media: &Media) -> String {
     let host = media.url.split('/').nth(2).unwrap_or_default();
     let mut line = format!(
@@ -316,7 +317,7 @@ fn media_line(media: &Media) -> String {
         media.size
     );
     if let Some(trial) = media.trial {
-        line.push_str(&format!("  excerpt {:?} to {:?}", trial.start, trial.end));
+        line.push_str(&format!("  preview {:?} to {:?}", trial.start, trial.end));
     }
     line
 }

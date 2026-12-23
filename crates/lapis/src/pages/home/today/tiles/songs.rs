@@ -1,4 +1,4 @@
-//! Tiles with songs: a list, an album, what is on this machine.
+//! Tiles with songs: playlists, charts, albums and music on this computer.
 
 use std::sync::Arc;
 
@@ -38,13 +38,13 @@ use crate::things::song_rows::Group;
 use crate::things::song_rows::moved;
 use crate::words;
 
-/// Songs that are there as a whole.
+/// A group whose songs are all known.
 struct Set {
     title: &'static str,
     route: Route,
     count: String,
     group: Group,
-    /// Of the first song, in a wide tile.
+    /// A note about the first song, shown in a wide tile.
     foot: Option<SharedString>,
 }
 
@@ -173,7 +173,7 @@ pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
     )
 }
 
-#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
+#[expect(clippy::too_many_arguments, reason = "only has one caller")]
 fn album(
     title: &'static str,
     thing: &Thing,
@@ -271,7 +271,8 @@ fn album(
     drawn(body, playing)
 }
 
-/// A list of which the first songs are known, and all of which plays.
+/// Groups the first songs of a playlist. Rows need `plays_from` to play all of
+/// it.
 fn songs_of(thing: &Thing, songs: Vec<Song>) -> Group {
     Group::new(songs.into_iter().map(Arc::new), thing.source())
 }
@@ -296,7 +297,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
         summary: Summary::Unknown,
     };
     let top: Option<ChartEntry> = known.and_then(|chart| chart.top.first().cloned());
-    // The list of charts tells of the first places of some of them only.
+    // The chart list includes the top entries of only some charts.
     let needs_all = frame.size == Size::Large || top.is_none();
     let asked = frame.data.update(cx, |data, cx| data.playlist(id, cx));
     let whole = match Stand::of(&asked, cx) {
@@ -323,7 +324,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
     let artwork = (top.artwork.clone(), top.song.0);
     let body = match frame.size {
         Size::Large => {
-            let whole = whole.expect("nothing is drawn without it");
+            let whole = whole.expect("a large tile is not drawn without its playlist");
             let ranks: Vec<_> = ranked(&whole).map(|(rank, last, _)| (rank, last)).collect();
             let group = songs_of(&thing, whole.songs);
             let edit = |at: usize, row: SongRow| {
@@ -354,7 +355,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
                     .child(dim(story, cx))
                     .into_any_element()
             });
-            // Who was first before, and where that one is now.
+            // The previous number one and its current rank.
             let tip = whole.as_ref().and_then(|whole| {
                 let mut places = whole.entries.iter().zip(1_u32..);
                 let (entry, rank) =
@@ -499,7 +500,7 @@ pub(super) fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App
     };
     let (title, artwork) = (first.album.name.clone(), first.album.artwork.clone());
     let artists = song_marks::artists(first, cx);
-    // Only what is here plays from it.
+    // Only the downloaded songs are played from here.
     let source = Source {
         origin: Origin::Album(id),
         name: title.clone(),

@@ -7,7 +7,7 @@ use crate::{
     PodcastId, Song, SongId, Track, UserId, UserProfile, UserRef,
 };
 
-/// Other people, and what they say.
+/// Comments and other users.
 pub trait Social: Send + Sync + 'static {
     fn comments(
         &self,
@@ -18,8 +18,8 @@ pub trait Social: Send + Sync + 'static {
 
     fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment>;
 
-    /// Fails with [`NotFound`](crate::ErrorKind::NotFound) when the comment is
-    /// gone.
+    /// Fails with [`NotFound`](crate::ErrorKind::NotFound) if the comment no
+    /// longer exists.
     fn reply_to_comment(
         &self,
         thread: Thread,
@@ -27,36 +27,36 @@ pub trait Social: Send + Sync + 'static {
         text: Arc<str>,
     ) -> Answer<Comment>;
 
-    /// Only one's own. There is no way back.
+    /// Only works for the user's own comments. This cannot be undone.
     fn delete_comment(&self, thread: Thread, comment: CommentId) -> Answer<()>;
 
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()>;
 
-    /// Albums, playlists and podcasts bring theirs along; songs and episodes do
-    /// not.
+    /// Only needed for songs and episodes. Albums, playlists and podcasts already
+    /// include their counts.
     fn reactions(&self, track: Track) -> Answer<Reactions>;
 
     fn user(&self, id: UserId) -> Answer<UserProfile>;
 
-    /// The public ones, those they made and those they subscribed to.
+    /// The user's public playlists, both created and subscribed ones.
     fn user_playlists(&self, id: UserId) -> Answer<Vec<PlaylistSummary>>;
 
-    /// Everybody this user follows.
+    /// All users this user follows.
     fn followed_users(&self, id: UserId) -> Answer<Vec<Person>>;
 
     fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()>;
 
-    /// What somebody played most, the most played first. Not everybody lets
-    /// others see it: [`UserProfile::shows_ranking`].
+    /// The songs a user played most, most played first. Users can hide this
+    /// from others: see [`UserProfile::shows_ranking`].
     fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>>;
 }
 
-/// What comments are about.
+/// The item a comment thread belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Thread {
     Song(SongId),
     Album(AlbumId),
-    /// Charts too.
+    /// Also used for charts.
     Playlist(PlaylistId),
     Episode(EpisodeId),
     Podcast(PodcastId),
@@ -72,13 +72,13 @@ pub enum RankingSpan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RankedSong {
     pub song: Song,
-    /// Within the span.
+    /// Number of plays within the selected time span.
     pub play_count: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CommentOrder {
-    /// The ones people liked. Often only a few, or none.
+    /// The most liked comments. Often there are only a few, or none.
     #[default]
     Hot,
     Latest,
@@ -87,7 +87,7 @@ pub enum CommentOrder {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comments {
     pub page: Page<Comment>,
-    /// All there are in the thread, whatever the order.
+    /// Total number of comments in the thread, regardless of the order.
     pub count: u64,
 }
 
@@ -95,24 +95,24 @@ pub struct Comments {
 pub struct Comment {
     pub id: CommentId,
     pub author: UserRef,
-    /// The author pays for a membership.
+    /// Whether the author has a paid membership.
     #[serde(default)]
     pub by_member: bool,
     pub text: Arc<str>,
     pub posted_at: i64,
-    /// Where it was written from, as the service words it.
+    /// Where the comment was posted from, as worded by the service.
     pub place: Option<Arc<str>>,
     pub like_count: u64,
-    /// By the account.
+    /// Whether the account liked it.
     pub liked: bool,
-    /// What it replies to.
+    /// The comment this one replies to.
     pub quote: Option<Quote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quote {
     pub author: UserRef,
-    /// Missing once that comment was deleted.
+    /// `None` if the quoted comment was deleted.
     pub text: Option<Arc<str>>,
 }
 
@@ -120,6 +120,6 @@ pub struct Quote {
 pub struct Reactions {
     pub comment_count: u64,
     pub like_count: u64,
-    /// By the account.
+    /// Whether the account liked it.
     pub liked: bool,
 }

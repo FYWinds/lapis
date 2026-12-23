@@ -1,4 +1,4 @@
-//! Other people, and what they say.
+//! Users and comments.
 
 use std::sync::Arc;
 
@@ -172,7 +172,7 @@ struct ReactionsRecord {
 #[serde(rename_all = "camelCase")]
 struct UserReply {
     profile: UserRecord,
-    /// Only there for those who are somebody.
+    /// Only present for verified users.
     #[serde(default, deserialize_with = "loose")]
     identify: Option<IdentityRecord>,
     #[serde(default, deserialize_with = "loose")]
@@ -216,7 +216,7 @@ struct RankedRecord {
 }
 
 impl CommentRecord {
-    /// `None` without an author.
+    /// Returns `None` if there is no author.
     fn into_comment(self) -> Option<Comment> {
         let user = self.user?;
         let quote = self.be_replied.items.into_iter().find_map(|quote| {
@@ -244,8 +244,8 @@ fn comments(records: Vec<CommentRecord>) -> Vec<Comment> {
     records.filter_map(CommentRecord::into_comment).collect()
 }
 
-/// How the service calls a thread of comments. What is liked besides comments
-/// goes by the same name.
+/// The service's ID for a comment thread. Likes for anything other than
+/// comments use the same ID.
 pub fn thread_name(thread: Thread) -> String {
     match thread {
         Thread::Song(id) => format!("R_SO_4_{id}"),
@@ -256,8 +256,8 @@ pub fn thread_name(thread: Thread) -> String {
     }
 }
 
-/// A piece of the hot comments. A place among them stands together with the size
-/// of the thread: only the first piece is known to come with that.
+/// A page of hot comments. The cursor also contains the number of comments in
+/// the thread, because only the first page is known to include it.
 fn hot_comments(
     records: List<CommentRecord>,
     offset: u32,
@@ -383,12 +383,13 @@ impl Client {
         self.posted(&reply, text)
     }
 
-    /// The comment the account has just written; what the answer does not say
-    /// about it is known here.
+    /// Returns the comment the account has just written. Data that is missing
+    /// in the answer is filled in here.
     fn posted(&self, reply: &Reply, text: Arc<str>) -> Result<Comment> {
         let record = reply
             .read::<PostedReply>()
-            // It was written. Any other kind would say that it was not.
+            // The comment was posted. Other kinds of error would mean it was
+            // not.
             .map_err(|error| Error::new(ErrorKind::Server, error.detail))?
             .comment;
         let (account, _) = self.signed_in()?;
@@ -479,11 +480,11 @@ impl Client {
         let main = profile.main_auth_type.take().and_then(|main| main.desc);
         let verified_as = text(reply.identify.and_then(|who| who.image_desc)).or(text(main));
         let is_member = profile.is_member();
-        // Accounts of the service itself have a date before all time.
+        // The service's own accounts have an invalid date in the profile.
         let joined_at = profile.create_time.or(reply.create_time);
         let follow_count = profile.follows.unwrap_or_default();
         let person = profile.into_person().ok_or_else(|| {
-            let detail = format!("{}: nobody in the answer", request.label());
+            let detail = format!("{}: no user in the answer", request.label());
             Error::new(ErrorKind::Protocol, detail)
         })?;
         Ok(UserProfile {

@@ -1,4 +1,4 @@
-//! Shows what plays as the activity of the user in Discord, if they want that.
+//! Shows the current track as the user's activity in Discord, if enabled.
 
 mod activity;
 mod client;
@@ -22,35 +22,35 @@ use crate::things::{
     song_actions::{Pick, web_address},
 };
 
-/// The number of the application at Discord that the activity is shown under.
+/// The Discord application ID that the activity is shown under.
 const APPLICATION: &str = "1585186974376132722";
 
-/// How wide a cover Discord gets, in pixels.
+/// Width of the cover sent to Discord, in pixels.
 const COVER: u32 = 400;
 
 struct Discord {
     start: Box<dyn Fn() -> Presence>,
-    /// While the user wants it.
+    /// `None` while the setting is off.
     presence: Option<Presence>,
-    /// What was to be shown last, and of which track.
+    /// The last activity and its track.
     last: Option<(Track, Activity)>,
 }
 
 impl Global for Discord {}
 
-/// Whether there is something to turn on.
+/// Whether the feature is available.
 pub fn is_there(cx: &App) -> bool {
     cx.has_global::<Discord>()
 }
 
-/// Call once, when there are services.
+/// Call once, after the services are set up.
 pub fn start(cx: &mut App) {
     if let Some(place) = seams::discord(APPLICATION, cx) {
         begin(move || Presence::start(place.clone(), Pace::USUAL), cx);
     }
 }
 
-/// `start` starts telling somebody what plays.
+/// `start` creates the presence each time the setting is turned on.
 fn begin(start: impl Fn() -> Presence + 'static, cx: &mut App) {
     cx.set_global(Discord {
         start: Box::new(start),
@@ -64,7 +64,7 @@ fn begin(start: impl Fn() -> Presence + 'static, cx: &mut App) {
     cx.observe(&playback, |_, cx| follow(cx)).detach();
     cx.observe(&settings, |_, cx| follow(cx)).detach();
     cx.on_app_quit(|cx| {
-        // Nothing starts it again.
+        // Removing the global keeps `follow` from starting it again.
         let presence = is_there(cx).then(|| cx.remove_global::<Discord>().presence);
         let leaving = presence.flatten().map(Presence::leave);
         async move {
@@ -94,7 +94,7 @@ fn follow(cx: &mut App) {
     presence.tell(wish);
 }
 
-/// What is to be shown now, and what that leaves for the next time.
+/// The current wish, and the new value of `Discord::last`.
 fn look(cx: &App) -> (Wish, Option<(Track, Activity)>) {
     let last = cx.global::<Discord>().last.clone();
     let playback = services(cx).playback.read(cx);
@@ -104,7 +104,7 @@ fn look(cx: &App) -> (Wish, Option<(Track, Activity)>) {
     };
     let about = match snapshot.state {
         PlayState::Empty => return (Wish::Nothing, None),
-        // It is another one, that nobody has heard yet.
+        // A different track that has not started playing yet.
         PlayState::Paused if last.as_ref().is_none_or(|(last, _)| *last != track) => {
             return (Wish::Nothing, None);
         }
@@ -125,8 +125,8 @@ fn look(cx: &App) -> (Wish, Option<(Track, Activity)>) {
     (Wish::Playing(activity.clone()), Some((track, activity)))
 }
 
-/// `None` while it is not known what it is: until then there is what was known
-/// of the track before.
+/// Returns `None` until the details of `track` are loaded. Until then
+/// `playback` still has those of the previous track.
 fn about(track: Track, playback: &Playback) -> Option<About> {
     if let Some(episode) = playback.episode() {
         return (track == Track::Episode(episode.id)).then(|| About {
@@ -147,7 +147,7 @@ fn about(track: Track, playback: &Playback) -> Option<About> {
         podcast: None,
     };
     let artists: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
-    // What only the user has got is nowhere to be seen for others.
+    // Songs without an ID exist only on the user's side and have no public page.
     let page = pick.id().map(|id| web_address("song", id.0));
     Some(About {
         title: song.title.clone(),

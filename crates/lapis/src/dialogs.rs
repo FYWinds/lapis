@@ -1,5 +1,5 @@
-//! Dialogs that open from anywhere: putting songs into a playlist, making one,
-//! doing away with one, and changing what one says about itself.
+//! Dialogs that can be opened from anywhere: adding songs to a playlist, and
+//! creating, editing and deleting playlists.
 
 mod edit;
 
@@ -27,7 +27,7 @@ use crate::shell::route::Route;
 use crate::text::{common, dialogs};
 use crate::words;
 
-/// How long the name of a playlist may be.
+/// Maximum length of a playlist name, in characters.
 const LONGEST_NAME: usize = 40;
 
 type Saved = Rc<dyn Fn(PlaylistSummary, &mut App)>;
@@ -39,34 +39,35 @@ enum Which {
     New {
         name: Entity<InputState>,
         private: bool,
-        /// It was to be made without a name.
+        /// The user tried to create it without a name.
         is_nameless: bool,
         is_making: bool,
-        /// Go into it as soon as it is there.
+        /// Added to the playlist once it has been created.
         songs: Vec<SongId>,
-        /// It is made for them, and this is told of it.
+        /// Called after `songs` have been saved to the new playlist. Set when
+        /// the playlist is created to save them.
         saving: Option<Saved>,
     },
     Question(Question),
 }
 
-/// Something to be sure about before it is done.
+/// A confirmation dialog.
 pub struct Question {
     pub title: SharedString,
     pub text: SharedString,
     pub yes: SharedString,
-    /// Something is lost by it.
+    /// Whether the user loses something by confirming.
     pub is_danger: bool,
     pub then: Rc<dyn Fn(&mut App)>,
 }
 
-/// Draws whichever of them is open. What was in one stays there while it
-/// closes.
+/// Renders the open dialog. `which` is kept while the dialog closes, so that its
+/// content stays visible during the animation.
 pub struct Dialogs {
     which: Option<Which>,
     is_open: bool,
     edit: Option<Entity<EditPlaylist>>,
-    /// One that a page keeps for itself.
+    /// A dialog owned by a page.
     other: Option<AnyView>,
 }
 
@@ -79,7 +80,7 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
         return dialogs.clone();
     }
     let dialogs = cx.new(|cx| {
-        // The playlists one can choose from.
+        // The dialog lists the playlists from the library.
         let library = services(cx).library.clone();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Dialogs {
@@ -93,7 +94,7 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
     dialogs
 }
 
-/// Goes over everything in the main window but the toasts.
+/// The layer above everything in the main window except the toasts.
 pub fn layer(cx: &mut App) -> AnyView {
     dialogs(cx).into()
 }
@@ -106,7 +107,7 @@ fn open(which: Which, cx: &mut App) {
     });
 }
 
-/// Draws a dialog of somebody else, who knows whether it is open.
+/// Renders a dialog owned by another view, which controls whether it is open.
 pub fn mount(dialog: impl Into<AnyView>, cx: &mut App) {
     let dialog = dialog.into();
     dialogs(cx).update(cx, |this, cx| {
@@ -115,7 +116,7 @@ pub fn mount(dialog: impl Into<AnyView>, cx: &mut App) {
     });
 }
 
-/// Asks which playlist these songs are to go into.
+/// Lets the user choose a playlist to add these songs to.
 pub fn collect(songs: Vec<SongId>, cx: &mut App) {
     if !songs.is_empty() && account::locked(Act::Keep, cx).is_none() {
         open(Which::Collect { songs }, cx);
@@ -128,8 +129,8 @@ pub fn new_playlist(cx: &mut App) {
     }
 }
 
-/// Makes a playlist of these songs, called `title` unless the user says
-/// otherwise. `saved` is told once they are in it.
+/// Opens the dialog to save these songs as a new playlist. `title` is the
+/// suggested name. `saved` is called once the songs have been added.
 pub fn save_as(
     title: &str,
     songs: Vec<SongId>,
@@ -149,7 +150,7 @@ fn make_one(title: &str, songs: Vec<SongId>, saving: Option<Saved>, cx: &mut App
                 .placeholder(dialogs::name_hint())
                 .default_value(title)
         });
-        // What is wrong with it is over once something is typed.
+        // Clear the error as soon as a name is typed.
         cx.observe(&name, |_, cx| {
             dialogs(cx).update(cx, |this, cx| {
                 if let Some(Which::New {
@@ -176,12 +177,13 @@ fn make_one(title: &str, songs: Vec<SongId>, saving: Option<Saved>, cx: &mut App
     });
 }
 
-/// Asks before something is done that is not easily taken back.
+/// Asks for confirmation before an action that is hard to undo.
 pub fn ask(question: Question, cx: &mut App) {
     open(Which::Question(question), cx);
 }
 
-/// Asks before a playlist is deleted. If its page is open, one is led away.
+/// Deletes a playlist after confirmation. If its page is open, it is replaced by
+/// the home page.
 pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
     let question = Question {
         title: dialogs::delete_playlist(&title).into(),
@@ -212,12 +214,12 @@ fn delete(id: PlaylistId, title: Arc<str>, cx: &mut App) {
     .detach();
 }
 
-/// Subscribes to a playlist or gives that up, and says so.
+/// Subscribes to or unsubscribes from a playlist and shows a toast.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     subscribe_to(dialogs::subscribed(), playlist, subscribed, cx);
 }
 
-/// The same for one that goes by another name. `done` is what is said then.
+/// Like [`subscribe`], with `done` as the text of the toast.
 pub fn subscribe_to(done: &'static str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
@@ -257,7 +259,7 @@ fn set_subscribed(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     .detach();
 }
 
-/// Changes the name, the cover and the rest of a playlist of the user's.
+/// Opens the dialog to edit one of the user's own playlists.
 pub fn edit_playlist(playlist: Playlist, cx: &mut App) {
     navigator::in_window(cx, move |window, cx| {
         let edit = cx.new(|cx| EditPlaylist::new(playlist, window, cx));
@@ -265,7 +267,7 @@ pub fn edit_playlist(playlist: Playlist, cx: &mut App) {
     });
 }
 
-/// Shows a dialog again that was closed with changes in it.
+/// Shows an edit dialog again that was closed with unsaved changes.
 fn reopen(edit: Entity<EditPlaylist>, cx: &mut App) {
     edit.update(cx, |edit, cx| edit.show(cx));
     dialogs(cx).update(cx, |this, cx| {
@@ -274,15 +276,15 @@ fn reopen(edit: Entity<EditPlaylist>, cx: &mut App) {
     });
 }
 
-/// How it went to put songs into a playlist.
+/// The result of adding songs to a playlist.
 pub enum Kept {
     Yes,
-    /// They were in there before.
+    /// The songs were already in the playlist.
     Already,
     No(Error),
 }
 
-/// Puts songs into a playlist, and has `then` say how that went.
+/// Adds songs to a playlist and passes the result to `then`.
 pub fn keep(
     playlist: PlaylistId,
     songs: Vec<SongId>,
@@ -309,7 +311,7 @@ pub fn keep(
     .detach();
 }
 
-/// Puts songs into a playlist and says how that went.
+/// Adds songs to a playlist and shows the result in a toast.
 fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
     let (id, title) = (playlist.id, playlist.title.clone());
     keep(id, songs, cx, move |kept, cx| {
@@ -327,7 +329,7 @@ fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
     });
 }
 
-/// The same for a playlist that was made for them.
+/// Adds songs to the playlist that was just created for them.
 fn save_into(made: PlaylistSummary, songs: Vec<SongId>, saved: Saved, cx: &mut App) {
     let library = services(cx).library.clone();
     let change = SongsChange::Add(songs);
@@ -405,7 +407,7 @@ impl Dialogs {
                     }
                 }
                 Err(error) => {
-                    // What was typed is still there to be tried again.
+                    // Keep the dialog open so that the user can try again.
                     if let Some(Which::New { is_making, .. }) = &mut this.which {
                         *is_making = false;
                     }
@@ -417,7 +419,7 @@ impl Dialogs {
         .detach();
     }
 
-    /// The playlists to choose from, and the way to a new one.
+    /// The list of playlists, with an entry to create a new one.
     fn choices(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let library = services(cx).library.clone();
         let playlists: Vec<_> = library.read(cx).own_playlists().cloned().collect();
@@ -603,7 +605,8 @@ impl Render for Dialogs {
                         .description(question.text.clone())
                         .confirm_label(question.yes.clone())
                         .danger(question.is_danger)
-                        // It may ask something else of this very layer.
+                        // Deferred because `then` may open another question in this
+                        // same view.
                         .on_confirm(move |_, cx| {
                             let then = then.clone();
                             cx.defer(move |cx| then(cx));

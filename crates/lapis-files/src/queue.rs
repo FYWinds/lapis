@@ -1,7 +1,7 @@
-//! The list that downloads and uploads wait in until they have their turn.
+//! The queue shared by downloads and uploads.
 //!
-//! It only keeps the books. Whoever owns it starts and ends what is done for
-//! them, shows them and writes them down.
+//! It only tracks state. Its owner starts and stops the transfers, publishes
+//! their state and saves the records.
 
 use std::{
     cmp::Reverse,
@@ -18,38 +18,38 @@ use crate::{
     transfers::{Meter, Reason},
 };
 
-/// A file that cannot be reached this many times in a row is given up, so that
-/// the others get their turn.
+/// After this many network failures in a row, a transfer is marked as failed, so
+/// that the others can continue.
 const OUTAGES: u32 = 3;
 
-/// What has to be known about something to put it into a [`Queue`].
+/// Implemented by the items of a [`Queue`].
 pub(crate) trait Queued: Clone + Serialize + DeserializeOwned {
     type Id: Copy + Eq + Hash + Ord;
     type Failure: Reason;
-    /// What is known about it while the program runs.
+    /// State that is only kept in memory.
     type Now: Default;
 
     fn id(number: u64) -> Self::Id;
     fn number(id: Self::Id) -> u64;
 
-    /// Bytes that are where they should be.
+    /// Bytes that have been transferred.
     fn done(entry: &Entry<Self>) -> u64;
 
-    /// Whether what is done for it can be interrupted at the moment.
+    /// Whether the current work on the entry can be interrupted.
     fn can_stop(_: &Entry<Self>) -> bool {
         true
     }
 }
 
-/// What is written down. Records of older versions have to stay readable:
-/// whatever is added here, or to what is in here, needs a default.
+/// The saved part of an entry. Records of older versions must stay readable:
+/// any field added here or in a nested type needs a default.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub(crate) struct Row<T: Queued> {
     pub state: TransferState<T::Failure>,
-    /// The first to go has the lowest.
+    /// Position in the queue. The entry with the lowest value starts first.
     place: i64,
-    /// In bytes, as far as it is known.
+    /// In bytes. Zero while it is unknown.
     pub size: u64,
     #[serde(flatten)]
     pub what: T,
@@ -76,12 +76,12 @@ impl<T: Queued> Entry<T> {
         }
     }
 
-    /// It has not had its turn.
+    /// Whether the entry is waiting and has no running task.
     pub fn is_waiting(&self) -> bool {
         self.row.state == TransferState::Waiting && !self.is_busy()
     }
 
-    /// Something is done for it.
+    /// Whether a task is running for the entry.
     pub fn is_busy(&self) -> bool {
         self.task.is_some()
     }
@@ -95,7 +95,7 @@ impl<T: Queued> Entry<T> {
         }
     }
 
-    /// It gets somewhere.
+    /// Records transferred bytes and resets the count of network failures.
     pub fn arrived(&mut self, bytes: u64) {
         self.outages = 0;
         self.meter.add(bytes);
@@ -108,15 +108,15 @@ impl<T: Queued> Entry<T> {
 
 pub(crate) struct Queue<T: Queued> {
     pub entries: Vec<Entry<T>>,
-    /// Taken off the list, to be put back.
+    /// Canceled entries, kept so that they can be restored.
     cancelled: HashMap<T::Id, Row<T>>,
     last_id: u64,
-    /// For what comes after all others.
+    /// The place of the next entry added at the end.
     next_place: i64,
     at_once: usize,
-    /// Nothing begins as long as this is on.
+    /// While set, no transfer starts.
     pub held: bool,
-    /// Why nothing begins.
+    /// The failure that keeps transfers from starting, if any.
     pub stopped: Option<Failure<T::Failure>>,
 }
 
@@ -143,9 +143,9 @@ impl<T: Queued> Queue<T> {
         self.at_once
     }
 
-    // What is in it.
+    // Contents.
 
-    /// This number was given to something.
+    /// Marks an id as used, so that [`Self::next_number`] stays above it.
     pub fn saw(&mut self, number: u64) {
         self.last_id = self.last_id.max(number);
     }
@@ -154,13 +154,13 @@ impl<T: Queued> Queue<T> {
         paths::next_id(&mut self.last_id)
     }
 
-    /// Something from the last time.
+    /// Adds an entry that was saved earlier.
     pub fn load(&mut self, id: T::Id, row: Row<T>) {
         self.saw(T::number(id));
         self.push(id, row);
     }
 
-    /// Something new, after all others.
+    /// Adds a new entry at the end.
     pub fn add(&mut self, what: T, size: u64, state: TransferState<T::Failure>) -> T::Id {
         let id = T::id(self.next_number());
         let row = Row {
@@ -178,7 +178,7 @@ impl<T: Queued> Queue<T> {
         self.entries.push(Entry::new(id, row));
     }
 
-    /// How these are written down.
+    /// Serializes the rows of these entries.
     pub fn texts(&self, ids: &[T::Id]) -> Records {
         let ids: HashSet<_> = ids.iter().collect();
         let rows = self.entries.iter().filter(|entry| ids.contains(&entry.id));
@@ -193,7 +193,7 @@ impl<T: Queued> Queue<T> {
         self.entries.sort_by_key(Entry::turn);
     }
 
-    /// The ones of these, or of all, that are in a state like this.
+    /// Returns the entries whose state matches `fits`, out of `ids` or of all.
     pub fn which(
         &self,
         ids: Option<Vec<T::Id>>,
@@ -206,8 +206,8 @@ impl<T: Queued> Queue<T> {
         wanted.map(|entry| entry.id).collect()
     }
 
-    /// The ones that the user can go on with. Failures only if they are asked
-    /// for.
+    /// Returns the entries that can be resumed. Failed ones are only included if
+    /// they are listed in `ids`.
     pub fn which_stand(&self, ids: Option<Vec<T::Id>>) -> Vec<T::Id> {
         let all = ids.is_none();
         self.which(ids, |state| match state {
@@ -224,7 +224,7 @@ impl<T: Queued> Queue<T> {
         )
     }
 
-    // Whose turn it is.
+    // Scheduling.
 
     pub fn goes_on(&self) -> bool {
         !self.held && self.stopped.is_none()
@@ -255,15 +255,15 @@ impl<T: Queued> Queue<T> {
         }
     }
 
-    /// For what is called at the end of the task itself.
+    /// Detaches the task of an entry. Called at the end of the task itself.
     pub fn end(&mut self, id: T::Id) {
         if let Some(task) = self.entry(id).and_then(|entry| entry.task.take()) {
             task.detach();
         }
     }
 
-    /// Has them wait or stand still. Whoever gets the tasks ends them, once
-    /// nothing is borrowed.
+    /// Sets the state of the entries and returns their running tasks. The caller
+    /// drops the tasks to cancel them, once nothing is borrowed any more.
     #[must_use]
     pub fn halt(
         &mut self,
@@ -281,7 +281,7 @@ impl<T: Queued> Queue<T> {
         tasks
     }
 
-    /// Notes what went wrong. True if it is worth another try in a while.
+    /// Records a failure. Returns true if it is worth retrying after a while.
     pub fn fail(&mut self, id: T::Id, failure: Failure<T::Failure>) -> bool {
         let Some(entry) = self.entry(id) else {
             return false;
@@ -301,16 +301,17 @@ impl<T: Queued> Queue<T> {
         is_outage
     }
 
-    /// Whether they go on now that some time has passed.
+    /// Clears a failure that may pass by itself. Returns true if transfers can
+    /// continue.
     pub fn try_again(&mut self) -> bool {
         let passed = |failure: &mut Failure<T::Failure>| failure.kind.passes();
         self.stopped.take_if(passed).is_some()
     }
 
-    // What the user does.
+    // User actions.
 
     pub fn wait_again(&mut self, ids: &[T::Id]) {
-        // Whatever it was, the user thinks that it is better now.
+        // The user expects the problem to be solved, whatever it was.
         self.stopped = None;
         let ids: HashSet<_> = ids.iter().collect();
         for entry in &mut self.entries {
@@ -321,7 +322,8 @@ impl<T: Queued> Queue<T> {
         }
     }
 
-    /// False if it is not there or has its turn already.
+    /// Moves an entry to the front. Returns false if it does not exist or is
+    /// already running.
     pub fn put_first(&mut self, id: T::Id) -> bool {
         let first = self.entries.iter().map(|entry| entry.row.place).min();
         let Some(entry) = self.entry(id).filter(|entry| !entry.is_busy()) else {
@@ -331,7 +333,8 @@ impl<T: Queued> Queue<T> {
         true
     }
 
-    /// Who would have to make room for one more, if there is none.
+    /// Returns the running entry to stop to make room for another one, or `None`
+    /// if there is still room.
     pub fn last_to_run(&self) -> Option<T::Id> {
         let last = || {
             let running = self.running().filter(|entry| T::can_stop(entry));
@@ -340,7 +343,8 @@ impl<T: Queued> Queue<T> {
         (!self.has_room()).then(last)?.map(|entry| entry.id)
     }
 
-    /// The ones that run although others come first.
+    /// Returns the running entries that exceed the limit, the last in the queue
+    /// first.
     pub fn too_many(&self) -> Vec<T::Id> {
         let mut running: Vec<_> = self.running().collect();
         running.sort_by_key(|entry| Reverse(entry.turn()));
@@ -348,8 +352,8 @@ impl<T: Queued> Queue<T> {
         running.iter().map(|entry| entry.id).collect()
     }
 
-    /// Takes those off the list that nothing is done for, until they are put
-    /// back.
+    /// Removes the entries that are not busy and keeps them for
+    /// [`Self::restore`]. Returns the removed ones.
     pub fn cancel(&mut self, ids: &[T::Id]) -> Vec<T::Id> {
         let ids: HashSet<_> = ids.iter().collect();
         let stopped = self.stopped.as_ref().map(|failure| failure.kind);
@@ -365,7 +369,7 @@ impl<T: Queued> Queue<T> {
             self.cancelled.insert(entry.id, entry.row);
         }
         if self.entries.is_empty() || had_why && !self.entries.iter().any(is_why) {
-            // Nothing is left to try again for the others.
+            // No entry with this failure is left for the user to retry.
             self.stopped = None;
         }
         gone
@@ -379,7 +383,7 @@ impl<T: Queued> Queue<T> {
         self.cancelled.keys().copied().collect()
     }
 
-    /// Puts one back that was cancelled, as it was.
+    /// Puts a canceled entry back in its old place.
     pub fn restore(&mut self, id: T::Id) -> Option<&mut Entry<T>> {
         let row = self.cancelled.remove(&id)?;
         self.push(id, row);

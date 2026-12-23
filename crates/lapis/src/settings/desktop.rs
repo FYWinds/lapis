@@ -1,5 +1,5 @@
-//! The lyrics that float over the desktop. What is chosen here is only kept;
-//! the window they are in goes by it.
+//! The settings of the desktop lyrics. This section only stores them; the lyrics
+//! window applies them.
 
 use gpui::{
     AnyElement, App, Context, Div, Effect, Font, FontWeight, Hsla, IntoElement, SharedString,
@@ -29,7 +29,7 @@ pub struct Content {
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let artwork = crate::services::services(cx).artwork.clone();
-        // One of the colours is that of the cover.
+        // One of the colors is taken from the cover.
         cx.observe(&artwork, |_, _, cx| cx.notify()).detach();
         Self {
             size: Slide::new((20., 72., 2.), &[], setting!(desktop_lyrics.size), cx),
@@ -37,7 +37,7 @@ impl Content {
     }
 }
 
-/// What is sung already is drawn in this.
+/// The color of the part that has already been sung.
 fn lit(color: LyricColor, cx: &App) -> Hsla {
     let cover = Now::get(cx).and_then(|now| now.palette(cx));
     Ink::new(color, cover.as_ref()).lit
@@ -45,15 +45,15 @@ fn lit(color: LyricColor, cx: &App) -> Hsla {
 
 struct Sample {
     script: Script,
-    /// What is sung, and what is not.
+    /// The part that has been sung, and the rest.
     line: (&'static str, &'static str),
     next: &'static str,
     translation: fn() -> &'static str,
-    /// `None` for a song without it.
+    /// `None` if the song has no romanization.
     romanization: Option<&'static str>,
 }
 
-/// One that is set top to bottom is written with ideographs.
+/// Horizontal lyrics use an English sample, vertical lyrics a Japanese one.
 const ACROSS: Sample = Sample {
     script: Script::Usual,
     line: ("We lit the p", "aper lanterns by the shore"),
@@ -69,7 +69,8 @@ const DOWN: Sample = Sample {
     romanization: Some("yoake mae no eki de"),
 };
 
-/// A line of text with what makes it readable on anything.
+/// A line of text with an optional outline that keeps it readable on any
+/// background.
 struct Words {
     sung: SharedString,
     rest: SharedString,
@@ -118,7 +119,8 @@ impl Words {
     }
 
     fn draw(self) -> Div {
-        // The same text a little off in every direction makes a line around it.
+        // Copies of the text, slightly offset in every direction, form the
+        // outline.
         let edge = self.edge.map(|colors| {
             const AROUND: [(f32, f32); 8] = [
                 (-1.5, 0.),
@@ -148,7 +150,6 @@ impl Words {
     }
 }
 
-/// How wide a text is.
 fn width(text: &str, size: f32, weight: FontWeight, window: &Window, cx: &App) -> f32 {
     let mut font = cx.theme().font();
     font.weight = weight;
@@ -167,7 +168,7 @@ fn width(text: &str, size: f32, weight: FontWeight, window: &Window, cx: &App) -
     line.width.as_f32()
 }
 
-/// The lyrics as they will look, on a desktop with a window or two.
+/// Preview of the lyrics on a desktop with two windows.
 fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyElement {
     const TASKBAR: f32 = 12.;
     let is_down = lyrics.direction == LyricDirection::Vertical;
@@ -245,7 +246,7 @@ fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyE
     };
     let text = div().absolute().flex();
     let text = if is_down {
-        // The first line is the one on the right, as in a book.
+        // The first line is on the right, as in a book.
         text.flex_row_reverse()
             .right(px(24.))
             .top(px(12.))
@@ -337,7 +338,8 @@ impl Shows for Content {
                 .iter()
                 .map(|&it| (it, ink::name(it).into(), lit(it, cx)))
                 .collect();
-            // White on a light page, or dark on a dark one, is not seen.
+            // Without the ring, white would be invisible on a light page and
+            // dark ink on a dark one.
             let ring = cx.theme().ink(0.5);
             dots(
                 "desktop-color",

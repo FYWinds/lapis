@@ -1,4 +1,4 @@
-//! An icon that turns into another one when it changes.
+//! An icon that animates into another one when it changes.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,14 +18,14 @@ use crate::{Icon, IconName, motion};
 /// How a [`MorphIcon`] gets from one icon to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MorphStyle {
-    /// Lines both icons have stay where they are and only the rest is drawn
-    /// or taken back. Without such lines the old icon sinks away while the new
+    /// Lines shared by both icons stay in place and only the others are drawn
+    /// or erased. Without shared lines, the old icon shrinks away while the new
     /// one springs in.
     #[default]
     Replace,
-    /// Both at once, blurred halfway.
+    /// Cross-fades both icons, blurred halfway through.
     Blur,
-    /// The old lines are taken back along their paths and the new ones drawn.
+    /// Erases the old lines along their paths and draws the new ones.
     Draw,
 }
 
@@ -40,7 +40,7 @@ impl MorphStyle {
         }
     }
 
-    /// Stable identifier, for storing the choice.
+    /// Stable identifier for saving the choice.
     pub fn id(self) -> &'static str {
         match self {
             Self::Replace => "replace",
@@ -54,20 +54,20 @@ impl MorphStyle {
     }
 }
 
-/// Lucide draws on a square of this side, with lines this thick.
+/// Lucide icons are drawn on a square grid of this size, with this line width.
 const GRID: f32 = 24.;
 const THICKNESS: f32 = 2.;
 
 /// One line of an icon.
 struct Stroke {
-    /// The source it was read from, to tell the same line in two icons.
+    /// The SVG path data, to recognize the same line in two icons.
     source: String,
     segments: Vec<(PathSeg, f64)>,
     length: f64,
 }
 
-/// The lines of an icon whose drawing consists of paths only, as those of the
-/// play modes do.
+/// Returns the lines of an icon. Only paths are supported, which is all the
+/// play mode icons consist of.
 fn strokes(icon: IconName) -> Vec<Stroke> {
     icon.source()
         .split("<path")
@@ -88,7 +88,7 @@ fn strokes(icon: IconName) -> Vec<Stroke> {
         .collect()
 }
 
-/// One line of an icon at one moment.
+/// The state of one line of an icon during an animation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Line {
     /// How far it is drawn, from 0 to 1.
@@ -106,7 +106,7 @@ impl Line {
         opacity: 0.,
     };
 
-    /// On its way in: it fades in with its first stretch.
+    /// A line being drawn, which fades in at the start.
     fn drawing(done: f32) -> Self {
         Self {
             drawn: done,
@@ -114,7 +114,7 @@ impl Line {
         }
     }
 
-    /// Taken back along its path, from how it was.
+    /// Erases the line along its path, starting from its current state.
     fn erasing(self, gone: f32) -> Self {
         Self {
             drawn: self.drawn * (1. - gone),
@@ -123,7 +123,7 @@ impl Line {
     }
 }
 
-/// Paints the lines of an icon, each as far as it is drawn.
+/// Paints each line of an icon as far as it is drawn.
 fn paint_strokes(
     strokes: &[Stroke],
     lines: &[Line],
@@ -157,7 +157,7 @@ fn paint_strokes(
                 segment.subsegment(0.0..segment.inv_arclen(left, 0.01))
             };
             left -= length;
-            // Another subpath of the same line starts somewhere else.
+            // The next subpath of the same line starts somewhere else.
             if end != Some(part.start()) {
                 path.move_to(place(part.start()));
             }
@@ -176,15 +176,15 @@ fn paint_strokes(
     }
 }
 
-/// How an icon looks at one moment.
+/// The appearance of an icon during an animation.
 #[derive(Debug, Clone, PartialEq)]
 struct Look {
     opacity: f32,
     scale: f32,
     blur: f32,
-    /// Downwards.
+    /// Vertical offset; positive is down.
     shift: f32,
-    /// Of an icon that is not whole.
+    /// Set while the icon is only partly drawn.
     lines: Option<Vec<Line>>,
 }
 
@@ -204,7 +204,7 @@ impl Look {
         }
     }
 
-    /// Between two looks, without their lines.
+    /// Interpolates between two looks, except for the lines.
     fn between(&self, to: &Self, done: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * done;
         Self {
@@ -224,7 +224,8 @@ impl Look {
     }
 }
 
-/// Progress of a step that starts `delay` milliseconds in and takes `length`.
+/// Progress of a step that starts after `delay` and takes `length`, both in
+/// milliseconds.
 fn step(since: f32, delay: f32, length: f32, easing: Easing) -> f32 {
     easing.sample(((since - delay) / length).clamp(0., 1.))
 }
@@ -242,8 +243,8 @@ const SPRINGING: Easing = Easing::CubicBezier {
     y2: 1.,
 };
 
-/// Which lines of `of` are in `with`, too, if there are enough of them for the
-/// others to be drawn around them.
+/// Returns which lines of `of` also occur in `with`, or `None` if there are
+/// fewer than two.
 fn shared(of: &[Stroke], with: &[Stroke]) -> Option<Vec<bool>> {
     let both: Vec<bool> = of
         .iter()
@@ -252,11 +253,11 @@ fn shared(of: &[Stroke], with: &[Stroke]) -> Option<Vec<bool>> {
     (both.iter().filter(|&&both| both).count() >= 2).then_some(both)
 }
 
-/// How the icon that was there gives way to the new one. Decided when that
-/// comes, by what is on screen then.
+/// How the old icon is replaced by the new one. Chosen when the icon changes,
+/// based on what is on screen at that moment.
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
-    /// Lines both have stay; `old` and `new` say which.
+    /// Shared lines stay in place; `old` and `new` mark them in each icon.
     Around {
         old: Vec<bool>,
         new: Vec<bool>,
@@ -278,7 +279,7 @@ impl Change {
         }
     }
 
-    /// Milliseconds until the last line of an icon with so many has come.
+    /// Milliseconds until an icon with this many lines has fully appeared.
     fn length(&self, lines: usize) -> f32 {
         match self {
             Self::Around { .. } | Self::Swap => 340.,
@@ -287,7 +288,7 @@ impl Change {
         }
     }
 
-    /// The new icon this many milliseconds after it began to come.
+    /// The new icon `since` milliseconds after it started to appear.
     fn coming(&self, lines: usize, since: f32) -> Look {
         match self {
             Self::Blur => {
@@ -312,7 +313,7 @@ impl Change {
                 Look::lines(new.iter().map(line).collect())
             }
             Self::Swap => {
-                // In from 0.6, a little too far, and back.
+                // Scales up from 0.6, overshoots slightly and settles.
                 let at = |opacity, scale, blur, shift| Look {
                     opacity,
                     scale,
@@ -338,8 +339,8 @@ impl Change {
         }
     }
 
-    /// The old icon this many milliseconds after it began to leave, from how
-    /// it was then; `None` once it is gone.
+    /// The old icon `since` milliseconds after it started to leave with the
+    /// look `from`; `None` once it is gone.
     fn leaving(&self, from: &Look, lines: usize, since: f32) -> Option<Look> {
         let to = |opacity, scale, blur, shift| Look {
             opacity,
@@ -372,7 +373,7 @@ impl Change {
                 let gone = step(since, 0., 200., OUT);
                 let line = |(index, &stays): (usize, &bool)| {
                     if stays {
-                        // The new icon draws it.
+                        // Drawn as part of the new icon.
                         Line::NONE
                     } else {
                         from.line(index).erasing(gone)
@@ -387,17 +388,17 @@ impl Change {
     }
 }
 
-/// An icon on screen, coming or going.
+/// An icon on screen, which may be appearing or leaving.
 struct Layer {
     icon: IconName,
-    /// Since when it is coming, if it is not simply there.
+    /// When it started to appear; `None` if it is not animated.
     came: Option<(Instant, Rc<Change>)>,
-    /// Since when it is leaving, and how it was then.
+    /// When it started to leave, and its look at that moment.
     left: Option<(Instant, Rc<Change>, Look)>,
 }
 
 impl Layer {
-    /// `None` once it is gone.
+    /// Returns `None` once it is gone.
     fn look(&self, lines: usize, now: Instant) -> Option<Look> {
         let millis = |since: Instant| (now - since).as_secs_f32() * 1000. / motion::pace();
         if let Some((since, change, from)) = &self.left {
@@ -412,9 +413,9 @@ impl Layer {
     }
 }
 
-/// An icon for a button that goes through several states: given another icon it
-/// changes into that one. A change before the last one is over starts from
-/// what is on screen.
+/// An icon for a button with several states: when given another icon, it
+/// animates into that one. A change during an animation continues from what is
+/// on screen.
 #[derive(IntoElement)]
 pub struct MorphIcon {
     id: ElementId,

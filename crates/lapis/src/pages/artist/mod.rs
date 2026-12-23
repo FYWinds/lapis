@@ -1,5 +1,5 @@
-//! An artist: the songs one hears most, the latest album, all songs, all
-//! albums, and who they are. A photo lies behind the top of the page.
+//! An artist page: an overview, all songs, all albums and the biography, with
+//! a photo behind the header.
 
 mod albums;
 mod hero;
@@ -48,11 +48,11 @@ use crate::things::song_rows::Group;
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 
-/// Songs one hears most: so many in a column, and at most two of them.
+/// Top songs per column. There are at most two columns.
 const HOT: usize = 6;
 const TWO_COLUMNS: f32 = 1180.;
 
-/// Rows drawn while nothing is known.
+/// Placeholder rows shown while the songs are loading.
 const PENDING: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,7 @@ fn tabs() -> [(Tab, &'static str); 4] {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SongOrder {
-    /// The only one the service has.
+    /// The only order the service supports.
     Hot,
     New,
     Old,
@@ -107,26 +107,25 @@ impl SongOrder {
 pub struct ArtistPage {
     id: ArtistId,
     asked: Entity<Asked<Arc<Artist>>>,
-    /// What is shown of it.
     artist: Option<Arc<Artist>>,
     hot: Option<Group>,
     songs: Entity<Pieces<Song>>,
     listing: Listing,
-    /// Which songs the list has been told of.
+    /// The [`Pieces::revision`] of the songs in the list.
     listed: usize,
     order: SongOrder,
     albums: Entity<Pieces<AlbumSummary>>,
     choice: Choice,
     shown: Option<Shown>,
-    /// When other albums were chosen.
+    /// When the album filter or order last changed.
     changed: Option<Instant>,
     similar: Entity<Asked<Vec<ArtistSummary>>>,
     photo: Option<(Artwork, Entity<Photo>)>,
     tab: Tab,
     turned: Option<Instant>,
-    /// Where the tabs are when they have come up to the top bar.
+    /// The scroll offset at which the tabs reach the top bar.
     tabs_at: Rc<Cell<Option<Pixels>>>,
-    /// The row that plays is to be shown once all songs are there.
+    /// Scroll to the current track once all songs are loaded.
     shows_playing: bool,
     scroll: PageScroll,
 }
@@ -197,9 +196,9 @@ impl ArtistPage {
         }
     }
 
-    // Getting it.
+    // Loading.
 
-    /// Asks again for all that could not be had.
+    /// Repeats the request for the artist, and the others that failed.
     fn retry(&mut self, cx: &mut Context<Self>) {
         self.asked.update(cx, |asked, cx| asked.again(cx));
         AnyPieces::retry(&self.albums, cx);
@@ -246,8 +245,8 @@ impl ArtistPage {
         }
     }
 
-    /// Nothing but the whole list can be put in order or looked through, so all
-    /// of it is asked for once somebody wants to see it.
+    /// Loads all songs once the user opens the tab, because sorting and
+    /// searching need the whole list.
     fn want_songs(&mut self, cx: &mut Context<Self>) {
         self.songs.update(cx, |songs, cx| songs.all(cx));
         self.songs_came(cx);
@@ -265,8 +264,8 @@ impl ArtistPage {
         let (is_whole, all) = (songs.is_whole(), songs.count());
         let is_coming = !is_whole && songs.error().is_none();
         let awaited = is_coming.then(|| all.unwrap_or(artist.song_count as usize));
-        // Rows in an order of their own would jump about with every piece, so
-        // the list gets the rest of them together.
+        // Sorted rows would jump around with every page of results, so the
+        // remaining songs are added all at once.
         let is_ordered = self.order != SongOrder::Hot && self.listing.songs().is_some();
         if self.listed != songs.revision() && (is_whole || !is_ordered) {
             self.listed = songs.revision();
@@ -302,7 +301,7 @@ impl ArtistPage {
         spec
     }
 
-    // What the header and the tabs offer.
+    // Header and tab actions.
 
     fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
@@ -329,8 +328,8 @@ impl ArtistPage {
         cx.notify();
     }
 
-    /// Other content begins at its top: the tabs stay under the top bar if
-    /// they were beyond it.
+    /// If the tabs were scrolled past the top bar, scrolls back until they are
+    /// right below it, so that new content is shown from its start.
     fn rest_at_tabs(&self) {
         if let Some(at) = self.tabs_at.get() {
             self.scroll.rest_at(at);
@@ -343,7 +342,7 @@ impl ArtistPage {
         self.rest_at_tabs();
     }
 
-    // Drawing.
+    // Rendering.
 
     fn tab_row(&self, artist: &Artist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let songs = self.songs.read(cx).count();
@@ -364,7 +363,7 @@ impl ArtistPage {
             Tab::Albums if albums > 1 => row.tools(self.album_tools(cx)),
             _ => row,
         };
-        // Where they stick when one goes to another tab from further down.
+        // Record where the tabs stick, for switching tabs while scrolled down.
         let (at, scroll) = (self.tabs_at.clone(), self.scroll.clone());
         common::section()
             .relative()
@@ -481,7 +480,7 @@ fn pending_songs(scroll: &PageScroll) -> impl IntoElement + use<> {
     .dense()
 }
 
-/// The page while nothing is known: everything where it will be.
+/// The placeholder for the whole page, with the layout of a loaded one.
 fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
     let page = page_width(window, cx);
     let line = |width: f32, height: f32| Skeleton::bar(px(width), px(height));
@@ -523,7 +522,7 @@ fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// One line in place of a list of which nothing could be had.
+/// A one-line error in place of a list that failed to load.
 fn failed<T: 'static>(name: &str, id: &'static str, list: &Entity<Pieces<T>>) -> gpui::Div {
     let list = list.clone();
     let failed = part::failed(name, id, move |cx| AnyPieces::retry(&list, cx));
@@ -582,8 +581,8 @@ impl Render for ArtistPage {
         let page = match self.artist.clone() {
             Some(artist) => {
                 let summary = &artist.summary;
-                // Its colour is taken from the square picture, which is asked
-                // for here because nothing else on the page may show it.
+                // The tint comes from the square cover. Request it here,
+                // because nothing else on the page may do so.
                 let size = px(HEADLINE_COVER);
                 artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);

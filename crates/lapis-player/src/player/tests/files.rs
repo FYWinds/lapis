@@ -8,12 +8,12 @@ use lapis_model::{
 use super::*;
 use crate::{LocalFile, testing::Shop};
 
-/// A music library that is a folder. Songs are numbered; several may be in one
-/// file.
+/// A music library in a folder. Songs are identified by number, and one file can
+/// contain several.
 struct Folder {
     dir: TempDir,
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
-    /// Of songs of the service.
+    /// Local files of songs from the service.
     copies: Mutex<Vec<(u64, &'static str, Quality)>>,
 }
 
@@ -99,7 +99,7 @@ fn rig(folder: impl Into<Arc<Folder>>) -> Rig {
 
 #[test]
 fn files_of_the_user_play_without_the_service() {
-    // One file with two songs, a second each.
+    // One file with two songs of one second each.
     let mut both = wav(level(5), RATE, 2.0);
     let half = 44 + SECOND as usize;
     both.truncate(half);
@@ -146,7 +146,7 @@ fn files_of_the_user_play_without_the_service() {
     rig.desk.until_silent();
     assert_eq!(songs(&rig.desk.heard()), [5, 6, 7]);
 
-    // Only the one that others know was reported, and nothing was asked.
+    // Only the song with a catalog match was reported, and nothing was requested.
     assert_eq!(rig.calls(), []);
     let reports = rig.backend.0.get().reports.clone();
     let [start, end] = &reports[..] else {
@@ -178,7 +178,7 @@ fn what_was_downloaded_plays_from_there() {
     let rig = rig(folder);
     rig.sell(1..=4, 1.0);
     rig.player.set_mode(PlayMode::Sequence);
-    // The service would not give the first one, and not the last one either.
+    // The service does not provide the first and the last song.
     let list = (1..=4).map(|id| Candidate {
         track: track(id),
         play: match id {
@@ -194,19 +194,19 @@ fn what_was_downloaded_plays_from_there() {
     rig.until_playing();
     let stream = rig.player.snapshot().stream.unwrap();
     assert_eq!(stream.quality, Quality::Higher);
-    // The service has nothing at all of it, and there is no reason to say so.
+    // The service has no version of this song, and that is not shown as an error.
     rig.player.set_quality(Quality::HiRes);
     rig.until("the same file", |core| !core.is_switching());
 
-    // The files that are of no use are loaded.
+    // Songs whose files cannot be played are streamed instead.
     rig.until_next_is(2);
-    rig.until("the song is loaded instead", |core| core.is_next_open());
+    rig.until("the song to be streamed", |core| core.is_next_open());
     rig.desk.allow(Duration::from_secs(60));
     rig.until_state(PlayState::Paused);
     assert_eq!(rig.song(), 3);
     rig.desk.until_silent();
     assert_eq!(songs(&rig.desk.heard()), [7, 2, 3]);
-    // Twice if the other quality was wanted after that.
+    // A song is requested twice if the quality was changed after the first time.
     let mut asked = rig.backend.0.get().media();
     asked.dedup();
     assert_eq!(asked, [2, 3]);
@@ -243,7 +243,7 @@ fn a_song_comes_up_once_it_is_downloaded() {
     rig.until_next_is(3);
 }
 
-/// Song 1 is on this machine and sounds like 7 there.
+/// Song 1 has a local file, which has the level of song 7.
 fn with_a_copy(quality: Quality, setup: Setup) -> Rig {
     let folder = Folder {
         copies: vec![(1, "1.wav", quality)].into(),
@@ -271,7 +271,7 @@ fn a_file_that_is_good_enough_plays_without_a_question() {
     assert_eq!(plays_in(&rig), Quality::ExHigh);
     assert!(rig.backend.0.get().media().is_empty());
 
-    // Nor is there one when the service has nothing better for this account.
+    // The service is not asked either if it has nothing better for this account.
     let mut song = details(1, 0);
     song.access.hears = Some(Quality::ExHigh);
     rig.player.learn([&song]);
@@ -289,21 +289,21 @@ fn a_better_quality_plays_in_place_of_the_file() {
         ..Setup::default()
     };
     let rig = with_a_copy(Quality::Standard, setup);
-    // The other number is that of the sound, not of the file.
+    // The stand-in ID is used for the audio, but the file belongs to song 1.
     let mut song = details(1, 0);
     song.access.stand_in = Some(SongId(2));
     rig.player.learn([&song]);
     rig.play([1]);
     assert_eq!(plays_in(&rig), Quality::ExHigh);
     assert_eq!(rig.backend.0.get().media(), [2]);
-    rig.until("all of it", |_| !better.lock().unwrap().is_empty());
+    rig.until("the complete file", |_| !better.lock().unwrap().is_empty());
     rig.player.pause();
     rig.player.resume();
     rig.hear(0.5);
     assert_eq!(songs(&rig.desk.heard()), [2]);
     let better = better.lock().unwrap();
     let [better] = &better[..] else {
-        panic!("it was told more than once");
+        panic!("expected exactly one callback");
     };
     let qualities = (better.file, better.quality);
     assert_eq!(qualities, (Quality::Standard, Quality::ExHigh));
@@ -337,14 +337,14 @@ fn a_file_plays_when_nothing_better_comes() {
 
 #[test]
 fn a_file_takes_over_when_the_network_does_not_do() {
-    // It does not even answer.
+    // The service does not respond.
     let rig = with_a_copy(Quality::Standard, Setup::default());
     rig.backend.change(|shop| shop.held.insert(1));
     rig.play([1]);
     rig.clock.sleep_over(Duration::from_secs(4));
     assert_eq!(plays_in(&rig), Quality::Standard);
 
-    // Or stops in the middle.
+    // The transfer stops in the middle.
     let rig = with_a_copy(Quality::Standard, Setup::default());
     rig.backend.change(|shop| shop.stop_at.insert(1, SECOND));
     rig.player.set_mode(PlayMode::Sequence);
@@ -357,7 +357,7 @@ fn a_file_takes_over_when_the_network_does_not_do() {
     rig.desk.until_silent();
     let heard = rig.desk.heard();
     assert_eq!(songs(&heard), [1, 7]);
-    // From there on.
+    // The file continues from that position.
     let seconds = heard.iter().filter(|sample| **sample != 0.0).count() as f64 / f64::from(RATE);
     assert!((seconds - 2.0).abs() < 0.1, "{seconds}");
 }
@@ -376,7 +376,7 @@ fn everything_heard_is_told_to_the_statistics() {
     let rig = rig(folder);
     rig.sell([3], 2.0);
     let told_of = rig.heard.clone();
-    // A lock held by a failing test would take all the others along.
+    // Clone the list: a failing assertion must not poison the lock.
     let heard = || told_of.lock().unwrap().clone();
     let told = |track, seconds| Heard {
         track,
@@ -393,13 +393,13 @@ fn everything_heard_is_told_to_the_statistics() {
     rig.player.next();
     assert_eq!(heard(), [told(file(1), 1), told(track(55), 2)]);
 
-    // In another quality it is still the same play.
+    // A quality change does not start a new play.
     rig.until_playing();
     rig.pass(3 * second);
     rig.player.set_quality(Quality::HiRes);
-    rig.until("the answer", |core| !core.is_switching());
+    rig.until("the response", |core| !core.is_switching());
     rig.pass(second);
-    // Whoever signs in takes over the rest.
+    // After a sign-in, the rest counts for the new listener.
     let listener = Listener {
         user: UserId(1),
         membership: Membership::None,
@@ -414,10 +414,10 @@ fn everything_heard_is_told_to_the_statistics() {
     assert_eq!(backend.0.get().reports.len(), reports);
 }
 
-/// One that measures nothing by itself: the test says how loud it all is.
+/// Does not measure anything itself: the test sets the loudness.
 struct Measuring {
     folder: Folder,
-    /// Of the file, then of what else is played.
+    /// For the file first, then for the streamed song.
     answers: Mutex<Vec<async_channel::Sender<Loudness>>>,
 }
 
@@ -456,9 +456,9 @@ impl LocalFiles for Measuring {
     }
 }
 
-/// What is known of the loudness comes after the sound: of a file while it
-/// plays, and of a song that the service says nothing about once all of it is
-/// there.
+/// The measured loudness arrives after playback has started: for a file while it
+/// is playing, and for a song without loudness information once it is fully
+/// loaded.
 #[test]
 fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
     let folder = Folder::new(vec![(1, "1.wav", Part::default(), None)]);
@@ -478,18 +478,18 @@ fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
     let list = [file(1).into(), track(2).into()];
     rig.player.play(list, Some(0), library()).unwrap();
     rig.until_next_is(2);
-    rig.until("both are asked about", |_| {
+    rig.until("both to be measured", |_| {
         files.answers.lock().unwrap().len() == 2
     });
     let gain = |db: f32| 10f32.powf(db / 20.0);
-    // Taken for a song of -9 LUFS, on the way to -16.
+    // Assumed to have -9 LUFS and normalized to -16.
     let is_near = |sample: f32, level: f32| (sample - level).abs() < 2e-3;
     let heard = rig.desk.heard();
     assert!(is_near(heard[heard.len() - 1], level(5) * gain(-7.0)));
 
     files.answer(-12.0);
     files.answer(-17.0);
-    rig.until("both are known", |core| core.loudness() == [-12.0, -17.0]);
+    rig.until("both results", |core| core.loudness() == [-12.0, -17.0]);
     rig.desk.allow(Duration::from_secs(10));
     rig.desk.until_silent();
     let heard = rig.desk.heard();

@@ -1,4 +1,4 @@
-//! Songs and episodes on their way to this machine.
+//! Downloads of songs and episodes.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -47,7 +47,7 @@ const EPISODES: Words = Words {
 
 pub struct DownloadCarrier;
 
-/// Has the user choose another folder for the downloads.
+/// Lets the user choose another download folder.
 pub fn choose_folder(cx: &mut App) {
     let chosen = download_folder::choose(cx);
     cx.spawn(async move |cx| {
@@ -59,7 +59,7 @@ pub fn choose_folder(cx: &mut App) {
     .detach();
 }
 
-/// Why a download did not work, in words.
+/// Describes why a download failed.
 pub fn download_trouble(failure: &Failure, item: &Item, folder: &Path) -> SharedString {
     let notice = failure.notice.clone().map(SharedString::from);
     match failure.kind {
@@ -89,7 +89,7 @@ fn is_about_folder(kind: FailureKind) -> bool {
     )
 }
 
-/// Why no download goes on, and what helps.
+/// Describes why no download can continue, and how to fix it.
 fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
     let waits = |job: &Arc<lapis_files::Job>| job.state.goes_on();
     let has_failed = |kind: FailureKind| {
@@ -188,7 +188,7 @@ impl Carrier for DownloadCarrier {
                 state: LineState::of(&job.state, |failure| LineState::Failed {
                     why: download_trouble(failure, &job.item, &state.folder),
                     can_retry: failure.kind.can_retry(),
-                    // The heading has the same button.
+                    // The header already shows the same button.
                     fix: (is_about_folder(failure.kind) && !is_stuck)
                         .then(|| Fix::new(common::other_folder(), choose_folder)),
                 }),

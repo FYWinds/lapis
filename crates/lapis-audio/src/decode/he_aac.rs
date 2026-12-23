@@ -1,7 +1,9 @@
-//! HE-AAC, which symphonia only knows the plain half of. Windows has a decoder.
+//! Decodes HE-AAC with the decoder that is built into Windows, because
+//! symphonia only decodes the AAC-LC core.
 //!
-//! Its editions without media features have not. There the libraries are missing
-//! as well, so nothing here may link to them: the client would not even start.
+//! Windows editions without media features (N editions) lack both the decoder
+//! and its libraries. Nothing here may link to those libraries, or the client
+//! would not even start there.
 
 use std::{
     ffi::c_void,
@@ -34,7 +36,7 @@ use windows::{
 
 use super::aac::Core;
 
-/// Of Media Foundation, in a second.
+/// Media Foundation time units per second.
 const TICKS: u64 = 10_000_000;
 
 pub(super) struct HeAac {
@@ -44,15 +46,15 @@ pub(super) struct HeAac {
     sample_rate: u32,
     channels: u32,
     drained: bool,
-    /// Ends when all of the above is gone.
+    /// Must be dropped after all of the fields above.
     session: Session,
 }
 
 impl HeAac {
-    /// Fails when Windows has no decoder, or not for such a stream.
+    /// Fails if Windows has no decoder or the decoder rejects this stream.
     pub fn new(core: Core) -> Result<Self> {
         let session = Session::start()?;
-        // SAFETY: plain COM calls with values that live through them.
+        // SAFETY: plain COM calls with values that outlive them.
         let transform: IMFTransform =
             unsafe { CoCreateInstance(&CMSAACDecMFT, None, CLSCTX_INPROC_SERVER)? };
         let input = session.media_type()?;
@@ -90,21 +92,22 @@ impl HeAac {
         self.channels
     }
 
-    /// Forgets what came before, for a jump.
+    /// Discards the decoder state before a seek.
     pub fn reset(&mut self) -> Result<()> {
         self.drained = false;
         // SAFETY: a call on an interface that is alive.
         unsafe { self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0) }
     }
 
-    /// Takes a packet whose first sample has the number `start`. What it holds
-    /// comes out after the next one. Only after `take` had nothing more.
+    /// Queues a packet whose first sample has the number `start`. Its audio is
+    /// available after the next packet is queued. Must only be called after
+    /// `take` returned `None`.
     pub fn put(&mut self, start: u64, packet: &[u8]) -> Result<()> {
-        // The decoder keeps it for a while, so each needs its own.
+        // The decoder holds on to the sample, so every packet needs its own.
         let buffer = self.session.buffer(packet.len() as u32)?;
         let sample = self.session.sample(&buffer)?;
-        // SAFETY: the buffer has room for the packet, and is locked while that is
-        // written into it.
+        // SAFETY: the buffer has room for the packet and is locked while the
+        // packet is written to it.
         unsafe {
             let mut data = ptr::null_mut();
             buffer.Lock(&mut data, None, None)?;
@@ -116,7 +119,7 @@ impl HeAac {
         }
     }
 
-    /// Nothing comes after the packets that were put in.
+    /// Tells the decoder that no more packets follow the queued ones.
     pub fn drain(&mut self) -> Result<()> {
         self.drained = true;
         // SAFETY: a call on an interface that is alive.
@@ -127,12 +130,13 @@ impl HeAac {
         self.drained
     }
 
-    /// Replaces `samples` with those of the next packet, all channels in turn,
-    /// and tells the number of the first one. `None` when it needs more packets.
+    /// Replaces `samples` with the interleaved samples of the next packet and
+    /// returns the number of the first one. Returns `None` if the decoder needs
+    /// more packets.
     pub fn take(&mut self, samples: &mut Vec<f32>) -> Result<Option<u64>> {
         loop {
-            // SAFETY: nothing else uses the buffer meanwhile. The reference in
-            // `output` is given back below, whatever came of it.
+            // SAFETY: nothing else uses the buffer during the call. The
+            // reference in `output` is released below, whatever the result is.
             let result = unsafe {
                 self.buffer.SetCurrentLength(0)?;
                 let mut output = MFT_OUTPUT_DATA_BUFFER {
@@ -156,8 +160,8 @@ impl HeAac {
             }
         }
         samples.clear();
-        // SAFETY: the decoder was told to write floats, and says how many bytes of
-        // them there are. The buffer is locked while they are read.
+        // SAFETY: the output type is float, and the decoder sets the number of
+        // bytes it wrote. The buffer is locked while they are read.
         unsafe {
             let (mut data, mut len) = (ptr::null_mut(), 0);
             self.buffer.Lock(&mut data, None, Some(&mut len))?;
@@ -170,18 +174,18 @@ impl HeAac {
     }
 }
 
-/// What `count` of one unit are in the other, both told by how many make a second.
+/// Converts `count` from one unit to another. Both are given in units per second.
 fn scale(count: u64, from: u64, to: u64) -> u64 {
     let (count, from, to) = (u128::from(count), u128::from(from), u128::from(to));
     ((count * to + from / 2) / from) as u64
 }
 
-/// Makes the decoder give out floats, and tells at which rate and how many
-/// channels. With `like`, only if both are the same as those.
+/// Selects float output and returns its sample rate and channel count. With
+/// `like`, only accepts an output type that has the same two values.
 fn choose_output(transform: &IMFTransform, like: Option<(u32, u32)>) -> Result<(u32, u32)> {
     for index in 0.. {
-        // SAFETY: calls on interfaces that are alive. There is an end to the types,
-        // which is an error.
+        // SAFETY: calls on interfaces that are alive. The loop ends because
+        // there is an error after the last type.
         unsafe {
             let output = transform.GetOutputAvailableType(0, index)?;
             if output.GetGUID(&MF_MT_SUBTYPE)? != MFAudioFormat_Float {
@@ -200,9 +204,9 @@ fn choose_output(transform: &IMFTransform, like: Option<(u32, u32)>) -> Result<(
     Err(MF_E_NO_MORE_TYPES.into())
 }
 
-/// What `HEAACWAVEINFO` has after the `WAVEFORMATEX`, and the configuration as
-/// MP4 files have it. That says that there is SBR, so the decoder need not find
-/// out; whether there is parametric stereo it does find out.
+/// The fields that follow the `WAVEFORMATEX` in `HEAACWAVEINFO`, and then the
+/// same configuration that MP4 files contain. It declares SBR, so the decoder
+/// does not have to detect it. The decoder still detects parametric stereo.
 fn user_data(core: Core) -> [u8; 12 + 10] {
     const SBR: u128 = 5;
     const LC: u128 = 2;
@@ -232,10 +236,10 @@ fn user_data(core: Core) -> [u8; 12 + 10] {
     data
 }
 
-/// Media Foundation and COM are in use.
+/// Keeps Media Foundation and COM initialized.
 struct Session {
     library: &'static Library,
-    /// Threads that have not prepared COM themselves can use it meanwhile.
+    /// Lets threads use COM without initializing it themselves.
     com: CO_MTA_USAGE_COOKIE,
 }
 
@@ -244,10 +248,10 @@ impl Session {
         static LIBRARY: OnceLock<Result<Library>> = OnceLock::new();
         let library = LIBRARY.get_or_init(Library::load).as_ref();
         let library = library.map_err(Clone::clone)?;
-        // SAFETY: the function has this signature. Every start that succeeds is
+        // SAFETY: the function has this signature. Every successful start is
         // followed by a shutdown.
         unsafe { (library.startup)(MF_VERSION, MFSTARTUP_LITE).ok()? };
-        // SAFETY: a plain COM call, taken back when this is dropped.
+        // SAFETY: a plain COM call, undone when this is dropped.
         match unsafe { CoIncrementMTAUsage() } {
             Ok(com) => Ok(Self { library, com }),
             Err(error) => {
@@ -259,7 +263,7 @@ impl Session {
     }
 
     fn media_type(&self) -> Result<IMFMediaType> {
-        // SAFETY: the function has this signature and gives such an interface.
+        // SAFETY: the function has this signature and returns such an interface.
         unsafe { created(|out| (self.library.create_media_type)(out)) }
     }
 
@@ -280,8 +284,8 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // SAFETY: both were started, and nothing made with them is left. There is
-        // nothing to be done if they fail.
+        // SAFETY: both were started, and nothing created with them is left.
+        // Errors are ignored because nothing can be done about them.
         unsafe {
             let _ = CoDecrementMTAUsage(self.com);
             let _ = (self.library.shutdown)();
@@ -291,10 +295,10 @@ impl Drop for Session {
 
 /// # Safety
 ///
-/// If `create` succeeds, it has to give a reference to a `T`.
+/// If `create` succeeds, it must return a valid reference to a `T`.
 unsafe fn created<T: Interface>(create: impl FnOnce(*mut *mut c_void) -> HRESULT) -> Result<T> {
     let mut made = ptr::null_mut();
-    // SAFETY: up to the caller.
+    // SAFETY: guaranteed by the caller.
     unsafe {
         create(&mut made).ok()?;
         Ok(T::from_raw(made))
@@ -307,7 +311,7 @@ type Shutdown = unsafe extern "system" fn() -> HRESULT;
 type Create = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 type CreateBuffer = unsafe extern "system" fn(u32, *mut *mut c_void) -> HRESULT;
 
-/// The functions of `mfplat.dll`. It stays loaded.
+/// Functions from `mfplat.dll`, which is never unloaded.
 struct Library {
     startup: Startup,
     shutdown: Shutdown,
@@ -319,9 +323,9 @@ struct Library {
 impl Library {
     fn load() -> Result<Self> {
         let name = w!("mfplat.dll");
-        // SAFETY: a library of Windows, and from nowhere but its own folder.
+        // SAFETY: a Windows library, loaded only from the system directory.
         let module = unsafe { LoadLibraryExW(name, None, LOAD_LIBRARY_SEARCH_SYSTEM32)? };
-        // SAFETY: these are the signatures the functions are documented with.
+        // SAFETY: these are the documented signatures of the functions.
         unsafe {
             Ok(Self {
                 startup: transmute::<Function, Startup>(function(module, s!("MFStartup"))?),

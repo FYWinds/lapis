@@ -1,6 +1,6 @@
 [package]
 name = "lapis-signer-api"
-description = "Wire contract between the lapis client and a sign backend"
+description = "Wire contract between the lapis client and a signing backend"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

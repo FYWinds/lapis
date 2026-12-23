@@ -8,13 +8,13 @@ use crate::{
 };
 
 pub trait Search: Send + Sync + 'static {
-    /// What everybody searches for, the most wanted first.
+    /// Trending searches, most popular first.
     fn hot_searches(&self) -> Answer<Vec<HotSearch>>;
 
-    /// What to go on with after what was typed so far.
+    /// Completions for the text typed so far.
     fn suggestions(&self, typed: Arc<str>) -> Answer<Suggestions>;
 
-    /// A little of everything.
+    /// The first few results of every kind.
     fn search(&self, query: SearchQuery) -> Answer<SearchOverview>;
 
     fn search_songs(&self, query: SearchQuery, from: Option<Cursor>) -> Answer<Page<Song>>;
@@ -43,13 +43,13 @@ pub trait Search: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SearchQuery {
     pub words: Arc<str>,
-    /// The words are not to be corrected. Comes from a [`Correction`], for who
-    /// insists.
+    /// Disables correction of the search words. Taken from a [`Correction`] when
+    /// the user insists on the original words.
     pub exact: Option<Exact>,
 }
 
 impl SearchQuery {
-    /// The service may correct the words.
+    /// A query that the service may correct.
     pub fn new(words: impl Into<Arc<str>>) -> Self {
         Self {
             words: words.into(),
@@ -58,8 +58,8 @@ impl SearchQuery {
     }
 }
 
-/// What the service wants to hear when its correction is turned down. Means
-/// something only to the backend it came from.
+/// The value to send to the service when the user rejects its correction. Only
+/// valid for the backend it came from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Exact(Arc<str>);
@@ -77,41 +77,42 @@ impl Exact {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HotSearch {
     pub words: Arc<str>,
-    /// Missing for most, and for marks this client does not know.
+    /// `None` for most entries, and for marks this client does not know.
     pub mark: Option<HotMark>,
 }
 
-/// Why the service points a search out.
+/// Why the service highlights a search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HotMark {
     Hot,
     New,
     Recommended,
-    /// More than hot.
+    /// Even more popular than `Hot`.
     Blazing,
     Rising,
-    /// Somebody paid for the place.
+    /// A paid placement.
     Advert,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestions {
     pub words: Vec<Suggestion>,
-    /// To be opened without searching first.
+    /// Items that can be opened directly, without searching first.
     pub direct: Vec<BestMatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestion {
     pub words: Arc<str>,
-    /// The bytes of `words` that match what was typed.
+    /// The byte ranges in `words` that match the typed text.
     #[serde(default)]
     pub hits: Vec<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchOverview {
-    /// When these are the results for other words than the ones asked with.
+    /// Set if the service corrected the words and these are the results for the
+    /// corrected ones.
     pub corrected: Option<Correction>,
     pub best: Option<BestMatch>,
     pub songs: Excerpt<Song>,
@@ -121,13 +122,13 @@ pub struct SearchOverview {
     pub podcasts: Excerpt<PodcastSummary>,
     pub episodes: Excerpt<Episode>,
     pub users: Excerpt<Person>,
-    /// Which of them to show, and in which order: what the words are most likely
-    /// meant for comes first. Each kind of which there is something is in it once.
+    /// The kinds to show, most relevant first. Every kind that has results is
+    /// listed exactly once.
     #[serde(default)]
     pub order: Vec<SearchKind>,
 }
 
-/// What a search can find.
+/// The kinds of search results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SearchKind {
     Songs,
@@ -141,20 +142,20 @@ pub enum SearchKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Correction {
-    /// What was searched for instead.
+    /// The words that were actually searched for.
     pub words: Arc<str>,
-    /// Searches for the words as they were typed.
+    /// A query for the words exactly as typed.
     pub original: SearchQuery,
 }
 
-/// The first few of a list that is asked for separately.
+/// The first few items of a list that has its own request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Excerpt<T> {
     pub items: Vec<T>,
     pub total: Option<u32>,
 }
 
-/// Something the words name.
+/// An item whose name matches the search words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BestMatch {
     Artist(ArtistSummary),
@@ -163,7 +164,7 @@ pub enum BestMatch {
     Podcast(PodcastSummary),
 }
 
-/// A song found by its words.
+/// A song found by its lyrics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LyricMatch {
     pub song: Song,

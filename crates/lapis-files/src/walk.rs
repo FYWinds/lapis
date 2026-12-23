@@ -1,4 +1,4 @@
-//! Going through directories, and hearing of what changes in them.
+//! Scanning directories and watching them for changes.
 
 use std::{
     fs,
@@ -13,18 +13,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
-/// Files are read this many at a time: more helps no disk.
+/// Number of files read in parallel. More does not make any disk faster.
 const READERS: usize = 4;
 
-/// How long a file has to be left alone before it is read: whoever writes it
-/// should be done.
+/// How long a file must stay unchanged before it is read, so that whoever writes
+/// it can finish.
 pub(crate) const SETTLE: Duration = Duration::from_secs(3);
-/// Files that change all the time are read after this many times that.
+/// Files that keep changing are read after this many times [`SETTLE`].
 pub(crate) const PATIENCE: u32 = 5;
-/// How often to look whether folders came or went.
+/// How often to check whether folders appeared or disappeared.
 pub(crate) const LOOK: Duration = Duration::from_secs(15);
 
-/// A file that has the same as before has not changed.
+/// A file whose stamp is the same as before is treated as unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) struct Stamp {
     pub size: u64,
@@ -40,11 +40,11 @@ impl Stamp {
     }
 }
 
-/// Goes through a directory and those below it that `enters` is true for, and
-/// tells of the files in them. `unread` hears of directories that could not be
-/// read.
+/// Walks a directory and all subdirectories for which `enters` returns true, and
+/// calls `file` for every file. `unread` is called for directories that cannot
+/// be read.
 ///
-/// Links to directories are not followed: they can lead in circles.
+/// Links to directories are not followed, because they can form cycles.
 pub(crate) fn walk(
     from: PathBuf,
     mut enters: impl FnMut(&Path) -> bool,
@@ -77,7 +77,7 @@ pub(crate) fn walk(
     }
 }
 
-/// Does something with each of them, several at a time, until `stop` is set.
+/// Processes all items on several threads, until `stop` is set.
 pub(crate) fn each<T: Sync>(all: &[T], stop: &AtomicBool, work: impl Fn(&T) + Sync) {
     let next = AtomicUsize::new(0);
     thread::scope(|scope| {
@@ -94,13 +94,13 @@ pub(crate) fn each<T: Sync>(all: &[T], stop: &AtomicBool, work: impl Fn(&T) + Sy
 }
 
 pub(crate) enum Change {
-    /// With a true if it was made or renamed: then it can be a whole tree.
+    /// True if the path was created or renamed: it may then be a whole tree.
     At(PathBuf, bool),
     /// Changes were missed.
     Missed,
 }
 
-/// Tells of changes in the directories that it is given.
+/// Creates a watcher that calls `tell` for changes in the watched directories.
 pub(crate) fn watcher(tell: impl Fn(Change) + Send + 'static) -> Option<RecommendedWatcher> {
     let heard = move |event: notify::Result<notify::Event>| {
         let event = match event {

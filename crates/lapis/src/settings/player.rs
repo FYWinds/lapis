@@ -1,5 +1,5 @@
-//! The page of the current song, the lyrics in it and in the panel, and where
-//! a song goes that is to be heard next.
+//! The page of the current song, the lyrics there and in the panel, and where
+//! "play next" inserts songs into the queue.
 
 use gpui::{
     App, Context, Font, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window,
@@ -37,9 +37,9 @@ const MODES: [IconName; 4] = [
 ];
 
 pub struct Content {
-    /// Those that are on this machine.
+    /// The fonts that are installed on this machine.
     fonts: Vec<LyricFont>,
-    /// How often the icon of each animation has changed.
+    /// How many times the sample icon of each animation has changed.
     turns: [usize; ANIMATIONS.len()],
     _looking: Task<()>,
 }
@@ -47,7 +47,7 @@ pub struct Content {
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let playback = services(cx).playback.clone();
-        // The pictures show the cover of what plays.
+        // The previews show the cover of the current track.
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         let fonts = cx.text_system().clone();
@@ -62,7 +62,7 @@ impl Content {
                         .iter()
                         .copied()
                         .filter(|font| {
-                            // The system lists them by their names in its language.
+                            // The system lists fonts by their localised names.
                             let is = |name: &String| {
                                 let name = Some(name.as_str());
                                 name == family(*font) || name == chinese_name(*font)
@@ -77,7 +77,8 @@ impl Content {
     }
 }
 
-/// What a Chinese system calls it, whatever the language here is.
+/// The name of the font on a Chinese system, regardless of the language of the
+/// app.
 fn chinese_name(font: LyricFont) -> Option<&'static str> {
     Some(match font {
         LyricFont::Interface => return None,
@@ -108,7 +109,7 @@ pub fn style_name(style: PageStyle) -> &'static str {
 
 struct Line {
     text: &'static str,
-    /// How much of it is sung already, in bytes.
+    /// The length of the part that has already been sung, in bytes.
     sung: usize,
     romanization: &'static str,
     translation: Say,
@@ -129,7 +130,7 @@ const LINES: [Line; 2] = [
     },
 ];
 
-/// A line in the middle of being sung.
+/// A line that is partly sung, highlighted word by word.
 fn sung(
     line: &Line,
     size: Pixels,
@@ -187,7 +188,7 @@ fn sung(
     .h(height)
 }
 
-/// Two lines the way the lyrics will look.
+/// Preview of the lyrics with two lines.
 fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let size = match lyrics.size {

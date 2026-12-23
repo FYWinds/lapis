@@ -1,13 +1,13 @@
-//! What a search finds. Some words are made for something special:
+//! Search results. Some queries show special cases:
 //!
 //! - `北到电台` is corrected to `北岛电台`;
 //! - `旧城合唱团` finds only songs and an album;
 //! - `没有这回事` finds nothing;
-//! - `断线` finds a lot, but what comes after the first of it fails once;
-//! - `不数数` does not say how much there is.
+//! - `断线` finds many results, but loading each further page fails once;
+//! - `不数数` does not return the number of results.
 //!
-//! What is meant best follows from the kinds in the words: `专辑`, `歌单`,
-//! `播客`.
+//! The kind of the best match depends on these words in the query: `专辑`,
+//! `歌单`, `播客`.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -99,7 +99,7 @@ fn seed(words: &str) -> u64 {
         .fold(7, |seed, byte| mix(seed ^ u64::from(byte)))
 }
 
-/// What the words are taken for.
+/// The words that are searched for, after correction.
 fn meant(query: &SearchQuery) -> Arc<str> {
     if &*query.words == WRONG && query.exact.is_none() {
         return RIGHT.into();
@@ -107,7 +107,7 @@ fn meant(query: &SearchQuery) -> Arc<str> {
     query.words.clone()
 }
 
-/// How many of a kind there are. The last one is of lyrics.
+/// The number of results of a kind. `None` stands for lyrics.
 fn count(words: &str, kind: Option<SearchKind>) -> u64 {
     if words.contains("没有这回事") || words == WRONG {
         return 0;

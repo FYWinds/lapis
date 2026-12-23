@@ -1,5 +1,5 @@
-//! What the keys do in the main window, and which keys the user may have for
-//! it.
+//! Keyboard shortcuts of the main window, and conversion between key presses
+//! and the shortcuts stored in the settings.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -40,16 +40,17 @@ actions!(
     ]
 );
 
-/// The context of the shell. The keys count wherever nothing inside of it has
-/// a use for them.
+/// Key context of the shell. Its bindings apply unless a focused element
+/// inside the shell handles the key first.
 pub const SHELL: &str = "Shell";
-/// That of the whole main window, for keys that count beside the shell as well.
+/// Key context of the whole main window, for keys that also work outside the
+/// shell.
 pub const WINDOW: &str = "Window";
 
-/// Sets the keys the user can choose apart from all the others.
+/// Marks the bindings that come from the user's settings.
 const CHOSEN: KeyBindingMetaIndex = KeyBindingMetaIndex(1);
 
-/// As gpui writes it.
+/// Formats a shortcut in gpui's keystroke syntax.
 fn keystroke(shortcut: &Shortcut) -> String {
     let mut text = String::new();
     let held = [
@@ -80,7 +81,7 @@ fn action(action: Action) -> Option<Box<dyn gpui::Action>> {
         Action::Back => Box::new(GoBack),
         Action::Forward => Box::new(GoForward),
         Action::Settings => Box::new(OpenSettings),
-        // A window that is in front is not brought there.
+        // Only useful as a global shortcut: here the window is already in front.
         Action::ToggleWindow => return None,
     })
 }
@@ -89,8 +90,8 @@ struct Bound(Arc<Settings>);
 
 impl Global for Bound {}
 
-/// Has the keys do what the settings say, in every window that shows the
-/// shell. Cheap when they are the same as before.
+/// Applies the shortcuts from the settings to every window that shows the
+/// shell. Returns early if they have not changed.
 pub fn bind(settings: Arc<Settings>, cx: &mut App) {
     let before = cx.try_global::<Bound>();
     if before.is_some_and(|before| before.0.shortcuts == settings.shortcuts) {
@@ -101,28 +102,28 @@ pub fn bind(settings: Arc<Settings>, cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("left", LeapBack, Some(SHELL)),
             KeyBinding::new("right", LeapOn, Some(SHELL)),
-            // The number pad writes the same. With Shift the equals sign is a
-            // plus on many keyboards; it need not be held.
+            // The number pad sends the same keys. On many layouts plus is
+            // Shift and equals; this makes it work without Shift.
             KeyBinding::new("ctrl-=", ScaleUp, Some(WINDOW)),
             KeyBinding::new("ctrl-+", ScaleUp, Some(WINDOW)),
             KeyBinding::new("ctrl--", ScaleDown, Some(WINDOW)),
             KeyBinding::new("ctrl-0", ScaleBack, Some(WINDOW)),
         ]);
     }
-    // A single one cannot be taken away.
+    // gpui cannot remove a single binding, so clear all and add them again.
     let others: Vec<_> = (cx.key_bindings().borrow().bindings())
         .filter(|binding| binding.meta() != Some(CHOSEN))
         .cloned()
         .collect();
     cx.clear_key_bindings();
-    // The later one counts where two have the same keys.
+    // If two bindings use the same keys, the later one wins.
     cx.bind_keys(others.into_iter().chain(chosen));
     cx.set_global(Bound(settings));
 }
 
 fn chosen(shortcuts: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
     let context = |name| {
-        let context = KeyBindingContextPredicate::parse(name).expect("a name is a context");
+        let context = KeyBindingContextPredicate::parse(name).expect("valid key context");
         Rc::new(context)
     };
     let (shell, field) = (context(SHELL), context(lapis_ui::focus::INPUT));
@@ -137,11 +138,11 @@ fn chosen(shortcuts: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
         match load(does, shell.clone()) {
             Ok(binding) => bindings.push(binding.with_meta(CHOSEN)),
             Err(error) => {
-                log::warn!("{keys} does nothing: {error}");
+                log::warn!("cannot bind {keys}: {error}");
                 continue;
             }
         }
-        // In a field it is for typing.
+        // In a text field, the key types its character instead.
         if types(shortcut)
             && let Ok(binding) = load(Box::new(NoAction {}), field.clone())
         {
@@ -151,24 +152,24 @@ fn chosen(shortcuts: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
     bindings
 }
 
-/// Whether it writes something, where something is written.
+/// Whether pressing the shortcut in a text field would type a character.
 fn types(shortcut: &Shortcut) -> bool {
     let is_character = shortcut.key.chars().nth(1).is_none() || &*shortcut.key == "Space";
     is_character && !(shortcut.ctrl || shortcut.alt || shortcut.win)
 }
 
-/// What a key means to somebody who chooses a shortcut.
+/// The result of a key press while the user is recording a shortcut.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pressed {
-    /// It stays what it was.
+    /// Leave the shortcut unchanged.
     Keep,
-    /// None from now on.
+    /// Remove the shortcut.
     Clear,
     Shortcut(Shortcut),
 }
 
-/// `None` for what is no shortcut yet: Ctrl and the like alone, and keys that
-/// have no name here.
+/// Returns `None` if the key press is not a complete shortcut: a modifier on
+/// its own, or a key that `Shortcut` cannot represent.
 pub fn pressed(key: &Keystroke) -> Option<Pressed> {
     let held = key.modifiers;
     match key.key.as_str() {
@@ -176,7 +177,7 @@ pub fn pressed(key: &Keystroke) -> Option<Pressed> {
         "backspace" if !held.modified() => return Some(Pressed::Clear),
         _ => {}
     }
-    // Shift with a digit comes as the character that makes.
+    // Shift plus a digit is reported as the resulting character.
     let base = unshifted(&key.key);
     let mut shortcut: Shortcut = base.as_deref().unwrap_or(&key.key).parse().ok()?;
     shortcut.ctrl = held.control;
@@ -186,32 +187,33 @@ pub fn pressed(key: &Keystroke) -> Option<Pressed> {
     Some(Pressed::Shortcut(shortcut))
 }
 
-/// The key of this keyboard that writes something, and whether it takes Shift.
+/// The key that types `letter` on the current keyboard layout, and whether it
+/// needs Shift.
 pub fn on_layout(letter: char) -> Option<(VIRTUAL_KEY, bool)> {
     let letter = letter.to_lowercase().next()?;
-    // SAFETY: takes a number, and only looks at the layout of the keyboard.
+    // SAFETY: takes a number and only reads the keyboard layout.
     let code = unsafe { VkKeyScanW(u16::try_from(u32::from(letter)).ok()?) };
     let [key, held] = code.to_le_bytes();
-    // With more than Shift it is another shortcut than the one that was meant.
+    // If it needs Ctrl or Alt as well, it would be a different shortcut.
     (held <= 1).then_some((VIRTUAL_KEY(key.into()), held == 1))
 }
 
-/// What a key writes without Shift, if this takes Shift.
+/// The character on the same key without Shift, if `key` needs Shift.
 fn unshifted(key: &str) -> Option<String> {
     let mut letters = key.chars();
     let (Some(letter), None) = (letters.next(), letters.next()) else {
         return None;
     };
     let (key, _) = on_layout(letter).filter(|(_, is_shifted)| *is_shifted)?;
-    // SAFETY: the same.
+    // SAFETY: as above.
     let plain = unsafe { MapVirtualKeyW(key.0.into(), MAPVK_VK_TO_CHAR) };
-    // The highest bit marks an accent.
+    // The highest bit marks a dead key.
     char::from_u32(plain & 0xffff)
         .filter(|plain| *plain != '\0')
         .map(String::from)
 }
 
-/// The keys of a shortcut the way they are written on them.
+/// The keys of a shortcut, labeled as on the keyboard.
 pub fn caps(shortcut: &Shortcut) -> Vec<String> {
     let held = [
         (shortcut.ctrl, "Ctrl"),
@@ -237,7 +239,7 @@ pub fn caps(shortcut: &Shortcut) -> Vec<String> {
         .collect()
 }
 
-/// The same in one line.
+/// The shortcut as a single line of text.
 pub fn written(shortcut: &Shortcut) -> String {
     caps(shortcut).join(" + ")
 }
@@ -257,9 +259,9 @@ mod tests {
             "ctrl-backspace",
         ] {
             let os = gpui::OperatingSystem::Windows;
-            let key = Keystroke::parse_with_os(text, os).expect("a keystroke");
+            let key = Keystroke::parse_with_os(text, os).expect("valid keystroke");
             let Some(Pressed::Shortcut(shortcut)) = pressed(&key) else {
-                panic!("{text} is a shortcut");
+                panic!("{text} should be a shortcut");
             };
             assert_eq!(keystroke(&shortcut), text);
         }

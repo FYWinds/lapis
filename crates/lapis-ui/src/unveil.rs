@@ -11,8 +11,8 @@ use crate::press::Manner;
 
 const GROUP: &str = "unveil";
 
-/// Something to click that says what a click does only under the pointer, over
-/// what it shows otherwise: a picture that can be changed.
+/// A clickable element that shows what a click does on hover, above its regular
+/// contents. For example a picture that can be changed.
 #[derive(IntoElement)]
 pub struct Unveil {
     id: ElementId,
@@ -23,7 +23,7 @@ pub struct Unveil {
 }
 
 impl Unveil {
-    /// `over` has to lay itself over the children.
+    /// `over` has to position itself above the children.
     pub fn new(id: impl Into<ElementId>, over: impl IntoElement) -> Self {
         Self {
             id: id.into(),
@@ -34,7 +34,7 @@ impl Unveil {
         }
     }
 
-    /// Of the corners of what it shows.
+    /// Corner radius of the contents.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = radius;
         self

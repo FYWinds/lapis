@@ -1,7 +1,7 @@
-//! The photo behind the top of an artist's page. It melts into the page to the
-//! left, downwards and where the words stand, and gives way to the buttons of
-//! the window. All of that is worked out once for a size, away from the
-//! interface; while the size changes the last one is stretched.
+//! The photo behind the header of an artist page. It fades into the page on the
+//! left, at the bottom and around the text, and is toned down behind the window
+//! buttons. The result is rendered once per size on a background thread. While
+//! the size changes, the previous result is stretched.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,34 +18,35 @@ use lapis_ui::motion;
 
 use crate::data::artwork;
 
-/// No photo is drawn larger, so no more of it is kept.
+/// Maximum width in pixels. The photo is never drawn larger than this.
 const WIDEST: u32 = 2_000;
-/// How long a size has to stay before the photo is made anew for it.
+/// How long a size has to stay unchanged before the photo is rendered again.
 const SETTLED: Duration = Duration::from_millis(140);
 const COME: Duration = Duration::from_millis(320);
-/// Where the middle of what is shown of a tall photo is: faces are in the
-/// upper half.
+/// Vertical position of the crop of a tall photo, from 0 (top) to 1 (bottom).
+/// Faces are usually in the upper half.
 const FACE: f32 = 0.32;
 
-/// What decides how the photo looks.
+/// The parameters that determine how the photo is rendered.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
     pub width: Pixels,
     pub height: Pixels,
-    /// The name reaches far into it.
+    /// Whether the artist's name is long and extends far into the photo.
     pub is_wide: bool,
-    /// A panel beside the page ends it in the middle of the window.
+    /// Whether a side panel is open, so that the photo ends before the right
+    /// edge of the window.
     pub is_cut: bool,
     pub is_dark: bool,
-    /// The colour of the window.
+    /// The background color of the window.
     pub ground: Hsla,
 }
 
 pub struct Photo {
-    /// As large as it is ever needed.
+    /// The decoded photo, at most [`WIDEST`] pixels wide.
     source: Option<Arc<RgbaImage>>,
     drawn: Option<(Shape, Arc<RenderImage>)>,
-    /// What it is being made for.
+    /// The shape that is being rendered, and its task.
     making: Option<(Shape, Task<()>)>,
     came: Option<Instant>,
     _loading: Task<()>,
@@ -56,7 +57,7 @@ impl Photo {
         let file = artwork::whole(photo, cx);
         let loading = cx.spawn(async move |this, cx| {
             let source = cx.background_spawn(async move {
-                let nonsense = |_| Error::new(ErrorKind::Protocol, "not a picture");
+                let nonsense = |_| Error::new(ErrorKind::Protocol, "invalid image data");
                 let photo = image::load_from_memory(&file.await?).map_err(nonsense)?;
                 let photo = if photo.width() > WIDEST {
                     photo.resize(WIDEST, u32::MAX, FilterType::Triangle)
@@ -72,7 +73,7 @@ impl Photo {
                         cx.notify();
                     });
                 }
-                Err(error) => log::debug!("the photo of an artist: {error}"),
+                Err(error) => log::debug!("failed to load an artist photo: {error}"),
             }
         });
         cx.on_release(|this, cx| {
@@ -90,7 +91,7 @@ impl Photo {
         }
     }
 
-    /// Has it made for this shape, if it is not.
+    /// Renders the photo for this shape, unless that is done or in progress.
     fn make(&mut self, shape: Shape, scale: f32, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else {
             return;
@@ -109,7 +110,7 @@ impl Photo {
             let picture = cx.background_spawn(async move { melt(&source, shape, scale) });
             let picture = picture.await;
             let _ = this.update(cx, |this, cx| {
-                // This one, which must not be dropped while it runs.
+                // This is the running task. Dropping it would cancel it.
                 if let Some((_, task)) = this.making.take() {
                     task.detach();
                 }
@@ -125,14 +126,14 @@ impl Photo {
         self.making = Some((shape, task));
     }
 
-    /// As far as it is there.
+    /// Returns the photo, or `None` until it has been rendered once.
     pub fn draw(
         &mut self,
         shape: Shape,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        // Made in the size it is drawn in, or its pixels would be mixed.
+        // Render at the exact size on screen, or the photo would be resampled.
         let shape = Shape {
             width: window.box_length(shape.width),
             height: window.box_length(shape.height),
@@ -153,7 +154,7 @@ impl Photo {
     }
 }
 
-/// How much is left at a place, from what is left at a few of them.
+/// Interpolates linearly between `stops`, which are (position, value) pairs.
 fn ramp(at: f32, stops: &[(f32, f32)]) -> f32 {
     let mut before = stops[0];
     for &stop in stops {
@@ -167,7 +168,7 @@ fn ramp(at: f32, stops: &[(f32, f32)]) -> f32 {
     before.1
 }
 
-// Eased by hand: one sees where a straight ramp begins.
+// Hand-tuned easing: the start of a linear ramp would be visible.
 const FROM_LEFT: [(f32, f32); 5] = [(0., 0.), (0.14, 0.08), (0.32, 0.36), (0.5, 0.8), (0.66, 1.)];
 const BETWEEN: [(f32, f32); 7] = [
     (0., 0.),
@@ -182,10 +183,10 @@ const FROM_BELOW: [(f32, f32); 4] = [(0., 0.), (0.12, 0.12), (0.4, 0.75), (0.58,
 const AROUND_WORDS: [(f32, f32); 4] = [(0.55, 0.08), (0.7, 0.24), (0.87, 0.62), (1.06, 1.)];
 const AROUND_LONG_WORDS: [(f32, f32); 4] = [(0.62, 0.08), (0.75, 0.24), (0.9, 0.62), (1.08, 1.)];
 const AT_BUTTONS: [(f32, f32); 5] = [(0.3, 1.), (0.42, 0.8), (0.6, 0.42), (0.8, 0.12), (1., 0.)];
-/// The corner with the buttons of the window.
+/// The size of the area around the window buttons, at the top right.
 const BUTTONS: (f32, f32) = (600., 210.);
 
-/// The part of the photo that is shown, melted into the page.
+/// Crops the photo to the shape and fades it into the page.
 fn melt(source: &RgbaImage, shape: Shape, scale: f32) -> Option<Arc<RenderImage>> {
     let pixels = |length: Pixels| (length.as_f32() * scale).round().max(1.) as u32;
     let (width, height) = (pixels(shape.width), pixels(shape.height));
@@ -194,8 +195,8 @@ fn melt(source: &RgbaImage, shape: Shape, scale: f32) -> Option<Arc<RenderImage>
     let ground = [ground.r, ground.g, ground.b].map(|value| value * 255.);
     let corner = (!shape.is_cut).then(|| blurred_corner(&picture, scale));
 
-    // A white photo must not glare in the dark, nor a black one tear a hole
-    // into a light page, which shows sooner.
+    // Reduces the contrast of a bright photo in the dark theme and of a dark
+    // photo in the light theme, where it is more noticeable.
     let opacity = if shape.is_dark { 0.95 } else { 0.82 };
     let across: &[(f32, f32)] = if shape.is_cut { &BETWEEN } else { &FROM_LEFT };
     let (words, (reach, rise)): (&[(f32, f32)], _) = if shape.is_wide {
@@ -233,11 +234,11 @@ fn melt(source: &RgbaImage, shape: Shape, scale: f32) -> Option<Arc<RenderImage>
                 }
             }
             let around = ramp((along / reach).hypot(from_below / rise), words);
-            // Between two steps of opacity some pixels take the next one, or
-            // one would see where each step begins.
+            // Dither the opacity, or the steps between its 8-bit values would
+            // be visible.
             let grain = ((x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77)) >> 24) as f32;
             let left = 255. * columns[x as usize] * down * around + grain / 256.;
-            // The window takes blue first.
+            // The frame is in BGRA order.
             *pixel = [color[2] as u8, color[1] as u8, color[0] as u8, left as u8];
         }
     }
@@ -245,7 +246,7 @@ fn melt(source: &RgbaImage, shape: Shape, scale: f32) -> Option<Arc<RenderImage>
     Some(Arc::new(RenderImage::from_frames([frame])))
 }
 
-/// So much of a photo that it fills the room, with the face in it.
+/// Scales and crops a photo to fill the given size, keeping faces visible.
 fn fill(source: &RgbaImage, width: u32, height: u32) -> RgbaImage {
     let (from_w, from_h) = (source.width() as f32, source.height() as f32);
     let scale = (width as f32 / from_w).max(height as f32 / from_h);
@@ -262,17 +263,18 @@ fn fill(source: &RgbaImage, width: u32, height: u32) -> RgbaImage {
     imageops::resize(&*part, width, height, FilterType::CatmullRom)
 }
 
-/// The corner at the window's buttons, out of focus. It is kept much smaller
-/// than it is drawn, which one cannot see.
+/// The blurred area around the window buttons. It is stored at a much lower
+/// resolution, which is not visible after blurring.
 struct Soft {
     picture: RgbaImage,
-    /// How many pixels of the photo one of these stands for.
+    /// How many pixels of the photo one pixel of `picture` covers.
     step: f32,
 }
 
 fn blurred_corner(picture: &RgbaImage, scale: f32) -> Soft {
     let step = 8. * scale;
-    // More than the corner, so its edge knows what is beyond.
+    // Include a margin, so that the blur at the edge uses the surrounding
+    // pixels.
     let width = ((BUTTONS.0 + 60.) * scale).min(picture.width() as f32) as u32;
     let height = ((BUTTONS.1 + 60.) * scale).min(picture.height() as f32) as u32;
     let corner = imageops::crop_imm(picture, picture.width() - width, 0, width, height);
@@ -285,7 +287,7 @@ fn blurred_corner(picture: &RgbaImage, scale: f32) -> Soft {
 }
 
 impl Soft {
-    /// The colour so far from the right edge and from the top.
+    /// The interpolated color at a distance from the right and top edges.
     fn at(&self, from_right: f32, from_top: f32) -> [f32; 3] {
         let (width, height) = (self.picture.width(), self.picture.height());
         let x = (width as f32 - from_right / self.step - 0.5).clamp(0., width as f32 - 1.);
@@ -306,7 +308,7 @@ impl Soft {
     }
 }
 
-/// How much of the width of a page a photo takes.
+/// The width of the photo for a page of the given width.
 pub fn width(page: Pixels) -> Pixels {
     (page * 0.7).min(gpui::px(920.))
 }

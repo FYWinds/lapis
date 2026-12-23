@@ -1,36 +1,35 @@
-### Settings, 下载和缓存. `.hint` is below the name of an item; `.words` are other
-### words it is found by, and nobody sees them.
+### Settings, 下载和缓存. `.hint` is shown below the name of an item. `.words` are
+### hidden keywords for the settings search.
 
-# What takes room on the disk. A size follows each of the names. $letter is that
-# of a disk.
+# Disk usage. Each name is followed by a size. $letter is a drive letter.
 settings-storage-usage = 占用空间
     .words = 磁盘 空间 大小
 settings-storage-songs-used = 已下载的歌曲
 settings-storage-cache-elsewhere = 缓存（在 { $letter } 盘）
 
-# How much is left on the disk of the downloads: the size follows. The second
-# of each is for a folder that is on no disk with a letter.
+# Free space on the disk of the download folder, followed by the size. The second
+# message of each pair is for folders on a disk without a drive letter.
 settings-storage-disk-left = { $letter } 盘剩余
 settings-storage-place-left = 该位置剩余
 settings-storage-disk-gone = { $letter } 盘未连接
 settings-storage-place-gone = 该位置未连接
 
-# Titles of cards. The second is also a name with a size.
+# Card titles. The second one is also a name followed by a size.
 settings-storage-group-downloads = 下载
 settings-storage-cache = 缓存
 
-# The path of the folder is below.
+# The folder path is shown below.
 settings-storage-folder = 下载位置
     .change = 更改
     .words = 下载到 路径 文件夹 目录
 
-# Songs that are in another folder than the one of today.
+# Songs in a previous download folder.
 settings-storage-elsewhere = 其他文件夹中的歌曲
     .bring = 移动到当前位置
     .hint = 有 { $count } 首在之前的下载文件夹中，仍可播放
 
-# How it goes with moving the files to another folder. $reason is why it stopped,
-# a sentence without its end.
+# Progress of moving files to another folder. $reason is why it stopped, a sentence
+# without the final full stop.
 settings-storage-moving = 正在移动已下载的歌曲
 settings-storage-moving-paused = 移动已暂停
 settings-storage-moving-stopped = 移动未完成
@@ -38,13 +37,13 @@ settings-storage-moving-stopped = 移动未完成
 settings-storage-moved-of = { $moved } / { $total } 首
 settings-storage-left-to-move = 剩余 { $left } 首
 
-# How it went, when some files did not make it. Below are the names of a few, and
-# how many more there are.
+# The result when some files could not be moved. A few file names and the number of
+# remaining ones are listed below.
 settings-storage-none-moved = { $count } 首移动失败，仍在原位置
 settings-storage-some-moved = 已移动 { $moved } 首，{ $count } 首仍在原位置
 settings-storage-more-failed = 另有 { $count } 首
 
-# What the parts of the name of a file are, in their order.
+# File name patterns.
 settings-storage-file-name = 文件名
     .artist-title = 歌手 - 歌名
     .title-artist = 歌名 - 歌手
@@ -52,8 +51,8 @@ settings-storage-file-name = 文件名
     .number-title = 序号 歌名
     .words = 命名 重命名 歌手 序号
 
-# An invented song, to show below what a file will be called. Nothing that cannot
-# be in the name of a file.
+# An invented song for the file name preview. Do not use characters that are not
+# allowed in file names.
 settings-storage-example = 末班车以后
     .artist = 南风来信
     .album = 城市另一头
@@ -75,7 +74,7 @@ settings-storage-upgrade = 播放时升级音质
     .hint = 播放的音质高于本机文件时，加载完成后保存，并替换下载文件夹中的原文件
     .words = 音质 替换 自动 无损
 
-# How much the cache may take. The first is one of the limits to choose from.
+# Cache size limits. The first message is one of the options.
 settings-storage-no-limit = 不限
 settings-storage-songs-limit = 歌曲缓存上限
     .hint = 超出后优先删除最久未播放的歌曲
@@ -84,8 +83,8 @@ settings-storage-pictures-limit = 图片缓存上限
     .hint = 超出后优先删除最久未显示的图片
     .words = 最多占用 大小 封面 头像
 
-# `.size` is a button with how much there is to clear. `.only-playing` stands in
-# its place when nothing but the song that plays is left.
+# `.size` is a button that shows how much can be cleared. `.only-playing` replaces
+# it when only the current song is left in the cache.
 settings-storage-clear = 清理缓存
     .hint = 不影响已下载的歌曲
     .size = 清理 { $size }

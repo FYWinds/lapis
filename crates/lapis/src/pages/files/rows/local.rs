@@ -1,4 +1,4 @@
-//! The music of this machine.
+//! Rows for local music.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,7 +27,8 @@ use crate::text::{common, files_rows as text};
 use crate::things::song_actions::Pick;
 use crate::words;
 
-/// Above this a file that was found is probably another song.
+/// If the lengths differ by more than this, the file the user picked is probably
+/// another song.
 const FAR: Duration = Duration::from_secs(5);
 
 pub fn title_of(song: &LocalSong) -> Arc<str> {
@@ -37,7 +38,7 @@ pub fn title_of(song: &LocalSong) -> Arc<str> {
     }
 }
 
-/// Why nobody can say now which song a file is.
+/// Returns the reason if files cannot be matched to songs right now.
 pub fn cannot_match(cx: &App) -> Option<SharedString> {
     if services(cx).network.read(cx).is_offline() {
         return Some(text::match_offline().into());
@@ -52,7 +53,7 @@ pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
     }
 }
 
-/// Has the user show where a file is now that is not where it was.
+/// Lets the user locate a missing file.
 pub fn find_again(song: Arc<LocalSong>, cx: &mut App) {
     choose_paths(Wanted::File, text::pick_file(), cx, move |paths, cx| {
         let Some(path) = paths.into_iter().next() else {
@@ -104,7 +105,7 @@ fn relocate(song: &LocalSong, path: PathBuf, cx: &mut App) {
     .detach();
 }
 
-/// Asks before songs are taken out of the library.
+/// Asks before removing songs from the library.
 pub fn remove_local(songs: Vec<Arc<LocalSong>>, cx: &mut App) {
     let title = match &*songs {
         [] => return,
@@ -127,7 +128,7 @@ pub fn remove_local(songs: Vec<Arc<LocalSong>>, cx: &mut App) {
     );
 }
 
-/// Takes songs out of the library, and says so with a way back.
+/// Removes songs from the library and shows a toast with an undo button.
 pub fn take_out(songs: &[Arc<LocalSong>], files: bool, cx: &mut App) {
     let ids: Vec<FileId> = songs.iter().map(|song| song.id).collect();
     let title = songs.first().map(|song| title_of(song));
@@ -148,7 +149,7 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, cx: &mut App) {
     off.tell(answer, said, cx);
 }
 
-/// Why a file does not play, in a few words.
+/// A short description of why a file does not play.
 pub fn problem(song: &LocalSong) -> String {
     match song.state {
         FileState::Unplayable(Problem::Unsupported) => {
@@ -161,7 +162,7 @@ pub fn problem(song: &LocalSong) -> String {
     }
 }
 
-/// What kind of file it is, by its name if nothing else tells.
+/// The file type, taken from the extension if the format is not recognized.
 fn kind_of(path: &Path, format: Format) -> String {
     let extension = path
         .extension()
@@ -313,7 +314,7 @@ impl Kind for LocalKind {
     }
 }
 
-/// Takes a folder out of the library, with a way back.
+/// Removes a folder from the library and shows a toast with an undo button.
 pub fn leave_folder(id: FolderId, path: &Path, cx: &mut App) {
     services(cx).engine.local().remove_folder(id);
     let said = Toast::new(text::folder_left(name_of(path))).icon(IconName::Folder);

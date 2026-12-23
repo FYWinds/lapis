@@ -1,5 +1,4 @@
-//! The two charts of podcasts: the podcasts themselves, and the episodes heard
-//! most today.
+//! The two podcast charts: the top podcasts, and today's most played episodes.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,9 +28,9 @@ static META: ComponentMeta = component_meta!("PodcastChartPage");
 
 const ROW: f32 = 64.;
 const PENDING: usize = 8;
-/// The title and the tabs.
+/// Height of the title and the tabs.
 const HEADER: f32 = 110.;
-/// A narrower page goes without how many subscribed.
+/// The subscriber count is hidden at or below this page width.
 const NARROW: f32 = 560.;
 
 pub struct ChartPage {
@@ -101,7 +100,7 @@ impl ChartPage {
         }
     }
 
-    // Drawing.
+    // Rendering.
 
     fn podcast_rows(&self, is_narrow: bool) -> Rows {
         let best = self.best.clone();

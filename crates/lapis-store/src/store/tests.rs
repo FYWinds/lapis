@@ -23,7 +23,7 @@ fn open(dir: &TempDir) -> Store {
     Store::new(database, dir)
 }
 
-/// Every look at the clock takes a millisecond.
+/// The clock advances by a millisecond every time it is read.
 fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let time = Arc::new(AtomicI64::new(1_700_000_000_000));
@@ -152,7 +152,7 @@ fn accounts_do_not_see_each_other() {
         assert_eq!(get(profile.queue()), None);
         assert_eq!(get(profile.layout()), Layout::default());
         assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
-        // Would be an update if what the other one saw counted.
+        // This would be an update if what the other account saw counted here.
         assert!(get(profile.updates(vec![state(1, Some(99), None)])).is_empty());
     }
 }
@@ -186,7 +186,7 @@ fn an_episode_goes_on_where_it_was_left() {
     let one = |episode| get(profile.episodes(vec![EpisodeId(episode)])).pop();
     save(1, 300);
     save(2, 30);
-    // Looking into it from the start again is not listening.
+    // Briefly playing the start again does not change the position.
     save(1, 3);
     assert_eq!(one(1).unwrap().resume_at(), secs(300));
 
@@ -220,7 +220,7 @@ fn the_latest_lists_can_be_gone_on_with() {
     assert_eq!((lists[0].origin, lists[0].spot), (album(2), spot(3)));
     assert_eq!((lists[1].origin, lists[49].origin), (album(51), album(3)));
 
-    // From another version. The others are there all the same.
+    // An entry from another version. The others are still returned.
     get(profile.run(|file, _| {
         file.execute(
             r#"UPDATE lists SET origin = '{"hologram":2}' WHERE number = 3"#,
@@ -295,7 +295,7 @@ fn a_collection_has_updates_until_they_are_seen() {
     get(profile.see(second[0]));
     assert_eq!(updates(&second), [(2, 0)]);
 
-    // Nobody knows whether it grew when a number is missing.
+    // If a number is missing, it is unknown whether the playlist grew.
     for (count, expected) in [
         (None, vec![]),
         (Some(30), vec![]),
@@ -350,7 +350,7 @@ fn a_playlist_is_there_before_the_service_answers() {
     assert_eq!(cached.value, fresh);
 
     get(profile.cache(CacheKey::new("page"), "text"));
-    // From a version that kept something else there.
+    // From a version that stored another type under this key.
     assert_eq!(get(profile.cached(CacheKey::<Vec<u8>>::new("page"))), None);
 }
 
@@ -375,7 +375,7 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
         |profile: &Profile, key: &str| get(profile.cached(CacheKey::<String>::new(key))).is_some();
     assert!(has(&other, "1"));
     page(&me, "5");
-    // One too much: down to nine tenths of the limit.
+    // This exceeds the limit, so the cache shrinks to nine tenths of it.
     page(&me, "6");
     assert!(!has(&me, "2") && !has(&me, "3"));
     assert!(has(&other, "1") && has(&me, "4") && has(&me, "5") && has(&me, "6"));
@@ -401,7 +401,7 @@ fn everything_is_there_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir);
     let profile = store.profile(ME);
-    // Nobody waits.
+    // Nothing waits for the replies.
     drop(profile.save_queue(vec![5; 100_000], secs(3)));
     drop(profile.save_position(secs(42)));
     drop(profile.add_search("words"));
@@ -414,7 +414,7 @@ fn everything_is_there_after_a_restart() {
     };
     assert_eq!(get(profile.queue()), queue(&[5; 100_000], 42));
     assert_eq!(words(&profile).len(), 1);
-    // The position was that of the other one.
+    // The position belonged to the previous queue.
     drop(profile.save_queue(vec![1], secs(8)));
     assert_eq!(get(profile.queue()), queue(&[1], 8));
 }

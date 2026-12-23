@@ -4,31 +4,34 @@ use crate::{
     Accounts, Catalog, Cloud, Discovery, Library, Playback, Podcasts, Result, Search, Social,
 };
 
-/// An answer on its way. It must make progress on any executor: a backend that
-/// needs a runtime of its own hands the work over to it.
+/// The future returned by backend methods. It must make progress on any
+/// executor: a backend that needs its own runtime has to spawn the work there.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
 
-/// Where everything comes from. The network layer is one, made-up data for
-/// building the interface is another; the interface cannot tell them apart.
+/// The data source of the application. It is implemented by the network layer
+/// and by a mock with made-up data for UI development; the interface cannot
+/// tell them apart.
 ///
-/// This is the sum of its parts, so whatever implements them all is one. Who
-/// needs only a part asks for that: the player gets by with [`Playback`].
+/// Implemented automatically for every type that implements all of its
+/// supertraits. Code that needs only part of it should depend on that trait:
+/// the player only needs [`Playback`].
 ///
-/// A method grows here only together with the page that needs it.
+/// Add a method here only together with the page that uses it.
 ///
-/// # Dropping an answer
+/// # Cancellation
 ///
-/// gives up on what was asked. A change is not given up: once a method that
-/// changes something was called it is carried out, whether or not anybody
-/// waits for the answer.
+/// Dropping an [`Answer`] cancels a read. Methods that change something are not
+/// canceled: once called, they run to completion whether or not the answer is
+/// awaited.
 ///
-/// # Changing something
+/// # Optimiztic updates
 ///
-/// The interface shows a change at once and asks for it afterwards. When that
-/// fails, the thing is as it was before, and so should the interface be; the
-/// error says why. Only after [`Offline`](crate::ErrorKind::Offline) and
-/// [`Server`](crate::ErrorKind::Server) nobody knows whether it happened:
-/// asking for the thing itself tells.
+/// The interface applies a change immediately and sends the request afterwards.
+/// If the request fails, nothing was changed and the interface should revert;
+/// the error says why. The exceptions are
+/// [`Offline`](crate::ErrorKind::Offline) and
+/// [`Server`](crate::ErrorKind::Server), where the change may or may not have
+/// been applied: reload the item to find out.
 pub trait Backend:
     Accounts + Library + Catalog + Discovery + Search + Playback + Social + Podcasts + Cloud
 {
@@ -39,6 +42,6 @@ impl<T> Backend for T where
 {
 }
 
-// Everybody holds it as a trait object; a method that prevents that should fail
-// here and not in the crates that use it.
+// Ensures that `Backend` stays dyn-compatible. It is used as a trait object
+// everywhere, so a violation should fail here rather than in a dependent crate.
 const _: Option<&dyn Backend> = None;

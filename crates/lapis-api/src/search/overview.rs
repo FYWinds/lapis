@@ -1,5 +1,5 @@
-//! A little of everything that was found. It comes in blocks, one for each kind
-//! of thing.
+//! The search overview with a few results of every kind. The answer has one
+//! block for each kind.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -24,9 +24,9 @@ use crate::{
     transport::Request,
 };
 
-/// Comes with results all the same.
+/// The answer contains results despite this code.
 const PARTIAL: i64 = 599;
-/// The blocks that are lists of one kind.
+/// The blocks that contain results of a single kind.
 const KINDS: [(SearchKind, &str); 7] = [
     (SearchKind::Songs, SONGS),
     (SearchKind::Playlists, PLAYLISTS),
@@ -44,7 +44,7 @@ const PODCASTS: &str = "search_block_voicelist";
 const EPISODES: &str = "search_block_voice";
 const USERS: &str = "search_block_user";
 
-/// The results are for other words than those asked with.
+/// The results are for other words than the ones that were searched for.
 const CORRECTED: &str = "query_correct";
 
 #[derive(Default, Deserialize)]
@@ -65,7 +65,7 @@ struct Block {
     block_code: String,
     #[serde(default)]
     resources: List<Resource<Info>>,
-    /// Leads to the whole list.
+    /// The link to the whole list.
     #[serde(default, deserialize_with = "loose")]
     more: More,
 }
@@ -80,7 +80,7 @@ struct More {
 }
 
 impl More {
-    /// The service mostly leaves the number in the words for the button.
+    /// The service mostly sends the number only in the text of the button.
     fn total(&self) -> Option<u32> {
         if let Some(total) = self.total_hit {
             return u32::try_from(total).ok();
@@ -88,13 +88,13 @@ impl More {
         let is_digit = |c: char| c.is_ascii_digit();
         let number = &self.text[self.text.find(is_digit)?..];
         let end = number.find(|c| !is_digit(c)).unwrap_or(number.len());
-        // It could be rounded: "1.2万", "300+".
+        // The number may be rounded: "1.2万", "300+".
         let is_exact = !number[end..].starts_with(['.', ',', '+', '万', '亿']);
         number[..end].parse().ok().filter(|_| is_exact)
     }
 }
 
-/// The one thing a resource is, under a name that tells its kind.
+/// A resource. Only one of its fields is present, which determines its kind.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Info {
@@ -102,7 +102,7 @@ pub(super) struct Info {
     simple_song_data: Option<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
     pub_playlist_data: Option<PlaylistRecord>,
-    /// Of the playlist, where that has none itself.
+    /// For the playlist, if it has no play count itself.
     #[serde(default, deserialize_with = "loose")]
     play_count: u64,
     #[serde(default, rename = "artistDTO", deserialize_with = "loose")]
@@ -129,7 +129,7 @@ struct Rewrite {
     search_qc_reminder: Reminder,
 }
 
-/// The words that tell of the correction, and lead back.
+/// The message about the correction, with a link back to the original search.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Reminder {
@@ -147,7 +147,7 @@ impl Info {
     }
 }
 
-/// By their codes.
+/// The blocks by their codes.
 struct Found {
     blocks: HashMap<String, Block>,
     label: &'static str,
@@ -161,7 +161,7 @@ impl Found {
             .unwrap_or_default()
     }
 
-    /// One block failing to be read leaves the others as they are.
+    /// If one block cannot be read, the others are not affected.
     fn excerpt<T, U>(
         &mut self,
         code: &str,
@@ -186,7 +186,7 @@ impl Found {
             }
         }
         Excerpt {
-            // `usable` logs what it leaves out.
+            // `usable` logs the skipped records.
             items: turn(records.usable(self.label).unwrap_or_default()),
             total: block.more.total(),
         }
@@ -247,7 +247,7 @@ impl Client {
                 },
             });
         let mut best = found.resources("search_block_best_match");
-        // Stands in for the other when the words are somebody's name.
+        // Used instead of the best match when the search words are a name.
         best.append(&mut found.resources("search_block_hot_result_core_resources"));
 
         let mut overview = SearchOverview {
@@ -283,7 +283,7 @@ impl Client {
             users: found.excerpt(USERS, |info| info.pub_user_profile_data, people),
             order,
         };
-        // Nothing of a block may have been readable.
+        // Blocks without any readable results are removed.
         let SearchOverview {
             songs,
             playlists,
@@ -307,7 +307,7 @@ impl Client {
         Ok(overview)
     }
 
-    /// `None` for a kind that has no place there.
+    /// Returns `None` for kinds that cannot be a best match.
     pub(super) fn best_match(&self, mut info: Info) -> Option<BestMatch> {
         if let Some(artist) = info.artist.take() {
             return artist_summaries(vec![artist]).pop().map(BestMatch::Artist);

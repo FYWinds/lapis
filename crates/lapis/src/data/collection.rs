@@ -1,6 +1,6 @@
-//! What the account collected besides playlists: albums, the artists it
-//! follows, the podcasts it subscribed to, other people. Whoever shows one of them asks here
-//! whether it is in there, and changes that here, so all of them agree.
+//! What the account has collected besides playlists: saved albums, followed
+//! artists and users, and subscribed podcasts. All views read and change it
+//! here, so that they stay consistent.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -21,34 +21,34 @@ use crate::shell::route::Route;
 use crate::text::{common, data as text};
 use crate::{services::services, words};
 
-/// One kind of them.
+/// A kind of collected item.
 pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
     fn id(&self) -> u64;
     fn shelf(collection: &Collection) -> &Shelf<Self>;
     fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self>;
     fn key() -> CacheKey<Vec<Self>>;
-    /// `me` is whose they are.
+    /// `me` is the account the items belong to.
     fn ask(backend: &dyn Backend, me: UserId, from: Option<Cursor>) -> Answer<Page<Self>>;
     fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()>;
-    /// What is said once it is in or out.
+    /// The toast shown when the item is added or removed.
     fn said(&self, on: bool) -> Toast;
-    /// What is said when the service did not take it.
+    /// The message shown when the service rejects the change.
     fn refused(on: bool) -> &'static str;
-    /// What tells whether others added to it.
+    /// Used to detect whether others have added something to the item.
     fn state(&self) -> Option<CollectedState> {
         None
     }
 }
 
-/// All of one kind, the latest first.
+/// All items of one kind, latest first.
 pub struct Shelf<T> {
     items: Load<Vec<T>>,
-    /// It comes in pieces, and these are all of them.
+    /// Whether all pages of the list have been loaded.
     is_whole: bool,
     asking: Task<()>,
-    /// What the user has changed, and wants it to be.
+    /// The state the user wants for each item they changed.
     wanted: HashMap<u64, bool>,
-    /// Where those stood that were taken out.
+    /// The positions that removed items had.
     places: HashMap<u64, usize>,
     telling: Telling<u64>,
 }
@@ -71,12 +71,12 @@ impl<T: Collected> Shelf<T> {
         &self.items
     }
 
-    /// Whether these are all there are, so that they can be counted.
+    /// Whether the list is complete, so that its length is the total.
     pub fn is_whole(&self) -> bool {
         self.is_whole
     }
 
-    /// Whether one of them is in it, if that is known.
+    /// Whether the list contains the item, if that is known.
     pub fn has(&self, id: u64) -> Option<bool> {
         self.changed(id).or_else(|| {
             let items = self.items.value()?;
@@ -85,8 +85,8 @@ impl<T: Collected> Shelf<T> {
         })
     }
 
-    /// The same, as far as the user changed it here. It counts more than what
-    /// a page was told before.
+    /// Whether the user added or removed the item here. This takes precedence
+    /// over what the service told a page earlier.
     pub fn changed(&self, id: u64) -> Option<bool> {
         self.wanted.get(&id).copied()
     }
@@ -118,11 +118,11 @@ pub struct Collection {
     artists: Shelf<ArtistSummary>,
     podcasts: Shelf<PodcastSummary>,
     people: Shelf<Person>,
-    /// What others added to since the user last looked.
+    /// What others have added since the user last looked.
     news: HashMap<Piece, Update>,
-    /// Looked at before it was known whether there is anything new.
+    /// Items the user opened before it was known whether they have anything new.
     looked_at: HashSet<Piece>,
-    /// The playlists as they were compared last.
+    /// The playlists as of the last comparison.
     compared: Vec<CollectedState>,
 }
 
@@ -131,7 +131,7 @@ impl Collection {
         T::shelf(self)
     }
 
-    /// Forgets what belongs to another account.
+    /// Clears the data of the previous account.
     pub fn follow(&mut self, user: Option<UserId>, cx: &mut Context<Self>) {
         if self.user != user {
             *self = Self {
@@ -142,7 +142,7 @@ impl Collection {
         cx.notify();
     }
 
-    /// Asks for all of a kind, if nobody has yet or that failed.
+    /// Requests all items of a kind, unless they are loaded or being loaded.
     pub fn want<T: Collected>(&mut self, cx: &mut Context<Self>) {
         let phase = T::shelf(self).items.phase();
         if self.user.is_some() && matches!(phase, Phase::Idle | Phase::Failed(_)) {
@@ -150,7 +150,7 @@ impl Collection {
         }
     }
 
-    /// Asks again for what could not be had.
+    /// Retries the kinds that failed to load.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         fn again<T: Collected>(this: &mut Collection, cx: &mut Context<Collection>) {
             if this.shelf::<T>().items.error().is_some() {
@@ -163,8 +163,8 @@ impl Collection {
         again::<Person>(self, cx);
     }
 
-    /// Asks for all of a kind. What is known of it stays until all pieces are
-    /// there.
+    /// Requests all items of a kind. The current ones stay until all pages have
+    /// arrived.
     pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
         let Some(me) = self.user else {
             return;
@@ -207,7 +207,7 @@ impl Collection {
                         let states = all.iter().filter_map(T::state).collect();
                         this.compare(states, cx);
                     } else if !shelf.is_whole {
-                        // Better than nothing while the rest is on its way.
+                        // Show the first items while the rest is loading.
                         shelf.items = Load::kept(all.clone());
                     }
                     cx.notify();
@@ -219,18 +219,18 @@ impl Collection {
                     Err(_) => return,
                 }
             }
-            // It is written whether or not anybody waits.
+            // The write completes even if the reply is dropped.
             drop(profile.cache(T::key(), all));
         });
         cx.notify();
     }
 
-    /// What is new in something since the user last looked.
+    /// What is new in an item since the user last looked.
     pub fn news(&self, piece: Piece) -> Option<&Update> {
         self.news.get(&piece)
     }
 
-    /// Finds out in which of these there is something new.
+    /// Finds out which of these have something new.
     fn compare(&mut self, states: Vec<CollectedState>, cx: &mut Context<Self>) {
         let profile = services(cx).engine.profile();
         let (seen, others): (Vec<_>, Vec<_>) =
@@ -243,7 +243,7 @@ impl Collection {
         cx.spawn(async move |this, cx| {
             let updates = match updates.await {
                 Ok(updates) => updates,
-                Err(error) => return log::warn!("what is new is not known: {error}"),
+                Err(error) => return log::warn!("failed to check for new content: {error}"),
             };
             let _ = this.update(cx, |this, cx| {
                 for piece in pieces {
@@ -259,11 +259,11 @@ impl Collection {
     }
 
     fn note(&self, state: CollectedState, cx: &App) {
-        // It is written whether or not anybody waits.
+        // The write completes even if the reply is dropped.
         drop(services(cx).engine.profile().see(state));
     }
 
-    /// The playlists may be others now.
+    /// Does nothing if the playlists are the same as last time.
     fn compare_playlists(&mut self, playlists: Vec<CollectedState>, cx: &mut Context<Self>) {
         if self.compared != playlists {
             self.compared = playlists.clone();
@@ -277,7 +277,7 @@ impl Collection {
         }
     }
 
-    /// The user opened or played it. Nothing in it is new any more.
+    /// The user opened or played the item, so nothing in it is new any more.
     fn look_at(&mut self, piece: Piece, cx: &mut Context<Self>) {
         self.clear_news(piece, cx);
         fn find<T: Collected>(shelf: &Shelf<T>, piece: Piece) -> Option<CollectedState> {
@@ -315,8 +315,8 @@ impl<T: Collected> Switch for T {
         &mut T::shelf_mut(collection).telling
     }
 
-    /// The service hears of it even if it looks like that already: not all of
-    /// them may be known.
+    /// Always tells the service, even if nothing changes locally: the list may
+    /// be incomplete.
     fn turn(&self, on: bool, collection: &mut Collection) -> bool {
         T::shelf_mut(collection).put(self, on);
         true
@@ -332,7 +332,7 @@ impl<T: Collected> Switch for T {
 }
 
 impl<T: Collected> Shelf<T> {
-    /// The answer to a question that may be older than what was changed since.
+    /// Applies a loaded list, which may be older than the user's latest changes.
     fn take(&mut self, all: Vec<T>) {
         let before = self.items.value_mut().map(std::mem::take);
         self.items = Load::ready(all);
@@ -350,7 +350,7 @@ impl<T: Collected> Shelf<T> {
     }
 }
 
-/// Follows the playlists, and what is played.
+/// Observes the playlists and the playback.
 pub fn watch(cx: &mut App) {
     let (library, playback) = {
         let services = services(cx);
@@ -382,18 +382,18 @@ pub fn watch(cx: &mut App) {
     .detach();
 }
 
-/// The user sees what is new in it, on its page or without going there.
+/// The user has seen what is new in the item, on its page or elsewhere.
 pub fn seen(piece: Piece, cx: &mut App) {
     let collection = services(cx).collection.clone();
     collection.update(cx, |this, cx| this.look_at(piece, cx));
 }
 
-/// A page was opened.
+/// Called when a page opens.
 pub fn opened(route: Route, cx: &mut App) {
     match route {
         Route::Playlist(id) => seen(Piece::Playlist(id), cx),
         Route::Artist(id) | Route::ArtistAlbums(id) => seen(Piece::Artist(id), cx),
-        // That page says itself what is new, and notes that it was seen.
+        // The podcast page shows what is new and records that it was seen.
         Route::Podcast(id) => {
             let collection = services(cx).collection.clone();
             collection.update(cx, |this, cx| this.clear_news(Piece::Podcast(id), cx));
@@ -402,7 +402,7 @@ pub fn opened(route: Route, cx: &mut App) {
     }
 }
 
-/// Takes something into the collection or out of it, and says so.
+/// Adds an item to the collection or removes it, and shows a toast.
 pub fn keep<T: Collected>(item: T, on: bool, cx: &mut App) {
     let collection = services(cx).collection.clone();
     collection.update(cx, |this, cx| switch::set(item.clone(), on, this, cx));
@@ -497,7 +497,7 @@ impl Collected for ArtistSummary {
     }
 }
 
-/// What is said when the user follows somebody or no longer does.
+/// The toast shown when the user follows or unfollows someone.
 pub fn followed(name: &Arc<str>, on: bool) -> Toast {
     if on {
         Toast::new(text::followed(name)).icon(IconName::UserCheck)

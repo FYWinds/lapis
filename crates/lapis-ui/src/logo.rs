@@ -1,8 +1,9 @@
-//! The logo: a mark on a rounded square. The marks are our own and do not
-//! belong to the icon set.
+//! The logo: a mark on a rounded square. The marks are our own and not part of
+//! the icon set.
 //!
-//! In a window it is a component. What the system shows is a picture, drawn
-//! here for one size: a small one that is scaled down is only a blur.
+//! Inside a window it is a component. The system needs bitmaps, which are
+//! rendered here for each size, because a large one looks blurry when scaled
+//! down.
 
 use std::sync::LazyLock;
 
@@ -16,7 +17,7 @@ static META: ComponentMeta = component_meta!("Logo");
 
 macro_rules! marks {
     ($($variant:ident => $file:literal),+ $(,)?) => {
-        /// What is on the logo.
+        /// The mark on the logo.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
         pub enum Mark {
             #[default]
@@ -48,21 +49,21 @@ marks! {
     Rest => "rest",
 }
 
-/// The drawing at a path, for the assets of the application.
+/// The SVG at a path, for the application's asset source.
 pub(crate) fn asset(path: &str) -> Option<&'static [u8]> {
     let mark = Mark::ALL.iter().find(|mark| mark.path() == path)?;
     Some(mark.source().as_bytes())
 }
 
-/// How the user wants it.
+/// The logo settings chosen by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LogoStyle {
     pub mark: Mark,
-    /// `0xRRGGBB`. `None` for the accent colour.
+    /// `0xRRGGBB`, or `None` for the accent color.
     pub ground: Option<u32>,
 }
 
-/// The logo with its colours, `0xRRGGBB`.
+/// A mark with its colors as `0xRRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LogoPaint {
     pub mark: Mark,
@@ -80,12 +81,12 @@ impl LogoPaint {
     }
 }
 
-/// White, or dark where that could not be told from the ground.
+/// White, or dark if white does not have enough contrast with the ground.
 fn ink_on(ground: u32) -> u32 {
     const WHITE: u32 = 0xffffff;
     const DARK: u32 = 0x18181c;
-    /// What WCAG asks of the parts of a picture. Every accent colour has it
-    /// with white.
+    /// Minimum contrast that WCAG requires for graphics. White meets it on every
+    /// accent color.
     const ENOUGH: f32 = 3.;
     if contrast(WHITE, ground) >= ENOUGH {
         WHITE
@@ -94,7 +95,7 @@ fn ink_on(ground: u32) -> u32 {
     }
 }
 
-/// From 1 to 21, as WCAG defines it.
+/// The contrast ratio from 1 to 21, as defined by WCAG.
 fn contrast(one: u32, other: u32) -> f32 {
     let luminance = |color: u32| {
         let [_, r, g, b] = color.to_be_bytes().map(|part| {
@@ -111,13 +112,13 @@ fn contrast(one: u32, other: u32) -> f32 {
     (one.max(other) + 0.05) / (one.min(other) + 0.05)
 }
 
-/// The radius of the corners, as a part of the side.
+/// Corner radius as a fraction of the side length.
 const CORNER: f32 = 0.27;
-/// The side of the grid the marks are drawn on.
+/// Side length of the grid the marks are drawn on.
 const GRID: f32 = 64.;
-/// From this many pixels on the mark has the size it is drawn in.
+/// From this size in pixels, the mark is not enlarged.
 const LARGE: f32 = 48.;
-/// How many times larger it is on small logos, from 16 pixels to [`LARGE`].
+/// How much the mark is enlarged on small logos, from 16 pixels to [`LARGE`].
 const GROWN: [f32; 2] = [1.25, 1.15];
 
 fn growth(pixels: f32) -> f32 {
@@ -128,7 +129,7 @@ fn growth(pixels: f32) -> f32 {
     GROWN[0] + (GROWN[1] - GROWN[0]) * along
 }
 
-/// The logo the user has chosen, or another mark in the same colours.
+/// The logo chosen by the user, or another mark in the same colors.
 #[derive(IntoElement)]
 pub struct Logo {
     side: Pixels,
@@ -158,7 +159,7 @@ impl RenderOnce for Logo {
         let mark = self.mark.unwrap_or(theme.logo_style.mark);
         let scale = window.scale_factor();
         let pixels = (window.box_length(self.side).as_f32() * scale).round();
-        // As far from both edges, in whole pixels.
+        // The same margin on both sides, in whole pixels.
         let around = ((pixels - pixels * growth(pixels)) / 2.).round() / scale;
         let logo = div()
             .relative()
@@ -177,11 +178,11 @@ impl RenderOnce for Logo {
     }
 }
 
-/// The logo in a number of pixels.
+/// The logo as a bitmap.
 pub struct LogoPicture(Pixmap);
 
 impl LogoPicture {
-    /// `None` only without any pixels.
+    /// Returns `None` only if `side` is 0.
     pub fn new(paint: LogoPaint, side: u32) -> Option<Self> {
         static SQUARE: LazyLock<Tree> = LazyLock::new(|| {
             parsed(&format!(
@@ -206,8 +207,8 @@ impl LogoPicture {
         Some(Self(picture))
     }
 
-    /// Row by row, the colours not multiplied by the opacity: as the system
-    /// wants it.
+    /// The pixels row by row, without premultiplied alpha, as the system expects
+    /// them.
     pub fn bgra(&self) -> impl ExactSizeIterator<Item = [u8; 4]> {
         self.0.pixels().iter().map(|pixel| {
             let color = pixel.demultiply();
@@ -218,17 +219,17 @@ impl LogoPicture {
     pub fn png(&self) -> Vec<u8> {
         self.0
             .encode_png()
-            .expect("pixels in memory become a file in memory")
+            .expect("encoding a PNG in memory should not fail")
     }
 }
 
 fn parsed(source: &str) -> Tree {
     Tree::from_str(source, &Options::default(), &Resolvers::default())
-        .expect("the drawings are part of the program")
+        .expect("the embedded drawings should be valid SVG")
 }
 
-/// Where a drawing goes: how many pixels one unit of its grid has, and where
-/// the middle of the grid is.
+/// Placement of a drawing: the number of pixels per grid unit, and the position
+/// of the grid's center.
 #[derive(Debug, Clone, Copy)]
 struct Placed {
     scale: f32,
@@ -245,7 +246,7 @@ impl Placed {
     }
 }
 
-/// The drawing in black; only the opacity counts.
+/// Renders the drawing in black; only the alpha channel is used.
 fn coverage(drawing: &Tree, side: u32, placed: Placed) -> Option<Pixmap> {
     let Placed {
         scale,
@@ -258,13 +259,13 @@ fn coverage(drawing: &Tree, side: u32, placed: Placed) -> Option<Pixmap> {
     Some(picture)
 }
 
-/// Where a mark is clearest. On a small picture its edges should be those of
-/// pixels, so a few sizes are tried. It hardly leaves the middle for that: a
-/// pixel more on one side is seen at once.
+/// Finds the placement in which a mark is sharpest. In a small bitmap its edges
+/// should fall on pixel boundaries, so several sizes and offsets are tried. The
+/// offsets are small, because being one pixel off-center is noticeable.
 fn place(mark: &Tree, side: u32) -> Option<Placed> {
-    /// To either side, in sixteenths of a pixel.
+    /// Offsets in each direction, in sixteenths of a pixel.
     const SHIFTS: i8 = 2;
-    /// To either side, in hundredths of the size it has on the grid.
+    /// Size steps in each direction, in hundredths of the mark's grid size.
     const SIZES: i8 = 8;
     let plain = Placed::plain(side);
     if side as f32 >= LARGE {
@@ -276,15 +277,15 @@ fn place(mark: &Tree, side: u32) -> Option<Placed> {
             scale: plain.scale * (growth(side as f32) + f32::from(step) * 0.01),
             ..plain
         };
-        // How clear the upright edges are does not depend on the height, so
-        // one direction can be found after the other.
+        // The sharpness of vertical edges does not depend on the vertical
+        // position, so the two axes can be searched one after the other.
         for axis in 0..2 {
             let from = placed;
             let mut clearest = f32::MIN;
             for shift in -SHIFTS..=SHIFTS {
                 let mut tried = from;
                 tried.middle[axis] += f32::from(shift) / 16.;
-                // A larger one has longer edges, which are no clearer for that.
+                // Larger marks have longer edges, but those are not sharper.
                 let clear = clearness(&coverage(mark, side, tried)?) / tried.scale;
                 if clear > clearest {
                     (clearest, placed) = (clear, tried);
@@ -298,8 +299,8 @@ fn place(mark: &Tree, side: u32) -> Option<Placed> {
     Some(best.1)
 }
 
-/// How hard the edges are. The upright ones count more: they are what the
-/// marks are made of.
+/// How sharp the edges are. Vertical edges count more, because the marks mostly
+/// consist of them.
 fn clearness(picture: &Pixmap) -> f32 {
     const UPRIGHT: f32 = 2.;
     let side = picture.width() as usize;

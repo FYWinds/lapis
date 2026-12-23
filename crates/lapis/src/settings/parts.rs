@@ -1,4 +1,4 @@
-//! The controls of the settings. What is changed with them counts at once.
+//! The controls used in the settings. Changes apply immediately.
 
 use std::sync::Arc;
 
@@ -15,18 +15,18 @@ use lapis_ui::{
 use super::item::{Field, Item};
 use crate::services::services;
 
-/// Changes the settings. Who goes by them hears of it.
+/// Changes the settings and notifies their observers.
 pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let preferences = services(cx).engine.preferences();
     preferences.update(|settings| {
         let curve = settings.sound.volume_curve;
         change(settings);
-        // Going back to the defaults changes the curve as well.
+        // Resetting to the defaults changes the curve as well.
         settings.keep_loudness(curve);
     });
     let now = preferences.get();
-    // Not once somebody is told that they are others: until then whatever is
-    // drawn would show what was before.
+    // Updated right away instead of when the change is announced: until then the
+    // interface would still be drawn with the old values.
     services(cx).settings.clone().update(cx, |settings, cx| {
         if *settings != now {
             *settings = now;
@@ -48,7 +48,7 @@ pub fn switch(id: &'static str, field: Field<bool>, cx: &App) -> Toggle {
     Toggle::new(id, is_on).on_change(move |on, _, cx| set(cx, field, on))
 }
 
-/// One of a few.
+/// A choice between a few options, all of them visible.
 pub fn segments<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: &[(T, &'static str)],
@@ -64,7 +64,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
         .on_change(move |index, _, cx| set(cx, field, values[index]))
 }
 
-/// One of many.
+/// A choice from a longer list of options.
 pub fn pick<T: Clone + PartialEq + 'static>(
     id: &'static str,
     width: f32,
@@ -81,7 +81,7 @@ pub fn pick<T: Clone + PartialEq + 'static>(
         .on_change(move |index, _, cx| set(cx, field, values[index].clone()))
 }
 
-/// A number between two others. The owner keeps it.
+/// A slider for a numeric setting. The section has to store it.
 pub struct Slide {
     state: Entity<SliderState>,
     field: Field<u8>,
@@ -120,11 +120,11 @@ impl Slide {
         }
     }
 
-    /// `said` is the value in words.
+    /// `said` is the value as text.
     pub fn item(&self, id: &'static str, label: &'static str, said: String) -> Item {
         let (state, field, marks) = (self.state.clone(), self.field, self.marks);
         let draw = move |window: &mut Window, cx: &mut App| {
-            // It may have been changed somewhere else.
+            // The setting may have been changed somewhere else.
             let value = f32::from(*(field.get)(&now(cx)));
             if state.read(cx).value().end() != value {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -165,7 +165,7 @@ pub fn button(
         .on_click(move |_, window, cx| act(window, cx))
 }
 
-/// The same, without a surface, for the line with a title.
+/// Like [`button`], but without a background, for the title line of a group.
 pub fn quiet_button(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -177,7 +177,7 @@ pub fn quiet_button(
         .variant(ButtonVariant::Ghost)
 }
 
-/// Says something where others have a control.
+/// A text in the place of a control.
 pub fn value(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex_none()
@@ -185,7 +185,7 @@ pub fn value(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Something is being done.
+/// A spinner with a text, for something that is in progress.
 pub fn busy(text: impl Into<SharedString>, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -199,8 +199,8 @@ pub fn busy(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Several things to choose from by a picture of each. `art` draws the inside
-/// of a picture; it is clipped to it.
+/// One option in a row of pictures. `art` is its content, which is clipped to the
+/// frame if there is one.
 pub struct Picture<T> {
     value: T,
     label: SharedString,
@@ -222,13 +222,13 @@ impl<T> Picture<T> {
         }
     }
 
-    /// A few words under the name.
+    /// A short text below the label.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = hint.into();
         self
     }
 
-    /// When the pointer comes.
+    /// Called when the pointer enters the picture.
     pub fn on_enter(mut self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_enter = Some(Box::new(act));
         self
@@ -238,9 +238,9 @@ impl<T> Picture<T> {
 /// How the pictures are laid out.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Framing {
-    /// Each in a frame, three in a line.
+    /// With a frame, three in a row.
     Framed,
-    /// Small ones, four in a line, that stand on their card.
+    /// Small and without a frame, four in a row.
     Bare,
 }
 
@@ -263,7 +263,7 @@ pub fn pictures<T: Copy + PartialEq + 'static>(
     )
 }
 
-/// The same, for what does more than change a setting.
+/// Like [`pictures`], but calls `act` instead of changing a setting.
 pub fn pictures_that<T: Copy + PartialEq + 'static>(
     id: &'static str,
     framing: Framing,
@@ -292,7 +292,7 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
                 .w_full()
                 .mb(px(if framed { 6. } else { 4. }))
                 .when(framed, |art| {
-                    // Outside of the picture, which keeps its size.
+                    // The frame lies outside of the picture, which keeps its size.
                     art.relative()
                         .child(
                             div()
@@ -310,7 +310,7 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
                         .rounded(theme.radius_md)
                 })
                 .child(if framed {
-                    // The corners of the picture are round as well.
+                    // Rounds the corners of the picture as well.
                     let clip = Effect::new().clip(Corners::all(theme.radius_md));
                     with_effect(picture.art, clip).into_any_element()
                 } else {
@@ -380,12 +380,12 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
         .children(cards)
 }
 
-/// Colours to choose from, each with its name.
+/// A row of colors to choose from, with their names as tooltips.
 pub fn dots<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: impl IntoIterator<Item = (T, SharedString, gpui::Hsla)>,
     field: Field<T>,
-    // The ring around the chosen one, where its own colour could not be seen.
+    // The ring around the chosen color, if its own color might not be visible.
     ring: Option<gpui::Hsla>,
     window: &mut Window,
     cx: &mut App,
@@ -431,7 +431,7 @@ pub fn dots<T: Copy + PartialEq + 'static>(
     div().id(id).flex().gap(px(6.)).children(dots)
 }
 
-/// How far something has come, from 0 to 1.
+/// A progress bar. `part` goes from 0 to 1.
 pub fn bar(part: f32, cx: &App) -> Div {
     let theme = cx.theme();
     div()

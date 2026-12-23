@@ -1,4 +1,4 @@
-//! What the account played lately.
+//! The account's play history.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -60,7 +60,7 @@ struct Terminal {
     os: Option<Arc<str>>,
 }
 
-/// An episode is a layer deeper than everything else.
+/// Episodes are nested one level deeper than everything else.
 #[derive(Deserialize)]
 struct PlayedEpisode {
     #[serde(rename = "pubDJProgramData")]
@@ -103,7 +103,7 @@ impl Client {
         let params = Params::default().with("limit", SONGS);
         let records: Vec<PlayedRecord<Option<IgnoredAny>>> =
             self.recent("/api/play-record/song/list", params).await?;
-        // The songs that come along say nothing about what may be played.
+        // The songs in this answer do not say whether they can be played.
         let ids = records.iter().filter_map(|record| record.resource_id);
         let songs = self.clone().songs(ids.map(SongId).collect()).await?;
         let songs: HashMap<SongId, Song> = songs.into_iter().map(|song| (song.id, song)).collect();
@@ -150,7 +150,7 @@ impl Client {
 
     pub(super) async fn recent_episodes(self: Arc<Self>) -> Result<Vec<Played<Episode>>> {
         let user = self.signed_in()?.0.user.id;
-        // That is all it wants to be told.
+        // The only parameter is the user ID, which is sent as the name.
         let params = Params::default().with(user.to_string(), "");
         let records = self
             .recent::<PlayedEpisode>("/api/play-record/voice/list", params)

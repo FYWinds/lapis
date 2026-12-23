@@ -1,19 +1,19 @@
 name: 问题反馈
-description: 出错、崩溃，或者和预期不一样
+description: 报告错误、崩溃或异常行为
 labels: [bug]
 body:
   - type: textarea
     id: what
     attributes:
-      label: 发生了什么
-      description: 你做了什么，出现了什么，本来应该怎样。有截图更好。
+      label: 问题描述
+      description: 请说明复现步骤、实际结果和预期结果，可以附上截图。
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: lapis 版本
-      description: 在“设置 → 关于”里
+      description: 在“设置 → 关于”中查看
     validations:
       required: true
   - type: input
@@ -27,11 +27,11 @@ body:
     id: logs
     attributes:
       label: 日志
-      description: 在“设置 → 关于 → 日志文件”里打开文件夹，把最新的一份拖到这里。提交前请看一眼有没有不想公开的内容。
+      description: 在“设置 → 关于 → 日志文件”中打开文件夹，将最新的日志文件拖到此处。提交前请检查其中是否有不想公开的信息。
   - type: checkboxes
     id: checked
     attributes:
       label: 确认
       options:
-        - label: 已经搜索过，没有相同的反馈
+        - label: 我已搜索现有的 issue，没有找到相同的问题
           required: true

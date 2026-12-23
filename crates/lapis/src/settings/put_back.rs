@@ -1,4 +1,4 @@
-//! Puts settings back to what they are in the beginning.
+//! Resets settings to their defaults.
 
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -11,13 +11,13 @@ use super::item::Setting;
 use super::{Section, SettingsLayer, parts, with_layer};
 use crate::text::{common, settings as text};
 
-/// What they are in the beginning.
+/// The default settings.
 pub fn usual() -> &'static Settings {
     static USUAL: LazyLock<Settings> = LazyLock::new(Settings::default);
     &USUAL
 }
 
-/// Settings that were put back to the beginning, and what they were.
+/// Settings that were reset, and their previous values.
 pub struct PutBack {
     before: Arc<Settings>,
     settings: Vec<Rc<dyn Setting>>,
@@ -42,8 +42,8 @@ impl PutBack {
     }
 }
 
-/// Puts back everything there is to choose in the settings but who somebody is
-/// and where the signing service is.
+/// Resets all settings except for the signing service and items with their own
+/// `undo`, such as the device identity.
 pub fn reset_all(cx: &mut App) {
     with_layer(cx, |this, window, cx| {
         let put_back = this.put_back(|it| it != Section::Signing, window, cx);
@@ -57,8 +57,8 @@ pub fn reset_all(cx: &mut App) {
 }
 
 impl SettingsLayer {
-    /// Puts everything back that `among` lets through, and offers to undo that.
-    /// Returns how many items were changed.
+    /// Resets all items in the sections that `among` accepts. Returns how many
+    /// items were changed and what is needed to undo it.
     pub(super) fn put_back(
         &self,
         among: impl Fn(Section) -> bool,

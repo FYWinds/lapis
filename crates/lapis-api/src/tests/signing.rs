@@ -1,4 +1,4 @@
-//! Signed requests, and what happens when they cannot be.
+//! Signed requests, and the fallback when signing is not possible.
 
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -19,12 +19,12 @@ pub fn serve(service: &Service) {
     });
 }
 
-/// A sign server that does not sign, but says so in a form the pretend service
-/// understands.
+/// A mock signing server. It does not sign, but returns requests in a form that
+/// the mock service recognizes.
 struct PretendSigner {
     listener: Listener,
     alive: Arc<Mutex<bool>>,
-    /// The operation whose answers are kept back for now.
+    /// The operation whose answers are currently held back.
     held: Arc<(Mutex<Option<&'static str>>, Condvar)>,
 }
 
@@ -36,14 +36,14 @@ impl PretendSigner {
         let holds = held.clone();
         let listener = Listener::start(move |request| {
             assert_eq!(request.header("authorization"), "Bearer token");
-            if !*lives.lock().expect("a switch") {
+            if !*lives.lock().expect("no panic") {
                 return Say::Status(500);
             }
             let (operation, released) = &*holds;
             let is_held =
                 |held: &mut Option<_>| held.is_some_and(|it| request.target.ends_with(it));
-            let turn = operation.lock().expect("a switch");
-            drop(released.wait_while(turn, is_held).expect("a switch"));
+            let turn = operation.lock().expect("no panic");
+            drop(released.wait_while(turn, is_held).expect("no panic"));
             let input: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let output = match request.target.as_str() {
                 "/below/v1/describe" => json!({
@@ -104,15 +104,15 @@ impl PretendSigner {
     }
 
     fn die(&self) {
-        *self.alive.lock().expect("a switch") = false;
+        *self.alive.lock().expect("no panic") = false;
     }
 
     fn revive(&self) {
-        *self.alive.lock().expect("a switch") = true;
+        *self.alive.lock().expect("no panic") = true;
     }
 
     fn hold(&self, operation: Option<&'static str>) {
-        *self.held.0.lock().expect("a switch") = operation;
+        *self.held.0.lock().expect("no panic") = operation;
         self.held.1.notify_all();
     }
 
@@ -128,13 +128,13 @@ impl PretendSigner {
 const SONG: &str = "/api/v3/song/detail";
 
 impl Bench {
-    /// Asks for a song, and tells whether that went out signed in the end.
+    /// Requests a song and returns whether the last request for it was signed.
     fn is_signed(&self) -> bool {
         block_on(self.api.songs(vec![SongId(1)])).expect("songs");
         self.service.last(SONG).target.starts_with("/xeapi/")
     }
 
-    /// Requests go out signed once there is a key, which the first one asks for.
+    /// Requests are signed once there is a key, which the first one triggers.
     fn wait_for_key(&self) {
         let mut watch = self.api.watch_signing();
         self.is_signed();
@@ -145,7 +145,7 @@ impl Bench {
     }
 }
 
-/// What is wrong, and whether it can end by itself.
+/// The trouble, and whether it can end on its own.
 fn trouble(status: SigningStatus) -> Option<(SigningTrouble, bool)> {
     match status {
         SigningStatus::Degraded {
@@ -173,24 +173,24 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
     let signed = bench.service.last(SONG);
     assert_eq!(signed.header("x-client-enc-state"), "ENCRYPTED");
     let session = signed.session.as_deref();
-    assert_eq!(session, Some("session-1"), "handed out once");
+    assert_eq!(session, Some("session-1"), "issued once");
     assert!(signed.params.get("header").is_none());
     assert!(signed.cookie().contains("; MUSIC_U="));
 
-    // Halfway through, the signer is gone.
+    // The signer disappears while it is in use.
     let mut watch = bench.api.watch_signing();
     let working = SigningStatus::Working(SignerKind::Server);
     assert_eq!(bench.api.signing(), working);
     signer.die();
     let before = signer.calls("seal-request");
     assert!(!bench.is_signed() && !bench.is_signed());
-    // Tried twice, then given up for good.
+    // Tried twice, then signing stops for good.
     assert_eq!(signer.calls("seal-request") - before, 2);
     let trouble = || trouble(bench.api.signing());
     assert!(block_on(Box::pin(watch.changed())));
     assert_eq!(trouble(), Some((SigningTrouble::Failed, false)));
 
-    // The user has another look.
+    // The user retries.
     block_on(bench.api.retry_signing()).expect("a status");
     assert_eq!(trouble(), Some((SigningTrouble::Unreachable, false)));
     signer.revive();
@@ -213,11 +213,11 @@ fn another_signer_takes_over_at_once() {
         }
         block_on(bench.api.set_signer(config)).expect("a status")
     };
-    // Pasted with the end of its line.
+    // Pasted with a line break at the end.
     set(None, "token\n");
     bench.wait_for_key();
 
-    // A device of its own gets a key of its own.
+    // Another device gets its own key.
     let keys = bench.service.count("/api/key");
     block_on(bench.api.set_random_device(true)).expect("another device");
     bench.wait_for_key();
@@ -226,7 +226,7 @@ fn another_signer_takes_over_at_once() {
     let key = asked.nth(keys).expect("another key");
     assert_eq!(key.params["known"], "false");
 
-    // Not the service itself, but what stands in front of it.
+    // The answer is from a server in front of the signing service.
     let doorman = Listener::start(|_| Say::Status(401));
     let wrong_token = Some((SigningTrouble::WrongToken, false));
     assert_eq!(trouble(set(Some(&doorman.base), "token")), wrong_token);
@@ -243,11 +243,11 @@ fn the_next_signer_starts_without_the_key_of_the_last() {
     last.hold(Some("open-key-response"));
     bench.reopen(last.config(), STILL);
     assert!(!bench.is_signed());
-    eventually("a key is asked for", || {
+    eventually("a key is requested", || {
         last.calls("open-key-response") == 1
     });
 
-    // It arrives while the next one is being looked for.
+    // The key arrives during the search for the next signer.
     next.hold(Some("describe"));
     let answer = bench.api.set_signer(next.config());
     eventually("the next one is found", || next.calls("describe") == 1);
@@ -257,16 +257,16 @@ fn the_next_signer_starts_without_the_key_of_the_last() {
 
     next.hold(None);
     block_on(answer).expect("a status");
-    eventually("it asks for a key of its own", || {
+    eventually("it requests its own key", || {
         bench.service.count("/api/key") == 2
     });
     assert_eq!(bench.service.last("/api/key").params["known"], "false");
 
-    // Nor does it leave its own to another.
+    // Its own key is not passed on to another signer either.
     bench.wait_for_key();
     assert_eq!(next.calls("open-key-response"), 1);
     block_on(bench.api.set_signer(last.config())).expect("a status");
-    eventually("a third key is asked for", || {
+    eventually("a third key is requested", || {
         bench.service.count("/api/key") == 3
     });
     assert_eq!(bench.service.last("/api/key").params["known"], "false");
@@ -288,7 +288,7 @@ fn a_kept_key_signs_from_the_first_request() {
     assert!(key.target.starts_with("/eapi/"));
     assert_eq!(key.params["known"], "true");
 
-    // Without the signer its version is still the one to show.
+    // Without the signer, its version is still used.
     bench.reopen(SignerConfig::default(), STILL);
     assert!(!bench.is_signed());
     let last = bench.service.last(SONG);
@@ -337,7 +337,7 @@ fn a_change_somebody_answered_is_not_sent_again() {
     like().expect("done");
     assert!(last());
 
-    // Nobody took it in.
+    // The rejected request was not processed.
     let sent = bench.service.count(path);
     bench.service.turn_down_signatures(20_000, Vec::new());
     like().expect("done");

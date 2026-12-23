@@ -1,5 +1,4 @@
-//! Another folder for the downloads, and the files that go there from the one
-//! before.
+//! Changing the download folder, and moving existing files to the new one.
 
 use std::path::{Path, PathBuf};
 
@@ -13,16 +12,16 @@ use crate::services::services;
 use crate::settings;
 use crate::text::{common, files_downloads};
 
-/// A folder the user has chosen, while they are asked about the files.
+/// A folder the user has chosen, while they are asked about existing files.
 #[derive(Clone)]
 pub struct Choice {
     pub folder: PathBuf,
-    /// The files that are somewhere else now.
+    /// The files that are currently outside this folder.
     pub files: Vec<DownloadId>,
     pub takes_along: bool,
 }
 
-/// Has the user choose, and says why it cannot be that one.
+/// Lets the user choose a folder. Returns the reason if it cannot be used.
 pub fn choose(cx: &App) -> Task<Result<(), SharedString>> {
     let chosen = outside::choose(Wanted::Folder, files_downloads::choose_folder_use(), cx);
     cx.spawn(async move |cx| match chosen.await.pop() {
@@ -31,7 +30,7 @@ pub fn choose(cx: &App) -> Task<Result<(), SharedString>> {
     })
 }
 
-/// Has the downloads go into a folder, unless that cannot be. Then it says why.
+/// Switches downloads to a folder, or returns why it cannot be used.
 pub fn try_folder(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
     cx.spawn(async move |cx| {
         check(&folder).await?;
@@ -40,8 +39,8 @@ pub fn try_folder(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
     })
 }
 
-/// The same without a word about it, for where it shows by itself. Files stay
-/// where they are.
+/// Like [`try_folder`], but without a dialog or toast, for places that already
+/// show the change. Existing files stay where they are.
 pub fn try_quietly(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
     cx.spawn(async move |cx| {
         check(&folder).await?;
@@ -56,7 +55,7 @@ async fn check(folder: &Path) -> Result<(), SharedString> {
         return refused(files_downloads::root_of_disk());
     }
     if let Err(failure) = check_folder(folder.to_path_buf()).await {
-        log::warn!("a folder is no good for downloads: {}", failure.detail);
+        log::warn!("folder cannot be used for downloads: {}", failure.detail);
         return refused(trouble(&failure));
     }
     Ok(())
@@ -72,7 +71,8 @@ fn take(folder: PathBuf, cx: &mut App) {
     if files.is_empty() {
         return go(folder, files, cx);
     }
-    // Another program may still look for those where they are.
+    // Files that this app did not download may be used by another program, which
+    // expects them at their current location.
     let has_found = state.files().iter().any(|file| file.is_found());
     let choice = Choice {
         folder,
@@ -82,7 +82,7 @@ fn take(folder: PathBuf, cx: &mut App) {
     dialogs::take_along(choice, cx);
 }
 
-/// Downloads go into `folder` from now on, and these files as well.
+/// Switches downloads to `folder` and moves `files` there.
 pub fn go(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
     let before = services(cx).engine.download_folder();
     let place = shown(&folder);
@@ -107,11 +107,12 @@ fn switch(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
         loop {
             let is_over = cx.update(|cx| {
                 let engine = &services(cx).engine;
-                // Yet another one was chosen meanwhile.
+                // Another folder was chosen in the meantime.
                 if engine.download_folder() != folder {
                     return true;
                 }
-                // What is asked for now goes to where downloads go now.
+                // Retries and moves go to the current folder, so wait until the
+                // switch has taken effect.
                 let downloads = engine.downloads();
                 let is_there = downloads.state().folder == folder;
                 if is_there {
@@ -130,8 +131,8 @@ fn switch(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
     .detach();
 }
 
-/// Says when all files are where they were to go. When some could not, that
-/// stays for the pages to show.
+/// Shows a toast when all files have been moved. If some could not be moved, the
+/// result is kept for the pages to show.
 pub fn follow_moves(cx: &App) {
     let mut watch = services(cx).engine.downloads().watch();
     cx.spawn(async move |cx| {
@@ -155,7 +156,7 @@ pub fn follow_moves(cx: &App) {
     .detach();
 }
 
-/// What is wrong with the folder, or with a file on its way there.
+/// Describes what is wrong with the folder, or with a file being moved there.
 pub fn trouble(failure: &Failure) -> &'static str {
     match failure.kind {
         FailureKind::NoFolder => files_downloads::folder_not_found(),
@@ -179,7 +180,7 @@ mod tests {
     #[gpui::test]
     fn files_go_along_and_back_to_where_they_usually_are(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
-        // A small one: the made-up service sends slowly.
+        // A small file, because the mock service sends slowly.
         let small = |song| {
             Item::Cloud(CloudFile {
                 song,
@@ -194,7 +195,7 @@ mod tests {
         let items = songs.into_iter().map(small).collect();
         let usual = cx.update(|cx| {
             let engine = &services(cx).engine;
-            // It goes on when nobody waits.
+            // The download continues even if the returned future is dropped.
             drop(engine.downloads().add(items, Quality::Standard));
             engine.download_folder()
         });
@@ -209,7 +210,7 @@ mod tests {
             is_quiet && state.folder == *folder
         };
         let other = cx.read(|cx| services(cx).engine.dir().join("other"));
-        std::fs::create_dir(&other).expect("there is a place for files");
+        std::fs::create_dir(&other).expect("failed to create the test folder");
         cx.update(|cx| take(other.clone(), cx));
         cx.run_until_parked();
         let chosen = |cx: &App| settings::now(cx).downloads.folder.clone();
@@ -224,7 +225,7 @@ mod tests {
                 is_usual
             });
             made_up::until(cx, "the move", |cx| is_in(&folder, cx));
-            // Then nothing is changed as far as the settings know.
+            // The default folder is stored as `None`.
             assert_eq!(cx.read(chosen).is_none(), is_usual);
         }
     }

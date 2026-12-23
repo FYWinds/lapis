@@ -1,12 +1,14 @@
-//! Who may send next. On a slow line answers that come together come late, or
-//! not in time, so only some are asked for at once. The newest question is the
-//! first of those that wait: that is what somebody looks at now.
+//! Limits the number of concurrent requests. On a slow connection, concurrent
+//! answers arrive late or time out, so only a few are requested at once. The
+//! newest waiting request goes first, because it is for what the user is
+//! looking at now.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::oneshot;
 
-/// As many answers fit on a slow line before the last of them is given up.
+/// On a slow connection, this many answers arrive before the last one times
+/// out.
 const AT_ONCE: usize = 6;
 
 pub struct Turns(Arc<Mutex<State>>);
@@ -16,7 +18,7 @@ struct State {
     waiting: Vec<oneshot::Sender<Turn>>,
 }
 
-/// Lets one other go when it is dropped.
+/// Lets the next request go when it is dropped.
 pub struct Turn(Arc<Mutex<State>>);
 
 impl Default for Turns {
@@ -44,7 +46,7 @@ impl Turns {
             state.waiting.push(give);
             turn
         };
-        turn.await.expect("whoever is in the way passes it on")
+        turn.await.expect("every turn is passed on when dropped")
     }
 }
 
@@ -52,7 +54,7 @@ impl Drop for Turn {
     fn drop(&mut self) {
         let next = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            // Some do not wait any more.
+            // Some of them were canceled while waiting.
             let next = std::iter::from_fn(|| state.waiting.pop()).find(|next| !next.is_closed());
             if next.is_none() {
                 state.free += 1;
@@ -60,7 +62,8 @@ impl Drop for Turn {
             next
         };
         if let Some(next) = next {
-            // One that has just left gives it back by dropping it.
+            // If the receiver was just canceled, dropping the turn passes it
+            // on.
             let _ = next.send(Turn(self.0.clone()));
         }
     }
@@ -105,7 +108,7 @@ mod tests {
             {
                 let mut late = pin!(turns.take());
                 assert!(poll_once(late.as_mut()).await.is_none());
-                // It is given one, and leaves without having looked.
+                // It gets the turn, but is canceled before it is polled again.
                 drop(first);
             }
             assert!(poll_once(stays.as_mut()).await.is_some());

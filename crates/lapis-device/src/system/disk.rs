@@ -13,18 +13,18 @@ use crate::derive::DiskSerial;
 
 const DRIVES: u8 = 16;
 
-/// `None` when no disk answers.
+/// Returns `None` if no disk responds.
 ///
-/// Only asks what any user may ask. With administrator rights a drive can also
-/// be sent `IDENTIFY` directly, and the service's own client does that, but the
-/// same serial can come out written differently. The identity is computed once
-/// and kept, so a first start that happened to be elevated would fix it for
-/// good to something other than what this machine normally gives.
+/// Only uses queries that any user may send. With administrator rights, a drive
+/// also accepts `IDENTIFY` directly, which the official client uses, but this can
+/// return the same serial number in a different form. The identity is computed
+/// once and saved, so if the first start happened to be elevated, it would
+/// permanently differ from what this machine normally returns.
 pub fn disk_serial() -> Option<DiskSerial> {
     (0..DRIVES).find_map(storage_serial)
 }
 
-/// What the first drive that answers says, even if that is an empty serial.
+/// Returns the response of a drive, even if its serial number is empty.
 fn storage_serial(drive: u8) -> Option<DiskSerial> {
     let device = OpenOptions::new()
         .access_mode(0)
@@ -56,12 +56,12 @@ fn storage_serial(drive: u8) -> Option<DiskSerial> {
         &mut answer,
     )
     .unwrap_or(0);
-    // MEDIA_SERIAL_NUMBER_DATA: four 32-bit fields, then the text.
+    // MEDIA_SERIAL_NUMBER_DATA: four 32-bit fields, followed by the text.
     let serial = answer[..length].get(16..).unwrap_or_default();
     Some(DiskSerial::Media(until_nul(serial).to_vec()))
 }
 
-/// The serial number in a storage device descriptor; empty when it has none.
+/// Returns the serial number from a storage device descriptor, or an empty slice.
 fn descriptor_serial(descriptor: &[u8]) -> &[u8] {
     const OFFSET: usize = offset_of!(STORAGE_DEVICE_DESCRIPTOR, SerialNumberOffset);
 
@@ -69,8 +69,8 @@ fn descriptor_serial(descriptor: &[u8]) -> &[u8] {
         .get(OFFSET..)
         .and_then(|rest| rest.first_chunk())
         .map_or(0, |bytes| u32::from_ne_bytes(*bytes) as usize);
-    // Zero says there is no serial; some drivers say it with an offset that
-    // points nowhere.
+    // Zero means that there is no serial number. Some drivers use an offset beyond
+    // the end instead.
     match offset {
         0 => &[],
         _ => until_nul(descriptor.get(offset..).unwrap_or_default()),

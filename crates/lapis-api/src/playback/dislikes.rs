@@ -1,5 +1,5 @@
-//! Not wanting to hear a song again. The same for every place songs are
-//! suggested in.
+//! Marks songs as disliked. This works the same way everywhere songs are
+//! recommended.
 
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ struct ReasonsRecord {
     reason_options: List<GroupRecord>,
 }
 
-/// Only for showing; what can be chosen is in it.
+/// Groups are only for display. The reasons to choose from are inside.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GroupRecord {
@@ -42,7 +42,7 @@ struct ReasonRecord {
     kind: String,
 }
 
-/// Handed back as it came.
+/// Sent back exactly as it was received.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Id {
@@ -50,7 +50,7 @@ enum Id {
     Text(String),
 }
 
-/// These block something, which can be taken back. The others are opinions.
+/// These block something, which can be undone. The others are only feedback.
 const BY_SONG: &str = "dislike:song";
 const BY_ARTIST: &str = "dislike:artist";
 
@@ -72,15 +72,15 @@ impl ReasonRecord {
     }
 }
 
-/// The two parts of a key made by [`ReasonRecord::into_reason`].
+/// Splits a key made by [`ReasonRecord::into_reason`] into its two parts.
 fn parts(reason: &DislikeReason) -> Result<(&str, &str)> {
     reason
         .key
         .split_once(' ')
-        .ok_or_else(|| Error::new(ErrorKind::Protocol, "not a reason of the service"))
+        .ok_or_else(|| Error::new(ErrorKind::Protocol, "invalid dislike reason"))
 }
 
-/// What the service calls the place.
+/// The service's name for the place where the song was recommended.
 fn place(met: MetIn) -> &'static str {
     match met {
         MetIn::Daily => "DAILY_SONG",
@@ -111,7 +111,7 @@ impl Client {
             .collect())
     }
 
-    /// The answer can hold a song that takes the place of this one.
+    /// The answer can contain a replacement for the song.
     pub async fn dislike(
         self: &Arc<Self>,
         met: MetIn,
@@ -139,7 +139,7 @@ impl Client {
 
     pub async fn undo_dislike(self: Arc<Self>, song: SongId, reason: DislikeReason) -> Result<()> {
         if !reason.undoable {
-            let detail = "this dislike cannot be taken back";
+            let detail = "this dislike cannot be undone";
             return Err(Error::new(ErrorKind::Refused, detail));
         }
         let (kind, ids) = match reason.about {
@@ -148,13 +148,14 @@ impl Client {
                 let (_, whom) = parts(&reason)?;
                 let songs = self.clone().songs(vec![song]).await?;
                 let artists = songs.iter().flat_map(|song| song.artists.iter());
-                // The reason seems to name the artist, but nothing says that it
-                // always does. Anybody else may have been disliked before.
+                // The reason seems to contain the artist's ID, but this may not
+                // always be so. Any other artist may have been disliked
+                // earlier.
                 let id = artists
                     .filter_map(|artist| Some(artist.id?.to_string()))
                     .find(|id| id == whom)
                     .ok_or_else(|| {
-                        let detail = "the reason names nobody who made this song";
+                        let detail = "the reason does not name an artist of this song";
                         Error::new(ErrorKind::NotFound, detail)
                     })?;
                 ("artist", vec![id])

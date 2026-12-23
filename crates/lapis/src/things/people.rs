@@ -1,4 +1,4 @@
-//! Other users, wherever they are listed.
+//! Rows and follow buttons for other users.
 
 use gpui::{
     App, ElementId, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px,
@@ -18,16 +18,16 @@ use crate::shell::route::Route;
 use crate::text::{common, things as text};
 use crate::things::{self, Thing};
 
-/// Among whom somebody is listed.
+/// The kind of list a user appears in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Among {
     Found,
-    /// Those somebody follows.
+    /// The users that somebody follows.
     Friends,
 }
 
 impl Among {
-    /// How high a row is.
+    /// The height of a row.
     pub fn row(self) -> f32 {
         match self {
             Self::Found => 64.,
@@ -43,8 +43,8 @@ impl Among {
     }
 }
 
-/// Whether the account follows somebody, also when that changed since a page
-/// was told.
+/// Whether the account follows this user, including changes made since the page
+/// was loaded.
 pub fn is_followed(person: &Person, cx: &App) -> bool {
     let people = services(cx).collection.read(cx).shelf::<Person>();
     account::is_signed_in(cx) && people.changed(person.user.id.0).unwrap_or(person.followed)
@@ -57,8 +57,8 @@ pub fn is_me(person: &Person, cx: &App) -> bool {
         .is_some_and(|me| me.user.id == person.user.id)
 }
 
-/// Follows somebody or no longer does, and tells which of both it is. In a
-/// list if `among` is given.
+/// Follows or unfollows a user, and shows the current state. `among` is set for
+/// buttons in a list.
 pub fn follow_button(person: &Person, among: Option<Among>, cx: &App) -> Button {
     let is_followed = is_followed(person, cx);
     let (icon, label) = match (is_followed, person.follows_back) {
@@ -85,8 +85,8 @@ pub fn follow_button(person: &Person, among: Option<Among>, cx: &App) -> Button 
     }
 }
 
-/// Somebody in a grid of [rows](CardShape::Row): their picture says little,
-/// following them is what one does.
+/// A user in a grid of [rows](CardShape::Row). The avatar says little, so the
+/// follow button is the main action.
 pub fn row(
     person: &Person,
     among: Among,
@@ -143,7 +143,7 @@ pub fn row(
     ContextMenu::new((name, "menu"), row, move |_, cx| things::menu(&thing, cx))
 }
 
-/// Such a row while nobody is known.
+/// A placeholder row, shown while the users are loading.
 pub fn pending(among: Among, width: Pixels, index: usize) -> impl IntoElement {
     const NAMES: [f32; 4] = [90., 120., 76., 104.];
     let name = NAMES[index % NAMES.len()];
@@ -171,5 +171,5 @@ pub fn pending(among: Among, width: Pixels, index: usize) -> impl IntoElement {
         )
 }
 
-/// What shape the cells of such a grid have.
+/// The card shape of the cells in such a grid.
 pub const SHAPE: CardShape = CardShape::Row;

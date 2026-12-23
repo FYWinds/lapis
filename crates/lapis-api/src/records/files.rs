@@ -1,8 +1,8 @@
-//! What the service says about files, whoever's they are.
+//! Conversions for what the service says about files.
 
 use lapis_model::Container;
 
-/// The hosts serve both; only one of them cannot be tampered with.
+/// The hosts support HTTP and HTTPS, but only HTTPS prevents tampering.
 pub fn encrypted(url: String) -> String {
     match url.strip_prefix("http://") {
         Some(rest) => format!("https://{rest}"),
@@ -10,7 +10,7 @@ pub fn encrypted(url: String) -> String {
     }
 }
 
-/// By the ending of its name.
+/// `ending` is the extension of the file name.
 pub fn container(ending: &str) -> Container {
     match ending.to_ascii_lowercase().as_str() {
         "mp3" => Container::Mp3,

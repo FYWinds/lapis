@@ -1,6 +1,6 @@
-//! How far the episodes of podcasts were heard on this machine. Every page asks
-//! here and changes it here, so all of them say the same. The one that plays is
-//! a matter of the player and is read from it.
+//! Listening progress of podcast episodes on this machine. All pages read and
+//! change it here, so that they stay consistent. The progress of the current
+//! episode is read from the player.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -16,11 +16,11 @@ use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::text::data as text;
 
-/// More than the front page shows, for when some of them are heard meanwhile.
+/// More than the home page shows, in case some are finished in the meantime.
 const UNFINISHED: u32 = 8;
 
-/// Where the current episode was seen last. Once there is another track, the
-/// player no longer knows.
+/// The last known position of the current episode. The player no longer knows
+/// it once the track has changed.
 struct Current {
     episode: EpisodeId,
     podcast: Option<PodcastId>,
@@ -29,7 +29,7 @@ struct Current {
 }
 
 enum Right {
-    /// Goes with the account that asked.
+    /// Dropped when the account changes, which cancels the request.
     Asking {
         _answer: Task<()>,
     },
@@ -38,25 +38,25 @@ enum Right {
 
 #[derive(Default)]
 pub struct Listened {
-    /// `None` for one that was never listened to.
+    /// `None` for an episode that was never played.
     known: HashMap<EpisodeId, Option<EpisodeProgress>>,
     asking: HashSet<EpisodeId>,
-    /// The podcasts of which every episode that was listened to is known.
+    /// The podcasts for which the progress of all played episodes is known.
     podcasts: HashSet<PodcastId>,
     asking_podcasts: HashSet<PodcastId>,
     current: Option<Current>,
-    /// Those left in the middle, the latest first. `None` until that is known.
+    /// Partly played episodes, latest first. `None` until they are loaded.
     unfinished: Option<Vec<Arc<Episode>>>,
     looking: Option<Task<()>>,
-    /// What the service says about episodes that have to be paid for.
+    /// Whether the service lets the account play episodes that cost money.
     playable: HashMap<EpisodeId, Right>,
 }
 
-/// What pages are told.
+/// Events for the pages.
 pub enum Heard {
-    /// More may be another way than how far the current episode has come.
+    /// Anything may have changed, not only the position of the current episode.
     Changed,
-    /// The current one has come a little further.
+    /// Only the position of the current episode has advanced.
     Further {
         episode: EpisodeId,
         podcast: Option<PodcastId>,
@@ -69,12 +69,12 @@ fn is_begun(progress: &EpisodeProgress) -> bool {
     !progress.finished && progress.position >= EpisodeProgress::BEGUN
 }
 
-/// The part that was heard, from 0 to 1.
+/// The part that was played, from 0 to 1.
 fn part(progress: &EpisodeProgress) -> f32 {
     progress.position.as_secs_f32() / progress.duration.as_secs_f32().max(1.)
 }
 
-/// What stands at the end of a row; nothing for one nobody has begun.
+/// The mark at the end of a row; `None` for an episode that was not started.
 fn mark(progress: &EpisodeProgress) -> Option<HeardMark> {
     if progress.finished {
         return Some(HeardMark::finished());
@@ -93,13 +93,13 @@ fn add(episode: Arc<Episode>, to: &mut Vec<Arc<Episode>>) {
 }
 
 impl Listened {
-    /// Follows what plays, once the services are there.
+    /// Observes the playback. Call this once the services are installed.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.clone();
         cx.observe(&playback, |this, _, cx| this.look(cx)).detach();
         cx.subscribe(&playback, |this, playback, _: &Turned, cx| {
-            // What is unfinished is shown from what is kept, also without the
-            // network.
+            // Unfinished episodes are shown from the cache, so that they are
+            // also available offline.
             let Some(episode) = playback.read(cx).episode().cloned() else {
                 return;
             };
@@ -113,8 +113,8 @@ impl Listened {
         self.look(cx);
     }
 
-    /// Sees where the current episode is. The player remembers where the one
-    /// before was left, and writes it down.
+    /// Updates the position of the current episode. The player itself remembers
+    /// and saves where the previous one was stopped.
     fn look(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let queue = &playback.snapshot().queue;
@@ -126,7 +126,7 @@ impl Listened {
                     episode: id,
                     podcast: entry.podcast.or(known.map(|episode| episode.podcast.id)),
                     at: position.at,
-                    // The player knows it only once it has begun.
+                    // The player knows it only once playback has started.
                     length: (position.length.or(known.map(|episode| episode.duration)))
                         .filter(|length| !length.is_zero()),
                 })
@@ -166,7 +166,7 @@ impl Listened {
         }
     }
 
-    /// Asks for what is not known yet about these.
+    /// Loads the progress of these episodes if it is not known yet.
     pub fn want(&mut self, ids: impl IntoIterator<Item = EpisodeId>, cx: &mut Context<Self>) {
         let new: Vec<_> = ids
             .into_iter()
@@ -184,14 +184,14 @@ impl Listened {
                     return;
                 }
                 let found = found.unwrap_or_else(|error| {
-                    log::warn!("nobody knows how far it was heard: {error}");
-                    // It goes on as if nothing was.
+                    log::warn!("failed to read the listening progress: {error}");
+                    // Continue as if none of them had been played.
                     Vec::new()
                 });
                 let found: HashMap<_, _> = found.into_iter().map(|it| (it.episode, it)).collect();
                 for id in new {
                     this.asking.remove(&id);
-                    // What was done meanwhile is newer.
+                    // Anything set in the meantime is newer.
                     if !this.known.contains_key(&id) {
                         this.know(id, found.get(&id).copied(), cx);
                     }
@@ -202,7 +202,8 @@ impl Listened {
         .detach();
     }
 
-    /// The same for all episodes of a podcast, also those no list has yet.
+    /// Like [`Self::want`], for all episodes of a podcast, including those that
+    /// are not in a list yet.
     pub fn want_podcast(&mut self, podcast: PodcastId, cx: &mut Context<Self>) {
         if self.podcasts.contains(&podcast) || !self.asking_podcasts.insert(podcast) {
             return;
@@ -224,9 +225,9 @@ impl Listened {
                             }
                         }
                     }
-                    Err(error) => log::warn!("nobody knows what was heard: {error}"),
+                    Err(error) => log::warn!("failed to read a podcast's progress: {error}"),
                 }
-                // Without an answer it goes on as if nothing was.
+                // On failure, continue as if none had been played.
                 this.podcasts.insert(podcast);
                 cx.emit(Heard::Changed);
             });
@@ -234,8 +235,8 @@ impl Listened {
         .detach();
     }
 
-    /// Those of a podcast that were left in the middle, in any order; `None`
-    /// until that is known. Goes through everything that is known.
+    /// The partly played episodes of a podcast, in any order; `None` until that
+    /// is known. Iterates over all known progress.
     pub fn begun_of(&self, podcast: PodcastId, cx: &App) -> Option<Vec<EpisodeProgress>> {
         if !self.podcasts.contains(&podcast) {
             return None;
@@ -251,7 +252,7 @@ impl Listened {
         self.current.as_ref().is_some_and(|it| it.episode == id)
     }
 
-    /// Of the current episode, at this moment.
+    /// The progress of the current episode at this moment.
     fn now(&self, cx: &App) -> Option<EpisodeProgress> {
         let current = self.current.as_ref()?;
         let position = services(cx).engine.player().position();
@@ -262,7 +263,7 @@ impl Listened {
         })
     }
 
-    /// `None` as well while it is not known.
+    /// Also `None` while the progress is not known yet.
     pub fn of(&self, id: EpisodeId, cx: &App) -> Option<EpisodeProgress> {
         if self.is_current(id) {
             return self.now(cx);
@@ -274,7 +275,7 @@ impl Listened {
         self.of(id, cx).is_some_and(|it| it.finished)
     }
 
-    /// Heard in part, and not to its end.
+    /// Whether the episode was started but not finished.
     pub fn is_begun(&self, id: EpisodeId, cx: &App) -> bool {
         self.of(id, cx).as_ref().is_some_and(is_begun)
     }
@@ -287,9 +288,9 @@ impl Listened {
             .map(|it| it.lit(lit))
     }
 
-    /// Says of episodes that they were heard to the end, or not at all. The
-    /// one that plays goes to its end, and what comes after it begins; it
-    /// cannot be one nobody has heard. Gives how they were, for
+    /// Marks episodes as finished or as not played. For the current episode,
+    /// marking it as finished seeks to its end, so that the next track starts;
+    /// it cannot be marked as not played. Returns the previous progress for
     /// [`Self::restore`].
     pub fn set(
         &mut self,
@@ -330,7 +331,7 @@ impl Listened {
         before
     }
 
-    /// Takes [`Self::set`] back.
+    /// Undoes [`Self::set`].
     pub fn restore(
         &mut self,
         before: Vec<(EpisodeId, Option<EpisodeProgress>)>,
@@ -350,15 +351,15 @@ impl Listened {
         cx.emit(Heard::Changed);
     }
 
-    /// What was left in the middle, the latest first; `None` until that is
-    /// known. Ask for it with [`Self::look_for_unfinished`].
+    /// Partly played episodes, latest first; `None` until they are loaded. Load
+    /// them with [`Self::look_for_unfinished`].
     pub fn unfinished(&self, cx: &App) -> Option<Vec<Arc<Episode>>> {
         let all = self.unfinished.as_ref()?.iter();
         let mut left: Vec<_> = all
             .filter_map(|episode| {
                 let progress = self.of(episode.id, cx)?;
-                // The current one stays also when it was just taken back to
-                // its beginning.
+                // The current one also stays when it was just rewound to the
+                // beginning.
                 let was_begun = || {
                     (self.known.get(&episode.id))
                         .is_some_and(|it| it.as_ref().is_some_and(is_begun))
@@ -376,7 +377,7 @@ impl Listened {
         self.looking = Some(cx.spawn(async move |this, cx| {
             let found = profile.unfinished_episodes(UNFINISHED).await;
             let found = found.unwrap_or_else(|error| {
-                log::warn!("nobody knows what was left in the middle: {error}");
+                log::warn!("failed to read the unfinished episodes: {error}");
                 Vec::new()
             });
             let missing: Vec<_> = (found.iter())
@@ -385,7 +386,7 @@ impl Listened {
                 .collect();
             let mut asked = Vec::new();
             if !missing.is_empty() {
-                // Without the network those are left out.
+                // Without a network connection those are left out.
                 let answer = cx.update(|cx| services(cx).ask(|it| it.episodes(missing)));
                 asked = answer.await.unwrap_or_default();
                 drop(profile.cache_episodes(asked.clone()));
@@ -402,7 +403,7 @@ impl Listened {
                         given.or_else(|| asked.iter().find(|episode| episode.id == id).cloned());
                     episodes.extend(given.map(Arc::new));
                 }
-                // What has just begun is not written down yet.
+                // An episode that has just been started is not saved yet.
                 if let Some(playing) = services(cx).playback.read(cx).episode() {
                     add(playing.clone(), &mut episodes);
                 }
@@ -412,8 +413,8 @@ impl Listened {
         }));
     }
 
-    /// Whether the account may hear an episode that has to be paid for. One
-    /// that was not asked about is judged by its mark.
+    /// Whether the account may play an episode that costs money. Until the
+    /// service has answered, this is decided by the mark of the episode.
     pub fn can_play(&self, episode: &Episode, cx: &App) -> bool {
         let by_mark = match episode.mark {
             Some(EpisodeMark::Paid) => false,
@@ -429,7 +430,7 @@ impl Listened {
         }
     }
 
-    /// Asks the service about that.
+    /// Asks the service whether the account may play the episode.
     pub fn want_rights(&mut self, episode: &Episode, cx: &mut Context<Self>) {
         let is_question = matches!(episode.mark, Some(EpisodeMark::Paid | EpisodeMark::Members));
         let id = episode.id;
@@ -445,7 +446,7 @@ impl Listened {
                     cx.emit(Heard::Changed);
                 }
                 Err(error) => {
-                    log::warn!("nobody knows whether it can be heard: {error}");
+                    log::warn!("failed to check whether an episode is playable: {error}");
                     this.playable.remove(&id);
                 }
             });
@@ -453,7 +454,7 @@ impl Listened {
         (self.playable).insert(id, Right::Asking { _answer: answer });
     }
 
-    /// Somebody else is signed in.
+    /// Called when the account changes.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         *self = Self::default();
         self.look(cx);
@@ -462,10 +463,10 @@ impl Listened {
     }
 }
 
-/// `None` for one nobody has listened to.
+/// `None` deletes the progress of the episode.
 fn write_down(id: EpisodeId, progress: Option<EpisodeProgress>, cx: &App) {
     let profile = services(cx).engine.profile();
-    // It is written whether or not anybody waits.
+    // The write completes even if the reply is dropped.
     drop(match progress {
         Some(progress) => profile.restore_episode(progress),
         None => profile.forget_episode(id),
@@ -507,7 +508,8 @@ mod tests {
         cx.update(|cx| {
             drop(services(cx).engine.profile().restore_episode(heard));
             listened.update(cx, |it, cx| it.want([id], cx));
-            // The next one has not heard it, and asks before that is answered.
+            // The next account has not played it, and asks before the first
+            // request is answered.
             drop(services(cx).engine.profile().forget_episode(id));
             crate::services::reload(cx);
             listened.update(cx, |it, cx| it.want([id], cx));

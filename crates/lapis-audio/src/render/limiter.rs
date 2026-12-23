@@ -1,29 +1,29 @@
 use super::fade::Ramp;
 
-/// Holds peaks at a ceiling. It looks ahead, so the volume is already down
-/// when a peak arrives, and what fits is not touched at all.
+/// Keeps peaks below a ceiling. It looks ahead, so the gain is already reduced
+/// when a peak arrives. Audio that never exceeds the ceiling is not changed.
 pub(super) struct Limiter {
-    /// The frames looked ahead at.
+    /// The look-ahead buffer.
     line: Box<[[f32; 2]]>,
-    /// The gains of the last `line.len()` frames; their average is applied.
+    /// The gains of the last `line.len()` frames. Their average is applied.
     gains: Box<[f32]>,
     sum: f64,
     at: usize,
-    /// Gains needed by frames in the line that are lower than those of all
-    /// later frames: the first is the lowest. A ring as long as the line.
+    /// The gains required by frames in `line`, if they are lower than those of
+    /// all later frames. The first one is the lowest. A ring as long as `line`.
     needs: Box<[(u64, f32)]>,
     first: usize,
     count: usize,
     now: u64,
-    /// What is taken off the volume before it is averaged. Not kept as a gain,
-    /// which would be too coarse close to one.
+    /// The gain reduction before averaging. Not stored as a gain, which would be
+    /// too imprecise close to one.
     reduction: f32,
     decay: f32,
     ceiling: Ramp,
     glide: u32,
 }
 
-/// Sums of gains are exact down to here, so the average of ones is one.
+/// Sums of gains are exact down to this value, so the average of ones is one.
 const MIN_GAIN: f32 = 1.0 / 4096.0;
 
 impl Limiter {
@@ -51,7 +51,7 @@ impl Limiter {
         self.ceiling.go(ceiling, self.glide);
     }
 
-    /// Frames by which the output is late.
+    /// Returns the delay of the output in frames.
     pub fn delay(&self) -> u32 {
         self.line.len() as u32 - 1
     }

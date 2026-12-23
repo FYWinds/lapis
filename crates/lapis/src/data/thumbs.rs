@@ -1,4 +1,4 @@
-//! Which episodes of podcasts the account likes. Songs are in the library.
+//! Which podcast episodes the account likes. Liked songs are in the library.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +13,7 @@ use crate::{services::services, words};
 
 #[derive(Default)]
 pub struct Thumbs {
-    /// As the user wants them to be.
+    /// Includes changes the service has not confirmed yet.
     known: HashMap<EpisodeId, Reactions>,
     asking: HashSet<EpisodeId>,
     failed: HashSet<EpisodeId>,
@@ -21,7 +21,8 @@ pub struct Thumbs {
 }
 
 impl Thumbs {
-    /// Asks about each episode that plays, once the services are there.
+    /// Loads the reactions to each episode that is played. Call this once the
+    /// services are installed.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.clone();
         self.want_current(cx);
@@ -40,8 +41,8 @@ impl Thumbs {
         self.known.get(&episode)
     }
 
-    /// Asks for what is not known yet. Not to be called from drawing: it asks
-    /// again each time after a failure.
+    /// Requests the reactions if they are not known yet. Do not call this while
+    /// drawing: after a failure, every call sends another request.
     pub fn want(&mut self, episode: EpisodeId, cx: &mut Context<Self>) {
         if self.known.contains_key(&episode) || !self.asking.insert(episode) {
             return;
@@ -63,7 +64,7 @@ impl Thumbs {
                     }
                     Err(error) => {
                         this.failed.insert(episode);
-                        log::warn!("nobody knows who likes an episode: {error}");
+                        log::warn!("failed to load the reactions to an episode: {error}");
                     }
                 }
             });
@@ -76,19 +77,19 @@ impl Thumbs {
         self.failed.contains(&episode)
     }
 
-    /// Asks again for what could not be had.
+    /// Retries the episodes that failed to load.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         for episode in std::mem::take(&mut self.failed) {
             self.want(episode, cx);
         }
     }
 
-    /// Does nothing before it is known how it was.
+    /// Does nothing until the current reactions are known.
     pub fn set(&mut self, episode: EpisodeId, liked: bool, cx: &mut Context<Self>) {
         switch::set(episode, liked, self, cx);
     }
 
-    /// Somebody else is signed in.
+    /// Called when the account changes.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         *self = Self::default();
         self.want_current(cx);

@@ -1,6 +1,6 @@
-//! Menus: the model, what they look like inside, how the user moves through
-//! them, the context menu and the dropdown menu. `floating` opens, places and
-//! closes them.
+//! Menus: the data model, rendering, keyboard and pointer navigation, the
+//! context menu and the dropdown menu. `floating` opens, positions and closes
+//! them.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -25,21 +25,22 @@ static CONTEXT_MENU: ComponentMeta = component_meta!("ContextMenu");
 static DROPDOWN_MENU: ComponentMeta = component_meta!("DropdownMenu");
 
 const ITEM_HEIGHT: f32 = 32.;
-/// Room between the edge of a panel and its items.
+/// Space between the edge of a panel and its items.
 const PADDING: f32 = 5.;
 const MIN_WIDTH: f32 = 190.;
 const MAX_WIDTH: f32 = 320.;
-/// How long the pointer rests on an item before its submenu opens, and how long
-/// when another one is open, which may be where it is going.
+/// How long the pointer has to rest on an item before its submenu opens.
 const SUBMENU_REST: Duration = Duration::from_millis(90);
+/// The same while another submenu is open, since the pointer may be moving
+/// toward that one.
 const SUBMENU_CHANGE: Duration = Duration::from_millis(220);
 /// How long the pointer may cross other items on its way into an open submenu.
 const SUBMENU_GRACE: Duration = Duration::from_millis(300);
 
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// The entries of a menu. It is built when the menu opens, and again after an
-/// item that leaves it open.
+/// The entries of a menu. Built when the menu opens, and rebuilt after choosing
+/// an item that keeps it open.
 #[derive(Default)]
 pub struct Menu {
     entries: Vec<Entry>,
@@ -80,7 +81,7 @@ impl Menu {
         self
     }
 
-    /// A heading over the items that follow it.
+    /// A heading above the items that follow.
     pub fn label(mut self, text: impl Into<SharedString>) -> Self {
         self.entries.push(Entry::Label(text.into()));
         self
@@ -124,34 +125,34 @@ impl MenuItem {
         self
     }
 
-    /// A short note at the trailing edge, such as the shortcut that does the
-    /// same: `Ctrl+C`.
+    /// A short note at the trailing edge, such as the keyboard shortcut:
+    /// `Ctrl+C`.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
     }
 
-    /// Makes this a check item: a check mark shows before it while `checked`,
-    /// in place of an icon.
+    /// Makes this a check item: shows a check mark in place of an icon while
+    /// `checked`.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = Some(checked);
         self
     }
 
-    /// Ticks an item that has an icon of its own, at its trailing edge.
+    /// Shows a check mark at the trailing edge, for items that have an icon.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
         self
     }
 
-    /// Shows a switch at the trailing edge. Such an item [stays](Self::stays).
+    /// Shows a switch at the trailing edge. The item also [stays](Self::stays).
     pub fn switch(mut self, on: bool) -> Self {
         self.switch = Some(on);
         self.stays()
     }
 
-    /// Leaves the menu open when it is chosen. The menu is built anew then, so
-    /// it says what the choice has made of things.
+    /// Keeps the menu open when the item is chosen. The menu is then rebuilt,
+    /// so it shows the new state.
     pub fn stays(mut self) -> Self {
         self.stays = true;
         self
@@ -168,21 +169,22 @@ impl MenuItem {
         self
     }
 
-    /// Runs when the item is chosen, after the menu has closed if it does.
+    /// Runs when the item is chosen. If the menu closes, it closes first.
     pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.action = Some(Rc::new(handler));
         self
     }
 
-    /// Opens `menu` beside this item. There is one level only: the submenus
-    /// of a submenu are not shown.
+    /// Opens `menu` beside this item. Only one level is supported: submenus of
+    /// a submenu are not shown.
     pub fn submenu(mut self, menu: Menu) -> Self {
         self.submenu = Some(menu);
         self
     }
 }
 
-/// How wide the column before the labels is; none if no item has a mark.
+/// Width of the column before the labels; `None` if no item has an icon or a
+/// check mark.
 fn leading_width(entries: &[Entry]) -> Option<f32> {
     let mut width = None;
     for item in entries.iter().filter_map(Entry::item) {
@@ -196,12 +198,12 @@ fn leading_width(entries: &[Entry]) -> Option<f32> {
     width
 }
 
-/// The switch of an item. It slides, also when the menu is built anew.
+/// The switch of a menu item. It also animates when the menu is rebuilt.
 #[derive(IntoElement)]
 pub struct ItemSwitch(bool);
 
 impl ItemSwitch {
-    /// Only shows whether it is on; the item around it is what is clicked.
+    /// Only displays the state; the item around it handles the click.
     pub fn new(on: bool) -> Self {
         Self(on)
     }
@@ -235,7 +237,7 @@ impl RenderOnce for ItemSwitch {
     }
 }
 
-/// The look of an item on its ground. `nested` shows the mark of a submenu.
+/// Renders an item on `ground`. `nested` shows the arrow of a submenu.
 fn item_row(
     item: &MenuItem,
     leading: Option<f32>,
@@ -244,7 +246,7 @@ fn item_row(
     theme: &Theme,
 ) -> Div {
     let (ink, icon_ink) = if item.danger {
-        // Red alone is too close to the glass to be read on it.
+        // Plain red does not have enough contrast on the glass.
         let danger = crate::theme::mix(theme.danger, theme.text, 0.4);
         (danger, danger)
     } else {
@@ -312,7 +314,7 @@ fn item_row(
         })
 }
 
-/// As far from the edges of the panel at every side.
+/// Inset by the same amount on all sides of the panel.
 fn item_ground(theme: &Theme) -> Ground {
     Ground::new(theme.radius_sm).all_round()
 }
@@ -339,7 +341,7 @@ fn section_label(text: SharedString, theme: &Theme) -> Div {
         .child(text)
 }
 
-/// The column of rows of a menu.
+/// The column that holds the rows of a menu.
 fn rows_frame() -> Div {
     div()
         .flex()
@@ -349,8 +351,8 @@ fn rows_frame() -> Div {
         .p(px(PADDING))
 }
 
-/// The next selectable entry after `from` in one direction, wrapping around;
-/// the first or the last one without `from`.
+/// Returns the next selectable entry after `from` in one direction, wrapping
+/// around. Without `from`, returns the first or the last one.
 fn step(entries: &[Entry], from: Option<usize>, forward: bool) -> Option<usize> {
     let count = entries.len();
     let start = from.unwrap_or(if forward { count.wrapping_sub(1) } else { 0 });
@@ -382,17 +384,17 @@ enum Level {
 }
 
 struct Submenu {
-    /// The entry of the root menu it belongs to.
+    /// The entry of the root menu that opened it.
     index: usize,
     highlight: Option<usize>,
     scroll: ScrollHandle,
     opened: Instant,
 }
 
-/// The open menu: which of its panels and entries the user is at.
+/// State of the open menu: its submenu and the highlighted entries.
 pub(crate) struct MenuState {
     menu: Menu,
-    /// The panel the keyboard moves in.
+    /// The panel that keyboard input applies to.
     level: Level,
     highlight: Option<usize>,
     scroll: ScrollHandle,
@@ -401,12 +403,12 @@ pub(crate) struct MenuState {
     pointer: Option<Point<Pixels>>,
     /// Where the pointer left the item of the open submenu, and when.
     grace: Option<(Point<Pixels>, Instant)>,
-    /// Until the pointer has rested on an item long enough. A new one replaces
-    /// it, which ends the old one.
+    /// Timer for the pointer resting on an item. Replacing it cancels the
+    /// previous one.
     pub resting: Option<Task<()>>,
 }
 
-/// What a change of the open menu asks for.
+/// What the caller has to do after the open menu has handled an event.
 pub(crate) enum Outcome {
     Nothing,
     Redraw,
@@ -414,7 +416,7 @@ pub(crate) enum Outcome {
     Rest(Duration),
     /// Close the menu, then run the action of the chosen item.
     Close(Option<Handler>),
-    /// Run the action, then build the menu anew.
+    /// Run the action, then rebuild the menu.
     Stay(Handler),
 }
 
@@ -441,8 +443,8 @@ impl MenuState {
         }
     }
 
-    /// Takes the entries of the menu as it is built now. The user stays where
-    /// they are in it.
+    /// Replaces the entries with those of a newly built menu. The highlight and
+    /// the submenu are kept if their entries still exist.
     pub fn replace(&mut self, menu: Menu) {
         self.menu = menu;
         let gone = |entries: &[Entry], at: Option<usize>| {
@@ -505,8 +507,8 @@ impl MenuState {
         self.submenu.as_ref().map(|submenu| submenu.index)
     }
 
-    /// Opens the submenu of root entry `index`. From the keyboard, the keyboard
-    /// moves into it.
+    /// Opens the submenu of root entry `index`. With `from_keyboard`, keyboard
+    /// input moves into it.
     fn open_submenu(&mut self, index: usize, from_keyboard: bool) {
         if self.opened() != Some(index) {
             self.submenu = Some(Submenu {
@@ -531,10 +533,10 @@ impl MenuState {
         self.grace = None;
     }
 
-    /// The pointer has rested where it is: the submenu that is open is the one
-    /// of that item, or none.
+    /// Called when the pointer has rested on an item: opens its submenu, or
+    /// closes the open one if the item has none.
     pub fn rested(&mut self) -> Outcome {
-        // On its way into a submenu, or out of the menu altogether.
+        // The pointer is in the submenu or has left the menu from there.
         if self.level == Level::Sub {
             return Outcome::Nothing;
         }
@@ -549,7 +551,7 @@ impl MenuState {
         Outcome::Redraw
     }
 
-    /// Moves the keyboard to an entry.
+    /// Highlights an entry and scrolls to it, for keyboard navigation.
     fn go_to(&mut self, level: Level, target: Option<usize>) -> Outcome {
         self.resting = None;
         self.set_highlight(level, target);
@@ -562,7 +564,7 @@ impl MenuState {
         Outcome::Redraw
     }
 
-    /// Handles a key; `None` if the menu has no use for it.
+    /// Handles a key press; returns `None` if the menu does not use the key.
     pub fn key(&mut self, key: &str) -> Option<Outcome> {
         let level = self.level;
         let current = self.highlight(level);
@@ -599,8 +601,8 @@ impl MenuState {
         Some(self.go_to(level, target))
     }
 
-    /// Goes to the next item that begins with what was typed; `None` if that is
-    /// no letter.
+    /// Goes to the next item that begins with the typed character; returns
+    /// `None` if `text` is not a single letter or digit.
     pub fn typed(&mut self, text: &str) -> Option<Outcome> {
         let mut letters = text.chars();
         let (letter, None) = (letters.next()?, letters.next()) else {
@@ -643,8 +645,8 @@ impl MenuState {
         }
     }
 
-    /// The pointer moved over entry `index` of a panel, or over a part of it
-    /// that is not an item.
+    /// Called when the pointer moves over entry `index` of a panel, or over a
+    /// part of the panel without an item.
     fn point(&mut self, level: Level, index: Option<usize>, position: Point<Pixels>) -> Outcome {
         if level == Level::Sub {
             self.grace = None;
@@ -652,7 +654,7 @@ impl MenuState {
             let Some(submenu) = &mut self.submenu else {
                 return Outcome::Nothing;
             };
-            // The item it belongs to stays lit, whatever was crossed on the way.
+            // Highlight the parent item again if the pointer crossed others.
             let back = self.highlight.replace(submenu.index) != Some(submenu.index);
             let changed = std::mem::replace(&mut submenu.highlight, index) != index;
             self.level = Level::Sub;
@@ -666,7 +668,8 @@ impl MenuState {
             return Outcome::Nothing;
         }
         self.grace = None;
-        // Off the items the highlight goes back to the open submenu, or away.
+        // Outside the items, the highlight returns to the item of the open
+        // submenu or is cleared.
         let to = index.or(self.opened());
         let changed = self.highlight != to || self.level != Level::Root;
         self.level = Level::Root;
@@ -688,8 +691,8 @@ impl MenuState {
         }
     }
 
-    /// The pointer left a panel: the highlight goes, except on the item of an
-    /// open submenu.
+    /// Called when the pointer leaves a panel: clears the highlight, except on
+    /// the item of an open submenu.
     fn leave(&mut self, level: Level) -> Outcome {
         if self.level != level {
             return Outcome::Nothing;
@@ -704,8 +707,8 @@ impl MenuState {
         Outcome::redraw_if(changed)
     }
 
-    /// Whether the pointer, now at `position`, is on its way from the item of
-    /// the open submenu into the submenu, crossing other items as it goes.
+    /// Whether the pointer, now at `position`, is moving from the item of the
+    /// open submenu toward the submenu, possibly across other items.
     fn toward_submenu(&mut self, position: Point<Pixels>) -> bool {
         let Some(target) = self.submenu.as_ref().map(|submenu| submenu.scroll.bounds()) else {
             return false;
@@ -749,7 +752,7 @@ fn level_panel(
             Entry::Separator => separator(theme).into_any_element(),
             Entry::Label(text) => section_label(text.clone(), theme).into_any_element(),
             Entry::Item(item) => {
-                // The pointer over any other is over no item.
+                // Items that do not react count as empty space.
                 let reacts = live && !item.disabled;
                 let ground =
                     item_ground(theme).rest((highlight == Some(index)).then_some(theme.hover));
@@ -788,7 +791,7 @@ fn level_panel(
                     update_menu(window, cx, |menu| menu.point(level, None, event.position));
                 })
                 .on_hover(move |hovered, window, cx| {
-                    // With a key pressed nothing counts as under the pointer.
+                    // After keyboard input gpui reports nothing as hovered.
                     if !hovered && !window.last_input_was_keyboard() {
                         update_menu(window, cx, |menu| menu.leave(level));
                     }
@@ -806,8 +809,8 @@ fn level_panel(
         )
 }
 
-/// What the open menu shows: its panel, and the submenu that is open. Without
-/// `live` nothing in it reacts.
+/// Returns the panel of the open menu and the open submenu. Nothing in them
+/// reacts to input unless `live` is set.
 pub(crate) fn menu_panel(
     menu: &MenuState,
     live: bool,
@@ -822,7 +825,7 @@ pub(crate) fn menu_panel(
         .tag(root);
     let submenu = menu.submenu.as_ref().and_then(|submenu| {
         let item = menu.scroll.bounds_for_item(submenu.index)?;
-        // Beside the menu, which reaches further than its items.
+        // Placed beside the menu, which is wider than its items.
         let item = Bounds {
             origin: item.origin + menu.scroll.offset() - point(px(PADDING), px(0.)),
             size: size(item.size.width + px(PADDING * 2.), item.size.height),
@@ -837,8 +840,8 @@ pub(crate) fn menu_panel(
     (root.into_any_element(), submenu)
 }
 
-/// A menu drawn in place rather than floating, such as for a preview. Its items
-/// highlight under the pointer and run their action when clicked.
+/// A menu drawn in place instead of floating, for example in a preview. Its
+/// items highlight under the pointer and run their action when clicked.
 #[derive(IntoElement)]
 pub struct MenuPanel {
     id: ElementId,
@@ -895,8 +898,8 @@ impl RenderOnce for MenuPanel {
 }
 
 /// Opens a menu at the pointer when its child is right-clicked. The open state
-/// is kept by id, not in the element, so the child may be a row of a virtual
-/// list that is rebuilt every frame.
+/// is stored by id instead of in the element, so the child can be a row of a
+/// virtual list that is rebuilt every frame.
 #[derive(IntoElement)]
 pub struct ContextMenu {
     id: ElementId,
@@ -923,14 +926,15 @@ impl ContextMenu {
         }
     }
 
-    /// The focus the child has. While it is there, the menu key opens the menu
-    /// as well, under the child.
+    /// The focus handle of the child. While it is focused, the menu key also
+    /// opens the menu, below the child.
     pub fn focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
         self
     }
 
-    /// Whether the menu of the target `id` is open, to draw the target as held.
+    /// Whether the menu of the target `id` is open, to draw the target as
+    /// pressed.
     pub fn is_open(id: impl Into<ElementId>, window: &mut Window, cx: &App) -> bool {
         floating::is_open(&id.into(), window, cx)
     }
@@ -944,14 +948,14 @@ impl RenderOnce for ContextMenu {
     }
 }
 
-/// A control a menu or a popover opens from: a [`Button`], an [`IconButton`], a
-/// [`GlassButton`].
+/// A control that can open a menu or a popover, such as a [`Button`], an
+/// [`IconButton`] or a [`GlassButton`].
 pub trait MenuTrigger: IntoElement + 'static {
-    /// Sets what a click does, from the pointer or the keyboard.
+    /// Sets the click handler, for both pointer and keyboard.
     fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self;
 
-    /// Tells the control whether what it opens is showing: it looks pressed
-    /// then, and does not say what it is for.
+    /// Tells the control whether its menu or popover is open. While it is, the
+    /// control looks pressed and shows no tooltip.
     fn showing(self, showing: bool) -> Self;
 }
 
@@ -981,8 +985,8 @@ triggers!(
     LargeButton
 );
 
-/// A button that opens a menu, centred on it, and closes it again. The button
-/// looks pressed while its menu is open.
+/// A button that opens and closes a menu centered on it. The button looks
+/// pressed while its menu is open.
 #[derive(IntoElement)]
 pub struct DropdownMenu {
     id: ElementId,
@@ -993,8 +997,8 @@ pub struct DropdownMenu {
 }
 
 impl DropdownMenu {
-    /// `menu` builds the menu each time it opens. A click handler of `trigger`
-    /// is replaced.
+    /// `menu` builds the menu each time it opens. Replaces any click handler of
+    /// `trigger`.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -1018,7 +1022,7 @@ impl DropdownMenu {
         self
     }
 
-    /// Opens above this whole region, which the trigger is part of.
+    /// Opens above this whole region, which contains the trigger.
     pub fn over(mut self, region: &FloatRegion) -> Self {
         self.side = Side {
             above: true,

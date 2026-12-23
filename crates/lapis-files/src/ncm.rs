@@ -1,8 +1,9 @@
-//! The service's own container: an audio file, scrambled, behind its cover and
-//! a record of which song it is.
+//! The container format of the service: a scrambled audio file, preceded by its
+//! cover and a note that identifies the song.
 //!
-//! The key is part of the format, the same for everybody. What scrambles a byte
-//! of the sound depends only on where it is, so a reader can start anywhere.
+//! The key is part of the format and the same for everyone. How a byte of the
+//! audio is scrambled depends only on its position, so reading can start
+//! anywhere.
 
 use std::{
     fmt,
@@ -34,31 +35,31 @@ const NOTE_MASK: u8 = 0x63;
 const NOTE_LIMIT: u32 = 20 * 1024 * 1024;
 const COVER_LIMIT: u32 = 32 * 1024 * 1024;
 const COVER_MARK: u8 = 1;
-/// In front of the key proper.
+/// Prefix of the decrypted key block.
 const KEY_PREFIX: &[u8] = b"neteasecloudmusic";
-/// The key is some digits and this.
+/// The key consists of a few digits followed by this.
 static KEY_REST: LazyLock<Vec<u8>> = LazyLock::new(|| {
     fixed(
         "RTdmVDQ5eDdkb2Y5T0tDZ2c5Y2R2aEV1ZXp5M2laQ0wxbkZ2QkZkMVQ0dVNrdEFKS213WlhzaWpQYmlqbGlpb25WVVhYZzlwbFRiWEVjbEFFOUxi",
     )
 });
 
-/// What the service has fixed, the same for everybody. In base64, so that nobody
-/// comes upon it by searching for it.
+/// Decodes a constant of the service, which is the same for everyone. They are
+/// stored in base64 so that a text search does not find them.
 fn fixed(text: &str) -> Vec<u8> {
-    STANDARD.decode(text).expect("it is written in the source")
+    STANDARD.decode(text).expect("the constant is valid base64")
 }
 
 pub(crate) fn fixed_key(text: &str) -> [u8; 16] {
-    fixed(text).try_into().expect("a block")
+    fixed(text).try_into().expect("the constant has 16 bytes")
 }
 
 #[derive(Debug)]
 pub enum NcmError {
     Io(io::Error),
-    /// Another kind of file.
+    /// The file has another format.
     NotNcm,
-    /// It says it is one, and this is wrong with it.
+    /// The file has the right signature, but this part is invalid.
     Damaged(&'static str),
 }
 
@@ -67,7 +68,7 @@ impl fmt::Display for NcmError {
         match self {
             Self::Io(error) => error.fmt(f),
             Self::NotNcm => f.write_str("not an .ncm file"),
-            Self::Damaged(why) => write!(f, "a damaged .ncm file: {why}"),
+            Self::Damaged(why) => write!(f, "damaged .ncm file: {why}"),
         }
     }
 }
@@ -77,7 +78,7 @@ impl std::error::Error for NcmError {}
 impl From<io::Error> for NcmError {
     fn from(error: io::Error) -> Self {
         match error.kind() {
-            io::ErrorKind::UnexpectedEof => Self::Damaged("it ends too early"),
+            io::ErrorKind::UnexpectedEof => Self::Damaged("unexpected end of file"),
             _ => Self::Io(error),
         }
     }
@@ -92,14 +93,14 @@ impl From<NcmError> for io::Error {
     }
 }
 
-/// An open `.ncm` file. The positions here are those of the sound in it.
+/// An open `.ncm` file. Offsets are relative to the start of the audio.
 pub struct NcmFile {
     file: File,
     key: Box<[u8]>,
     note: Option<Box<str>>,
-    /// Where the cover is and its length.
+    /// Offset and length of the cover.
     cover: (u64, u32),
-    /// Where the sound is and its length.
+    /// Offset of the audio. Its length is in `size`.
     start: u64,
     size: u64,
     mask: [u8; 256],
@@ -126,26 +127,26 @@ impl NcmFile {
             return Err(NcmError::NotNcm);
         }
         if start[8] != VERSION {
-            return Err(NcmError::Damaged("an unknown version"));
+            return Err(NcmError::Damaged("unknown version"));
         }
         let key_length = u32::from_le_bytes([start[10], start[11], start[12], start[13]]);
         if !(1..=BOX_LIMIT).contains(&key_length) {
-            return Err(NcmError::Damaged("the length of the key"));
+            return Err(NcmError::Damaged("invalid key length"));
         }
         let mut key = head.bytes(key_length)?;
         key.iter_mut().for_each(|byte| *byte ^= BOX_MASK);
-        let key = open_blocks(&BOX_KEY, key).ok_or(NcmError::Damaged("the key"))?;
+        let key = open_blocks(&BOX_KEY, key).ok_or(NcmError::Damaged("invalid key"))?;
         let key = key.strip_prefix(KEY_PREFIX).filter(|key| !key.is_empty());
-        let key: Box<[u8]> = key.ok_or(NcmError::Damaged("the key"))?.into();
+        let key: Box<[u8]> = key.ok_or(NcmError::Damaged("invalid key"))?.into();
 
         let note_length = u32::from_le_bytes(head.take()?);
         if note_length > NOTE_LIMIT {
-            return Err(NcmError::Damaged("the length of the note"));
+            return Err(NcmError::Damaged("invalid note length"));
         }
         let mut note = head.bytes(note_length)?;
         let crc = head.crc.clone().finalize();
         if u32::from_le_bytes(head.take()?) != crc {
-            return Err(NcmError::Damaged("the checksum"));
+            return Err(NcmError::Damaged("wrong checksum"));
         }
         note.iter_mut().for_each(|byte| *byte ^= NOTE_MASK);
 
@@ -153,7 +154,7 @@ impl NcmFile {
         let area = u32::from_le_bytes([a, b, c, d]);
         let cover = u32::from_le_bytes([e, f, g, h]);
         if mark != COVER_MARK || area < cover || u64::from(area) > head.left {
-            return Err(NcmError::Damaged("the cover"));
+            return Err(NcmError::Damaged("invalid cover size"));
         }
         let cover_at = length - head.left;
         let start = cover_at + u64::from(area);
@@ -171,19 +172,19 @@ impl NcmFile {
         })
     }
 
-    /// The bytes of the sound.
+    /// Size of the audio in bytes.
     pub fn size(&self) -> u64 {
         self.size
     }
 
-    /// Reads the sound from any place on, less than asked for only at its end.
+    /// Reads audio at any offset. Fills `buf` unless the end is reached.
     pub fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         let Some(left) = self.size.checked_sub(at) else {
             return Ok(0);
         };
         let wanted = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
         let count = read_full(&self.file, self.start + at, &mut buf[..wanted])?;
-        // Only the lowest byte counts.
+        // The mask repeats every 256 bytes.
         let mut place = at as u8;
         for byte in &mut buf[..count] {
             *byte ^= self.mask[usize::from(place)];
@@ -192,12 +193,12 @@ impl NcmFile {
         Ok(count)
     }
 
-    /// Which song it is; [`Note::parse`](crate::note::Note::parse) reads it.
+    /// Identifies the song; parse it with [`Note::parse`](crate::note::Note::parse).
     pub fn note(&self) -> Option<&str> {
         self.note.as_deref()
     }
 
-    /// The picture, a JPEG or a PNG.
+    /// Returns the cover, a JPEG or a PNG.
     pub fn cover(&self) -> io::Result<Option<Vec<u8>>> {
         let (at, length) = self.cover;
         if length == 0 || length > COVER_LIMIT {
@@ -210,13 +211,13 @@ impl NcmFile {
         Ok(Some(cover))
     }
 
-    /// What the sound is scrambled with.
+    /// Returns the key that scrambles the audio.
     pub fn key(&self) -> &[u8] {
         &self.key
     }
 }
 
-/// Like `read_exact`, but the end of the file is no error.
+/// Like `read_exact`, but reaching the end of the file is not an error.
 pub(crate) fn read_full(file: &File, mut at: u64, mut buf: &mut [u8]) -> io::Result<usize> {
     let mut count = 0;
     while !buf.is_empty() {
@@ -234,8 +235,8 @@ pub(crate) fn read_full(file: &File, mut at: u64, mut buf: &mut [u8]) -> io::Res
     Ok(count)
 }
 
-/// Reads the front of a file. Lengths come from the file itself, so nothing is
-/// made room for that cannot be there.
+/// Reads the header of a file. Lengths come from the file itself, so they are
+/// checked against its size before memory is allocated.
 struct Head<'a> {
     file: &'a File,
     left: u64,
@@ -251,7 +252,7 @@ impl Head<'_> {
 
     fn bytes(&mut self, length: u32) -> Result<Vec<u8>, NcmError> {
         if u64::from(length) > self.left {
-            return Err(NcmError::Damaged("it ends too early"));
+            return Err(NcmError::Damaged("unexpected end of file"));
         }
         let mut bytes = vec![0; length as usize];
         self.fill(&mut bytes)?;
@@ -266,7 +267,7 @@ impl Head<'_> {
     }
 }
 
-/// A new key, different for every file.
+/// Creates a random key. Every file gets its own.
 pub fn new_key() -> Vec<u8> {
     let mut key = Vec::with_capacity(15 + KEY_REST.len());
     for _ in 0..3 {
@@ -276,8 +277,8 @@ pub fn new_key() -> Vec<u8> {
     key
 }
 
-/// Writes a whole `.ncm` file around the sound. `note` says which song it is;
-/// see [`Note::text`](crate::note::Note::text).
+/// Writes a complete `.ncm` file with the audio from `sound`. `note` identifies the
+/// song; see [`Note::text`](crate::note::Note::text).
 pub fn write(
     mut out: impl Write,
     key: &[u8],
@@ -330,7 +331,7 @@ pub fn write(
     out.flush()
 }
 
-/// What the bytes of the sound are combined with, over and over.
+/// Returns the bytes that are XORed with the audio, repeating every 256 bytes.
 fn mask(key: &[u8]) -> [u8; 256] {
     let state = state(key);
     std::array::from_fn(|place| {
@@ -361,7 +362,7 @@ pub(crate) fn seal_blocks(key: &[u8; 16], mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// `None` if it was not made with this key.
+/// Returns `None` if the data was not encrypted with this key.
 pub(crate) fn open_blocks(key: &[u8; 16], mut bytes: Vec<u8>) -> Option<Vec<u8>> {
     let (blocks, rest) = Array::<u8, U16>::slice_as_chunks_mut(&mut bytes);
     if !rest.is_empty() {
@@ -377,9 +378,9 @@ pub(crate) fn open_blocks(key: &[u8; 16], mut bytes: Vec<u8>) -> Option<Vec<u8>>
     })
 }
 
-/// Some programs, the service's client among them, wrote a tag for MP3 files in
-/// front of MP4 files with the wrong name. The places noted inside of those are
-/// not right unless the tag is left out.
+/// Returns the length of an ID3 tag before an MP4 file, or zero. Some programs,
+/// including the official client, wrote such a tag to MP4 files with the wrong
+/// extension. The offsets in those files are only right without the tag.
 fn misplaced_tag(file: &File) -> io::Result<u64> {
     let mut head = [0; 12];
     read_full(file, 0, &mut head)?;
@@ -390,14 +391,14 @@ fn misplaced_tag(file: &File) -> io::Result<u64> {
     Ok(if head[4..8] == *b"ftyp" { tag.end() } else { 0 })
 }
 
-/// Any audio file, open to be read from any place on: what an `.ncm` file has
-/// inside, everything else as it is.
+/// An audio file that can be read at any offset. For an `.ncm` file, this reads
+/// the audio inside; other files are read as they are.
 pub struct AudioFile(Inside);
 
 enum Inside {
     Plain {
         file: File,
-        /// Where the sound begins, and its length.
+        /// Offset of the audio. Its length is in `size`.
         start: u64,
         size: u64,
     },
@@ -421,9 +422,9 @@ impl AudioFile {
         }))
     }
 
-    /// The tag that does not belong in front of the sound, if there is one.
+    /// Returns the ID3 tag that was wrongly written before an MP4 file, if any.
     pub(crate) fn misplaced_tag(&self) -> io::Result<Option<Vec<u8>>> {
-        /// Longer than any with a cover.
+        /// Larger than any real tag, even with a cover.
         const LIMIT: u64 = 64 * 1024 * 1024;
         match &self.0 {
             Inside::Plain { file, start, .. } if (1..LIMIT).contains(start) => {
@@ -442,8 +443,8 @@ impl AudioFile {
         }
     }
 
-    /// Reads from any place on, less than asked for only at the end. Several
-    /// threads can do so at once.
+    /// Reads at any offset. Fills `buf` unless the end is reached. Can be called
+    /// from several threads at once.
     pub fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         match &self.0 {
             Inside::Plain { file, start, size } => {
@@ -464,13 +465,13 @@ impl AudioFile {
         }
     }
 
-    /// The same, for whoever reads step by step.
+    /// Returns a reader for sequential access.
     pub fn reader(&self) -> AudioReader<'_> {
         AudioReader { file: self, at: 0 }
     }
 }
 
-/// All of it is there.
+/// Never pending, because the whole file is available.
 impl ByteSource for AudioFile {
     fn size(&self) -> u64 {
         self.size()

@@ -1,4 +1,4 @@
-//! What the account collected, and what it does to it.
+//! The account's library, and changes to it.
 
 use std::sync::{
     Arc,
@@ -94,7 +94,7 @@ fn small_changes_say_what_they_change() {
         api.publish_playlist(PlaylistId(11))
     });
 
-    // Some are confirmed with another code. For others that means no.
+    // Some changes are confirmed with 201. For others, that code means failure.
     let done = Say::json(json!({"code": 201}));
     bench.service.say("/api/artist/sub", done.clone());
     bench.service.say("/api/artist/unsub", done);
@@ -136,7 +136,7 @@ fn a_new_playlist_is_there_whatever_the_answer_looks_like() {
         };
         block_on(bench.api.create_playlist(new))
     };
-    // An error would have it made twice.
+    // After an error, the playlist would be created twice.
     for reply in [
         json!({"code": 200, "id": "20", "message": 0, "msg": {}}),
         json!({"code": 200, "id": 20, "playlist": 1}),
@@ -149,7 +149,7 @@ fn a_new_playlist_is_there_whatever_the_answer_looks_like() {
         bench.service.last(path).business(),
         json!({"uid": "7", "name": "New", "privacy": "10", "checkToken": ""})
     );
-    // One's own come from an endpoint of their own.
+    // The account's own playlists have a separate endpoint.
     block_on(bench.api.playlist(PlaylistId(20))).expect("a playlist");
     assert_eq!(bench.service.count("/api/v6/playlist/detail"), 1);
 
@@ -163,7 +163,7 @@ fn an_edit_is_done_when_all_its_parts_are() {
     let bench = Bench::signed_in();
     let path = "/api/batch";
     let (name, tags) = ("/api/playlist/update/name", "/api/playlist/tags/update");
-    // What is not mentioned stays as it is.
+    // Fields that are not set stay unchanged.
     let edit = || {
         let edit = PlaylistEdit {
             title: Some("A \"b\"".into()),
@@ -212,7 +212,7 @@ fn songs_go_in_and_out_and_change_places() {
         assert_eq!((&sent["op"], &sent["pid"]), (&json!(change), &json!("11")));
         sent["trackIds"].clone()
     };
-    // What the service adds last comes first.
+    // The last song that the service adds becomes the first one.
     let added = sent(api.add_to_playlist(list, songs()), "add");
     assert_eq!(added, r#"["1","2"]"#);
     let removed = sent(api.remove_from_playlist(list, songs()), "del");
@@ -271,7 +271,7 @@ fn followed_artists_do_not_go_round_in_circles() {
     bench.service.say(path, Say::json(reply));
     let first = block_on(bench.api.followed_artists(None)).expect("artists");
     assert_eq!(first.items.len(), 1);
-    // The same place again would never end.
+    // Following the same cursor again would never end.
     let second = block_on(bench.api.followed_artists(first.next)).expect("artists");
     let asked = bench.service.last(path).business();
     assert_eq!(asked["page"], r#"{"size":19,"cursor":"19"}"#);
@@ -320,7 +320,7 @@ fn a_cover_goes_to_the_storage_first() {
     );
     assert!(
         piece.cookie().is_empty(),
-        "the storage is no place for them"
+        "the storage must not get any cookies"
     );
 
     refused.store(true, Relaxed);
@@ -348,7 +348,7 @@ fn an_order_has_to_have_every_song() {
         assert_eq!(error.kind, ErrorKind::Outdated);
     }
     for there in [json!([{"id": 1}, {"id": "?"}]), json!(null)] {
-        let error = order(there, &[1]).expect_err("nobody can tell");
+        let error = order(there, &[1]).expect_err("the songs are not known");
         assert_eq!(error.kind, ErrorKind::Protocol);
     }
     assert_eq!(bench.service.count(path), 0);
@@ -363,8 +363,8 @@ fn only_a_list_of_ones_own_making_is_changed_as_a_whole() {
         title: Some("t".into()),
         ..PlaylistEdit::default()
     };
-    // The liked songs, a subscribed list and one that has nothing to do with
-    // the account.
+    // The liked songs, a subscribed playlist, and a playlist that is unrelated
+    // to the account.
     for id in [10, 12, 30].map(PlaylistId) {
         let cover = api.set_playlist_cover(id, Bytes::from_static(b"jpeg"));
         for refused in [
@@ -406,7 +406,7 @@ fn a_list_made_on_another_device_is_ones_own() {
         (PlaylistKind::Own, 1)
     );
 
-    // Something of one's own that cannot be read whole is not shown shorter.
+    // The account's own playlist is never shown with parts missing.
     for (field, value) in [
         ("trackIds", json!([{"id": 1}, {"id": null}])),
         ("trackIds", json!(null)),

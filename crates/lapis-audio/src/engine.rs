@@ -24,52 +24,53 @@ use crate::{
     time::{RealTime, Time},
 };
 
-/// Crossfades are at most this long.
+/// Maximum length of a crossfade.
 pub const MAX_CROSSFADE: Duration = Duration::from_secs(12);
 
-/// How often the engine looks at what the output thread did.
+/// How often the engine checks for notices from the output thread.
 const POLL: Duration = Duration::from_millis(50);
-/// After this long without playing the output is closed, so that the computer
-/// can sleep and a headset can switch over.
+/// The output is closed after this long without playback, so that the computer
+/// can sleep and a headset can switch to another device.
 const IDLE: Duration = Duration::from_secs(5);
-/// Changes of devices come in bursts.
+/// Device changes come in bursts, which are collected for this long.
 const SETTLE: Duration = Duration::from_millis(200);
-/// A device that just changed may refuse to open for a moment.
+/// A device that has just changed may fail to open for a moment.
 const RETRY: Duration = Duration::from_millis(300);
 const RETRIES: u32 = 10;
-/// An output that lasts no longer than this did not work.
+/// An output that fails sooner than this after it was opened did not work.
 const BRIEF: Duration = Duration::from_secs(1);
-/// Frames a track needs to have before it starts, as part of a second.
+/// A track starts once this fraction of a second is buffered (1/5 s).
 const HEAD_START: u32 = 5;
-/// The highest sample when the loudness is evened out, in dB. The sound between
-/// the samples goes a bit higher, and Windows limits what comes close to full
-/// scale once more.
+/// The highest sample value with loudness normalization, in dB. The signal
+/// between two samples can be slightly higher, and Windows applies its own
+/// limiter close to full scale.
 const CEILING: f32 = -1.0;
-/// The most that is taken off the peaks of a quiet track to turn it up, in dB.
+/// How much the limiter may reduce the peaks of a quiet track to turn it up, in
+/// dB.
 const LIMITED: f32 = 3.0;
-/// The most a track is turned up, in dB. One that is even quieter would be mostly
+/// Maximum gain of a track, in dB. A track that is even quieter would be mostly
 /// noise.
 const MOST_UP: f32 = 12.0;
 
-/// Chosen by whoever loads a track, and not used for another one later.
+/// Chosen by the caller. An id must not be reused for another track.
 pub type TrackId = u64;
 
 pub struct Track {
     pub id: TrackId,
     pub source: Arc<dyn ByteSource>,
-    /// Positions and durations are those of the part.
+    /// Positions and durations are relative to this part.
     pub part: Part,
-    /// Where to start.
+    /// The start position.
     pub from: Duration,
     pub loudness: Option<Loudness>,
-    /// The music of the track before goes on in this one. If it follows without
-    /// a crossfade, it starts as loud as that one was made, and comes to its own
-    /// loudness slowly.
+    /// The music continues from the previous track. If there is no crossfade
+    /// between them, this track starts with the gain of the previous one and
+    /// slowly changes to its own.
     pub joins: bool,
 }
 
-/// What of a file is the track, for files that hold several, like a whole CD.
-/// The default is all of it.
+/// The part of a file that contains the track, for files that contain several
+/// tracks, such as a whole CD. The default is the whole file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Part {
     pub start: Duration,
@@ -82,14 +83,14 @@ pub struct Part {
 pub struct Loudness {
     /// In LUFS, as defined by EBU R 128.
     pub integrated: f32,
-    /// The highest sample, where 1 is full scale.
+    /// The sample peak, where 1 is full scale.
     pub peak: Option<f32>,
 }
 
 impl Loudness {
-    /// The correction, in dB, that brings the track to `target` LUFS. A quiet
-    /// track is only turned up as far as its peaks allow: limiting them more
-    /// would take away what makes it different from a loud one.
+    /// Returns the gain in dB that brings the track to `target` LUFS. The peaks
+    /// of a quiet track limit how far it is turned up. Stronger limiting would
+    /// remove the dynamics that distinguish it from a loud one.
     fn correction(&self, target: f32) -> f32 {
         let wanted = target - self.integrated;
         let room = CEILING + LIMITED - 20.0 * self.peak.unwrap_or(1.0).log10();
@@ -110,33 +111,33 @@ pub struct Crossfade {
 #[derive(Debug, Clone)]
 pub enum Event {
     State(State),
-    /// The track can be decoded.
+    /// The track was opened and can be decoded.
     Opened {
         track: TrackId,
         format: Format,
     },
-    /// The track is the current one from here on. With a crossfade this is
-    /// where the fade starts.
+    /// The track is now the current one. With a crossfade, this is sent when the
+    /// fade starts.
     Started(TrackId),
-    /// The current track came to its end on its own.
+    /// The current track played to its end.
     Finished(TrackId),
-    /// The track does not play, or not any further than `at`. If it was the
-    /// current one, that is the end of playing, as if by [`Engine::stop`]: the
-    /// next one does not start.
+    /// The track cannot be played, or not beyond `at`. If it was the current
+    /// one, playback stops as if by [`Engine::stop`], and the next track does
+    /// not start.
     Failed {
         track: TrackId,
         error: Error,
-        /// Where it was heard last, or would have started.
+        /// The last position that was heard, or the start position.
         at: Duration,
     },
     /// [`Engine::devices`] has changed.
     Devices,
-    /// The device that is played on now.
+    /// The device that is now used for output, or `None` if it was closed.
     Output(Option<Device>),
-    /// The chosen device is gone, and playing paused because of it.
+    /// The selected device was removed, so playback was paused.
     DeviceLost,
-    /// No output could be opened. It is tried again when the devices change or
-    /// playing is resumed.
+    /// No output could be opened. The engine tries again when the devices change
+    /// or playback is resumed.
     OutputFailed(OutputError),
 }
 
@@ -149,29 +150,30 @@ pub enum State {
     Loading,
     Playing,
     Paused,
-    /// Would play, but there is no output device.
+    /// Playback was requested, but there is no output device.
     NoOutput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
     pub track: TrackId,
-    /// What is heard at this moment.
+    /// The position that is heard at this moment.
     pub at: Duration,
     pub duration: Option<Duration>,
 }
 
-/// Troubles since the engine started.
+/// Playback problems since the engine started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
-    /// Times the current track had to stop to wait for data.
+    /// How often the current track had to stop and wait for data.
     pub starved: u32,
-    /// Times the device ran out of samples because the output thread was late.
+    /// How often the device ran out of samples because the output thread was
+    /// late.
     pub underruns: u32,
 }
 
-/// Plays one track after the other. All calls return at once; what comes of
-/// them is told through events.
+/// Plays tracks one after another. All methods return immediately. Results are
+/// reported through events.
 pub struct Engine {
     orders: Sender<Message>,
     shared: Arc<Shared>,
@@ -179,17 +181,17 @@ pub struct Engine {
     thread: Option<JoinHandle<()>>,
 }
 
-/// What can be asked for at any time.
+/// Information that can be read at any time.
 #[derive(Default)]
 struct Status {
     devices: Vec<Device>,
     current: Option<Place>,
     next: Option<Place>,
-    /// Where a track is to go, until the thread has come to it.
+    /// The target of a seek that the engine's thread has not processed yet.
     sought: Option<(TrackId, Duration)>,
 }
 
-/// Where a track is or will start.
+/// The position of a track, or where it will start.
 #[derive(Clone, Copy)]
 struct Place {
     track: TrackId,
@@ -216,7 +218,7 @@ impl Status {
             .iter()
             .chain(&self.next)
             .find(|place| place.serial == Some(serial))
-            // Until the output has caught up, the start is as good as it gets.
+            // Until the output has caught up, `at` is the best estimate.
             .map(|found| {
                 place(
                     found,
@@ -241,25 +243,25 @@ pub(crate) enum Message {
     Equalizer(Equalizer),
     Normalize(Option<f32>),
     Loudness(TrackId, Option<Loudness>),
-    /// It has changed.
+    /// The speed in `Shared` has changed.
     Speed,
     Select(Option<DeviceId>),
     Deck(u64, DeckEvent),
     DevicesChanged,
-    /// Of the output with this number.
+    /// The output with this number was lost.
     OutputLost(u64),
     Quit,
 }
 
 impl Engine {
-    /// Plays on the sound devices of this computer.
+    /// Creates an engine that plays on the audio devices of this computer.
     ///
-    /// `on_event` is called on the engine's own thread and must not wait.
+    /// `on_event` is called on the engine's own thread and must not block.
     pub fn new(on_event: impl FnMut(Event) + Send + 'static) -> Result<Self, OutputError> {
         Self::with_host(SystemHost::new, on_event)
     }
 
-    /// `host` is called on the engine's thread, where the host then stays.
+    /// `host` is called on the engine's thread, and the host stays there.
     pub fn with_host<H: Host + 'static>(
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
         on_event: impl FnMut(Event) + Send + 'static,
@@ -333,15 +335,15 @@ impl Engine {
         })
     }
 
-    /// Plays this track instead of whatever plays or is about to. With a
-    /// crossfade the old one goes on until the new one is ready.
+    /// Plays this track instead of the current and the next one. With a
+    /// crossfade, the old track keeps playing until the new one is ready.
     pub fn play(&self, track: Track, crossfade: Option<Crossfade>) {
         self.send(Message::Play(track, crossfade));
     }
 
-    /// Says what comes after the current track, and starts to load it. Without
-    /// a crossfade it follows without a gap. Can be changed until it starts. If
-    /// the current track is over already, this one starts at once.
+    /// Sets the track after the current one and starts to load it. Without a
+    /// crossfade, it follows without a gap. The next track can be changed until
+    /// it starts. If the current track has already ended, it starts immediately.
     pub fn set_next(&self, next: Option<(Track, Option<Crossfade>)>) {
         self.send(Message::SetNext(next));
     }
@@ -354,12 +356,12 @@ impl Engine {
         self.send(Message::Resume);
     }
 
-    /// Forgets all tracks.
+    /// Stops playback and unloads all tracks.
     pub fn stop(&self) {
         self.send(Message::Stop);
     }
 
-    /// Goes to a position in the current track.
+    /// Seeks to a position in the current track.
     pub fn seek(&self, to: Duration) {
         {
             let mut status = lock(&self.status);
@@ -368,15 +370,15 @@ impl Engine {
         self.send(Message::Seek(to));
     }
 
-    /// Amplitude, from 0 to 1.
+    /// Sets the volume as an amplitude from 0 to 1.
     pub fn set_volume(&self, volume: f32) {
         let volume = if volume.is_nan() { 0.0 } else { volume };
         self.shared.set_volume(volume.clamp(0.0, 1.0));
     }
 
-    /// How fast all tracks play, from [`MIN_SPEED`] to [`MAX_SPEED`], at the
-    /// same pitch. It stays when the track changes. Positions, durations and
-    /// the lengths of crossfades are still those of normal speed.
+    /// Sets the playback speed from [`MIN_SPEED`] to [`MAX_SPEED`] without
+    /// changing the pitch. It applies to all tracks. Positions, durations and
+    /// crossfade lengths still refer to normal speed.
     pub fn set_speed(&self, speed: f32) {
         let speed = if speed.is_nan() { 1.0 } else { speed };
         self.shared.set_speed(speed.clamp(MIN_SPEED, MAX_SPEED));
@@ -387,20 +389,21 @@ impl Engine {
         self.send(Message::Equalizer(equalizer));
     }
 
-    /// Brings all tracks with a known loudness to this one, in LUFS. `None`
-    /// leaves them as they are, up to full scale.
+    /// Normalizes all tracks with a known loudness to `target`, in LUFS. With
+    /// `None`, tracks play unchanged, up to full scale.
     pub fn set_normalization(&self, target: Option<f32>) {
         self.send(Message::Normalize(target));
     }
 
-    /// Says how loud a track is once that is known, or known better. One that can
-    /// be heard changes slowly. Without effect on tracks the engine does not have.
+    /// Sets the loudness of a track when it becomes known or is updated. If the
+    /// track is audible, its gain changes slowly. Does nothing if the engine
+    /// does not have the track.
     pub fn set_loudness(&self, track: TrackId, loudness: Option<Loudness>) {
         self.send(Message::Loudness(track, loudness));
     }
 
-    /// Plays on this device whenever it is there. `None` follows the system's
-    /// default.
+    /// Plays on this device whenever it is available. `None` follows the default
+    /// device of the system.
     pub fn select_device(&self, device: Option<DeviceId>) {
         self.send(Message::Select(device));
     }
@@ -409,7 +412,7 @@ impl Engine {
         lock(&self.status).devices.clone()
     }
 
-    /// Where the current track is; `None` without one.
+    /// Returns the position in the current track, or `None` if there is none.
     pub fn position(&self) -> Option<Position> {
         lock(&self.status).position(&self.shared)
     }
@@ -422,7 +425,7 @@ impl Engine {
     }
 
     fn send(&self, message: Message) {
-        // The engine's thread only ends when `self` is dropped.
+        // The engine's thread keeps running until `self` is dropped.
         let _ = self.orders.send(message);
     }
 }
@@ -436,34 +439,35 @@ impl Drop for Engine {
     }
 }
 
-/// The status is replaced as a whole, so it is valid at any time.
+/// Ignores poisoning, because the status is valid at any time.
 fn lock(status: &Mutex<Status>) -> MutexGuard<'_, Status> {
     status.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A track that was loaded.
 struct Loaded {
-    /// Unlike the id, never the same for two of them.
+    /// Unlike the id, this is unique for every loaded track.
     key: u64,
     id: TrackId,
     deck: Deck,
     loudness: Option<Loudness>,
     joins: bool,
-    /// How it takes over from the track before.
+    /// The crossfade from the previous track into this one.
     crossfade: Option<Crossfade>,
-    /// Known once it is open.
+    /// Known once the track is open.
     format: Option<Format>,
-    /// Where its voice starts, or will.
+    /// The position where its voice starts or will start.
     at: Duration,
-    /// The voice that plays it.
+    /// The voice that plays this track.
     serial: Option<u64>,
     /// The renderer has data for that voice.
     flowing: bool,
     /// `Event::Started` was sent.
     announced: bool,
-    /// Why there is no more to play than what was decoded.
+    /// The error that stopped the decoder. The audio decoded before it still
+    /// plays.
     failure: Option<Error>,
-    /// All of that was played, and the reason was not heard of yet.
+    /// All decoded audio has been played, but the error that stopped the decoder
+    /// has not arrived yet.
     broken: bool,
 }
 
@@ -497,7 +501,7 @@ struct Output {
     lines: EngineLines,
 }
 
-/// The other ends of `Lines`.
+/// The engine's ends of `Lines`.
 struct EngineLines {
     commands: Producer<Command>,
     notices: Consumer<Notice>,
@@ -506,11 +510,11 @@ struct EngineLines {
 
 #[derive(Default)]
 struct Timers {
-    /// Close the output that is not used.
+    /// When to close the unused output.
     idle: Option<Instant>,
-    /// Look at the devices.
+    /// When to list the devices again.
     devices: Option<Instant>,
-    /// Try to open an output again.
+    /// When to try to open an output again.
     retry: Option<Instant>,
 }
 
@@ -521,25 +525,26 @@ struct Control {
     shared: Arc<Shared>,
     status: Arc<Mutex<Status>>,
     devices: Vec<Device>,
-    /// The device the user wants, whether or not it is there.
+    /// The device the user selected, whether or not it is available.
     chosen: Option<DeviceId>,
     output: Option<Output>,
     outputs: u64,
-    /// The output that broke was on the chosen device.
+    /// The output that was lost was on the selected device.
     lost_chosen: bool,
     current: Option<Loaded>,
     next: Option<Loaded>,
-    /// The last seek that was obeyed.
+    /// The last seek that was processed.
     sought: Option<Duration>,
     /// Tracks that are still fading out.
     leaving: Vec<Loaded>,
     playing: bool,
     equalizer: Equalizer,
-    /// Loudness to bring all tracks to.
+    /// Target of the loudness normalization in LUFS.
     target: Option<f32>,
     last_key: u64,
     last_serial: u64,
-    /// Voices up to this one are out of the way, whatever is heard of them.
+    /// Voices up to this one have been replaced. Late notices from them are
+    /// ignored.
     last_cut: u64,
     state: State,
     timers: Timers,
@@ -568,7 +573,7 @@ impl Control {
         }
     }
 
-    /// How long to wait for the next message; forever if nothing goes on.
+    /// Returns how long to wait for the next message. `None` means no timeout.
     fn patience(&self) -> Option<Duration> {
         let timers = [self.timers.idle, self.timers.devices, self.timers.retry];
         let due = timers.into_iter().flatten().min();
@@ -692,10 +697,10 @@ impl Control {
             .is_some_and(|new| new.crossfade.is_some());
         if audible && fades {
             self.command(Command::Next(None));
-            // Whatever still plays gives way to the new one.
+            // All voices that are still playing give way to the new one.
             self.last_cut = self.last_serial;
-            // The one before may not have started itself; then the renderer is
-            // still busy with another one, which is in `leaving` already.
+            // If the old track has not started yet, the renderer is still
+            // playing the one before it, which is already in `leaving`.
             self.leaving.extend(old.filter(|old| old.flowing));
         } else {
             self.command(Command::Cut(None));
@@ -712,7 +717,7 @@ impl Control {
         }
         self.next = next.and_then(|(track, crossfade)| self.load(track, crossfade));
         if self.playing && self.current.is_none() {
-            // The one it was to follow was over before this was heard of.
+            // The current track ended before this message arrived.
             self.go_on();
         }
     }
@@ -756,13 +761,13 @@ impl Control {
         current.at = current.duration().map_or(to, |duration| to.min(duration));
         if current.serial.is_some() {
             current.silence();
-            // Not a new start: there is nothing to cross over from.
+            // This is not a new start, so there is nothing to fade from.
             current.crossfade = None;
             self.start_current();
         }
     }
 
-    /// Tells the voices of some tracks how loud they are to be now.
+    /// Sends the updated gain of the selected tracks to their voices.
     fn adjust(&mut self, pace: Pace, which: impl Fn(&Loaded) -> bool) {
         let loaded = [&self.current, &self.next];
         let gains = loaded.map(|loaded| {
@@ -774,7 +779,7 @@ impl Control {
         }
     }
 
-    /// The highest amplitude that may come out.
+    /// Returns the maximum output amplitude.
     fn ceiling(&self) -> f32 {
         self.target.map_or(1.0, |_| amplitude(CEILING))
     }
@@ -794,7 +799,7 @@ impl Control {
         } else {
             self.next.as_mut().filter(|_| is_next)
         }) else {
-            // Replaced in the meantime.
+            // The track was replaced in the meantime.
             return;
         };
         let (track, at) = (loaded.id, loaded.at);
@@ -830,14 +835,14 @@ impl Control {
                 } else if serial.is_none() || loaded.broken {
                     self.break_off(error);
                 } else {
-                    // What was decoded before plays to the end first.
+                    // The audio decoded before the error plays to the end first.
                     loaded.failure = Some(error);
                 }
             }
         }
     }
 
-    /// Gives the current track a voice at `at`.
+    /// Starts a voice for the current track at `at`.
     fn start_current(&mut self) {
         if self
             .current
@@ -866,14 +871,13 @@ impl Control {
             None => Command::Cut(Some(voice)),
         });
         if let Some(next) = &mut self.next {
-            // Cut off together with the old voice; it is attached again when
-            // the new one runs.
+            // Its voice was removed together with the old one. It is attached
+            // again when the new voice is running.
             next.silence();
         }
     }
 
-    /// Lines the next track up behind the current one, once both are ready for
-    /// it.
+    /// Queues the next track after the current one, once both are ready.
     fn attach_next(&mut self) {
         let running = |current: &Loaded| current.flowing || current.announced;
         if !self
@@ -901,7 +905,7 @@ impl Control {
                 let curve = crossfade.curve;
                 (Entry::FadeAtEnd { curve, frames }, None)
             }
-            // A seam only makes sense between an end and a beginning.
+            // A seam only makes sense if the next track starts at its beginning.
             None => {
                 let from_start = next.at.is_zero();
                 let seam = from_start.then(|| current.deck.continue_with()).flatten();
@@ -917,7 +921,8 @@ impl Control {
         self.command(Command::Next(Some(Next { voice, how })));
     }
 
-    /// At most half of either track, so that each is heard on its own as well.
+    /// Returns the length of a crossfade in frames. It is at most half of either
+    /// track, so that each is also heard on its own.
     fn crossfade_frames(&self, crossfade: &Crossfade, tracks: &[&Loaded]) -> u32 {
         let halves = tracks
             .iter()
@@ -954,11 +959,12 @@ impl Control {
         )
     }
 
-    /// After the current track is over: the next one takes its place.
+    /// Replaces the current track, which has ended, with the next one.
     fn go_on(&mut self) {
         self.current = self.next.take();
         let Some(current) = &mut self.current else {
-            // One that was to be crossed over from may still be playing.
+            // The track that a crossfade was meant to start from may still be
+            // playing.
             self.command(Command::Cut(None));
             return;
         };
@@ -980,12 +986,12 @@ impl Control {
             return;
         };
         if output.lines.commands.push(command).is_err() {
-            // Nobody has taken any for a long time.
+            // The output thread has not taken any commands for a long time.
             self.output_lost();
         }
     }
 
-    /// Takes in what happened on the output thread.
+    /// Processes the notices and retired voices from the output thread.
     fn listen(&mut self) {
         while let Some(notice) = self
             .output
@@ -1012,7 +1018,7 @@ impl Control {
         match notice {
             Notice::Started(serial) if is(&self.current, serial) || is(&self.next, serial) => {
                 if is(&self.next, serial) {
-                    // It faded in before the other one ended.
+                    // It started to fade in before the current one ended.
                     let old = std::mem::replace(&mut self.current, self.next.take());
                     if let Some(old) = old {
                         self.emit(Event::Finished(old.id));
@@ -1054,8 +1060,8 @@ impl Control {
         }
     }
 
-    /// A voice that was the next one has started, but was taken back before
-    /// that was known here.
+    /// Handles a voice that has started although its track is no longer the next
+    /// one. The track was removed before the notice arrived here.
     fn withdraw(&mut self, serial: u64) {
         self.command(Command::Withdraw(serial));
         let is_fading = self
@@ -1064,7 +1070,7 @@ impl Control {
             .and_then(|current| current.serial)
             .is_some_and(|own| own < serial);
         if !is_fading {
-            // The one before had ended, and the right one is in its place.
+            // The previous track had ended, and `current` is already correct.
             return;
         }
         if let Some(old) = self.current.take() {
@@ -1082,7 +1088,7 @@ impl Control {
         }
     }
 
-    /// The current track plays no further, and neither does anything else.
+    /// Stops playback because the current track failed.
     fn break_off(&mut self, error: Error) {
         let Some(current) = &self.current else {
             return;
@@ -1098,7 +1104,8 @@ impl Control {
 
     // The output.
 
-    /// The device to play on: the chosen one if it is there.
+    /// Returns the device to play on: the selected one if it is available, or
+    /// the default device.
     fn wanted(&self) -> Option<&Device> {
         self.chosen_device()
             .or_else(|| self.devices.iter().find(|device| device.is_default))
@@ -1109,7 +1116,8 @@ impl Control {
         self.devices.iter().find(|device| &device.id == chosen)
     }
 
-    /// Makes sure there is an output. False if there cannot be one right now.
+    /// Opens an output if there is none. Returns false if that is not possible
+    /// right now.
     fn open_output(&mut self) -> bool {
         if self.output.is_some() {
             return true;
@@ -1147,11 +1155,11 @@ impl Control {
             let tuning = Tuning::new(&equalizer, rate);
             Renderer::new(rate, shared, &tuning, ceiling, lines)
         });
-        // cpal has places where it panics if the device goes away at that
-        // moment. Without this thread nothing would work any more.
+        // cpal can panic if the device disappears at the wrong moment. That
+        // would end the engine's thread, and nothing would work any more.
         let host = &mut self.host;
         let opened = panic::catch_unwind(AssertUnwindSafe(|| host.open(&device.id, make, lost)));
-        let opened = opened.unwrap_or_else(|_| Err(OutputError("the sound system crashed".into())));
+        let opened = opened.unwrap_or_else(|_| Err(OutputError("the audio host crashed".into())));
         match (opened, made) {
             (Ok(stream), Some((rate, lines))) => {
                 self.output = Some(Output {
@@ -1169,7 +1177,7 @@ impl Control {
             }
             (Ok(_), None) => {
                 self.emit(Event::OutputFailed(OutputError(
-                    "the host made no renderer".into(),
+                    "the host did not create a renderer".into(),
                 )));
                 false
             }
@@ -1180,10 +1188,10 @@ impl Control {
         }
     }
 
-    /// Closes the output and remembers where the current track was.
+    /// Closes the output and saves the position of the current track.
     fn close_output(&mut self) {
-        // What it still had to say is about voices that are gone now, but may
-        // tell which track is the current one.
+        // The remaining notices are about voices that will not exist any more,
+        // but they may change which track is the current one.
         self.listen();
         let at = lock(&self.status).position(&self.shared);
         let Some(output) = self.output.take() else {
@@ -1215,14 +1223,14 @@ impl Control {
         self.close_output();
         self.list_devices();
         if is_brief && self.devices.iter().any(|there| there.id == device) {
-            self.no_output(OutputError("it broke right after it was opened".into()));
+            self.no_output(OutputError("it failed right after it was opened".into()));
         } else {
             self.retries = 0;
             self.restore();
         }
     }
 
-    /// Tries again in a while, unless that was done often enough.
+    /// Schedules another attempt, or reports the error after too many of them.
     fn no_output(&mut self, error: OutputError) {
         self.retries += 1;
         if self.retries < RETRIES {
@@ -1233,7 +1241,7 @@ impl Control {
         }
     }
 
-    /// Goes on after the output broke.
+    /// Continues playback after the output was lost.
     fn restore(&mut self) {
         self.list_devices();
         if !self.playing || self.output.is_some() {
@@ -1252,8 +1260,8 @@ impl Control {
     fn list_devices(&mut self) {
         let devices = match self.host.devices() {
             Ok(devices) => devices,
-            // Most likely they are what they were.
-            Err(error) => return log::warn!("cannot list the outputs: {error}"),
+            // The devices have most likely not changed.
+            Err(error) => return log::warn!("cannot list the output devices: {error}"),
         };
         if devices != self.devices {
             lock(&self.status).devices.clone_from(&devices);
@@ -1262,7 +1270,7 @@ impl Control {
         }
     }
 
-    /// Moves to another device if that is the one to play on now.
+    /// Switches to another device if the current one is no longer the right one.
     fn follow_devices(&mut self) {
         let Some(output) = &self.output else {
             if self.playing {
@@ -1312,13 +1320,13 @@ impl Control {
         }
     }
 
-    /// Tells everybody how things are.
+    /// Updates the shared status and emits an event if the state has changed.
     fn publish(&mut self) {
         {
             let mut status = lock(&self.status);
             status.current = self.current.as_ref().map(Loaded::place);
             status.next = self.next.as_ref().map(Loaded::place);
-            // There may have been another one since.
+            // There may have been another seek in the meantime.
             if let Some(done) = self.sought.take()
                 && status.sought.is_some_and(|(_, to)| to == done)
             {

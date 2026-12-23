@@ -1,9 +1,9 @@
-//! What every page reaches for, and what keeps the engine going: the interface
-//! and the engine meet here and nowhere else.
+//! The state shared by all pages, and the connection between the interface and
+//! the engine.
 //!
-//! A page gets data from [`Services::engine`], and shares what others may have
-//! already through the entities. The entities notify; the engine only tells
-//! that something has changed, and is followed here.
+//! Pages request data through [`Services::engine`] and share it through the
+//! entities. The engine only signals that something has changed; the code here
+//! then updates the entities, which notify their observers.
 
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
@@ -42,8 +42,8 @@ use crate::search::History;
 use crate::text::app as text;
 use crate::things::episodes::Episodes;
 
-/// The engine, to be used at once. Whoever held on to it when the program ends
-/// would keep it from ending in order.
+/// The engine, for immediate use. Do not keep a strong reference: it would
+/// prevent the engine from closing properly when the program exits.
 pub struct Running {
     engine: Arc<Engine>,
     /// See [`Services::is_example`].
@@ -51,7 +51,7 @@ pub struct Running {
 }
 
 impl Running {
-    /// For what goes on in the background.
+    /// A weak reference, for background tasks.
     pub fn weak(&self) -> Weak<Engine> {
         Arc::downgrade(&self.engine)
     }
@@ -61,49 +61,48 @@ impl Deref for Running {
     type Target = Engine;
 
     fn deref(&self) -> &Engine {
-        debug_assert!(!self.is_example, "an example has nothing to do with it");
+        debug_assert!(!self.is_example, "an example must not use the engine");
         &self.engine
     }
 }
 
 pub struct Services {
     pub engine: Running,
-    /// Change them with [`Engine::preferences`]; whoever goes by them is told.
+    /// Change them through [`Engine::preferences`]. Observers are notified.
     pub settings: Entity<Arc<Settings>>,
-    /// The account, its playlists, what it likes.
+    /// The account, its playlists and its liked songs.
     pub library: Entity<Library>,
-    /// Its albums, artists and podcasts, once somebody asks for them.
+    /// The account's albums, artists and podcasts. Loaded on first use.
     pub collection: Entity<Collection>,
     pub charts: Entity<Charts>,
-    /// The songs and the episodes known so far.
+    /// The songs and episodes loaded so far.
     pub songs: Entity<Songs>,
     pub episodes: Entity<Episodes>,
     /// The episodes the account likes.
     pub thumbs: Entity<Thumbs>,
     /// See [`Engine::file_of`].
     pub own_files: Entity<OwnFiles>,
-    /// How far the episodes were heard.
+    /// Listening progress of the episodes.
     pub listened: Entity<Listened>,
     pub artwork: Entity<ArtworkCache>,
-    /// What plays.
     pub playback: Entity<Playback>,
-    /// The words of what plays.
+    /// The lyrics of the current track.
     pub lyrics: Entity<CurrentLyrics>,
     /// Which texts are Japanese; see [`scripts`](crate::data::scripts).
     pub scripts: Entity<Scripts>,
     pub network: Entity<Network>,
-    /// What was searched for before.
+    /// The search history.
     pub searches: Entity<History>,
-    /// How the user has arranged the sidebar.
+    /// The user's arrangement of the sidebar.
     pub arrangement: Entity<Arrangement>,
-    /// What is to happen to the account; see [`session::change`].
+    /// Pending account changes; see [`session::change`].
     pub changes: Sender<Change>,
     era: usize,
 }
 
 impl Global for Services {}
 
-/// What [`Services::example`] shows.
+/// The content for [`Services::example`].
 pub struct Example {
     pub settings: Arc<Settings>,
     pub library: Library,
@@ -116,19 +115,19 @@ pub struct Example {
 }
 
 impl Services {
-    /// The way to ask the service something; see [`Engine::ask`].
+    /// Sends a request to the service; see [`Engine::ask`].
     pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
         self.engine.ask(ask)
     }
 
-    /// The same for pages with content that is made up, only to be looked at.
-    /// Nothing of it plays, nobody is asked for more, and nothing is kept.
+    /// Services with example content, for display only. They do not play anything,
+    /// send requests or save anything.
     pub fn example(content: Example, cx: &mut App) -> Self {
         let engine = services(cx).engine.engine.clone();
         Self::example_on(engine, content, cx)
     }
 
-    /// The same where there are no others, with an engine that nobody uses.
+    /// Like [`Self::example`], for use before [`install`]. The engine is not used.
     pub fn example_on(engine: Arc<Engine>, content: Example, cx: &mut App) -> Self {
         let Example {
             settings,
@@ -161,31 +160,31 @@ impl Services {
             network: cx.new(|_| Network::new()),
             searches: cx.new(|_| History::new()),
             arrangement: cx.new(|_| arrangement),
-            // Nobody listens.
+            // The receiver is dropped, so changes are ignored.
             changes: async_channel::unbounded().0,
             era: 0,
         }
     }
 
-    /// Whether the content is made up. The engine is that of the application,
-    /// and is not to be touched then.
+    /// Whether these services show example content. `engine` is then the engine of
+    /// the application and must not be used.
     pub fn is_example(&self) -> bool {
         self.engine.is_example
     }
 
-    /// Another one once everything that was loaded is forgotten. Answers to
-    /// questions from before are about an account that has left.
+    /// Changes whenever the loaded data is discarded. Responses to requests from
+    /// an earlier era belong to the previous account.
     pub fn era(&self) -> usize {
         self.era
     }
 }
 
-/// Only after [`install`]. No page is drawn before that.
+/// Panics before [`install`]. No page is drawn before that.
 pub fn services(cx: &App) -> &Services {
     cx.global::<Services>()
 }
 
-/// Call once, when the engine runs.
+/// Call this once, when the engine is running.
 pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     let (changes, happened) = async_channel::unbounded();
     let settings = cx.new(|_| engine.preferences().get());
@@ -203,7 +202,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     );
     let playback = cx.new(|_| Playback::new(&engine));
     follow(&playback, engine.player().watch(), cx, Playback::follow);
-    // What a file on this machine is called comes with the library.
+    // The title of a local file comes from the local library.
     follow(&playback, engine.local().watch(), cx, |playback, cx| {
         if matches!(playback.track(), Some(Track::File(_))) {
             playback.look_up(cx);
@@ -287,18 +286,18 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
 
-/// Whether what was asked for a short time ago need not be asked for again.
+/// Whether data that was loaded recently is used without requesting it again.
 pub fn trusts_recent(cx: &App) -> bool {
     services(cx).settings.read(cx).service.trust_recent
 }
 
-/// For closing it once the interface is gone. `None` if it never came to run.
+/// The engine, to be closed after the interface. `None` if it never started.
 pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     let services = cx.try_global::<Services>()?;
     Some(services.engine.engine.clone())
 }
 
-/// Asks again for what could not be had without the network.
+/// Repeats the requests that failed while offline.
 fn reconnected(cx: &mut App) {
     let services = services(cx);
     let artwork = services.artwork.clone();
@@ -314,8 +313,8 @@ fn reconnected(cx: &mut App) {
     thumbs.update(cx, Thumbs::retry);
 }
 
-/// Forgets everything that was loaded, and asks for what is always there
-/// again. What the pages have goes with them; see [`navigator::restart`].
+/// Discards all loaded data and reloads what is always needed. The data of the
+/// pages is discarded with them; see [`navigator::restart`].
 pub fn reload(cx: &mut App) {
     cx.global_mut::<Services>().era += 1;
     let services = services(cx);
@@ -344,7 +343,7 @@ pub fn reload(cx: &mut App) {
     lyrics.update(cx, CurrentLyrics::forget);
 }
 
-/// Calls `then` whenever there is a change, as long as the entity is there.
+/// Calls `then` after every change, for as long as the entity exists.
 fn follow<T: 'static>(
     entity: &Entity<T>,
     mut watch: Watch,
@@ -360,7 +359,7 @@ fn follow<T: 'static>(
     .detach();
 }
 
-/// Has the queue written down and the settings obeyed, away from the interface.
+/// Saves the queue and applies settings and file changes, all in the background.
 fn keep_records(engine: &Arc<Engine>, cx: &App) {
     let ways = [
         (engine.player().watch(), Engine::keep_queue as fn(&Engine)),
@@ -372,7 +371,7 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
     for (mut watch, follow) in ways {
         let engine = Arc::downgrade(engine);
         cx.background_spawn(async move {
-            // The first time for what has changed since the engine was opened.
+            // The first pass covers changes since the engine was opened.
             while let Some(engine) = engine.upgrade() {
                 follow(&engine);
                 drop(engine);
@@ -396,13 +395,13 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
             if !engine.preferences().get().downloads.upgrade_played {
                 continue;
             }
-            // What the account may do with it can be another thing by now.
+            // The account's rights to the song may have changed since.
             let songs = engine.backend().songs(vec![id]);
             drop(engine);
             let song = match songs.await {
                 Ok(songs) => songs.into_iter().find(|song| song.id == id),
                 Err(error) => {
-                    log::warn!("a song stays in the quality it has: {error}");
+                    log::warn!("cannot upgrade the quality of a song: {error}");
                     None
                 }
             };
@@ -416,14 +415,14 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
     let for_settings = Arc::downgrade(engine);
     let executor = cx.background_executor().clone();
     cx.background_spawn(async move {
-        // The first time as above.
+        // As above, the first pass covers earlier changes.
         while let Some(engine) = for_settings.upgrade() {
             let work = engine.follow_settings();
             drop(engine);
             for answer in work {
                 let answer = async move {
                     if let Err(error) = answer.await {
-                        log::warn!("a setting was not taken: {error}");
+                        log::warn!("cannot apply a setting: {error}");
                     }
                 };
                 executor.spawn(answer).detach();
@@ -475,7 +474,7 @@ mod tests {
             let episodes = services(cx).episodes.clone();
             episodes.update(cx, |it, cx| it.want([EPISODE].into_iter(), cx));
         });
-        // Then what is wanted is asked for.
+        // Requests for wanted items are sent after a short delay.
         cx.executor().advance_clock(Duration::from_secs(1));
         made_up::until(cx, "all the failures", |cx| {
             let library = services(cx).library.read(cx);
@@ -486,7 +485,7 @@ mod tests {
         });
 
         world.backend.set_scene(Scene::Usual);
-        // Then it is tried again.
+        // Wait for the retry.
         cx.executor().advance_clock(Duration::from_secs(16));
         made_up::until(cx, "all the answers", |cx| {
             let library = services(cx).library.read(cx);

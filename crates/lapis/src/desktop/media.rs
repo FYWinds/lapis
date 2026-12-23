@@ -1,5 +1,5 @@
-//! System media controls: the panel over the volume, the lock screen, media
-//! keys and headset buttons.
+//! System media controls: the panel above the volume control, the lock screen,
+//! media keys and headset buttons.
 
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub struct Playing<'a> {
     pub title: &'a str,
     pub artist: &'a str,
     pub album: &'a str,
-    /// The bytes of a JPEG or PNG file.
+    /// Contents of a JPEG or PNG file.
     pub cover: Option<&'a [u8]>,
 }
 
@@ -41,8 +41,8 @@ pub struct MediaControls {
 }
 
 impl MediaControls {
-    /// The window has to live as long as the controls are wanted; the hidden
-    /// one of `SystemWindow` does. Events come from a thread of the system.
+    /// The window has to live as long as the controls, as the hidden one of
+    /// `SystemWindow` does. Events arrive on a system thread.
     pub fn new(hwnd: HWND, events: Sender<Event>) -> Result<Self> {
         let interop =
             factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
@@ -94,7 +94,7 @@ impl MediaControls {
             let stream = InMemoryRandomAccessStream::new()?;
             let writer = DataWriter::CreateDataWriter(&stream)?;
             writer.WriteBytes(cover)?;
-            // In memory: done at once.
+            // The stream is in memory, so this does not block.
             writer.StoreAsync()?.join()?;
             writer.DetachStream()?;
             stream.Seek(0)?;
@@ -111,8 +111,8 @@ impl MediaControls {
         })
     }
 
-    /// The system moves the position on by itself while playing. It wants to
-    /// hear of jumps at once and otherwise every few seconds.
+    /// The system advances the position itself during playback. It expects an
+    /// update immediately after a seek and otherwise every few seconds.
     pub fn set_position(&self, position: Duration, length: Duration) -> Result<()> {
         let timeline = SystemMediaTransportControlsTimelineProperties::new()?;
         timeline.SetStartTime(TimeSpan::default())?;
@@ -123,7 +123,7 @@ impl MediaControls {
         self.controls.UpdateTimelineProperties(&timeline)
     }
 
-    /// Whether it is there and gets the media keys.
+    /// Whether the controls are shown and receive the media keys.
     pub fn set_enabled(&self, enabled: bool) -> Result<()> {
         self.controls.SetIsEnabled(enabled)
     }
@@ -132,14 +132,14 @@ impl MediaControls {
         self.controls.SetIsPreviousEnabled(can)
     }
 
-    /// Takes the player off the panel.
+    /// Removes the player from the panel.
     pub fn clear(&self) -> Result<()> {
         self.controls.DisplayUpdater()?.ClearAll()?;
         self.controls.SetPlaybackStatus(MediaPlaybackStatus::Closed)
     }
 }
 
-/// `TimeSpan` counts 100 ns.
+/// `TimeSpan` is in units of 100 ns.
 fn to_span(time: Duration) -> TimeSpan {
     TimeSpan {
         Duration: (time.as_nanos() / 100) as i64,

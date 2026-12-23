@@ -1,6 +1,6 @@
 [package]
 name = "lapis-experiments"
-description = "Temporary switches between alternative behaviours, with local overrides"
+description = "Temporary switches between alternative behaviors, with local overrides"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

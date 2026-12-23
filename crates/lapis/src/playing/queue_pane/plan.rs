@@ -1,4 +1,4 @@
-//! Where everything of the queue is, without anything that is drawn.
+//! The layout of the queue, separate from drawing it.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -7,25 +7,25 @@ use std::sync::Arc;
 use lapis_model::Track;
 use lapis_player::queue::{Entry, Queue, Section};
 
-/// Above and below the rows.
+/// The padding above and below the rows.
 pub const TOP: f32 = 6.;
 pub const BOTTOM: f32 = 16.;
 
-/// A row, wherever it is: the same track can be in both sections.
+/// Identifies a row. The same track can be in both sections.
 pub type Key = (Section, Track);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Line {
     /// The heading of the whole list.
     Title,
-    /// What the recommendations were made from.
+    /// The song that the heartbeat mode recommendations are based on.
     Heart,
     Now,
     Current,
     Heading(Section),
-    /// There is nothing more to come.
+    /// Nothing is left to play.
     End,
-    /// There is, but nobody can say what.
+    /// More songs will follow, but they are not known in advance.
     Hidden,
 }
 
@@ -35,24 +35,24 @@ pub struct Fixed {
     pub height: f32,
 }
 
-/// Where everything of the list is, for one state of the queue.
+/// The layout of the whole list for one state of the queue.
 pub struct Plan {
     pub queue: Arc<Queue>,
-    /// The tracks of the line and of the list.
+    /// The tracks added by the user, and those of the list being played.
     pub line: Vec<Track>,
     pub list: Vec<Track>,
-    /// Those of the list the service recommended.
+    /// The tracks of `list` that the service recommended.
     pub recommended: HashSet<Track>,
-    /// Everything but the rows of the two sections.
+    /// Everything except the rows of the two sections.
     pub fixed: Vec<Fixed>,
-    /// Where the rows of the line and of the list begin.
+    /// Where the rows of `line` and `list` begin.
     starts: [f32; 2],
     pub height: f32,
-    /// Of a row, as it is drawn.
+    /// The height of a row as drawn.
     pub row: f32,
-    /// Tracks are counted as episodes, not as songs.
+    /// Whether to count the tracks as episodes instead of songs.
     pub only_episodes: bool,
-    /// It begins with what is to come.
+    /// Whether to leave out the title and the current track.
     pub is_brief: bool,
 }
 
@@ -87,7 +87,7 @@ impl Plan {
             put(Line::Current, row, &mut at);
         }
         let mut starts = [0.; 2];
-        // The headings are taller while they have a button.
+        // Headings with a button are taller.
         let heading = if line.is_empty() && !is_brief {
             34.
         } else {
@@ -134,20 +134,20 @@ impl Plan {
         }
     }
 
-    /// How many are to come.
+    /// The number of upcoming tracks.
     pub fn count(&self) -> usize {
         self.line.len() + self.list.len()
     }
 
-    /// The rows of a section that are between two heights.
+    /// The rows of a section that are visible between two heights.
     pub fn seen(&self, section: Section, from: f32, to: f32) -> Range<usize> {
         let (start, count) = (self.start(section), self.tracks(section).len());
         let row = |y: f32| ((y - start) / self.row).clamp(0., count as f32);
         row(from).floor() as usize..row(to).ceil() as usize
     }
 
-    /// The place between two rows that is nearest to a height: before which row
-    /// of which section, and how high it is.
+    /// The gap between rows that is nearest to `y`: its section, the index of
+    /// the row after it, and its height.
     pub fn gap(&self, y: f32) -> Option<(Section, usize, f32)> {
         [Section::Line, Section::List]
             .into_iter()
@@ -161,7 +161,7 @@ impl Plan {
             .min_by(|a, b| (a.2 - y).abs().total_cmp(&(b.2 - y).abs()))
     }
 
-    /// Where every row is.
+    /// The position of every row.
     pub fn places(&self) -> HashMap<Key, f32> {
         let of = |section: Section| {
             let start = self.start(section);
@@ -171,7 +171,7 @@ impl Plan {
         of(Section::Line).chain(of(Section::List)).collect()
     }
 
-    /// The row a number of steps away from another one, or the first.
+    /// The row `by` steps away from `from`, or the first row if `from` is `None`.
     pub fn step(&self, from: Option<Key>, by: isize) -> Option<Key> {
         let all = || {
             let of = |section: Section| {

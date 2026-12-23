@@ -1,6 +1,6 @@
 use super::*;
 
-/// Roaming at the first of 1, 2, 3.
+/// Roaming with songs 1, 2 and 3, at the first one.
 fn roaming() -> Queue {
     let mut queue = Queue::new(1);
     assert_eq!(queue.start_roam(vec![]), Step::Restock);
@@ -40,7 +40,7 @@ fn pressing_next_does_not_count_while_waiting_or_too_soon() {
     assert_eq!(queue.next(1100), Step::Stay);
     assert_eq!(queue.dislike(1100, |_| false), Step::Stay);
     assert_eq!(queue.next(2000), play(3));
-    // The clock was set back.
+    // The system clock was set back.
     assert_eq!(queue.next(-5000), play(4));
 }
 
@@ -51,9 +51,9 @@ fn the_line_helps_out_when_the_roaming_has_nothing() {
     assert_eq!(queue.finished(), restock(3));
     assert_eq!(queue.finished(), Step::RunDry);
     assert_eq!(queue.line_up(candidates([11, 12]), playlist(2)), play(11));
-    // The answer comes in time now, and interrupts nothing.
+    // The response no longer interrupts anything.
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
-    // This one is not for the roaming to judge.
+    // This track came from the line, so it cannot be disliked.
     assert_eq!(queue.dislike(5000, |_| true), Step::Stay);
     assert_eq!(queue.finished(), play(12));
     assert_eq!(queue.finished(), play(4));
@@ -64,7 +64,7 @@ fn a_dislike_spares_what_the_user_put_in_and_can_be_undone() {
     let mut queue = roaming();
     assert_eq!(queue.dislike(0, |_| false), restock(2));
     assert_eq!(queue.undo_dislike(song(1)), play(1));
-    // More songs were on their way, but are not waited for any more.
+    // The request for more songs is still pending, but nothing waits for it.
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
     assert_eq!(now(&queue), 1);
 
@@ -79,7 +79,7 @@ fn roaming_goes_on_where_it_was_left_unless_it_is_to_be_like_others() {
     let like = |id| vec![SongId(id)];
     let mut queue = roaming();
     let _ = queue.play_next(candidates([70]), playlist(1));
-    // The current song plays on, and what the user put in stays.
+    // The current song keeps playing, and songs added by the user are kept.
     assert_eq!(queue.start_roam(like(90)), Step::Restock);
     assert_eq!((now(&queue), queue.following()), (1, Some(song(70))));
     let _ = queue.restock(picks(4..=6), 0);

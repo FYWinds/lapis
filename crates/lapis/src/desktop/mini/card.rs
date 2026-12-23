@@ -1,4 +1,4 @@
-//! What the card of the mini player looks like.
+//! Rendering of the mini player card.
 
 use std::{sync::Arc, time::Duration};
 
@@ -35,27 +35,27 @@ use crate::seams;
 use crate::services::services;
 use crate::text::{common, desktop, desktop_mini as text};
 
-/// What was on the card goes sooner than the new comes.
+/// The old content fades out faster than the new content fades in.
 const OUT: Duration = Duration::from_millis(200);
 const IN: Duration = Duration::from_millis(360);
 const LATE: Duration = Duration::from_millis(80);
-/// From this width on a strip has room for the name beside its buttons.
+/// From this width on, the strip has room for the title beside its buttons.
 const WIDE: f32 = 470.;
-/// How far around the edge of the card a hand can take hold of it.
+/// How far the resize handles extend on either side of the card's edge.
 const HOLD: f32 = 5.;
 const CORNER: f32 = 14.;
-/// The seek line and the buttons on the cover.
+/// Height of the seek line and the buttons on the cover.
 const MORE: f32 = 87.;
-/// The name and the artist there, with the room below them.
+/// Height of the title and artist on the cover, with the space below them.
 const WORDS: f32 = 58.;
 
-/// What plays, for one picture of the card.
+/// The state of the current track for one frame.
 struct About {
     now: Option<Now>,
     title: Wording,
     by: Wording,
     trouble: Option<Trouble>,
-    /// `None` with nothing to play.
+    /// `None` if there is no current track.
     playing: Option<bool>,
     is_loading: bool,
 }
@@ -84,7 +84,7 @@ impl About {
     }
 }
 
-/// Keeps a press from taking hold of the card.
+/// Stops a mouse press on `child` from starting a drag of the card.
 fn kept(child: impl IntoElement) -> Div {
     div()
         .flex_none()
@@ -103,7 +103,7 @@ fn shade(offset: f32, blur: f32, spread: f32, opacity: f32) -> BoxShadow {
 }
 
 impl Mini {
-    /// The colours for a shape: on the cover it is white in both themes.
+    /// The theme for a shape. On the cover, text is white in both themes.
     fn tone(&self, shape: Shape, cx: &App) -> Theme {
         match shape {
             Shape::Cover => cx.theme().on_picture(),
@@ -111,7 +111,7 @@ impl Mini {
         }
     }
 
-    /// Covers its parent, whatever shape that has.
+    /// Fills its parent with the picture and crops what does not fit.
     fn picture(picture: &Arc<RenderImage>, radius: f32) -> impl IntoElement + use<> {
         let picture = picture.clone();
         canvas(
@@ -119,7 +119,7 @@ impl Mini {
             move |bounds, (), window, _| {
                 let all = ObjectFit::Cover.get_bounds(bounds, picture.size(0));
                 let corners = Corners::all(px(radius));
-                // It is only not drawn when there is no room left for it.
+                // Painting only fails when there is no room left for the image.
                 let _ = window.paint_image(bounds, all, corners, picture, 0, false);
             },
         )
@@ -127,7 +127,7 @@ impl Mini {
         .inset_0()
     }
 
-    /// The cover, blurred, with the colour of the theme over it.
+    /// The blurred cover with a tint over it that depends on the theme.
     fn ground(&self, frame: &Frame, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let radius = frame.radius;
         let done = {
@@ -147,7 +147,8 @@ impl Mini {
             None => ground.palette(),
         };
         let light = palette.luminance();
-        // Under white text a pale cover needs more of it, and the reverse.
+        // Under white text, a light cover needs a stronger tint; under black
+        // text, a dark one does.
         let strength = match appearance {
             Appearance::Dark => 0.5 + 0.28 * light,
             Appearance::Light => 0.8 - 0.22 * light,
@@ -172,7 +173,7 @@ impl Mini {
             .into_any_element()
     }
 
-    /// The cover, which goes from one shape to the next.
+    /// The cover, which moves and scales when the card changes its shape.
     fn cover(
         &mut self,
         about: &About,
@@ -183,7 +184,7 @@ impl Mini {
     ) -> AnyElement {
         let placement = self.placement.read(cx);
         let is_changing = placement.morph.is_some();
-        // Asked for in the size it is going to have, not in all in between.
+        // Request the cover at its final size, not at every size in between.
         let full = placement.frame.cover.side;
         let wanted = match placement.morph {
             Some(morph) => morph.from.cover.side.max(full),
@@ -221,7 +222,8 @@ impl Mini {
             .rounded(px(radius))
             .shadow(shadow)
             .child(CoverSwap::new("mini-cover", art, px(small), px(radius)));
-        // On its way it would slip from under a pointer that is still.
+        // No button during the animation, because it would move away from under
+        // the pointer.
         if !is_small || is_changing {
             return cover.into_any_element();
         }
@@ -254,7 +256,7 @@ impl Mini {
 
     // --------------------------------------------------------------- parts
 
-    /// The name, and who it is by or why it does not play.
+    /// The title, with the artist or the playback error below it.
     fn words(
         &self,
         about: &About,
@@ -327,7 +329,8 @@ impl Mini {
 
     fn play(&self, id: &'static str, about: &About, size: f32, icon: f32, cx: &App) -> Div {
         let theme = cx.theme();
-        // As dark as the cover allows, on a disc as light as the text.
+        // The disc has the light color of the text, so the icon on it uses a
+        // dark tone of the cover.
         let ink = if theme.is_dark() {
             Tone::Base
                 .apply(self.ground.read(cx).palette().vibrant, Appearance::Dark)
@@ -386,7 +389,7 @@ impl Mini {
         bar.ink(cx.theme().text)
     }
 
-    /// The buttons of the player, one beside the other over the whole width.
+    /// The playback buttons, spread over the full width.
     fn transport(
         &self,
         place: &'static str,
@@ -512,8 +515,8 @@ impl Mini {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        // From where on it is fog, as a share of the height. A small card has
-        // its words further up than that.
+        // Where the fog starts, as a fraction of the height. On a small card
+        // the text reaches further up, so the fog has to start higher.
         let is_awake = self.is_awake(window, cx);
         let has_failed = about.trouble.is_some();
         let from = match (is_awake, has_failed) {
@@ -534,7 +537,7 @@ impl Mini {
             &[mask_stop(from, 0.), mask_stop(from + 0.26, 1.)],
         );
         let radius = Shape::Cover.radius();
-        // Comes up with the fog, for the words that do.
+        // Rises together with the fog, to keep the text readable.
         let dark = linear_gradient(
             180.,
             linear_color_stop(black().opacity(0.), (0.75 * from - 0.135).max(0.)),
@@ -588,7 +591,7 @@ impl Mini {
             .child(low)
     }
 
-    /// Where what plays was started from.
+    /// Shows where the current track is playing from.
     fn source(&self, awake: f32, cx: &App) -> Div {
         let queue = &services(cx).playback.read(cx).snapshot().queue;
         let theme = cx.theme();
@@ -638,7 +641,7 @@ impl Mini {
             .update(cx, |verses, _| verses.set_metrics(metrics));
         div()
             .size_full()
-            // Pressing a line twice is not pressing on nothing twice.
+            // Double-clicking a lyric line must not open the main window.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.is_quiet = true),
@@ -730,7 +733,7 @@ impl Mini {
             .child(self.like("tall-like", about, 32., 18., cx))
             .children(queue);
         let lack = services(cx).lyrics.read(cx).lack();
-        // What can be tried again has that place first.
+        // An error message with a retry button takes priority over the tag.
         let tag = lack.filter(|_| is_large && about.trouble.is_none());
         let tag = tag.map(|lack| {
             div()
@@ -804,7 +807,7 @@ impl Mini {
             .child(foot)
     }
 
-    /// The buttons of the window itself.
+    /// The buttons for the main window, the size, the menu and closing.
     fn window_buttons(&self, shape: Shape, awake: f32, cx: &mut Context<Self>) -> Option<Div> {
         if shape == Shape::Bar || awake <= 0. {
             return None;
@@ -850,7 +853,7 @@ impl Mini {
         )
     }
 
-    /// What was done, along the lower edge.
+    /// The message about the last action, along the lower edge.
     fn said(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let Said {
             icon,
@@ -897,8 +900,8 @@ impl Mini {
 
     // --------------------------------------------------------------- the card
 
-    /// What is laid out on it, in the size it is made for: it does not move
-    /// while the card changes around it.
+    /// The content of the card, laid out at a fixed size so that it does not
+    /// move while the card is being resized around it.
     fn layer(
         &mut self,
         about: &About,
@@ -915,7 +918,7 @@ impl Mini {
             window,
             cx,
         );
-        // They ask for their colours while they are put together as well.
+        // The elements already read theme colors while they are being built.
         let (content, buttons) = with_theme(&mut theme, cx, |cx| {
             let content = match layout.shape {
                 Shape::Bar => self.strip(about, size, awake, window, cx),
@@ -932,8 +935,8 @@ impl Mini {
         Toned::new(theme, content).into_any_element()
     }
 
-    /// The card in one of the corners of the window. Only the one that is seen
-    /// takes anything from the pointer.
+    /// The card in one of the corners of the window. It can be drawn twice; only
+    /// the visible one handles pointer events.
     fn card(
         &mut self,
         about: &About,
@@ -1052,7 +1055,7 @@ impl Mini {
         menu.into_any_element()
     }
 
-    /// Where a hand can take hold of the card to stretch it.
+    /// The resize handles around the card.
     fn edges(&self, cx: &Context<Self>) -> Vec<Div> {
         use super::Edges;
         let edges = |left: bool, top: bool, right: bool, bottom: bool| Edges {
@@ -1108,13 +1111,14 @@ impl Mini {
             .collect()
     }
 
-    /// Sees everything the pointer does, before what is on the card.
+    /// Handles pointer movement before the elements on the card do, and the
+    /// release of the left button after them.
     fn watch(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         canvas(
             |_, _, _| {},
             move |_, (), window, cx| {
-                // Everything has its place now.
+                // Layout is done at this point, so the open popups have bounds.
                 let _ = this.update(cx, |this, cx| {
                     let (open, scale) = (this.room.taken(), window.scale_factor());
                     (this.placement).update(cx, |it, cx| it.limit(open, scale, cx));
@@ -1141,7 +1145,7 @@ impl Mini {
         .size_0()
     }
 
-    /// Draws again when the progress along the edge has come a pixel further.
+    /// Redraws when the progress along the edge has advanced by a pixel.
     fn tick(&mut self, about: &About, window: &Window, cx: &mut Context<Self>) {
         self.ticking = gpui::Task::ready(());
         let placement = self.placement.read(cx);
@@ -1157,7 +1161,7 @@ impl Mini {
         let pixels = placement.frame.size.0 * window.scale_factor() / length;
         let at = progress.at.as_secs_f32() * pixels;
         let rest = (1. - at.fract()) / (pixels * progress.speed);
-        // The rest it hears of every second.
+        // Slower progress is covered by the playback updates every second.
         if rest < 1. {
             let rest = Duration::from_secs_f32(rest.max(0.1));
             self.ticking = cx.spawn(async move |this, cx| {
@@ -1167,7 +1171,7 @@ impl Mini {
         }
     }
 
-    /// The card says it itself: the button may not be on it now.
+    /// Shows the result as a message, because the like button may be hidden.
     fn give_heart(&mut self, cx: &mut Context<Self>) {
         let Some(now) = Now::get(cx) else {
             return;
@@ -1183,7 +1187,7 @@ impl Mini {
     }
 }
 
-/// A button that means nothing while nothing plays.
+/// Disables a button while there is no current track.
 fn still(is_idle: bool, button: impl IntoElement) -> Div {
     let button = kept(button);
     if is_idle {
@@ -1210,7 +1214,7 @@ impl Render for Mini {
         let ((frame, slot), second) = (placement.current(cx), placement.second);
         let second = second.map(|slot| self.card(&about, frame, slot, false, window, cx));
         let card = self.card(&about, frame, slot, true, window, cx);
-        // It comes a little larger every frame, and only fades when it goes.
+        // The card scales up as it opens, and only fades out as it closes.
         let come = self.came.map_or(0., |since| {
             motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
         });

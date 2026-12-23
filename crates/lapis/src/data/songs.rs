@@ -1,4 +1,4 @@
-//! The songs known so far.
+//! The songs loaded so far.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,9 +36,9 @@ impl Item for Song {
         profile.cache_songs(songs)
     }
 
-    /// What a song is called stays. Whether it plays may change any time, and
-    /// one that turns out not to is noticed soon enough; but one that is grey
-    /// nobody tries.
+    /// The details of a song do not change, but whether it is playable may
+    /// change at any time. A playable song that turns out to be blocked is
+    /// noticed soon enough, but nobody tries one that is grayed out.
     fn lasts(&self) -> Duration {
         match self.access.play {
             Playability::Playable => Duration::from_secs(7 * 24 * 60 * 60),
@@ -46,7 +46,7 @@ impl Item for Song {
         }
     }
 
-    /// The player passes over the ones that turn out not to play.
+    /// The player skips songs that turn out not to be playable.
     fn tell(songs: &[Arc<Self>], cx: &App) {
         let player = services(cx).engine.player();
         player.learn(songs.iter().map(|song| &**song));
@@ -58,8 +58,8 @@ impl Songs {
         self.item(id)
     }
 
-    /// The same where a song stands for itself, and something has to be said
-    /// also about one the catalogue does not have any more.
+    /// Like [`Self::song`], for places where a song is shown on its own: returns
+    /// a placeholder for a song that is no longer in the catalog.
     pub fn shown(&self, id: SongId) -> Option<Arc<Song>> {
         match self.get(id)? {
             Known::Here(song) => Some(song.clone()),
@@ -68,7 +68,7 @@ impl Songs {
         }
     }
 
-    /// The song on its way into the queue.
+    /// The song as a candidate for the queue.
     pub fn candidate(&self, id: SongId) -> Candidate {
         match self.get(id) {
             Some(Known::Here(song)) => Candidate::from(&**song),

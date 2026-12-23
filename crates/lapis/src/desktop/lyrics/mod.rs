@@ -1,7 +1,7 @@
-//! The lyrics on the desktop: a line and a smaller one under it, above all
-//! windows and without any ground of their own. Under the pointer they get
-//! one, and a strip of controls beside it, which is a second window. Locked,
-//! the pointer goes through both.
+//! The desktop lyrics: a line with a smaller one below it, on top of all other
+//! windows and without a background. When the pointer is over them, a background
+//! appears, and a strip of controls beside it, which is a second window. When
+//! the lyrics are locked, clicks pass through them.
 
 mod hover;
 pub mod ink;
@@ -40,29 +40,29 @@ use super::geometry::{Edges, contains, size_of_rect, union};
 use super::window::{Drag, Guide, Handle, cursor, later, popup, work_area};
 use crate::{seams, services::services};
 
-/// How often it is looked where the pointer is, while that matters.
+/// How often the pointer position is polled while it matters.
 const LOOK: Duration = Duration::from_millis(60);
-/// How often it is looked whether something fills the screen.
+/// How often to check whether another window fills the screen.
 const LOOK_BEHIND: Duration = Duration::from_secs(1);
-/// What is on its way out is gone after this.
+/// Time until everything that is fading out has disappeared.
 const GONE: Duration = Duration::from_millis(200);
-/// A panel closes when the pointer has left it for so long: a press on another
-/// window is not heard of.
+/// A panel closes when the pointer has been away from it for this long, because
+/// clicks in other windows are not reported.
 const PATIENCE: Duration = Duration::from_millis(1200);
 
 struct Shared(Entity<DesktopLyrics>);
 
 impl Global for Shared {}
 
-/// Call once, when there are services.
+/// Call once, after the services have been created.
 pub fn start(cx: &mut App) {
     let desk = cx.new(DesktopLyrics::new);
     cx.set_global(Shared(desk.clone()));
     desk.update(cx, |desk, cx| desk.apply(cx));
 }
 
-/// A screen has come or gone, or has another size, or the mini player is
-/// somewhere else.
+/// Call when a screen was added, removed or resized, or when the mini player
+/// has moved.
 pub fn surroundings_changed(cx: &mut App) {
     if let Some(Shared(desk)) = cx.try_global() {
         desk.clone().update(cx, |desk, cx| {
@@ -80,37 +80,37 @@ struct Windows {
     tools_handle: Handle,
 }
 
-/// The button is down on the text.
+/// A drag that started on the text, while the button is down.
 struct Hold {
     drag: Drag,
     edges: Edges,
 }
 
-/// Where the lyrics are and what is up beside them. Both windows show it.
+/// Position of the lyrics and state of the controls, shared by both windows.
 pub struct DesktopLyrics {
     look: settings::DesktopLyrics,
-    /// Horizontal and vertical.
+    /// The saved places for horizontal and for vertical text.
     places: [Option<LyricsPlace>; 2],
     windows: Option<Windows>,
     is_opening: bool,
-    /// Whether they are to be seen, or are on their way out.
+    /// False as soon as the lyrics start to fade out.
     is_visible: bool,
-    /// Something else fills the screen.
+    /// Another window fills the screen.
     is_covered: bool,
-    /// The strip has a button for getting the words again.
+    /// The strip has a button for reloading the lyrics.
     has_retry: bool,
     scale: f32,
-    /// Where the text is, or will be in a moment.
+    /// Where the text window is, or is about to be moved to.
     text: RECT,
     tools: Tools,
-    /// The part of the other window that is not cut away.
+    /// The visible region of the tools window.
     part: Option<RECT>,
     hover: Hover,
     hold: Option<Hold>,
     panel: Option<Panel>,
-    /// Since when the pointer is away from the panel.
+    /// When the pointer left the panel.
     panel_left: Option<Instant>,
-    /// The control that says something, and how large that is.
+    /// The control that has a tooltip open, and the size of the tooltip.
     tip: Option<(Key, Size<Pixels>)>,
     guide: Option<Rc<Guide>>,
     is_watching: bool,
@@ -186,7 +186,7 @@ impl DesktopLyrics {
         self.look.second_line != SecondLine::None
     }
 
-    /// Takes the settings over.
+    /// Applies the current settings.
     fn apply(&mut self, cx: &mut Context<Self>) {
         let now = services(cx).settings.read(cx).clone();
         let mut look = now.desktop_lyrics.clone();
@@ -213,7 +213,7 @@ impl DesktopLyrics {
         if self.hold.is_none() && (has_moved || shape(&before) != shape(&self.look)) {
             self.arrange(cx);
         } else {
-            // A panel may say more or less now.
+            // The size of an open panel may have changed.
             self.trim(cx);
         }
         self.attend(cx);
@@ -221,9 +221,9 @@ impl DesktopLyrics {
         cx.notify();
     }
 
-    // Coming and going.
+    // Showing and hiding.
 
-    /// Whether they are to be seen now.
+    /// Whether the lyrics should be visible now.
     fn is_wanted(&self, cx: &App) -> bool {
         let is_playing = services(cx).playback.read(cx).is_playing();
         self.look.shown
@@ -244,7 +244,7 @@ impl DesktopLyrics {
                 self.conceal(cx);
             }
         } else if !self.look.shown && !self.is_visible {
-            // It was hidden already when it was turned off.
+            // Already hidden when it was turned off, but still open.
             self.conceal(cx);
         }
     }
@@ -267,7 +267,7 @@ impl DesktopLyrics {
                         this.look_behind(cx);
                         this.attend(cx);
                     }
-                    Err(error) => log::error!("the lyrics on the desktop do not open: {error}"),
+                    Err(error) => log::error!("failed to open the desktop lyrics: {error}"),
                 }
             });
         })
@@ -285,7 +285,7 @@ impl DesktopLyrics {
             uncover(text, None);
             for handle in [text, tools] {
                 if let Err(error) = handle.set_on_top(true) {
-                    log::warn!("the lyrics are not above other windows: {error}");
+                    log::warn!("failed to keep the desktop lyrics on top: {error}");
                 }
             }
         });
@@ -326,8 +326,8 @@ impl DesktopLyrics {
         cx.notify();
     }
 
-    /// Follows whether something fills the screen, for as long as anybody
-    /// wants to know.
+    /// Checks regularly whether another window fills the screen, for as long as
+    /// the settings require it.
     fn look_behind(&mut self, cx: &mut Context<Self>) {
         let asks = |this: &Self| {
             let look = &this.look;
@@ -362,14 +362,14 @@ impl DesktopLyrics {
         .detach();
     }
 
-    // Where they are.
+    // Placement.
 
     fn set_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
         if self.scale == scale || self.windows.is_none() {
             return;
         }
         if self.hold.is_some() {
-            // It goes on from where the hand has brought it.
+            // Continue from where the user has dragged it.
             let place = place::place_of(self.text, self.is_vertical(), self.scale);
             self.places[usize::from(self.is_vertical())] = Some(place);
         }
@@ -377,7 +377,8 @@ impl DesktopLyrics {
         self.arrange(cx);
     }
 
-    /// Puts the text where it was left, on a screen that is there.
+    /// Puts the text at its saved place, or on the nearest screen if that one
+    /// is gone.
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let is_vertical = self.is_vertical();
         let place = self.places[usize::from(is_vertical)].as_ref();
@@ -392,7 +393,7 @@ impl DesktopLyrics {
         self.put(cx);
     }
 
-    /// Brings both windows to where the text belongs.
+    /// Moves both windows to match `self.text`.
     fn put(&mut self, cx: &mut Context<Self>) {
         self.has_retry = self.has_failed(cx);
         let Some(windows) = &self.windows else {
@@ -422,7 +423,7 @@ impl DesktopLyrics {
                     y: rect.top,
                 };
                 if let Err(error) = handle.place(at, size_of_rect(rect)) {
-                    log::warn!("the lyrics are in the wrong place: {error}");
+                    log::warn!("failed to position the desktop lyrics: {error}");
                 }
             }
         });
@@ -432,15 +433,15 @@ impl DesktopLyrics {
         }
     }
 
-    /// A failure brings another button.
+    /// Adds or removes the retry button when the loading state changes.
     fn fit_strip(&mut self, cx: &mut Context<Self>) {
         if self.hold.is_none() && self.has_failed(cx) != self.has_retry {
             self.put(cx);
         }
     }
 
-    /// Whether the words can be asked for again. While the song itself does
-    /// not play, there is something else to try first.
+    /// Whether to offer reloading the lyrics. If the song itself failed to
+    /// play, that has to be fixed first.
     fn has_failed(&self, cx: &App) -> bool {
         let services = services(cx);
         let state = &services.playback.read(cx).snapshot().state;
@@ -448,7 +449,7 @@ impl DesktopLyrics {
             && !matches!(state, PlayState::Failed(_))
     }
 
-    /// The part of the second window that is used, seen from its corner.
+    /// The part of the tools window that is in use, relative to the window.
     fn used(&self, cx: &App) -> Option<RECT> {
         let shadow = |bounds: Bounds<Pixels>| bounds.dilate(px(place::SHADOW));
         let main = match self.shown() {
@@ -480,8 +481,8 @@ impl DesktopLyrics {
         Some(self.tools.beyond(button, size, 6.))
     }
 
-    /// Cuts away what is not used of the second window: at once what is
-    /// needed now, and later what is still on its way out.
+    /// Limits the tools window to the part that is in use. New parts are added
+    /// immediately; parts that are fading out are removed later.
     fn trim(&mut self, cx: &mut Context<Self>) {
         let used = self.used(cx);
         let now = match (self.part, used) {
@@ -535,9 +536,9 @@ impl DesktopLyrics {
         }
     }
 
-    /// Follows the pointer for as long as something depends on it. Windows
-    /// that it goes through do not hear of it, and one that it leaves only
-    /// hears that it is gone, not where to.
+    /// Polls the pointer position for as long as it matters. A click-through
+    /// window gets no mouse events, and a window that the pointer leaves is
+    /// told that it left, but not where it went.
     fn watch(&mut self, cx: &mut Context<Self>) {
         if self.is_watching || !self.watches() {
             return;
@@ -603,7 +604,7 @@ impl DesktopLyrics {
         Some(handle.on_desktop(at, self.scale))
     }
 
-    /// The button went down on the text.
+    /// Handles a press of the left button on the text.
     fn press(&mut self, edges: Edges, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.close_panel(cx);
         if self.look.locked {
@@ -615,13 +616,13 @@ impl DesktopLyrics {
         });
     }
 
-    /// The pointer is somewhere on the text, or beyond it while it is held.
+    /// Handles pointer movement over the text, or anywhere during a drag.
     fn drag(&mut self, at: Point<Pixels>, is_held: bool, cx: &mut Context<Self>) {
         let Some(at) = self.on_desktop(at).filter(|_| self.is_visible) else {
             return;
         };
         if self.hold.is_some() && !is_held {
-            // Whatever took the button has not said so.
+            // The mouse-up event never arrived.
             self.release(cx);
         }
         self.follow(at, true, cx);
@@ -651,7 +652,7 @@ impl DesktopLyrics {
         if self.guide.is_none() && dragged.is_centered {
             match Guide::new(cx.theme().accent) {
                 Ok(guide) => self.guide = Some(Rc::new(guide)),
-                Err(error) => log::warn!("there is no line down the middle: {error}"),
+                Err(error) => log::warn!("failed to create the guide: {error}"),
             }
         }
         if let Some(guide) = self.guide.clone() {
@@ -689,7 +690,7 @@ impl DesktopLyrics {
         }
     }
 
-    // What the controls do.
+    // Actions of the controls.
 
     fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.panel = (self.panel != Some(panel)).then_some(panel);
@@ -714,20 +715,20 @@ impl DesktopLyrics {
     }
 }
 
-/// Leaves this part of a window, or all of it.
+/// Limits a window to this part, or shows all of it if there is none.
 fn uncover(handle: Handle, part: Option<RECT>) {
     if let Err(error) = handle.set_region(part) {
-        log::warn!("the lyrics cover too much or too little: {error}");
+        log::warn!("failed to set the visible region of the desktop lyrics: {error}");
     }
 }
 
-/// Opens both windows without anything to see of them.
+/// Opens both windows with an empty region, so that nothing is visible yet.
 async fn open_windows(
     desk: &WeakEntity<DesktopLyrics>,
     cx: &mut AsyncApp,
 ) -> Result<(Windows, f32), Box<dyn std::error::Error>> {
     let options = || popup(size(px(780.), px(109.)));
-    let desk = desk.upgrade().ok_or("nobody wants them any more")?;
+    let desk = desk.upgrade().ok_or("the desktop lyrics no longer exist")?;
     let for_text = desk.clone();
     let text = cx.update(|cx| {
         cx.open_window(options(), move |window, cx| {
@@ -744,7 +745,7 @@ async fn open_windows(
         })
     });
     let tools = tools.await?;
-    let of = |window: &mut gpui::Window| Handle::of(window).ok_or("a window without a handle");
+    let of = |window: &mut gpui::Window| Handle::of(window).ok_or("the window has no handle");
     let (text_handle, scale) =
         text.update(cx, |_, window, _| (of(window), window.scale_factor()))?;
     let tools_handle = tools.update(cx, |_, window, _| of(window))?;

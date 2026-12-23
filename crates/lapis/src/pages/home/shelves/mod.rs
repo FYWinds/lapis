@@ -1,6 +1,5 @@
-//! The home page of shelves: today's songs standing side by side, two ways in,
-//! and below them one row after another, which the user puts into an order and
-//! hides.
+//! The home page variant with shelves: today's songs side by side at the top,
+//! two shortcuts, and below them rows that the user can reorder and hide.
 
 mod parts;
 mod rows;
@@ -79,7 +78,7 @@ fn id(shelf: HomeShelf) -> &'static str {
     }
 }
 
-/// Whether the service can come up with something else for it.
+/// Whether the row can show another batch of suggestions.
 fn is_renewable(shelf: HomeShelf) -> bool {
     matches!(
         shelf,
@@ -90,7 +89,7 @@ fn is_renewable(shelf: HomeShelf) -> bool {
     )
 }
 
-/// The ones that are there for this user, from top to bottom, and whether each
+/// The shelves available to this user, from top to bottom, and whether each one
 /// is shown.
 pub fn offered(cx: &App) -> Vec<(HomeShelf, bool)> {
     let layout = services(cx).arrangement.read(cx).layout();
@@ -117,11 +116,12 @@ type Places = Rc<RefCell<HashMap<HomeShelf, Pixels>>>;
 pub struct Shelves {
     data: Entity<HomeData>,
     spines: Entity<Spines>,
-    /// How often each was asked for something else.
+    /// How often another batch was requested for each row.
     turns: HashMap<HomeShelf, usize>,
     tag: Option<Arc<str>>,
     slides: Slides,
-    /// How far down each row is, and one that is to stay where it was.
+    /// Vertical position of each row, and the row that has to stay in place on
+    /// screen.
     places: Places,
     keep: Rc<Cell<Option<(HomeShelf, Pixels)>>>,
     turned: Option<Instant>,
@@ -179,8 +179,8 @@ impl Shelves {
         });
     }
 
-    /// Changes places with the row above or below. It stays where it is seen,
-    /// under the pointer.
+    /// Swaps the row with the one above or below. The page scrolls along, so
+    /// that the row stays under the pointer.
     fn step(&mut self, shelf: HomeShelf, by: isize, cx: &mut Context<Self>) {
         let shown = shown(cx);
         let Some(at) = shown.iter().position(|it| *it == shelf) else {
@@ -230,14 +230,14 @@ impl Shelves {
         dialogs::mount(arrange, cx);
     }
 
-    // Something else.
+    // Another batch.
 
     fn renew(&mut self, shelf: HomeShelf, cx: &mut Context<Self>) {
         *self.turns.entry(shelf).or_default() += 1;
         let kind = match shelf {
             HomeShelf::Playlists => Some(HomeKind::Playlists),
             HomeShelf::Podcasts => Some(HomeKind::EpisodePicks),
-            // The other two begin with something else the next time.
+            // With several seeds, these rows move on to the next one.
             HomeShelf::SimilarSongs if self.seeds(cx).len() > 1 => None,
             HomeShelf::SimilarSongs => Some(HomeKind::SimilarSongs),
             _ if self.artists(cx).len() > 1 => None,
@@ -263,7 +263,7 @@ impl Shelves {
         self.turns.get(&shelf).copied().unwrap_or(0)
     }
 
-    /// Songs the user often plays, which others can be like.
+    /// Songs the user often plays, used as seeds for similar ones.
     fn seeds(&self, cx: &App) -> Vec<Arc<Song>> {
         let store = services(cx).songs.read(cx);
         let data = self.data.read(cx);
@@ -272,7 +272,7 @@ impl Shelves {
         often.take(6).collect()
     }
 
-    /// Who made those, as far as they have a page.
+    /// The main artists of the seed songs, if they have an artist page.
     fn artists(&self, cx: &App) -> Vec<(ArtistId, Arc<str>)> {
         let mut artists: Vec<(ArtistId, Arc<str>)> = Vec::new();
         for song in self.seeds(cx) {
@@ -288,7 +288,7 @@ impl Shelves {
 
     // The rows.
 
-    /// The two small buttons a row shows under the pointer.
+    /// Adds the two small buttons that a row shows on hover.
     fn tools(
         &self,
         section: Section,
@@ -397,7 +397,7 @@ impl Shelves {
         })
     }
 
-    // The end.
+    // End of the page.
 
     fn end(&self, cx: &mut Context<Self>) -> Div {
         let offered = offered(cx);
@@ -512,7 +512,8 @@ impl Render for Shelves {
             };
             let (places, keep, scroll) =
                 (self.places.clone(), self.keep.clone(), self.scroll.clone());
-            // Where it is, to keep it there when it changes places.
+            // Records the position of the row, and scrolls to keep it in place
+            // after a move.
             let mark = canvas(
                 move |bounds, window, _| {
                     let now = bounds.top();

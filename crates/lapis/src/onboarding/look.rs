@@ -1,6 +1,6 @@
-//! The step for the looks: the colours, which home page, which page of the
-//! current song. The colours change on the whole window; the pages show in the
-//! preview beside the choices.
+//! The step for the appearance: the theme, the home page and the style of the
+//! now playing page. The theme applies to the whole window; the pages are shown
+//! in the preview next to the choices.
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, Window, div, prelude::*, px,
@@ -19,7 +19,7 @@ const THEMES: [(Theme, Say); 3] = [
     (Theme::Dark, common::dark),
     (Theme::Light, common::light),
 ];
-/// Between two cards.
+/// Gap between two cards.
 const GAP: f32 = 12.;
 
 impl Tour {
@@ -47,7 +47,8 @@ impl Tour {
         };
         let group = |name: &'static str| label(name).mt(px(16.)).mb(px(8.));
         let (homes, styles) = (group(common::home()), group(onboarding::player()));
-        // The whole window shows it anyway.
+        // A low window has no room for theme cards. The names are enough, since
+        // the whole window shows the theme.
         let themes = if place.is_low() {
             let chosen = THEMES.iter().position(|it| it.0 == theme);
             let names = Segmented::new("theme", chosen.unwrap_or(0))
@@ -137,7 +138,7 @@ impl Tour {
     }
 
     pub(super) fn look_stage(&self, place: Place, cx: &App) -> AnyElement {
-        // As wide as there is room, and never higher than fits.
+        // As wide as possible without getting too high for the window.
         let width = place.stage().min(1.18 * place.height);
         preview::frame(width, self.preview.as_ref(), cx)
     }

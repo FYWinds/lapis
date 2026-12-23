@@ -1,5 +1,5 @@
-//! The list of all charts, which several pages show. Charts are playlists: that
-//! they are more is known from here.
+//! The list of all charts, which several pages show. Charts are playlists; this
+//! list tells which playlists are charts.
 
 use std::collections::HashSet;
 
@@ -18,8 +18,8 @@ pub struct Charts {
 }
 
 impl Charts {
-    /// Those of the last time are charts, also before anybody asks for the
-    /// list.
+    /// Loads the charts cached by the last run, so that they are recognized
+    /// before the list is requested.
     pub fn recall(&mut self, cx: &mut Context<Self>) {
         let kept = services(cx).engine.profile().cached(CacheKey::charts());
         cx.spawn(async move |this, cx| {
@@ -30,7 +30,7 @@ impl Charts {
         .detach();
     }
 
-    /// The list, for a page that opens: what is known of it is asked for anew.
+    /// The list, for a page that opens. If already loaded, it is refreshed.
     pub fn ask(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<ChartGroup>>> {
         if let Some(all) = &self.all {
             if !matches!(all.read(cx).load().phase(), Phase::Loading) {
@@ -48,7 +48,7 @@ impl Charts {
         self.all.insert(all).clone()
     }
 
-    /// The list is that of an account that left.
+    /// Drops the list, which belongs to the previous account.
     pub fn forget(&mut self) {
         self.all = None;
     }
@@ -57,7 +57,7 @@ impl Charts {
         self.known.extend(all(groups).map(|chart| chart.id));
     }
 
-    /// One that is not in the list.
+    /// Records a chart that is not in the list.
     pub fn note(&mut self, id: PlaylistId) {
         self.known.insert(id);
     }
@@ -67,7 +67,7 @@ pub fn all(groups: &[ChartGroup]) -> impl Iterator<Item = &Chart> {
     groups.iter().flat_map(|group| &group.charts)
 }
 
-/// The page of a playlist, which for a chart is another one.
+/// The page of a playlist. Charts have a page of their own.
 pub fn playlist_route(id: PlaylistId, cx: &App) -> Route {
     if services(cx).charts.read(cx).known.contains(&id) {
         Route::Chart(id)

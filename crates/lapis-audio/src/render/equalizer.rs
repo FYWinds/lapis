@@ -3,32 +3,32 @@ use std::f32::consts::{PI, SQRT_2};
 use super::fade::Ramp;
 
 pub const BANDS: usize = 10;
-/// Centres of the bands in Hz, an octave apart.
+/// Center frequencies of the bands in Hz, an octave apart.
 pub const BAND_FREQUENCIES: [f32; BANDS] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
-/// The most a band can be turned up or down, in dB.
+/// Maximum boost or cut of a band, in dB.
 pub const MAX_BAND_GAIN: f32 = 12.0;
 
-/// One octave wide. Neighbours still reach into each other; see [`Tuning`].
+/// One octave wide. Neighboring bands still overlap; see [`Tuning`].
 const Q: f32 = SQRT_2;
-/// Rounds after which the curve goes through what was set, within a thousandth
-/// of a decibel. Each takes away half of what is wrong.
+/// Number of iterations after which the curve matches the settings within a
+/// thousandth of a decibel. Each one halves the error.
 const ROUNDS: u32 = 30;
-/// How far up a band can be, as part of the sample rate.
+/// Maximum frequency of a band, as a fraction of the sample rate.
 const HIGHEST: f32 = 0.45;
 
 /// Settings of the equalizer, in dB. Flat by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Equalizer {
-    /// What becomes of the sound at the frequencies of the bands.
+    /// The resulting gains at the center frequencies of the bands.
     pub gains: [f32; BANDS],
-    /// Applied to everything, to make room for bands that are turned up.
+    /// Applied to the whole signal, to leave headroom for boosted bands.
     pub preamp: f32,
 }
 
-/// The same for the filters at one sample rate. Every bell adds to its
-/// neighbours, so that they need other gains than the ones that are to come out.
+/// The gains of the filters at one sample rate. Every filter also affects the
+/// neighboring bands, so these gains differ from the ones in [`Equalizer`].
 #[derive(Clone, Copy)]
 pub(crate) struct Tuning {
     gains: [f32; BANDS],
@@ -36,7 +36,7 @@ pub(crate) struct Tuning {
 }
 
 impl Tuning {
-    /// Takes too long for the output thread.
+    /// Too slow for the output thread.
     pub fn new(settings: &Equalizer, rate: u32) -> Self {
         let rate = rate as f32;
         let places = BAND_FREQUENCIES.map(|frequency| prewarped(frequency, rate));
@@ -62,8 +62,8 @@ impl Tuning {
     }
 }
 
-/// The frequency as the filters need it. Zero for a band that is too high for
-/// the sample rate.
+/// Returns the frequency as the filters need it, or zero for a band that is too
+/// high for the sample rate.
 fn prewarped(frequency: f32, rate: f32) -> f32 {
     if frequency < HIGHEST * rate {
         (PI * frequency / rate).tan()
@@ -72,7 +72,8 @@ fn prewarped(frequency: f32, rate: f32) -> f32 {
     }
 }
 
-/// What a band with this gain does, in dB, at `x` times its own frequency.
+/// Returns the effect of a band with this gain, in dB, at `x` times its center
+/// frequency.
 fn bell(gain: f32, x: f32) -> f32 {
     let a = 10f32.powf(gain / 40.0);
     let side = (1.0 - x * x).powi(2);
@@ -85,8 +86,8 @@ pub(super) struct Filters {
     glide: u32,
 }
 
-/// A bell in the form of a state variable filter: it stays quiet while its gain
-/// changes, and without gain it leaves the signal exactly as it is.
+/// A bell filter, implemented as a state variable filter. It causes no noise
+/// while its gain changes, and with a gain of zero it does not alter the signal.
 struct Band {
     /// See [`prewarped`].
     g: f32,
@@ -148,7 +149,7 @@ impl Band {
     }
 
     fn update(&mut self) {
-        // Square root of the amplitude: the filter applies it twice.
+        // Square root of the amplitude, because the filter applies it twice.
         let a = 10f32.powf(self.gain.value() / 40.0);
         let k = 1.0 / (Q * a);
         self.a1 = 1.0 / (1.0 + self.g * (self.g + k));
@@ -163,7 +164,7 @@ impl Band {
             return;
         }
         for frame in frames.as_chunks_mut::<2>().0 {
-            // Frame by frame: larger steps can be heard.
+            // Updated for every frame, because larger steps are audible.
             if self.gain.left() > 0 {
                 self.gain.next();
                 self.update();
@@ -177,8 +178,8 @@ impl Band {
                 *sample += self.m * v1;
             }
         }
-        // In silence the state fades into numbers the processor is slow with, and
-        // a damaged file may contain what is not a number at all.
+        // In silence, the state decays to denormal numbers, which are slow to
+        // compute with. A damaged file may also contain NaN.
         for state in self.state.as_flattened_mut() {
             if !(1e-15..1e15).contains(&state.abs()) {
                 *state = 0.0;

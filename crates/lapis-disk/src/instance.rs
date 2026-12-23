@@ -6,10 +6,10 @@ use std::{
 
 const FILE: &str = "lapis.lock";
 
-/// Holds a directory for this process. The system lets go of it when the
-/// process ends, however that happens.
+/// Locks a directory for this process. The system releases the lock when the
+/// process ends, even after a crash.
 #[derive(Debug)]
-#[must_use = "the directory is free again when this is dropped"]
+#[must_use = "the lock is released when this is dropped"]
 pub struct InstanceLock {
     _file: File,
 }
@@ -17,16 +17,17 @@ pub struct InstanceLock {
 #[derive(Debug)]
 pub enum Locked {
     Ours(InstanceLock),
-    /// Somebody else has it: most likely lapis is running already.
+    /// Another process holds the lock, most likely another instance of lapis.
     Running,
 }
 
-/// Takes a directory, which need not exist, for this process alone. To be done
-/// before anything in it is touched. An error means that nobody can tell.
+/// Locks a directory for this process and creates it if necessary. Call this
+/// before accessing anything in it. After an error, it is unknown whether another
+/// process uses the directory.
 pub fn lock(dir: impl AsRef<Path>) -> io::Result<Locked> {
     let dir = dir.as_ref();
     fs::create_dir_all(dir)?;
-    // The file itself says nothing: it is still there after a crash.
+    // The existence of the file means nothing, because it remains after a crash.
     let file = OpenOptions::new()
         .write(true)
         .create(true)

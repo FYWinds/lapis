@@ -7,12 +7,12 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("ProgressBar");
 
-/// Once across for something nobody knows the length of.
+/// Duration of one pass of the animation for tasks of unknown length.
 const ACROSS: Duration = Duration::from_millis(1300);
-/// How much of the bar that takes.
+/// Fraction of the bar that the moving piece covers.
 const PIECE: f32 = 0.3;
 
-/// How far something has come that goes on by itself.
+/// The progress of a running task.
 #[derive(IntoElement)]
 pub struct ProgressBar {
     id: ElementId,
@@ -35,13 +35,13 @@ impl ProgressBar {
         }
     }
 
-    /// Without colour: it does not go on now.
+    /// Leaves out the accent color, while the task is not running.
     pub fn quiet(mut self, quiet: bool) -> Self {
         self.quiet = quiet;
         self
     }
 
-    /// Something happens, and nobody knows for how long.
+    /// Shows a moving piece, for tasks of unknown length.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
         self

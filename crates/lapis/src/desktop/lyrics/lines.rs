@@ -1,5 +1,5 @@
-//! The window with the text: the two lines, the ground that comes up under
-//! them, and the edges to pull at.
+//! The lyrics window: the two lines, the background that appears behind them,
+//! and the resize edges.
 
 use std::time::{Duration, Instant};
 
@@ -31,27 +31,27 @@ use crate::seams;
 use crate::services::services;
 
 const TURN: Duration = Duration::from_millis(420);
-/// The second line comes so much later.
+/// Extra delay of the second line's animation.
 const LATER: Duration = Duration::from_millis(70);
 const LEAVE: Duration = Duration::from_millis(260);
 const REST: Duration = Duration::from_millis(400);
 const APPEAR: Duration = Duration::from_millis(150);
-/// Between two looks at the dots of a gap, which change slowly.
+/// Redraw interval for the dots of a gap, which change slowly.
 const DOTS: Duration = Duration::from_millis(33);
-/// Width of the edge between what was sung and what was not, in font sizes.
+/// Width of the soft edge between sung and unsung text, in font sizes.
 const SOFT: f32 = 0.36;
-/// The least that is left of the size of a line that is too long.
+/// The smallest factor by which a line that is too long is scaled down.
 const SHRUNK: f32 = 0.8;
-/// Between a title and the dots behind it.
+/// Space between a title and the dots after it.
 const BEFORE_DOTS: f32 = 12.;
-/// How far the ends of a sliding line fade, in font sizes.
+/// Length of the fade at the ends of a scrolling line, in font sizes.
 const FADE: f32 = 1.2;
 const RADIUS: f32 = 16.;
-/// The edges to pull at are so wide, and the corners.
+/// Width of the resize areas at the edges and at the corners.
 const EDGE: f32 = 8.;
 const CORNER: f32 = 14.;
 
-/// What the lines are laid out for.
+/// The settings and window size that the line layout depends on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Frame {
     window: Size<Pixels>,
@@ -61,7 +61,7 @@ struct Frame {
 }
 
 impl Frame {
-    /// How long that is in the direction of the text.
+    /// The length of `size` in the direction of the text.
     fn along(&self, size: Size<Pixels>) -> f32 {
         if self.is_vertical {
             size.height.as_f32()
@@ -82,8 +82,8 @@ impl Frame {
         }
     }
 
-    /// Towards the lines before this one: they are to the right of a line that
-    /// stands.
+    /// Offset towards the previous lines. In vertical text they are on the
+    /// right.
     fn up(&self, by: f32) -> Point<Pixels> {
         if self.is_vertical {
             point(px(by), px(0.))
@@ -98,15 +98,15 @@ struct Line {
     is_second: bool,
     text: Option<LyricText>,
     em: f32,
-    /// How much longer the text is than its room.
+    /// By how much the text is longer than the available space.
     over: f32,
-    /// What can be seen of it.
+    /// The visible part of the line, including the dots.
     bounds: Bounds<Pixels>,
-    /// How much of `bounds` belongs to the text, along the line.
+    /// How much of `bounds` the text takes up, along the line.
     room: f32,
 }
 
-/// Two lines that belong together.
+/// The two lines that are shown together.
 struct Pair {
     scene: Scene,
     first: Line,
@@ -118,7 +118,7 @@ fn dots_length(em: f32, is_second: bool) -> f32 {
     em * (3. * side + 2. * DOT_GAP).max(1.4)
 }
 
-/// How wide a dot is, in font sizes.
+/// Diameter of a dot, in font sizes.
 fn dot(is_second: bool) -> f32 {
     if is_second { 0.36 } else { 0.28 }
 }
@@ -195,7 +195,7 @@ impl Line {
         }
     }
 
-    /// How far along the text what is sung is.
+    /// Length of the sung part of the text.
     fn sung(&self, at: f32, frame: &Frame) -> f32 {
         let Some(text) = &self.text else {
             return 0.;
@@ -264,13 +264,13 @@ impl Pair {
     }
 }
 
-/// The colours of a moment, and what was sung by then.
+/// Colors and playback progress for one frame.
 struct Paint {
     ink: Ink,
     outline: bool,
     lit: Hsla,
     at: f32,
-    /// How much of a gap has passed.
+    /// How much of the gap has passed.
     done: f32,
 }
 
@@ -280,17 +280,18 @@ pub struct Lines {
     playback: Entity<Playback>,
     frame: Option<Frame>,
     pair: Option<Pair>,
-    /// The one before, and whether its second line became the first of this.
+    /// The previous pair, and whether its second line became the first line of
+    /// `pair`.
     before: Option<(Pair, bool)>,
     changed: Instant,
     moment: Option<Moment>,
-    /// What the scene is made of may have changed.
+    /// The data that the scene is built from may have changed.
     is_stale: bool,
     ink: Ink,
-    /// The edges under the pointer.
+    /// The resize edges under the pointer.
     pointed: Edges,
     waking: Task<()>,
-    /// The song after this one, which is announced at the end.
+    /// The next song, which is announced after the last line.
     next: Option<SongId>,
     _watching: [Subscription; 5],
 }
@@ -307,7 +308,7 @@ impl Lines {
         };
         fn stale<T>(this: &mut Lines, _: Entity<T>, cx: &mut Context<Lines>) {
             this.is_stale = true;
-            // Out of sight they need not follow.
+            // No need to redraw while the lyrics are hidden.
             if this.desk.read(cx).is_visible() {
                 cx.notify();
             }
@@ -320,7 +321,7 @@ impl Lines {
                 }),
                 cx.observe(&lyrics, stale),
                 cx.observe(&playback, stale),
-                // The next song may have been a number until now.
+                // Until now, only the ID of the next song may have been known.
                 cx.observe(&songs, stale),
                 cx.observe_window_bounds(window, |this, window, cx| {
                     let scale = window.scale_factor();
@@ -344,7 +345,7 @@ impl Lines {
         }
     }
 
-    /// Sees to it that the song to announce has a title by then.
+    /// Loads the next song, so that its title is known when it is announced.
     fn ask_for_next(&mut self, cx: &mut Context<Self>) {
         let queue = &self.playback.read(cx).snapshot().queue;
         let next = match queue.following() {
@@ -355,17 +356,18 @@ impl Lines {
         if self.next.replace(next) == Some(next) || songs.read(cx).song(next).is_some() {
             return;
         }
-        // Everybody hears of it from the songs.
+        // The observer on `songs` picks up the result.
         songs.update(cx, |songs, cx| songs.want(std::iter::once(next), cx));
     }
 
-    /// Of the song, in seconds; zero if nobody knows it.
+    /// The length of the song in seconds, or zero if it is unknown.
     fn length(&self, cx: &App) -> f32 {
         let length = self.playback.read(cx).length(cx);
         length.map_or(0., |length| length.as_secs_f32())
     }
 
-    /// Goes on to this moment. Says whether the next frame is different.
+    /// Advances to the current playback position. Returns whether the next
+    /// frame will differ.
     fn step(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let look = self.desk.read(cx).look().clone();
         let at = self.playback.read(cx).position(cx).at.as_secs_f32();
@@ -392,7 +394,7 @@ impl Lines {
                 let before = self.pair.replace(pair);
                 let turns = is_new && !is_new_frame && !cx.reduce_motion();
                 self.before = before.filter(|_| turns).map(|before| {
-                    let pair = self.pair.as_ref().expect("it was just put there");
+                    let pair = self.pair.as_ref().expect("the pair was just set");
                     let follows = pair.scene.follows(&before.scene);
                     (before, follows)
                 });
@@ -407,7 +409,7 @@ impl Lines {
         }
         let snapshot = self.playback.read(cx).snapshot();
         let (is_playing, speed) = (snapshot.state == PlayState::Playing, snapshot.speed);
-        let pair = self.pair.as_ref().expect("it was made above");
+        let pair = self.pair.as_ref().expect("the pair was set above");
         let sings = is_playing && pair.lines().any(|line| line.is_moving(at));
         if (turning && self.before.is_some()) || sings {
             self.waking = Task::ready(());
@@ -435,8 +437,8 @@ impl Lines {
         false
     }
 
-    /// The colours of the text. Those of a cover are only known once it is
-    /// there; until then the ones before stay.
+    /// Updates the text colors. The colors of a cover are only known once it
+    /// has loaded; until then the previous ones stay.
     fn mix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let color = self.desk.read(cx).look().color;
         if color != LyricColor::Cover {
@@ -501,7 +503,7 @@ impl Lines {
         let comes = match before.second.as_ref().filter(|_| *follows) {
             None => faded(come, step * (come - 1.)),
             Some(from) => {
-                // It was a line that nobody sang.
+                // This line was not being sung until now.
                 paint.ink.unlit = paint.ink.towards_unlit(come);
                 let scale = from.across(&frame) / pair.first.across(&frame);
                 let way = from.bounds.center() - pair.first.bounds.center();
@@ -561,7 +563,7 @@ impl Lines {
 }
 
 impl Line {
-    /// With room for what reaches out of the text.
+    /// `bounds` with a margin for the outline and shadows.
     fn area(&self) -> Bounds<Pixels> {
         self.bounds.dilate(px(self.em * 0.8))
     }
@@ -586,7 +588,7 @@ impl Line {
             }
             .as_f32();
             let at = |along: f32| (before + along) / (before + self.room);
-            // An end only fades while there is more beyond it.
+            // Fade an end only while there is more text beyond it.
             let fade = |beyond: f32| beyond.min(self.em * FADE);
             let end = |beyond: f32| if beyond > 0.5 { 0. } else { 1. };
             let (hidden, left) = (slid, self.over - slid);

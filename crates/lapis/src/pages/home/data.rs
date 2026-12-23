@@ -1,5 +1,5 @@
-//! What the home pages are made of. All of them are put together from the same
-//! answers, so changing between them asks for nothing twice.
+//! The data of the home pages. All variants share the same responses, so
+//! switching between them does not repeat any requests.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -32,19 +32,19 @@ use crate::things::song_rows::Group;
 
 type Section = Entity<Asked<Option<HomeSection>>>;
 
-/// How many days are looked back at, two weeks to be compared.
+/// Days of listening history to load: two weeks, which are compared.
 pub const DAYS: usize = 14;
 
-/// How many songs of a list are asked for with it. No place shows more.
+/// How many songs of a playlist are requested with it. No page shows more.
 const FIRST: usize = 30;
 
-/// What was heard on this machine.
+/// Listening history recorded on this machine.
 #[derive(Default)]
 pub struct Past {
     pub lists: Vec<ListProgress>,
-    /// How long on each day, today last.
+    /// Listening time per day, with today last.
     pub days: [Duration; DAYS],
-    /// The songs that were played most in the last seven of them.
+    /// The most played songs of the last seven days.
     pub top: Vec<SongPlays>,
 }
 
@@ -57,32 +57,31 @@ pub struct HomeData {
     playlists: HashMap<PlaylistId, Entity<Asked<Playlist>>>,
     podcasts: HashMap<PodcastId, Entity<Asked<Podcast>>>,
     episodes: HashMap<PodcastId, Entity<Asked<Page<Episode>>>>,
-    /// Episodes that were left in the middle, the latest first. `None` until
-    /// that is known.
+    /// Unfinished episodes, latest first. `None` until they are loaded.
     pub unfinished: Option<Vec<UnfinishedEpisode>>,
-    /// The rest of what this machine remembers.
+    /// The rest of the local listening history.
     pub past: Option<Past>,
     updates: Option<Entity<Asked<Page<Episode>>>>,
     similar: HashMap<ArtistId, Entity<Asked<Vec<ArtistSummary>>>>,
     tagged: HashMap<Arc<str>, Entity<Asked<Vec<PlaylistSummary>>>>,
     songs_like: HashMap<SongId, Entity<Asked<Vec<Song>>>>,
     tags: Option<Entity<Asked<Vec<TagGroup>>>>,
-    /// What is on this machine. It is put together when that changes: a music
+    /// Songs on this machine. Only rebuilt when the files change: a music
     /// library can have ten thousand songs, and the pages are drawn often.
     downloads: Rc<[Pick]>,
     files: Rc<[Pick]>,
     following: Vec<Task<()>>,
-    /// Waits for another batch.
+    /// Subscriptions waiting for another batch.
     another: HashMap<HomeKind, Subscription>,
-    /// Each asks again for one of all these, if that could not be had.
+    /// Retry callbacks, one per request. Each only acts if its request failed.
     again: Vec<Retry>,
 }
 
-/// What the pages are made of where nobody is asked for it. What is not in here
-/// is on its way for good.
+/// Fixed data for the home pages, used without sending requests. Anything
+/// missing here stays in the loading state.
 #[derive(Default)]
 pub struct Given {
-    /// Each of them, also those the service has nothing for.
+    /// Every section, including those the service has no content for.
     pub sections: Vec<(HomeKind, Option<HomeSection>)>,
     pub charts: Vec<ChartGroup>,
     pub daily: Vec<DailySong>,
@@ -93,7 +92,8 @@ pub struct Given {
     pub past: Past,
 }
 
-/// How one of the sections of the service stands, which may have nothing for it.
+/// Load state of a section. The value is `None` if the service has no content
+/// for it.
 pub fn section(
     data: &Entity<HomeData>,
     kind: HomeKind,
@@ -103,7 +103,7 @@ pub fn section(
     Stand::of(&section, cx)
 }
 
-/// Asks for something the pages are drawn from.
+/// Starts a request for data that the pages show.
 fn ask<T: Clone + Send + 'static>(
     make: impl FnOnce(&mut Context<Asked<T>>) -> Asked<T>,
     again: &mut Vec<Retry>,
@@ -114,8 +114,8 @@ fn ask<T: Clone + Send + 'static>(
     asked
 }
 
-/// The pages are drawn anew with what comes of it, and it is asked for once
-/// more with everything that failed.
+/// Redraws the pages when the request changes, and registers it for
+/// [`HomeData::retry`].
 fn follow<T: Clone + Send + 'static>(
     asked: &Entity<Asked<T>>,
     again: &mut Vec<Retry>,
@@ -130,7 +130,7 @@ fn follow<T: Clone + Send + 'static>(
     }));
 }
 
-/// The service sends lists of others without a single song.
+/// The service returns playlists of other users without any songs.
 async fn with_first_songs(backend: Arc<dyn Backend>, id: PlaylistId) -> Result<Playlist> {
     let mut playlist = backend.playlist(id).await?;
     if playlist.songs.is_empty() && !playlist.entries.is_empty() {
@@ -141,8 +141,8 @@ async fn with_first_songs(backend: Arc<dyn Backend>, id: PlaylistId) -> Result<P
     Ok(playlist)
 }
 
-/// The songs that are known, each with its place and the one before. What the
-/// service no longer has is left out, and leaves its place empty.
+/// Returns the known songs with their current and previous rank. Songs that the
+/// service no longer has are skipped, which leaves a gap in the ranks.
 pub fn ranked(playlist: &Playlist) -> impl Iterator<Item = (u32, LastRank, &Song)> {
     let mut songs = playlist.songs.iter().peekable();
     (1..)
@@ -234,7 +234,7 @@ impl HomeData {
         cx.notify();
     }
 
-    /// Songs that were downloaded, the latest first.
+    /// Downloaded songs, latest first.
     pub fn downloads(&self) -> Group {
         Group {
             picks: self.downloads.clone(),
@@ -242,7 +242,7 @@ impl HomeData {
         }
     }
 
-    /// The music library.
+    /// The local music library.
     pub fn files(&self) -> Group {
         Group {
             picks: self.files.clone(),
@@ -250,7 +250,7 @@ impl HomeData {
         }
     }
 
-    /// Reads again what was not heard to its end.
+    /// Reloads the listening history and the unfinished episodes.
     pub fn look_back(&mut self, cx: &mut Context<Self>) {
         let profile = services(cx).engine.profile();
         let unfinished = profile.unfinished_episodes(20);
@@ -274,7 +274,7 @@ impl HomeData {
             let _ = this.update(cx, |this, cx| {
                 let made_up = is_empty.then(|| seams::past(cx)).flatten();
                 let (past, unfinished) = made_up.unwrap_or((past, unfinished));
-                // Their lengths, and what they are called.
+                // The pages need the durations and titles of these songs.
                 let left = past.lists.iter().filter_map(|list| match list.spot.track {
                     Track::Song(id) => Some(id),
                     _ => None,
@@ -290,7 +290,7 @@ impl HomeData {
         .detach();
     }
 
-    // What can be asked for. Each is asked for once.
+    // Requests. Each one is sent only once.
 
     pub fn section(&mut self, kind: HomeKind, cx: &mut Context<Self>) -> Section {
         let make = |cx: &mut Context<_>| {
@@ -330,7 +330,7 @@ impl HomeData {
             .clone()
     }
 
-    /// A playlist, or a chart, with the first of its songs.
+    /// A playlist or chart with its first songs.
     pub fn playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Entity<Asked<Playlist>> {
         let make = |cx: &mut Context<_>| {
             let ask = move |it: &Arc<dyn Backend>| -> Answer<Playlist> {
@@ -344,8 +344,8 @@ impl HomeData {
             .clone()
     }
 
-    /// The first places of a chart, and whether they are still to come. The list
-    /// of charts tells them of some only.
+    /// The top entries of a chart, and whether they are still loading. The list
+    /// of charts only includes them for some charts.
     pub fn first_places(
         &mut self,
         chart: &Chart,
@@ -361,7 +361,7 @@ impl HomeData {
         (entries, is_coming)
     }
 
-    /// The places of a chart with as many of its songs as are there.
+    /// The entries of a chart whose songs are loaded.
     pub fn places(chart: &Playlist) -> Vec<ChartEntry> {
         let entries = ranked(chart);
         let entries = entries.map(|(rank, last_rank, song)| chart_entry(rank, last_rank, song));
@@ -400,7 +400,7 @@ impl HomeData {
             .clone()
     }
 
-    /// New episodes of the podcasts one subscribed to.
+    /// New episodes of the subscribed podcasts.
     pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
         let make = |cx: &mut Context<_>| {
             Asked::new(CacheKey::podcast_updates, |it| it.podcast_updates(None), cx)
@@ -423,7 +423,7 @@ impl HomeData {
             .clone()
     }
 
-    /// Songs like another one. The service has five of them.
+    /// Songs similar to another one. The service returns five.
     pub fn similar_songs(
         &mut self,
         id: SongId,
@@ -439,7 +439,7 @@ impl HomeData {
             .clone()
     }
 
-    /// Kinds of music there are playlists of; see [`in_turn`].
+    /// Music categories that have playlists; see [`in_turn`].
     pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<TagGroup>>> {
         let make = |cx: &mut Context<_>| {
             Asked::lasting(DAY, CacheKey::playlist_tags, |it| it.playlist_tags(), cx)
@@ -449,7 +449,7 @@ impl HomeData {
             .clone()
     }
 
-    /// Playlists of one kind of music.
+    /// Playlists of one music category.
     pub fn tagged(
         &mut self,
         tag: Arc<str>,
@@ -467,16 +467,16 @@ impl HomeData {
             .clone()
     }
 
-    /// Asks again for everything that could not be had.
+    /// Repeats all requests that failed.
     pub fn retry(&self, cx: &mut Context<Self>) {
         for again in &self.again {
             again(cx);
         }
     }
 
-    // As far as they are there.
+    // Data that is already loaded.
 
-    /// A playlist somebody asked for before.
+    /// Returns a playlist if it was requested before and has loaded.
     pub fn playlist_now<'a>(&self, id: PlaylistId, cx: &'a App) -> Option<&'a Playlist> {
         self.playlists.get(&id)?.read(cx).value()
     }
@@ -507,7 +507,7 @@ impl HomeData {
         }
     }
 
-    /// The episodes that are suggested.
+    /// Recommended episodes.
     pub fn picks<'a>(&self, cx: &'a App) -> &'a [Episode] {
         match self.content(HomeKind::EpisodePicks, cx) {
             Some(HomeContent::Episodes(episodes)) => episodes,
@@ -515,21 +515,22 @@ impl HomeData {
         }
     }
 
-    /// All charts, in the order of the service.
+    /// All charts, in the order used by the service.
     pub fn all_charts<'a>(&self, cx: &'a App) -> impl Iterator<Item = &'a Chart> + use<'a> {
         let groups = self.charts.as_ref().and_then(|it| it.read(cx).value());
         charts::all(groups.map_or(&[], Vec::as_slice))
     }
 
-    /// The same, but its main ones come first: those the service tells the first
-    /// places of.
+    /// All charts, starting with the main ones: those that the service returns
+    /// with their top entries.
     pub fn ordered_charts<'a>(&self, cx: &'a App) -> Vec<&'a Chart> {
         let mut charts: Vec<_> = self.all_charts(cx).collect();
         charts.sort_by_key(|chart| chart.top.is_empty());
         charts
     }
 
-    /// How asking for some of it went so far.
+    /// Combined load state of `kinds`, the daily songs and the charts, as far
+    /// as they were requested.
     pub fn progress(&self, kinds: &[HomeKind], cx: &App) -> Progress {
         let mut progress = Progress::default();
         for section in kinds.iter().filter_map(|kind| self.sections.get(kind)) {
@@ -548,12 +549,12 @@ impl HomeData {
         self.another.contains_key(&kind)
     }
 
-    /// Asks for another batch, and says so if there is none.
+    /// Requests another batch and shows a toast if nothing new comes back.
     pub fn another(&mut self, kind: HomeKind, cx: &mut Context<Self>) {
         self.ask_another(kind, false, cx);
     }
 
-    /// The same, but what is there goes at once.
+    /// Same as [`Self::another`], but clears the current content immediately.
     pub fn renew(&mut self, kind: HomeKind, cx: &mut Context<Self>) {
         self.ask_another(kind, true, cx);
     }
@@ -583,7 +584,7 @@ impl HomeData {
     }
 }
 
-/// The first of them, one of each group in turn.
+/// Returns up to 12 tags, taking one from each group in turn.
 pub fn in_turn(groups: &[TagGroup]) -> Vec<Arc<str>> {
     let most = groups.iter().map(|group| group.tags.len()).max();
     let turns = 0..most.unwrap_or(0);
@@ -593,9 +594,9 @@ pub fn in_turn(groups: &[TagGroup]) -> Vec<Arc<str>> {
 
 #[derive(Default)]
 pub struct Progress {
-    /// Something is there to be shown.
+    /// At least one response has content.
     pub has_some: bool,
-    /// Not everything was answered.
+    /// At least one request is still pending.
     pub is_waiting: bool,
     pub error: Option<Error>,
 }

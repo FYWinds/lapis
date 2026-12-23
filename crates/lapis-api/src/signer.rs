@@ -1,5 +1,5 @@
-//! Calls the sign service: a library loaded into this process, or a server.
-//! Both take and return the same bytes.
+//! Calls the signing service, which is either a library loaded into this
+//! process or a server. Both use the same messages.
 
 use std::{
     fmt,
@@ -26,33 +26,32 @@ use tokio::task::block_in_place;
 
 use crate::signing::{SignerKind, SigningTrouble};
 
-/// Revisions of the rules on this side of the sign service that this crate
-/// implements.
+/// Revisions of the client-side signing rules that this crate implements.
 const KNOWN_REVISIONS: &[u32] = &[1];
 const PLATFORM: &str = "pc";
 
-/// How long a sign server may take.
+/// Timeouts for the signing server.
 #[derive(Clone, Copy)]
 pub struct Patience {
-    /// To say what it is.
+    /// For [`Op::Describe`].
     pub describe: Duration,
-    /// For everything else: a request waits for it.
+    /// For all other operations. A request waits for them.
     pub call: Duration,
 }
 
-/// Where a sign service may be found. With none, every request goes out
+/// Where to find a signing service. Without one, all requests are sent
 /// unsigned, which the server accepts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignerConfig {
-    /// Absolute path of a sign library. Without one, `ext/lapis_sign.dll` in the
-    /// data directory is used if it is there.
+    /// Absolute path of a signing library. If this is not set,
+    /// `ext/lapis_sign.dll` in the data directory is used if it exists.
     pub library: Option<PathBuf>,
-    /// Asked when no library can be used.
+    /// Used when no library can be loaded.
     pub server: Option<SignServer>,
 }
 
 impl SignerConfig {
-    /// Whether there is anything to look for.
+    /// Whether there is a library or server to connect to.
     pub fn is_set(&self, data_dir: &Path) -> bool {
         self.library.is_some() || self.server.is_some() || bundled(data_dir).is_file()
     }
@@ -64,7 +63,8 @@ fn bundled(data_dir: &Path) -> PathBuf {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct SignServer {
-    /// `https`, or `http` on this machine: what is to be signed is readable.
+    /// Must be `https`, or `http` on this machine, because the content to sign
+    /// is sent in readable form.
     pub url: String,
     pub token: String,
 }
@@ -82,11 +82,11 @@ pub enum Signer {
     Server(Remote),
 }
 
-/// Why the sign service did not do its work. Never holds what it was given.
+/// Why a call to the signing service failed. Never contains the input.
 #[derive(Debug)]
 pub struct SignError {
     text: String,
-    /// What a sign service calls it.
+    /// The error code returned by the signing service.
     code: Option<ErrorCode>,
 }
 
@@ -104,7 +104,7 @@ impl SignError {
         }
     }
 
-    /// `otherwise` is what it means unless the service has said why.
+    /// Returns `otherwise` unless the service gave a specific reason.
     fn trouble(&self, otherwise: SigningTrouble) -> SigningTrouble {
         match self.code {
             Some(ErrorCode::Unauthorized) => SigningTrouble::WrongToken,
@@ -114,8 +114,8 @@ impl SignError {
 }
 
 impl Signer {
-    /// Picks a backend and asks which version it acts as. `None` when none was
-    /// set up.
+    /// Picks a library or server and asks which client version it emulates.
+    /// Returns `None` if none is configured.
     pub async fn connect(
         config: &SignerConfig,
         data_dir: &Path,
@@ -128,7 +128,7 @@ impl Signer {
         let describe: Describe = match signer.ask(Op::Describe, Bytes::new()).await {
             Ok(describe) => describe,
             Err(error) => {
-                log::warn!("the sign service does not answer: {error}");
+                log::warn!("the signing service does not respond: {error}");
                 return Err(error.trouble(match signer {
                     Self::Library(_) => SigningTrouble::Unsuitable,
                     Self::Server(_) => SigningTrouble::Unreachable,
@@ -140,7 +140,7 @@ impl Signer {
             && KNOWN_REVISIONS.contains(&describe.algo_rev);
         if !known {
             log::warn!(
-                "the sign service is of another kind (api {}, platform {}, revision {})",
+                "the signing service is incompatible (api {}, platform {}, revision {})",
                 describe.api,
                 describe.platform,
                 describe.algo_rev
@@ -157,7 +157,7 @@ impl Signer {
         }
     }
 
-    /// Makes the caller wait for the disk.
+    /// Blocks on disk access.
     fn pick(
         config: &SignerConfig,
         data_dir: &Path,
@@ -167,14 +167,14 @@ impl Signer {
         for path in config.library.iter().chain(&bundled) {
             match Module::load(path) {
                 Ok(module) => return Ok(Some(Self::Library(module))),
-                Err(error) => log::warn!("the sign library cannot be used: {error}"),
+                Err(error) => log::warn!("the signing library cannot be used: {error}"),
             }
         }
         match &config.server {
             Some(server) => match Remote::new(server, patience) {
                 Ok(remote) => Ok(Some(Self::Server(remote))),
                 Err(error) => {
-                    log::warn!("the sign server cannot be used: {error}");
+                    log::warn!("the signing server cannot be used: {error}");
                     Err(error.trouble(SigningTrouble::Unsuitable))
                 }
             },
@@ -205,28 +205,28 @@ impl Signer {
         self.request(Op::OpenKeyResponse, input).await
     }
 
-    /// The body of a signed request. Tried twice, the way the service's own
-    /// client does.
+    /// Returns the body of a signed request. Tries twice, like the official
+    /// client.
     pub async fn seal(&self, input: &SealRequestIn) -> Result<String, SignError> {
         let input = Bytes::from(serde_json::to_vec(input).map_err(SignError::new)?);
         let body = match self.call(Op::SealRequest, input.clone()).await {
             Ok(body) => body,
             Err(error) => {
-                log::warn!("signing failed, once more: {error}");
+                log::warn!("signing failed, retrying: {error}");
                 self.call(Op::SealRequest, input).await?
             }
         };
         match String::from_utf8(body) {
             Ok(body) if !body.is_empty() => Ok(body),
-            _ => Err(SignError::new("the sign service returned no body")),
+            _ => Err(SignError::new("the signing service returned no body")),
         }
     }
 
     async fn ask<T: DeserializeOwned>(&self, op: Op, input: Bytes) -> Result<T, SignError> {
         let output = self.call(op, input).await?;
-        // The error would quote what it stumbled over.
+        // The original error would quote the data.
         serde_json::from_slice(&output)
-            .map_err(|_| SignError::new("the sign service answered something else"))
+            .map_err(|_| SignError::new("the signing service returned an unexpected answer"))
     }
 
     async fn call(&self, op: Op, input: Bytes) -> Result<Vec<u8>, SignError> {
@@ -241,7 +241,7 @@ type AbiFn = unsafe extern "C" fn() -> u32;
 type CallFn = unsafe extern "C" fn(u32, *const u8, usize, *mut *mut u8, *mut usize) -> i32;
 type FreeFn = unsafe extern "C" fn(*mut u8, usize);
 
-/// The library stays loaded for as long as its functions are held.
+/// Keeps the library loaded while its functions are in use.
 pub struct Module {
     call: CallFn,
     free: FreeFn,
@@ -252,12 +252,12 @@ impl Module {
     fn load(path: &Path) -> Result<Self, SignError> {
         if !path.is_absolute() {
             // Windows would search for it.
-            return Err(SignError::new("its path is not absolute"));
+            return Err(SignError::new("the path is not absolute"));
         }
         let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
-        // SAFETY: the user put this library there to be run. The signatures are
-        // the ones version `ABI_VERSION` of the interface has, which is checked
-        // before anything but the version is asked for.
+        // SAFETY: the user installed this library to be run. The signatures are
+        // those of interface version `ABI_VERSION`, which is checked before
+        // anything else is loaded from it.
         unsafe {
             let library = Library::load_with_flags(path, flags).map_err(SignError::new)?;
             let abi = *library
@@ -284,8 +284,8 @@ impl Module {
     fn call(&self, op: Op, input: &[u8]) -> Result<Vec<u8>, SignError> {
         let mut data = ptr::null_mut();
         let mut length = 0;
-        // SAFETY: `input` outlives the call; the library fills in a buffer that
-        // is copied here and given back to it exactly once. It may be called
+        // SAFETY: `input` outlives the call. The library returns a buffer that is
+        // copied here and freed by the library exactly once. It may be called
         // from any number of threads.
         let (status, output) = unsafe {
             let status = (self.call)(
@@ -327,22 +327,20 @@ impl Remote {
             _ => false,
         };
         if !is_private {
-            return Err(SignError::new(
-                "a server on another machine has to be reached over https",
-            ));
+            return Err(SignError::new("a server on another machine must use https"));
         }
-        // Pasted, it often comes with a line break.
+        // A pasted token often ends with a line break.
         let token = server.token.trim();
         let mut token =
             HeaderValue::from_str(&format!("{TOKEN_SCHEME}{token}")).map_err(|_| SignError {
-                text: "the token has characters a header cannot carry".to_owned(),
+                text: "the token contains characters that are not allowed in a header".to_owned(),
                 code: Some(ErrorCode::Unauthorized),
             })?;
         token.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(HeaderName::from_static(TOKEN_HEADER), token);
-        // The user's own server: what a proxy for the internet is for does not
-        // apply, and requests pass through here in readable form.
+        // This is the user's own server, so a proxy for internet access does
+        // not apply. The requests sent to it are also readable.
         let http = reqwest::Client::builder()
             .default_headers(headers)
             .no_proxy()
@@ -358,7 +356,7 @@ impl Remote {
 
     async fn call(&self, op: Op, input: Bytes) -> Result<Vec<u8>, SignError> {
         let mut url = self.base.clone();
-        // Appended, so that the server may live below a path.
+        // Appended, so that the server can be hosted under a subpath.
         url.set_path(&format!(
             "{}{}",
             self.base.path().trim_end_matches('/'),
@@ -381,7 +379,7 @@ impl Remote {
         } else if let Ok(body) = serde_json::from_slice::<ErrorBody>(&output) {
             Err(describe_refusal(&body))
         } else {
-            // What stands in front of the service refuses in words of its own.
+            // A reverse proxy in front of the service has its own error format.
             Err(SignError {
                 text: format!("HTTP {}", status.as_u16()),
                 code: (status == StatusCode::UNAUTHORIZED).then_some(ErrorCode::Unauthorized),
@@ -402,7 +400,7 @@ fn unreachable(error: reqwest::Error) -> SignError {
     } else if error.is_connect() {
         "cannot be reached"
     } else {
-        "broke off"
+        "connection lost"
     };
     SignError::new(kind)
 }
@@ -410,7 +408,7 @@ fn unreachable(error: reqwest::Error) -> SignError {
 fn refusal(output: &[u8]) -> SignError {
     match serde_json::from_slice::<ErrorBody>(output) {
         Ok(body) => describe_refusal(&body),
-        Err(_) => SignError::new("failed without saying why"),
+        Err(_) => SignError::new("failed without an error message"),
     }
 }
 

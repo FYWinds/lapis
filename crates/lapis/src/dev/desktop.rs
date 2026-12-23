@@ -1,4 +1,4 @@
-//! The lyrics on the desktop and the mini player.
+//! Options for the desktop lyrics, the mini player and the tray menu.
 
 use gpui::App;
 use lapis_devtools::Choice;
@@ -17,13 +17,13 @@ pub fn offer(cx: &mut App) {
     deeds(
         "mini",
         "迷你播放器",
-        "点一下就打开，或换成这个样子",
+        "选择后打开迷你播放器，或切换到该大小",
         &[
-            (None, "none", "照旧"),
-            (Some(MiniView::Bar), "bar", "一条"),
+            (None, "none", "不操作"),
+            (Some(MiniView::Bar), "bar", "条形"),
             (Some(MiniView::Cover), "cover", "封面"),
             (Some(MiniView::Lyrics), "lyrics", "封面和歌词"),
-            (Some(MiniView::Queue), "queue", "封面和队列"),
+            (Some(MiniView::Queue), "queue", "封面和播放队列"),
         ],
         |view, cx| {
             if let Some(view) = view {
@@ -35,8 +35,8 @@ pub fn offer(cx: &mut App) {
     deeds(
         "tray",
         "托盘菜单",
-        "和右键托盘图标一样",
-        &[(false, "none", "照旧"), (true, "open", "打开")],
+        "与右键单击托盘图标效果相同",
+        &[(false, "none", "不操作"), (true, "open", "打开")],
         |opens, cx| {
             if opens {
                 tray_menu::open(cx);
@@ -86,14 +86,14 @@ pub fn offer(cx: &mut App) {
         "desk-color",
         "桌面歌词：颜色",
         &[
-            (LyricColor::White, "white", "白"),
+            (LyricColor::White, "white", "白色"),
             (LyricColor::Cover, "cover", "跟随封面"),
-            (LyricColor::Red, "red", "红"),
-            (LyricColor::Amber, "amber", "琥珀"),
-            (LyricColor::Green, "green", "绿"),
-            (LyricColor::Blue, "blue", "蓝"),
-            (LyricColor::Violet, "violet", "紫"),
-            (LyricColor::Ink, "ink", "墨"),
+            (LyricColor::Red, "red", "红色"),
+            (LyricColor::Amber, "amber", "琥珀色"),
+            (LyricColor::Green, "green", "绿色"),
+            (LyricColor::Blue, "blue", "蓝色"),
+            (LyricColor::Violet, "violet", "紫色"),
+            (LyricColor::Ink, "ink", "黑色"),
         ],
         |settings| &mut settings.desktop_lyrics.color,
         cx,
@@ -135,7 +135,7 @@ pub fn offer(cx: &mut App) {
     );
     setting(
         "desk-hide-covered",
-        "桌面歌词：有全屏时隐藏",
+        "桌面歌词：全屏程序运行时隐藏",
         &OFF_AND_ON,
         |settings| &mut settings.desktop_lyrics.hide_in_full_screen,
         cx,
@@ -144,23 +144,23 @@ pub fn offer(cx: &mut App) {
         cx,
         Choice::of(
             "desk-covered",
-            "桌面歌词：当作有全屏程序",
-            &[(false, "no", "没有"), (true, "yes", "有")],
+            "桌面歌词：模拟全屏程序运行",
+            &[(false, "no", "关"), (true, "yes", "开")],
             |cx| pretend(cx).is_covered,
             |is_covered, cx| cx.default_global::<Pretend>().is_covered = is_covered,
         ),
     );
-    /// From the left, from the top, and how long.
+    /// x, y and length.
     const PLACES: [Named<Option<(f32, f32, f32)>>; 4] = [
-        (None, "default", "没有移动过"),
-        (Some((1900., 60., 780.)), "top", "屏幕顶上"),
-        (Some((9000., -3000., 780.)), "gone", "在一块不在了的屏幕上"),
-        (Some((1200., 900., 420.)), "short", "短的一条"),
+        (None, "default", "默认位置"),
+        (Some((1900., 60., 780.)), "top", "屏幕顶部"),
+        (Some((9000., -3000., 780.)), "gone", "已断开的屏幕上"),
+        (Some((1200., 900., 420.)), "short", "长度较短"),
     ];
     deeds(
         "desk-place",
         "桌面歌词：位置",
-        "两个方向一起改",
+        "横排和竖排的位置会一起修改",
         &PLACES,
         |place, cx| {
             let place = place.map(|(x, y, length)| LyricsPlace { x, y, length });

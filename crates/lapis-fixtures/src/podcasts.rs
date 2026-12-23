@@ -1,6 +1,6 @@
-//! Invented podcasts. A few are made by hand for what they have to show; the
-//! rest fill the categories. The number of an episode is that of its podcast
-//! and its own.
+//! Invented podcasts. A few are written by hand to show special cases; the rest
+//! fill the categories. The id of an episode contains the id of its podcast and
+//! the number of the episode.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ use super::talk;
 
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
-/// An episode is `podcast * SPAN + number`.
+/// The id of an episode is `podcast * SPAN + number`.
 const SPAN: u64 = 10_000;
 const PIECE: usize = 100;
 const UPDATES: usize = 20;
@@ -31,7 +31,7 @@ struct Outline {
     part: &'static str,
     count: u32,
     subscribers: u64,
-    /// How many come out in how many days.
+    /// The number of episodes released together, and the days between releases.
     pace: (i64, i64),
     minutes: u64,
     fee: PodcastFee,
@@ -55,7 +55,7 @@ const PLAIN: Outline = Outline {
     titles: &[""],
 };
 
-/// What the account subscribed to before the start, the latest first.
+/// Podcasts the account subscribed to before the start, newest first.
 pub const SUBSCRIBED: [u64; 8] = [1, 2, 3, 4, 5, 9, 10, 13];
 
 const BY_HAND: [Outline; 15] = [
@@ -329,14 +329,15 @@ const CATEGORIES: [(&str, &[&str]); 16] = [
     ("戏曲", &["昆曲", "评弹"]),
 ];
 
-/// The podcasts nobody made by hand: so many in each category.
+/// Id of the first generated podcast. Each category has a range of
+/// `PER_CATEGORY` ids.
 const FILLERS: u64 = 100;
 const PER_CATEGORY: u64 = 60;
 
 fn fillers(category: usize) -> u64 {
     match category {
         2 => 46,
-        // Its last piece is just full.
+        // The last page of this category is exactly full.
         3 => 39,
         _ => 6 + category as u64,
     }
@@ -384,22 +385,22 @@ const FILLER_TITLES: [&str; 6] = [
     "关于等待",
 ];
 
-/// What one asks about, and who asks.
+/// The circumstances of a request: the time, the account and the scene.
 #[derive(Clone, Copy)]
 pub struct Asking<'a> {
     pub now: i64,
     pub is_member: bool,
-    /// There is nothing of anything.
+    /// All lists are empty.
     pub is_empty: bool,
-    /// What the account subscribed to.
+    /// The podcasts the account is subscribed to.
     pub mine: &'a [PodcastId],
-    /// Something came out since one last looked.
+    /// There are new episodes since the last visit.
     pub news: bool,
 }
 
 type Answered<T> = Result<T, ErrorKind>;
 
-/// What was liked since the start.
+/// Episodes liked since the start.
 #[derive(Default)]
 pub struct Booth {
     liked: HashMap<EpisodeId, bool>,
@@ -423,7 +424,7 @@ fn everything() -> impl Iterator<Item = PodcastId> {
     (1..=BY_HAND.len() as u64).chain(fillers).map(PodcastId)
 }
 
-/// Its category and the part of that.
+/// The category and subcategory of a podcast.
 fn place(id: PodcastId) -> Option<(&'static str, &'static str)> {
     if let Some(outline) = by_hand(id) {
         return Some((outline.category, outline.part));
@@ -438,13 +439,13 @@ fn count_of(id: PodcastId) -> u32 {
     by_hand(id).map_or(8 + (mix(id.0) % 90) as u32, |outline| outline.count)
 }
 
-/// How many come out when something does.
+/// The number of new episodes a podcast has if [`Asking::news`] is set.
 fn news_of(id: PodcastId) -> u32 {
     if matches!(id.0, 1 | 3) { 2 } else { 0 }
 }
 
-/// When an episode came out. The whole hour, so that asking again gives the
-/// same.
+/// The release time of an episode. Based on the full hour, so that repeated
+/// requests return the same time.
 fn published_at(podcast: PodcastId, number: u32, now: i64) -> i64 {
     let (many, days) = by_hand(podcast).map_or((1, 7), |outline| outline.pace);
     let latest = now / HOUR * HOUR - (1 + podcast.0 as i64 * 5 % 31) * HOUR;
@@ -452,7 +453,7 @@ fn published_at(podcast: PodcastId, number: u32, now: i64) -> i64 {
     if before < 0 {
         return latest - before * 60_000;
     }
-    // Those that come out together do so within the hours before the first.
+    // Episodes released together are one minute apart.
     latest - before / many * days * DAY - before % many * 60_000
 }
 
@@ -525,7 +526,7 @@ fn description(podcast: PodcastId, number: u32) -> Option<Arc<str>> {
     match (podcast.0, number) {
         (1, 128) => Some(LONG.into()),
         (13, _) => None,
-        // Only times, and no words around them.
+        // Only a list of timestamps, without text around it.
         (2, 64) => Some("0:00 开场\n6:15 第一首\n19:40 第二首\n33:05 第三首\n47:20 收尾".into()),
         (9, _) => Some(
             "闭上眼睛，慢慢听。今天讲的是一个很小的地方，那里的人走路很轻，说话也很轻。".into(),
@@ -535,7 +536,7 @@ fn description(podcast: PodcastId, number: u32) -> Option<Arc<str>> {
     }
 }
 
-/// Songs are heard in the ones about music, and in a few others.
+/// The songs played in an episode. Mostly the music podcasts have them.
 fn songs(podcast: PodcastId, number: u32) -> Vec<Song> {
     let has_songs = match podcast.0 {
         2 | 12 => !number.is_multiple_of(3),
@@ -557,13 +558,13 @@ fn split(id: EpisodeId) -> (PodcastId, u32) {
     (PodcastId(id.0 / SPAN), (id.0 % SPAN) as u32)
 }
 
-/// Some have hardly more than a name.
+/// Some episodes have little more than a title.
 fn is_bare(podcast: PodcastId, number: u32) -> bool {
     podcast.0 >= FILLERS && number.is_multiple_of(4)
 }
 
-/// Only the lists of one podcast, and what asks for episodes by their ids, tell
-/// which ones they are.
+/// Removes the episode number. Only the episode list of a podcast and requests
+/// for episodes by id include it.
 fn unnumbered(episode: Episode) -> Episode {
     Episode {
         number: None,
@@ -571,7 +572,7 @@ fn unnumbered(episode: Episode) -> Episode {
     }
 }
 
-/// As a list has it: without the songs.
+/// An episode as it appears in a list, without its songs.
 fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
     if number == 0 || number > count_of(podcast) + news_of(podcast) {
         return None;
@@ -622,7 +623,7 @@ fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
     })
 }
 
-/// `None` for one that was taken down, though its podcast still lists it.
+/// `None` for an episode that was removed, although its podcast still lists it.
 pub fn episode(id: EpisodeId, now: i64) -> Option<Episode> {
     let (podcast, number) = split(id);
     if (podcast.0, number) == (2, 60) {
@@ -633,22 +634,22 @@ pub fn episode(id: EpisodeId, now: i64) -> Option<Episode> {
     Some(episode)
 }
 
-/// One of the podcasts made by hand.
+/// One of the podcasts written by hand.
 pub fn some_podcast(number: u64, now: i64) -> PodcastSummary {
     let id = PodcastId(1 + number % BY_HAND.len() as u64);
-    summary(id, now).expect("it is one of them")
+    summary(id, now).expect("the podcast exists")
 }
 
-/// An episode of one of them.
+/// An episode of one of the podcasts written by hand.
 pub fn some_episode(number: u64, now: i64) -> Episode {
     let dice = mix(number);
     let podcast = PodcastId(1 + dice % 13);
     let of_it = 1 + (dice >> 8) as u32 % count_of(podcast);
-    episode_at(podcast, of_it, now).expect("it is one of them")
+    episode_at(podcast, of_it, now).expect("the episode exists")
 }
 
-/// The latest of podcasts nobody has subscribed to; other ones each turn, until
-/// there are no more.
+/// The latest episodes of podcasts the account did not subscribe to at the start.
+/// Each turn returns different ones, until there are no more.
 pub fn recommended(turn: u64, now: i64) -> Vec<Episode> {
     const TURNS: [u64; 4] = [0, 1, 2, 2];
     let turn = TURNS[turn as usize % TURNS.len()];
@@ -658,14 +659,14 @@ pub fn recommended(turn: u64, now: i64) -> Vec<Episode> {
     ids.sort_by_key(|id| mix(id.0 + turn * 7_919));
     let latest = ids.into_iter().filter_map(|id| listed(id, now).next());
     let mut all: Vec<_> = latest.take(12).map(unnumbered).collect();
-    // The page of the episode knows it.
+    // Missing in this list, but included on the page of the episode.
     if let Some(one) = all.get_mut(4) {
         one.duration = Duration::ZERO;
     }
     all
 }
 
-/// Episodes with the songs heard in them.
+/// Episodes of music podcasts, with the songs played in them.
 pub fn about_music(now: i64) -> Vec<Episode> {
     let mut all: Vec<_> = [2, 12, 1]
         .into_iter()
@@ -674,7 +675,7 @@ pub fn about_music(now: i64) -> Vec<Episode> {
         .filter(|episode| !episode.songs.is_empty())
         .map(unnumbered)
         .collect();
-    // Not every answer has the songs.
+    // The service does not always include the songs.
     if let Some(last) = all.last_mut() {
         last.songs.clear();
     }
@@ -691,19 +692,19 @@ fn listed_to(podcast: PodcastId, last: u32, now: i64) -> impl DoubleEndedIterato
         .filter_map(move |number| episode_at(podcast, number, now))
 }
 
-/// The part that stands for the whole category has the category's own number.
+/// The subcategory that stands for the whole category has the category's id.
 fn category_id(category: usize, part: Option<usize>) -> PodcastCategoryId {
     let part = part.map_or(0, |part| part + 1);
     PodcastCategoryId(format!("{:04}", category * 100 + part).into())
 }
 
-/// The number of the last episode that is out.
+/// The number of the latest released episode.
 fn last(podcast: PodcastId, asking: Asking<'_>) -> u32 {
     let news = if asking.news { news_of(podcast) } else { 0 };
     count_of(podcast) + news
 }
 
-/// As it is after something came out, if that is so.
+/// Updates the summary if there are new episodes.
 fn with_news(mut podcast: PodcastSummary, asking: Asking<'_>) -> PodcastSummary {
     let last = last(podcast.id, asking);
     if last > podcast.episode_count {

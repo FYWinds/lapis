@@ -1,4 +1,4 @@
-//! What stands below the tabs.
+//! The content below the tabs.
 
 use std::sync::Arc;
 
@@ -28,16 +28,16 @@ use crate::things::cards;
 use crate::things::episodes as podcast_episodes;
 use crate::things::people;
 
-/// From this width on the best match is beside the songs.
+/// From this page width on, the best match is beside the songs.
 const BESIDE: f32 = 800.;
-/// This close to the end of a list more of it is asked for.
+/// How close to the end of a list the next results are requested.
 const NEAR_END: f32 = 200.;
-/// How many cards a shelf has, and how many of what is listed in rows.
+/// The number of cards in a shelf, and of items in a section with rows.
 const SHELF: usize = 10;
 const ROWS: usize = 6;
-/// Words to try instead.
+/// The number of popular searches to suggest when nothing was found.
 const TRY: usize = 5;
-/// The room of the tabs, for what stands in the middle of the rest.
+/// The height of the tabs. Messages are centered in the space below them.
 const TABS_HEIGHT: f32 = 66.;
 
 impl SearchPage {
@@ -189,7 +189,7 @@ impl SearchPage {
         Some(self.section(tab, all, cx).child(shelf.shape(shape)))
     }
 
-    /// Everything of one kind, as far as it was asked for.
+    /// All results of one kind that have been loaded so far.
     pub(super) fn kind(&self, found: &Found, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let tab = self.tab;
         let content = match tab {
@@ -262,7 +262,7 @@ impl SearchPage {
                         .children(chips),
                 )
         });
-        // Both together stand in the middle.
+        // Center the message and the popular searches together.
         let bars = metrics::TOP_BAR + metrics::BAR_ROOM + 24.;
         let height = window.viewport_size().height - px(bars + TABS_HEIGHT);
         let title = text::search::nothing(self.shown.words());
@@ -282,7 +282,7 @@ impl SearchPage {
             .children(hot)
     }
 
-    /// The same places while nothing is known.
+    /// Placeholders in the same layout, shown while loading.
     pub(super) fn pending(&self, window: &Window, cx: &App) -> Div {
         let shelf = |shape: CardShape| {
             let shelf = Shelf::new("pending-shelf", 8, move |at, width, _, _| {

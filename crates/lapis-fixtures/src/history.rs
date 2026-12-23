@@ -1,4 +1,4 @@
-//! What was played lately, on all kinds of machines.
+//! Recently played items, from various kinds of devices.
 
 use std::collections::HashSet;
 
@@ -12,7 +12,7 @@ use super::podcasts::{some_episode, some_podcast};
 
 const MINUTE: i64 = 60_000;
 
-/// The latest first: most of them today and yesterday, the last ones from two
+/// Newest first. Most are from today and yesterday, the last ones from two
 /// months ago.
 fn played<T>(count: u64, pace: i64, now: i64, item: impl Fn(u64) -> Option<T>) -> Vec<Played<T>> {
     let device = |place: u64| match mix(place + 3) % 7 {
@@ -41,8 +41,8 @@ pub fn songs(now: i64) -> Vec<Played<Song>> {
     all
 }
 
-/// What was played since the start before what was there. A song is only told
-/// once, where it was played last.
+/// Adds the songs played since the start to the earlier ones. Each song is
+/// listed once, at the time it was last played.
 pub fn with(heard: Vec<Played<Song>>, before: Vec<Played<Song>>) -> Vec<Played<Song>> {
     let mut seen = HashSet::new();
     let all = heard.into_iter().rev().chain(before);

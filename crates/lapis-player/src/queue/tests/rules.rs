@@ -1,4 +1,4 @@
-//! What the walk takes the queue's word for.
+//! Rules that the random walk assumes to be correct.
 
 use super::*;
 
@@ -14,7 +14,7 @@ fn line_up(queue: &mut Queue, ids: impl IntoIterator<Item = u64>) {
 fn every_mode_ends_in_its_own_way() {
     let mut queue = playing(PlayMode::Sequence, 1..=3, 1);
     assert_eq!(queue.finished(), play(3));
-    // The button does not stop the music, the end of the song does.
+    // "Next" does not stop playback, but the end of the last song does.
     assert_eq!(queue.next(0), Step::Stay);
     assert_eq!(queue.finished(), Step::Stop);
     assert_eq!(queue.previous(), play(2));
@@ -31,7 +31,7 @@ fn every_mode_ends_in_its_own_way() {
     assert_eq!(queue.next(0), play(11));
     assert_eq!(queue.finished(), play(11));
     assert_eq!(queue.next(0), play(3));
-    // One that does not play is not tried over and over.
+    // A song that cannot be played is not repeated.
     assert_eq!(queue.failed(), play(1));
 }
 
@@ -47,7 +47,7 @@ fn episodes_play_in_order_to_the_end_whatever_the_mode() {
         }
         assert_eq!(queue.finished(), Step::Stop);
     }
-    // There is no button to stop it with among songs either.
+    // An episode between songs does not repeat either.
     let mut queue = playing(PlayMode::LoopOne, 1..=2, 0);
     let _ = queue.play_next([episode(1).into()], playlist(2));
     assert_eq!(queue.next(0), Step::Play(episode(1)));
@@ -63,7 +63,7 @@ fn shuffled_everything_plays_once_and_previous_leads_back_through_it() {
         let _ = queue.play(candidates(1..=5), None, playlist(1));
         firsts.insert(now(&queue));
         let mut played = vec![now(&queue)];
-        // The last song of a round is the first of the next.
+        // The last song of a round counts as the first of the next one.
         for _ in 0..2 {
             let from = played.len() - 1;
             for _ in 0..4 {
@@ -79,7 +79,7 @@ fn shuffled_everything_plays_once_and_previous_leads_back_through_it() {
         }
         assert_eq!(queue.previous(), Step::Stay);
     }
-    assert_eq!(firsts.len(), 5, "it starts anywhere");
+    assert_eq!(firsts.len(), 5, "playback starts at a random song");
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn previous_leads_back_through_the_line_and_next_again() {
 #[test]
 fn failures_in_a_row_come_to_an_end() {
     type Act = fn(&mut Queue) -> Step;
-    // Every one of these counts as a song that played.
+    // Both of these reset the failure count.
     let acts: [Act; 2] = [|queue| queue.finished(), |queue| queue.next(0)];
     for act in acts {
         let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
@@ -117,7 +117,7 @@ fn failures_in_a_row_come_to_an_end() {
         assert_eq!(queue.failed(), Step::Stop);
     }
 
-    // However many of the line fail, the list was not tried yet.
+    // Failures in the line do not count for the list.
     let mut queue = playing(PlayMode::LoopAll, 1..=2, 0);
     line_up(&mut queue, [11, 12, 13]);
     let steps: Vec<_> = (0..5).map(|_| queue.failed()).collect();
@@ -143,12 +143,12 @@ fn leaving_the_heartbeat_mode_returns_to_the_place_in_the_old_list() {
         upcoming(&queue)
     };
     assert_eq!(left_at(3), [4, 5, 6]);
-    // A recommended song goes in where the old list stood, and one that this
-    // has too is where it goes on.
+    // A recommended song is inserted at the old position in the list. If the list
+    // already contains the song, playback continues from there.
     assert_eq!(left_at(101), [4, 5, 6]);
     assert_eq!(left_at(5), [6]);
 
-    // What the user put in is still to come, also as another song.
+    // Tracks added by the user are kept, even after being replaced.
     let mut queue = heartbeat();
     let _ = queue.play_next(candidates([70, 71]), playlist(2));
     let _ = queue.replace(song(71), SongId(72));
@@ -166,7 +166,7 @@ fn the_place_is_that_in_the_list_as_it_was_given() {
     queue.remove(Section::List, [song(1), song(4)]);
     let _ = queue.play_next(candidates([6]), playlist(1));
     let _ = queue.line_up(candidates([5]), playlist(1));
-    // The user added both, although they are from the same list.
+    // The user added both, so they have no place although the list contains them.
     for id in [5, 6] {
         assert_eq!(queue.next(0), play(id));
         assert_eq!(queue.place(), None);
@@ -175,7 +175,7 @@ fn the_place_is_that_in_the_list_as_it_was_given() {
     assert_eq!(queue.place(), Some((4, 6)));
 }
 
-/// The service is told of it.
+/// The scene is sent to the service.
 #[test]
 fn the_scene_is_that_of_where_a_song_was_added_from() {
     let mut queue = playing(PlayMode::LoopAll, 1..=2, 0);
@@ -184,7 +184,7 @@ fn the_scene_is_that_of_where_a_song_was_added_from() {
         ..playlist(2)
     };
     let _ = queue.line_up(candidates([1, 11]), source.clone());
-    assert_eq!(queue.scene(song(1)), Scene::Liked, "the one that plays");
+    assert_eq!(queue.scene(song(1)), Scene::Liked, "the current song");
     assert_eq!(queue.scene(song(11)), Scene::Search);
     let _ = queue.finished();
     assert_eq!(queue.scene(song(1)), Scene::Search);

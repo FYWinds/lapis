@@ -14,10 +14,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # Nobody debugs here, and it is most of what would be on the disk.
+  # Debug info would take up most of the disk space.
   CARGO_PROFILE_DEV_DEBUG: 0
-  # Not needed, but what is cached goes by all variables that begin like this:
-  # a change to any of them has everything built again.
+  # Not needed, but it is part of the cache key (as are all CARGO_* variables), so
+  # removing it causes a full rebuild.
   CARGO_NET_GIT_FETCH_WITH_CLI: true
 
 jobs:
@@ -44,9 +44,9 @@ jobs:
           cache: test
       - run: cargo test --workspace --all-targets --features lapis/devtools --no-run
       - run: echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
-      # In another order each time, so that none comes to need the one before; the
-      # seed is in the log. Cargo itself must not see the variable that opens this:
-      # it would build most of the dependencies again.
+      # Random order, to find tests that depend on each other; the seed is in the
+      # log. Shuffling needs RUSTC_BOOTSTRAP, which is set only for the test
+      # binaries because Cargo would rebuild most dependencies.
       - name: Test
         run: >
           cargo test --workspace --all-targets --features lapis/devtools --no-fail-fast

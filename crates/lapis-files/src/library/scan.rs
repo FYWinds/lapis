@@ -1,4 +1,4 @@
-//! Looking for files and reading what they say, on threads of its own.
+//! Finds files and reads their tags, on separate threads.
 
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -27,14 +27,14 @@ use crate::{
 
 const SHEET: &str = "cue";
 
-/// Something to look through.
+/// A scan to run.
 pub(super) struct Job {
     pub folder: FolderId,
     pub root: Arc<Path>,
     pub what: What,
-    /// Size and time of the files that were read before, by their keys.
+    /// Stamps of the files that were read before, by their keys.
     pub known: HashMap<String, Stamp>,
-    /// Keys of places that belong to somebody else.
+    /// Keys of folders that must not be entered.
     pub skip: Arc<[String]>,
     pub stop: Arc<AtomicBool>,
     pub to: Inbox,
@@ -42,7 +42,8 @@ pub(super) struct Job {
 
 pub(super) enum What {
     All,
-    /// Only these. With a true, everything in it if it is a directory.
+    /// Only these paths. True means that a directory is scanned with everything
+    /// in it.
     Paths(Vec<(PathBuf, bool)>),
 }
 
@@ -50,23 +51,23 @@ pub(super) enum What {
 pub(super) struct Found {
     pub path: PathBuf,
     pub stamp: Stamp,
-    /// More than one for a sheet: itself and the songs in it. `None` if the
-    /// file, or the audio of a sheet, could not be opened.
+    /// For a sheet, this contains the sheet and its songs. `None` if the file, or
+    /// the audio of a sheet, could not be opened.
     pub contents: Option<Vec<Content>>,
 }
 
-/// What there is.
+/// The result of a scan.
 #[derive(Default)]
 pub(super) struct Listing {
-    /// The folder itself is there. Otherwise nothing is known about its files.
+    /// Whether the folder exists. If not, nothing is known about its files.
     pub here: bool,
-    /// Places that were looked at. A file below one of these is there if it is
-    /// in `seen`, and only then.
+    /// Paths that were scanned. A file at or below one of them exists if and only
+    /// if it is in `seen`.
     pub covered: Vec<String>,
     pub seen: HashSet<String>,
     /// Directories that could not be read.
     pub unread: Vec<String>,
-    /// It was not stopped.
+    /// Whether the scan ran to the end.
     pub complete: bool,
 }
 
@@ -79,7 +80,7 @@ pub(super) fn start(job: Job) {
     };
     let started = thread::Builder::new().name("lapis scan".into()).spawn(run);
     if let Err(error) = started {
-        log::error!("no scan: {error}");
+        log::error!("a scan could not be started: {error}");
         let _ = to.send(Message::Scanned(folder, Listing::default()));
     }
 }
@@ -113,7 +114,7 @@ fn run(job: &Job) -> Listing {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         listing.covered.push(key);
                     }
-                    // Whoever writes it is not done, or does not share it.
+                    // Another program is still writing or has locked the file.
                     Err(_) => {}
                 }
             }
@@ -152,7 +153,7 @@ fn take(
     listing: &mut Listing,
     files: &mut Vec<(PathBuf, Stamp)>,
 ) {
-    // It is written down as text.
+    // The path is saved as text, so it must be valid Unicode.
     if !is_listed(&path) || !meta.is_file() || path.to_str().is_none() {
         return;
     }
@@ -160,7 +161,7 @@ fn take(
     files.push((path, Stamp::of(meta)));
 }
 
-/// Whether the library has a use for such a file.
+/// Whether the library supports files of this type.
 pub(crate) fn is_listed(path: &Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str());
     extension.is_some_and(tags::is_music) || is_sheet(path)
@@ -223,7 +224,7 @@ fn read_sheet(path: &Path) -> io::Result<Vec<Content>> {
                     number: track.number,
                 },
                 duration: end.map(|end| end.saturating_sub(track.start)),
-                // It is about the whole file.
+                // The note describes the whole file.
                 note: None,
                 problem: whole.problem.or_else(|| {
                     let beyond = whole.duration.is_some_and(|length| track.start >= length);
@@ -245,7 +246,7 @@ fn read_sheet(path: &Path) -> io::Result<Vec<Content>> {
     Ok(contents)
 }
 
-/// How many bytes of a file belong to a part of it, more or less.
+/// Estimates how many bytes of a file belong to a part of it.
 fn share(file: &Path, start: Duration, end: Option<Duration>, whole: Option<Duration>) -> u64 {
     let size = fs::metadata(file).map_or(0, |file| file.len());
     match (end, whole) {

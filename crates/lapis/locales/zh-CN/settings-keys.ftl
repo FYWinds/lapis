@@ -1,5 +1,4 @@
-### Settings, 快捷键. `.words` are other words something is found by, and nobody
-### sees them.
+### Settings, 快捷键. `.words` are hidden keywords for the settings search.
 
 settings-keys-global = 全局快捷键
     .hint = lapis 在后台时仍然有效
@@ -8,25 +7,25 @@ settings-keys-global = 全局快捷键
 settings-keys-media = 响应键盘媒体键
     .words = 耳机 播放键
 
-# The table: what to do, and its two columns.
+# The shortcut table: instructions, and its two column headers.
 settings-keys-how = 点击后按下新的组合键，按退格键清除
 settings-keys-in-app = 应用内
 settings-keys-everywhere = 全局
 
-# In a cell. It is narrow.
+# Shown in a table cell, which is narrow.
 settings-keys-press = 请按下组合键
 settings-keys-not-set = 未设置
 
-# Every row is found by these.
+# Search keywords shared by every row.
 settings-keys-row-words = 快捷键 热键
 
-# What is wrong with a shortcut, or was done about it. `$shortcut` is the keys,
-# such as Ctrl+P, and `$action` what they did before, one of those below.
+# Shortcut conflicts. $shortcut is e.g. Ctrl+P, and $action is the action it was
+# assigned to, one of the actions below.
 settings-keys-needs-modifier = 全局快捷键需要包含 Ctrl、Alt 或 Win
 settings-keys-taken = 该全局快捷键已被其他程序占用，请更换
 settings-keys-moved = { $shortcut } 原用于「{ $action }」，已从该操作移除
 
-# What a shortcut does.
+# Actions.
 settings-keys-play-pause = 播放/暂停
 settings-keys-louder = 提高音量
 settings-keys-quieter = 降低音量

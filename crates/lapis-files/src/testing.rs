@@ -1,4 +1,4 @@
-//! Files made up for the tests, and a service that does what they tell it.
+//! Generated test files, and a fake service that the tests control.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -48,7 +48,7 @@ pub fn mp3(seconds: u32) -> Vec<u8> {
     frame.repeat(seconds as usize * 44_100 / 1152 + 1)
 }
 
-/// Says how long it is, but has no sound worth the name.
+/// Has a valid duration, but no real audio.
 pub fn flac(seconds: u32) -> Vec<u8> {
     let mut file = b"fLaC\x80\0\0\x22".to_vec();
     file.extend([0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0]);
@@ -80,7 +80,7 @@ pub fn tone(amplitude: f32, seconds: u32) -> Vec<u8> {
     file
 }
 
-/// What becomes of a database when a page of it turns out to be damaged.
+/// Simulates a database in which a damaged page is found.
 pub fn damage(database: &Database) {
     use lapis_store::rusqlite::{Error, ffi};
     let before = database.generation();
@@ -94,11 +94,11 @@ pub fn damage(database: &Database) {
 
 // The service.
 
-/// Longer than any busy machine takes. Only a test that fails waits for it.
+/// Longer than any busy machine needs. Only a failing test waits this long.
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Waits until there is what is looked for. `watch` is from before the first
-/// look and tells of every change since.
+/// Waits until `look` succeeds. `watch` must be created before the call, so that
+/// no change is missed.
 #[track_caller]
 pub fn until<T, E: Debug>(
     what: &str,
@@ -115,21 +115,21 @@ pub fn until<T, E: Debug>(
             false
         };
         let told = block_on(future::or(watch.changed(), late));
-        assert!(told, "never came: {what}: {other:?}");
+        assert!(told, "timed out waiting for {what}: {other:?}");
     }
 }
 
-/// Those who wait, and for how long.
+/// Pending timers and their durations.
 type Waiting = Vec<(Duration, Sender<()>)>;
 
-/// Short times are over at once, and long ones when the test says so.
+/// Short timers end immediately, long ones when the test calls [`Clock::pass`].
 #[derive(Clone, Default)]
 pub struct Clock(Arc<(Mutex<Waiting>, Condvar)>);
 
 impl Clock {
     const SHORT: Duration = Duration::from_secs(10);
 
-    /// This much time is over for all who wait for that, once there is somebody.
+    /// Ends all timers with this duration. Waits until there is at least one.
     #[track_caller]
     pub fn pass(&self, time: Duration) {
         let (waiting, more) = &*self.0;
@@ -140,7 +140,7 @@ impl Clock {
         let waiting = waiting.lock().unwrap();
         let waited = more.wait_timeout_while(waiting, PATIENCE, is_none);
         let (mut waiting, late) = waited.unwrap();
-        assert!(!late.timed_out(), "nobody waits for {time:?}");
+        assert!(!late.timed_out(), "nothing waits for {time:?}");
         waiting.retain(|(length, _)| *length != time);
     }
 }
@@ -159,7 +159,8 @@ impl crate::clock::Clock for Clock {
     }
 }
 
-/// Does not wait for the disk, which only matters when the power fails.
+/// Opens a database without syncing to disk, which only matters if the power
+/// fails.
 pub fn database(path: PathBuf, schema: Schema) -> Database {
     let database = Database::open(path, [schema]);
     drop(database.run(|file| file.pragma_update(None, "synchronous", "OFF")));
@@ -191,48 +192,48 @@ pub fn song(id: u64, title: &str) -> Song {
     }
 }
 
-/// What the service does.
+/// The state of the fake service.
 #[derive(Default)]
 pub struct Shop {
-    /// How often an address was asked for.
+    /// How often a URL was requested.
     pub asked: HashMap<Track, usize>,
-    /// What was loaded then.
+    /// The ranges that were requested.
     pub ranges: HashMap<Track, Vec<Range<u64>>>,
     pub files: HashMap<Track, Arc<[u8]>>,
-    /// The next answers to a question for the address; then it works.
+    /// The next errors for URL requests. After that, requests succeed.
     pub refuse: HashMap<Track, VecDeque<Error>>,
-    /// The transfer stops here until that is changed.
+    /// The transfer stops at this offset until this is changed.
     pub stop_at: HashMap<Track, u64>,
-    /// The transfer breaks here, once for each.
+    /// The transfer fails at these offsets, once for each.
     pub break_at: HashMap<Track, VecDeque<u64>>,
-    /// Addresses handed out up to this number do not work (any more).
+    /// URLs up to this number have expired.
     pub expired: u64,
     pub offline: bool,
-    /// Digests that are not the ones of the file, once for each.
+    /// Checksums to report instead of the real one, each used once.
     pub digests: HashMap<Track, VecDeque<Option<String>>>,
-    /// Sizes that are not the ones of the file.
+    /// Sizes to report instead of the real ones.
     pub sizes: HashMap<Track, u64>,
     pub labels: HashMap<Track, Label>,
     pub trial: bool,
-    /// The best quality that there is, if not everything.
+    /// The best available quality. `None` means that all are available.
     pub most: Option<Quality>,
     pub lyrics: HashMap<SongId, String>,
-    /// What [`Catalog::identify`] knows, by title.
+    /// Songs that [`Catalog::identify`] recognizes, by title.
     pub known: HashMap<Arc<str>, Song>,
-    /// What is in the cloud drive, and how much that may be.
+    /// The files in the cloud drive, and its capacity.
     pub drive: Vec<CloudFile>,
     pub capacity: u64,
     pub uploads: Vec<Upload>,
-    /// The next answers to an upload, by the name of the file.
+    /// The next errors for uploads, by file name.
     pub refuse_uploads: HashMap<Arc<str>, VecDeque<Error>>,
-    /// The upload stops here until that is changed; at the size of the file the
-    /// service has all of it and does not get done.
+    /// The upload stops at this offset until this is changed. At the size of the
+    /// file, the service has all the data and never finishes processing it.
     pub stop_uploads: HashMap<Arc<str>, u64>,
-    /// Fail in this order, before anything works.
+    /// The next errors for `identify`. After that, requests succeed.
     pub fail_identify: VecDeque<Error>,
-    /// How many songs it was asked about at a time.
+    /// The number of songs in each `identify` request.
     pub identified: Vec<usize>,
-    /// What has come to where it stops.
+    /// Transfers that have reached the offset where they stop.
     pub stopped: HashSet<Track>,
     pub stopped_uploads: HashSet<Arc<str>>,
     addresses: Vec<Arc<[u8]>>,
@@ -273,7 +274,7 @@ impl Shop {
 }
 
 fn error(kind: ErrorKind) -> Error {
-    Error::new(kind, "as the test wants it")
+    Error::new(kind, "simulated failure")
 }
 
 #[derive(Clone)]
@@ -297,7 +298,7 @@ impl Service {
         look(&self.0.0.lock().unwrap())
     }
 
-    /// Waits until this is so.
+    /// Waits until the condition is true.
     #[track_caller]
     pub fn until(&self, what: &str, is: impl Fn(&Shop) -> bool) {
         let watch = self.0.1.watch();
@@ -586,5 +587,5 @@ impl Cloud for Service {
 }
 
 fn unused<T>() -> T {
-    unreachable!("nothing here has a use for this")
+    unreachable!("the tests do not use this")
 }

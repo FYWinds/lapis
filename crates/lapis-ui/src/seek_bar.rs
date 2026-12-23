@@ -1,5 +1,5 @@
-//! The progress of what plays as a plain bar, for where there is room for one,
-//! and along the lower edge of something small.
+//! The playback progress as a plain bar, and as a line along the lower edge of
+//! a small element.
 
 use std::panic::Location;
 use std::rc::Rc;
@@ -18,16 +18,16 @@ use crate::scrub::{Dragged, Grip, Naming, Scrub, SeekHandler, Straight, TimeTip}
 use crate::{ActiveTheme, format, motion};
 
 const HEIGHT: f32 = 16.;
-/// The knob reaches this far beyond the ends.
+/// How far the knob extends beyond the ends of the bar.
 const MARGIN: f32 = 8.;
 
 static SHADER: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
         r#"
-// params[0]: length of the bar, how far it is filled, how far that moves in a
-// second, all in logical pixels, and device pixels per logical pixel;
-// params[1]: how much the pointer is at it; params[2..4]: colours of the
-// groove, the filled part and the knob.
+// params[0]: length of the bar, filled length and distance it grows per second,
+// all in logical pixels, and device pixels per logical pixel; params[1]:
+// strength of the hover effect; params[2..4]: colors of the groove, the filled
+// part and the knob.
 float seek_box(float2 p, float2 from, float2 to, float pixel) {
     float2 half_size = max((to - from) * 0.5, 0.0);
     float r = min(half_size.x, half_size.y);
@@ -70,21 +70,21 @@ pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&SHADER, cx);
 }
 
-/// How thick a [`SeekEdge`] is, and how far above it still takes a press.
+/// Thickness of a [`SeekEdge`], and the height at the edge that accepts presses.
 const EDGE: f32 = 3.;
 const REACH: f32 = 9.;
 
-/// Where a track is.
+/// Playback position of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Progress {
     pub at: Duration,
     pub length: Duration,
-    /// Seconds of the track in a second. Zero while it stands still.
+    /// Seconds of the track played per second. Zero while paused.
     pub speed: f32,
 }
 
 impl Progress {
-    /// From 0 to 1.
+    /// The position as a fraction from 0 to 1.
     pub(crate) fn fraction(&self) -> f32 {
         let length = self.length.as_secs_f32();
         if length > 0. {
@@ -94,15 +94,15 @@ impl Progress {
         }
     }
 
-    /// How much of the whole passes in a second.
+    /// The fraction of the track that is played per second.
     pub(crate) fn rate(&self) -> f32 {
         let length = self.length.as_secs_f32();
         if length > 0. { self.speed / length } else { 0. }
     }
 }
 
-/// A bar that moves on by itself while the track plays, and seeks once it is
-/// let go.
+/// A bar that advances by itself while the track plays, and seeks when the user
+/// releases it.
 #[derive(IntoElement)]
 pub struct SeekBar {
     id: ElementId,
@@ -129,8 +129,8 @@ impl SeekBar {
         }
     }
 
-    /// What is behind has colours of its own: the bar is drawn in the ink of the
-    /// text on it.
+    /// Draws the bar in the color of the surrounding text, for places where the
+    /// background has colors of its own.
     pub fn ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);
         self
@@ -141,7 +141,7 @@ impl SeekBar {
         self
     }
 
-    /// What a moment is called, for the tip that says its time.
+    /// Returns the name of a position, for the tooltip that shows its time.
     pub fn naming(mut self, naming: impl Fn(Duration) -> Option<SharedString> + 'static) -> Self {
         self.naming = Some(Rc::new(naming));
         self
@@ -279,8 +279,8 @@ impl Element for SeekElement {
     }
 }
 
-/// A [`SeekBar`] between how far the track is and how long it is. Fills the
-/// width there is.
+/// A [`SeekBar`] between the current time and the length of the track. Fills the
+/// available width.
 #[derive(IntoElement)]
 pub struct SeekLine {
     bar: SeekBar,
@@ -297,13 +297,13 @@ impl SeekLine {
         }
     }
 
-    /// Of the times, instead of that of text on glass.
+    /// Color of the times; defaults to that of text on glass.
     pub fn ink(mut self, color: Hsla) -> Self {
         self.ink = Some(color);
         self
     }
 
-    /// The bar does not get any longer than this.
+    /// Maximum width of the bar.
     pub fn widest(mut self, width: Pixels) -> Self {
         self.widest = Some(width);
         self
@@ -349,9 +349,9 @@ impl RenderOnce for SeekLine {
     }
 }
 
-/// The progress along the lower edge of something with round corners, which it
-/// follows. Put it last into that, which has to be `relative`. It says no time:
-/// there is no room for that.
+/// The progress along the lower edge of an element with rounded corners, which
+/// it follows. Add it as the last child of that element, which has to be
+/// `relative`. There is no room to show the time.
 #[derive(IntoElement)]
 pub struct SeekEdge {
     bar: SeekBar,
@@ -398,7 +398,7 @@ impl RenderOnce for SeekEdge {
             },
             move |bounds, area: Hitbox, window, _| {
                 let fraction = grip.dragged.get().unwrap_or(progress.fraction());
-                // Only the lowest part of the whole shape is seen.
+                // Only the lowest part of the whole shape is visible.
                 let part = |width: Pixels| {
                     let height = px(EDGE);
                     let mut part = bounds;

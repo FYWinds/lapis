@@ -1,4 +1,4 @@
-//! Songs the service picks one after another.
+//! Roaming: songs that the service picks one after another.
 
 use std::{sync::Arc, time::Duration};
 

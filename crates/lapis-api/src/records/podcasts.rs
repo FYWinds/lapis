@@ -14,7 +14,7 @@ use super::{
 };
 use crate::client::Client;
 
-/// A podcast, in lists, by itself and inside of an episode.
+/// A podcast, in a list, on its own or inside an episode.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PodcastRecord {
@@ -24,17 +24,17 @@ pub struct PodcastRecord {
     pub name: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub pic_url: Option<Arc<str>>,
-    /// The two names charts and categories have for it.
+    /// Charts and categories use these two names instead.
     #[serde(default, deserialize_with = "loose")]
     pub cover_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub cover_img_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub desc: Option<Arc<str>>,
-    /// What charts have instead of `desc`.
+    /// Charts use this instead of `desc`.
     #[serde(default, deserialize_with = "loose")]
     pub recommend_reason: Option<Arc<str>>,
-    /// Missing inside of an episode, which has its own.
+    /// Missing inside an episode, which has its own.
     #[serde(default, deserialize_with = "loose")]
     pub dj: Option<UserRecord>,
     #[serde(default, deserialize_with = "loose")]
@@ -45,10 +45,10 @@ pub struct PodcastRecord {
     pub program_count: u32,
     #[serde(default, deserialize_with = "loose")]
     pub sub_count: u64,
-    /// When the latest episode came out.
+    /// When the latest episode was published.
     #[serde(default, deserialize_with = "moment")]
     pub last_program_create_time: Option<i64>,
-    /// What categories have instead.
+    /// Categories use this instead of `last_program_create_time`.
     #[serde(default, deserialize_with = "loose")]
     pub last_program: Option<LatestRecord>,
     #[serde(default, deserialize_with = "loose")]
@@ -57,7 +57,8 @@ pub struct PodcastRecord {
     pub radio_fee_type: i32,
     #[serde(default, deserialize_with = "loose")]
     pub fee_scope: i32,
-    /// Only when asked for by itself; nothing else tells what is bought.
+    /// Only present when the podcast is requested on its own. Nothing else says
+    /// whether it was bought.
     #[serde(default, deserialize_with = "loose")]
     pub fee_info: Option<FeeInfo>,
     #[serde(default, deserialize_with = "loose")]
@@ -75,12 +76,11 @@ pub struct LatestRecord {
 pub struct FeeInfo {
     #[serde(default, deserialize_with = "loose")]
     pub buyed: bool,
-    /// Podcasts inside of episodes have one, too, which can be wrong.
+    /// Podcasts inside episodes also have this, but it can be wrong there.
     #[serde(default, deserialize_with = "loose")]
     pub finished: bool,
 }
 
-/// An episode of a podcast.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeRecord {
@@ -92,14 +92,14 @@ pub struct EpisodeRecord {
     pub cover_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub dj: Option<UserRecord>,
-    /// Stands in for `dj` in charts, as `radio_name` does for `radio`.
+    /// Charts use this instead of `dj`, and `radio_name` instead of `radio`.
     #[serde(default, rename = "anchorVO", deserialize_with = "loose")]
     pub anchor: Option<AnchorRecord>,
     #[serde(default, deserialize_with = "loose")]
     pub radio: Option<PodcastRecord>,
     #[serde(default, deserialize_with = "loose")]
     pub radio_name: Option<Arc<str>>,
-    /// The number its sound has among the songs. Never that of the episode.
+    /// The song ID of the episode's audio. Never the ID of the episode.
     #[serde(default, deserialize_with = "loose")]
     pub main_track_id: u64,
     #[serde(default, deserialize_with = "loose")]
@@ -109,20 +109,20 @@ pub struct EpisodeRecord {
     pub duration: u64,
     #[serde(default, deserialize_with = "moment")]
     pub create_time: Option<i64>,
-    /// The number of the episode at the endpoints that are about one podcast or
-    /// about episodes asked for by number; elsewhere a time or noise.
+    /// The number of the episode, but only from endpoints for a single podcast
+    /// or for episodes requested by ID. Elsewhere it is a timestamp or invalid.
     #[serde(default, deserialize_with = "loose")]
     pub serial_num: i64,
     #[serde(default, deserialize_with = "loose")]
     pub listener_count: u64,
-    /// What charts have instead.
+    /// Charts use this instead of `listener_count`.
     #[serde(default, deserialize_with = "loose")]
     pub play_count: u64,
     #[serde(default, deserialize_with = "loose")]
     pub description: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub icon: Option<IconRecord>,
-    /// What has to be paid for this one, in the service's numbers.
+    /// The service's numbers for how the episode has to be paid for.
     #[serde(default, deserialize_with = "loose")]
     pub program_fee_type: i32,
     #[serde(default, deserialize_with = "loose")]
@@ -205,7 +205,7 @@ impl PodcastRecord {
 }
 
 impl EpisodeRecord {
-    /// What to ask for to hear it.
+    /// Returns the song ID to request the audio with.
     pub fn sound(&self) -> Option<SongId> {
         let of_song = self.main_song.as_ref().map_or(0, |song| song.id);
         [self.main_track_id, of_song]
@@ -214,7 +214,8 @@ impl EpisodeRecord {
             .map(SongId)
     }
 
-    /// What a downloaded file says besides what the episode does.
+    /// The metadata that a downloaded file contains in addition to the
+    /// episode's.
     pub fn label(&self) -> Option<EpisodeLabel> {
         let radio = self.radio.as_ref();
         let brand = self.dj.as_ref().and_then(|host| host.brand.clone());
@@ -238,7 +239,7 @@ impl EpisodeRecord {
             Some("HAS_BOUGHT") => Some(EpisodeMark::Bought),
             Some("LIMITFREE" | "NEWUSERLIMITFREE") => Some(EpisodeMark::LimitedFree),
             Some("VOICE_BOOK_VIP") => Some(EpisodeMark::Members),
-            // Episodes that are not free often come without one.
+            // Paid episodes often have no icon.
             _ => match self.radio.as_ref()?.fee() {
                 PodcastFee::Free => None,
                 PodcastFee::PerEpisode | PodcastFee::Whole => Some(EpisodeMark::Paid),
@@ -247,7 +248,8 @@ impl EpisodeRecord {
         }
     }
 
-    /// Without its number, which not every endpoint tells. `songs` are its `songs`, taken out before.
+    /// Does not set the episode number, because not every endpoint returns it.
+    /// `songs` are the record's `songs`, which were taken out before.
     pub fn into_episode(self, songs: Vec<Song>) -> Episode {
         let mark = self.mark();
         let mut radio = self.radio.unwrap_or_default();
@@ -282,8 +284,8 @@ impl EpisodeRecord {
 }
 
 impl Client {
-    /// Turns records into episodes, one for each and in the same order, with
-    /// the songs that came along.
+    /// Converts records to episodes, one for each and in the same order,
+    /// including their songs.
     pub fn episodes_from(&self, records: Vec<EpisodeRecord>) -> Vec<Episode> {
         records
             .into_iter()

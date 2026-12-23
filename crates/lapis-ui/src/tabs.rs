@@ -17,13 +17,13 @@ type ChangeHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App) + 'static>;
 #[derive(Default)]
 struct Measured {
     row_left: Pixels,
-    /// Left edge and width of what is in each tab.
+    /// Left edge and width of the contents of each tab.
     labels: Vec<(Pixels, Pixels)>,
 }
 
-/// A row of text tabs. A line under the chosen one slides to its new place.
-/// Each stands for a value; the owner holds the chosen one and passes it back
-/// in.
+/// A row of text tabs. The line under the selected tab slides to the next one.
+/// Each tab stands for a value; the owner stores the selected value and passes
+/// it back in.
 #[derive(IntoElement)]
 pub struct Tabs<T: Copy + PartialEq + 'static> {
     id: ElementId,
@@ -39,9 +39,9 @@ pub struct Tabs<T: Copy + PartialEq + 'static> {
 struct Item<T> {
     value: T,
     label: SharedString,
-    /// How much is in it.
+    /// Number of items in it.
     count: Option<SharedString>,
-    /// It has something one has not seen.
+    /// Whether there is something new in it.
     is_fresh: bool,
 }
 
@@ -78,20 +78,20 @@ impl<T: Copy + PartialEq + 'static> Tabs<T> {
         self
     }
 
-    /// Says behind the label of a tab how much is in it. After
+    /// Shows the number of items after the label of a tab. Call this after
     /// [`items`](Self::items).
     pub fn count(self, tab: T, count: impl Into<SharedString>) -> Self {
         self.change(tab, |item| item.count = Some(count.into()))
     }
 
-    /// Marks a tab with a dot: there is something new in it. After
+    /// Marks a tab with a dot, for something new in it. Call this after
     /// [`items`](Self::items).
     pub fn fresh(self, tab: T) -> Self {
         self.change(tab, |item| item.is_fresh = true)
     }
 
-    /// For many tabs in little room: they stand closer, and where that is not
-    /// enough the row scrolls.
+    /// For many tabs in a narrow space: reduces the gaps, and lets the row
+    /// scroll if that is not enough.
     pub fn tight(mut self, tight: bool) -> Self {
         self.tight = tight;
         self
@@ -103,7 +103,7 @@ impl<T: Copy + PartialEq + 'static> Tabs<T> {
         self
     }
 
-    /// At the other end of the row, for what is in the chosen tab.
+    /// Placed at the other end of the row, for the contents of the selected tab.
     pub fn tools(mut self, tools: impl IntoElement) -> Self {
         self.tools = Some(tools.into_any_element());
         self
@@ -121,7 +121,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
         let count = self.items.len();
         let values: Rc<[T]> = self.items.iter().map(|item| item.value).collect();
         let selected = values.iter().position(|value| *value == self.current);
-        // None of them is chosen only by mistake.
+        // `current` is only missing from the tabs by mistake.
         let selected = selected.unwrap_or(0);
         let measured = window
             .use_keyed_state((self.id.clone(), "measured"), cx, |_, _| {
@@ -169,7 +169,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             && shown.bounds().size.width > px(0.)
         {
             scroll.update(cx, |scroll, _| scroll.1 = Some(selected));
-            // All of the chosen one is to be seen.
+            // Scrolls until the whole selected tab is visible.
             let room = shown.bounds().size.width;
             let at = -shown.offset().x;
             let left = left.max(px(0.));
@@ -208,7 +208,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
                         && *slot != placed
                     {
                         *slot = placed;
-                        // A redraw requested while drawing is dropped.
+                        // gpui drops a refresh that is requested while drawing.
                         window.on_next_frame(|window, _| window.refresh());
                     }
                 },
@@ -244,7 +244,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
                 })
                 .child(
                     // The medium-weight copy keeps the width the label has when chosen,
-                    // so choosing a tab does not shift its neighbours.
+                    // so choosing a tab does not shift its neighbors.
                     div()
                         .relative()
                         .whitespace_nowrap()
@@ -266,7 +266,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
                 )
                 .children(amount)
                 .children(fresh.map(|dot| {
-                    // At the corner of the label with its count.
+                    // At the top right corner of the label and its count.
                     let line = theme.text_body * 1.5;
                     div().relative().h(line).child(dot)
                 }))
@@ -283,7 +283,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             .gap(px(if tight { 6. } else { 10. }))
             .mx(px(-4.))
             .text_size(theme.text_emphasis)
-            // Selection follows the arrow keys; the base list moves focus along.
+            // Selection follows the arrow keys; the base list moves the focus.
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 if let Some(on_change) = &on_key
                     && let Some(next) = step(event, selected, count, cx)
@@ -323,7 +323,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             .justify_between()
             .gap(px(16.))
             .relative()
-            // Not a border: that would leave the tabs a room of an odd height.
+            // Not a border, which would leave an odd height for the tabs.
             .when(self.divider, |control| {
                 let line = div().absolute().left_0().right_0().bottom_0().h(px(1.));
                 control.child(line.bg(theme.divider))
@@ -357,7 +357,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
     }
 }
 
-/// The tab an arrow, Home or End key leads to from `selected`.
+/// The tab that an arrow, Home or End key selects, starting from `selected`.
 fn step(event: &KeyDownEvent, selected: usize, count: usize, cx: &App) -> Option<usize> {
     if count == 0 || event.keystroke.modifiers.modified() {
         return None;

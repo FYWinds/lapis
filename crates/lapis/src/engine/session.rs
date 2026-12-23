@@ -1,4 +1,4 @@
-//! Signing in and out. The player, the uploads and the records belong to an
+//! Signing in and out. The player, the uploads and the profile belong to an
 //! account; the downloads and the music library do not.
 
 use std::{mem, sync::Arc};
@@ -12,35 +12,34 @@ use super::{
     queue::{restore, save},
 };
 
-/// Something that happened to the account.
+/// A change to the account.
 #[derive(Debug)]
 pub enum Change {
-    /// Signing in is done, at the service.
+    /// The service has completed the sign-in.
     SignedIn(Account),
-    /// The user wants to sign out. The service is told here.
+    /// The user wants to sign out. The engine tells the service.
     SignOut,
-    /// Somebody else ended the session.
+    /// The session was ended by something other than the user.
     Ended(SessionEnd),
-    /// The account as the service has it now.
+    /// The current account data from the service.
     Refreshed(Account),
-    /// The service is to see a made-up device from now on, or this one again.
+    /// Show the service a random device from now on, or the real one again.
     RandomDevice(bool),
 }
 
-/// What came of a [`Change`], for the interface.
+/// The result of a [`Change`], for the interface.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Changed {
-    /// Everything stays as it is.
+    /// Nothing changed.
     Nothing,
-    /// It could not be done, and everything stays as it is.
+    /// The change failed and had no effect.
     Failed(Error),
-    /// Another name or picture.
+    /// The name or picture changed.
     Looks,
-    /// What may be played is something else now: whatever is known about songs
-    /// is out of date.
+    /// The membership changed, and with it which songs can be played. All loaded
+    /// song data is out of date.
     Rights,
-    /// Somebody else is signed in, or nobody. Nothing that was loaded counts
-    /// any more.
+    /// Another account is signed in, or none. All loaded data is out of date.
     Account {
         /// The session could not be removed from this machine and may be back
         /// at the next start.
@@ -49,8 +48,8 @@ pub enum Changed {
 }
 
 impl Engine {
-    /// Does everything that has to happen then, in order. One change at a time,
-    /// and not on the interface thread.
+    /// Applies a change to the account. Only one change may run at a time, and
+    /// not on the UI thread.
     pub async fn change(&self, change: Change) -> Changed {
         let before = self.account();
         match change {
@@ -60,7 +59,7 @@ impl Engine {
                 if before.is_some_and(|before| before.user.id != account.user.id) {
                     self.switch(new, restore(&profile).await, profile);
                 } else {
-                    // What nobody was signed in for goes on with the account.
+                    // The queue from before the sign-in moves to the account.
                     self.take_over(new, profile);
                 }
                 self.close_uploads();
@@ -97,14 +96,14 @@ impl Engine {
                 if before.is_none() {
                     return Changed::Nothing;
                 }
-                // The service signed the account out on the way.
+                // The service signed the account out in the process.
                 self.leave(true).await;
                 Changed::Account {
                     session_left: false,
                 }
             }
             Change::Refreshed(account) => match before {
-                // It was on its way while somebody else signed in.
+                // The answer is stale: the account changed in the meantime.
                 None => Changed::Nothing,
                 Some(before) if before.user.id != account.user.id => Changed::Nothing,
                 Some(before) if before == account => Changed::Nothing,
@@ -124,7 +123,7 @@ impl Engine {
         changed
     }
 
-    /// Nobody is signed in any more.
+    /// Switches to the signed-out state.
     async fn leave(&self, with_queue: bool) {
         let nobody = self.store.profile(None);
         if with_queue {
@@ -138,19 +137,19 @@ impl Engine {
         self.hold_transfers();
     }
 
-    /// Puts the queue aside and goes on with that of somebody else.
+    /// Saves the queue for the old profile and restores the one of the new.
     fn switch(&self, listener: Option<Listener>, new: Paused, profile: Profile) {
-        // How far everything has come belongs to the old profile as well.
+        // The current position also belongs to the old profile.
         self.keep_position();
         let mut kept = lock(&self.kept);
-        // Tells what was heard so far, which belongs to the old profile.
+        // Reports what was heard so far, which belongs to the old profile.
         let left = self.player.switch_account(listener, new);
         let old = mem::replace(&mut *lock(&self.profile), profile);
         save(&old, &left.queue, left.at);
         *kept = Some(self.player.snapshot().queue);
     }
 
-    /// The queue plays on and belongs to somebody else now.
+    /// Keeps the queue playing and moves it to another profile.
     fn take_over(&self, listener: Option<Listener>, profile: Profile) {
         let mut kept = lock(&self.kept);
         self.player.set_listener(listener);
@@ -161,7 +160,7 @@ impl Engine {
     }
 
     fn close_uploads(&self) {
-        // Waits for a thread, and nobody else has to wait with it.
+        // Dropping them waits for a thread, so release the lock first.
         let uploads = lock(&self.uploads).take();
         drop(uploads);
     }

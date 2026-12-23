@@ -1,4 +1,4 @@
-//! What was searched, heard and seen.
+//! History, playback positions, the seen state of the collection, and the cache.
 
 mod cache;
 mod layout;
@@ -35,33 +35,33 @@ pub const SCHEMA: Schema = Schema {
     steps: &[|file| file.execute_batch(include_str!("schema.sql"))],
 };
 
-/// What can be had from the service again is in a file of its own: it is most of
-/// what is written, and if that file is damaged nothing is lost.
+/// Content that can be loaded from the service again has its own file. It makes up
+/// most of the writes, and nothing is lost if that file is damaged.
 const CACHE: Schema = Schema {
     name: "cache",
     steps: &[
         |file| file.execute_batch(include_str!("cache.sql")),
-        // From when albums and artists without a number had a zero there.
+        // Old entries have a zero for albums and artists without an ID.
         |file| file.execute_batch(r#"DELETE FROM cache WHERE instr(data, '{"id":0,"name":')"#),
     ],
 };
 
-/// Milliseconds since the epoch.
+/// Milliseconds since the Unix epoch.
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
-/// Clones share everything.
+/// Clones share the same data.
 #[derive(Clone)]
 pub struct Store {
     database: Database,
     cache: Database,
     clock: Clock,
-    /// Bytes.
+    /// In bytes.
     cache_limit: u64,
 }
 
 impl Store {
-    /// Uses a file that others use, too. It has to be opened with [`SCHEMA`].
-    /// The cache is still `cache.db` in `dir`.
+    /// Uses a database that can be shared with other parts of the program. It has
+    /// to be opened with [`SCHEMA`]. The cache is always `cache.db` in `dir`.
     pub fn new(database: Database, dir: impl AsRef<Path>) -> Self {
         Self {
             database,
@@ -80,8 +80,8 @@ impl Store {
         &self.database
     }
 
-    /// Tells when nobody has the store or a profile of it any more and its files
-    /// are closed. Does not hold on to them itself.
+    /// Completes when the store and all its profiles have been dropped and the
+    /// files are closed. Does not keep them open itself.
     pub fn closed(&self) -> impl Future<Output = ()> + Send + use<> {
         let files = [&self.database, &self.cache].map(|file| file.replaced(u64::MAX));
         async {
@@ -91,8 +91,8 @@ impl Store {
         }
     }
 
-    /// What belongs to an account, or to nobody while nobody is signed in.
-    /// After a change of account, ask for another one.
+    /// Returns the data of an account, or the data that is used while nobody is
+    /// signed in. After the account changes, request another profile.
     pub fn profile(&self, account: Option<UserId>) -> Profile {
         Profile {
             store: self.clone(),
@@ -100,12 +100,12 @@ impl Store {
         }
     }
 
-    /// How much the cached content of all accounts takes, in bytes.
+    /// Returns the size of the cached content of all accounts, in bytes.
     pub fn cache_size(&self) -> Reply<u64> {
         self.cache.run(|file| cache::size(file))
     }
 
-    /// For all accounts. Nothing is lost that cannot be loaded again.
+    /// Clears the cache of all accounts. Everything in it can be loaded again.
     pub fn clear_cache(&self) -> Reply<()> {
         self.cache.run(|file| {
             file.execute("DELETE FROM cache", [])?;
@@ -114,11 +114,11 @@ impl Store {
     }
 }
 
-/// What lapis remembers for one account. It cannot see what is there for
-/// others. Clones are the same.
+/// The data of one account. It has no access to the data of other accounts. Clones
+/// share the same data.
 ///
-/// Changes happen in the order they are asked for, whether or not anybody waits
-/// for the reply.
+/// Changes are made in the order they are requested, even if the reply is
+/// dropped.
 #[derive(Clone)]
 pub struct Profile {
     store: Store,
@@ -126,7 +126,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Whose it is, unless nobody is signed in.
+    /// Returns the account, or `None` if nobody is signed in.
     pub fn user(&self) -> Option<UserId> {
         (self.owner != 0).then_some(UserId(self.owner as u64))
     }
@@ -144,17 +144,16 @@ impl Profile {
     }
 }
 
-/// Makes the file smaller by what is no longer used, as soon as SQLite gets
-/// around to it.
+/// Releases unused space in the file. SQLite may shrink the file later.
 fn give_back(file: &Connection) -> rusqlite::Result<()> {
-    // Every step gives back one page.
+    // Every step releases one page.
     let mut vacuum = file.prepare("PRAGMA incremental_vacuum")?;
     let mut pages = vacuum.query([])?;
     while pages.next()?.is_some() {}
     Ok(())
 }
 
-/// Makes the file smaller now: somebody is looking.
+/// Shrinks the file immediately, because the user can see its size.
 fn shrink(file: &Connection) -> rusqlite::Result<()> {
     give_back(file)?;
     file.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))

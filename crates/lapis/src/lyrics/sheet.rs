@@ -1,4 +1,4 @@
-//! What is sung when.
+//! Lyrics and their timing.
 
 use std::{sync::Arc, time::Duration};
 
@@ -8,12 +8,12 @@ use lapis_ui::TimedWord;
 
 use crate::text::lyrics as text;
 
-/// This long without singing, in seconds, is worth telling about.
+/// The shortest break in the vocals that is shown as a gap, in seconds.
 const LONG: f32 = 5.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Words {
-    /// Nobody has written them down.
+    /// There are no lyrics for the track.
     Missing,
     Instrumental,
     Written(Arc<Sheet>),
@@ -37,7 +37,7 @@ impl From<Lyrics> for Words {
 #[derive(Debug, PartialEq)]
 pub struct Sheet {
     pub credits: Arc<[LyricCredit]>,
-    /// Without, nothing can follow the music.
+    /// Whether the lines have timestamps, which are needed to follow playback.
     pub timed: bool,
     /// Never empty.
     pub lines: Arc<[LyricLine]>,
@@ -51,7 +51,7 @@ pub enum GapKind {
     Outro,
 }
 
-/// A stretch without singing, before the line of this number.
+/// A break in the vocals before the line with the index `before`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gap {
     pub before: usize,
@@ -69,13 +69,13 @@ impl Gap {
         }
     }
 
-    /// How much of it has passed.
+    /// Returns how much of the gap has passed, from 0 to 1.
     pub fn done(&self, at: f32) -> f32 {
         ((at - self.start) / (self.end - self.start)).clamp(0., 1.)
     }
 
-    /// How large its sign is: it grows when the gap begins and is gone when it
-    /// ends.
+    /// Returns the scale of the gap indicator, which grows when the gap begins
+    /// and shrinks to nothing when it ends.
     pub fn presence(&self, at: f32) -> f32 {
         const TURN: f32 = 0.5;
         let near = (at - self.start).min(self.end - at) / TURN;
@@ -83,16 +83,16 @@ impl Gap {
     }
 }
 
-/// What happens at a time of the song.
+/// The part of the lyrics at a playback position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Moment {
-    /// The first line is about to begin.
+    /// The first line has not started yet.
     Before,
     Line(usize),
     Gap(Gap),
 }
 
-/// With the places the words have in the line.
+/// Adds the byte range of each word within the line.
 pub fn timed(words: &[LyricWord]) -> Vec<TimedWord> {
     let mut at = 0;
     let words = words.iter().map(|word| {
@@ -121,13 +121,13 @@ impl Sheet {
         }
     }
 
-    /// Of all that is sung; not of the translation. `None` where nothing tells
-    /// it.
+    /// Returns the script of the original lyrics, without the translation.
+    /// `None` if it cannot be determined.
     pub fn script(&self) -> Option<Script> {
         self.script
     }
 
-    /// Of a single line, or of the names of who made it.
+    /// Returns the script of a single line, or of the names in the credits.
     pub fn script_of(&self, line: &str) -> Script {
         match self.script {
             Some(Script::Japanese) => Script::Japanese.of_beside([line]),
@@ -143,21 +143,21 @@ impl Sheet {
         self.lines.iter().any(|line| line.romanization.is_some())
     }
 
-    /// The last line that has begun.
+    /// Returns the index of the last line that has started.
     fn begun(&self, at: f32) -> Option<usize> {
         let after = self.lines.partition_point(|line| seconds(line.start) <= at);
         after.checked_sub(1)
     }
 
-    /// The stretch after the line of this number, or before the first one, if
-    /// it is a long one.
+    /// Returns the gap after a line, or before the first line for `None`, if it
+    /// lasts at least [`LONG`].
     fn gap_after(&self, line: Option<usize>, length: f32) -> Option<Gap> {
         let before = line.map_or(0, |line| line + 1);
         let next = self.lines.get(before).map(|line| seconds(line.start));
         let end = next.unwrap_or(length);
         let start = match line {
             None => 0.,
-            // Without an end a line lasts until the next one.
+            // A line without an end lasts until the next one.
             Some(line) => seconds(self.lines[line].end?),
         };
         (end - start >= LONG).then_some(Gap {
@@ -172,7 +172,7 @@ impl Sheet {
         })
     }
 
-    /// `length` is that of the song, zero if nobody knows it.
+    /// `length` is the duration of the song, or zero if it is unknown.
     pub fn gaps(&self, length: f32) -> Vec<Gap> {
         std::iter::once(None)
             .chain((0..self.lines.len()).map(Some))
@@ -189,7 +189,7 @@ impl Sheet {
         }
     }
 
-    /// When the moment changes next.
+    /// Returns the time of the next change of [`Self::moment`].
     pub fn next_change(&self, at: f32, length: f32) -> Option<f32> {
         let line = self.begun(at);
         let next = self.lines.get(line.map_or(0, |line| line + 1));

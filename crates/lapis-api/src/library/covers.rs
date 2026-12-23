@@ -1,4 +1,4 @@
-//! Giving a playlist another cover.
+//! Changes the cover of a playlist.
 
 use std::{sync::Arc, time::Duration};
 
@@ -20,8 +20,8 @@ use crate::{
     transport::{Request, header},
 };
 
-/// Asks for a place in the storage. Neither encrypted nor on the host of the
-/// other endpoints.
+/// Requests an upload slot in the storage. Not encrypted, and on a different
+/// host than the other endpoints.
 const PLACE: &str = "/api/nos/token/alloc";
 const PLACE_HOST: &str = "https://music.163.com";
 const PLACE_QUERY: &str =
@@ -33,7 +33,7 @@ const STORAGE_HOST: &str = "https://nosup-hz1.127.net";
 struct PlaceReply {
     #[serde(default, deserialize_with = "loose")]
     data: Option<Place>,
-    /// Another name for the same.
+    /// Another name for `data`.
     #[serde(default, deserialize_with = "loose")]
     result: Option<Place>,
 }
@@ -44,7 +44,7 @@ struct Place {
     bucket: String,
     object_key: String,
     token: String,
-    /// What the picture is called from then on.
+    /// The ID of the uploaded image.
     #[serde(deserialize_with = "number")]
     doc_id: u64,
     #[serde(default, deserialize_with = "loose")]
@@ -84,7 +84,7 @@ impl Client {
         )
         .during(epoch);
         let reply = self.change(request, &[]).await?;
-        // It is done, whatever the answer looks like.
+        // The cover has been changed, whatever the answer looks like.
         let url = reply.read::<CoverReply>().ok().and_then(|reply| reply.url);
         Ok(picture(text(url).or(place.outer_url)))
     }
@@ -102,6 +102,6 @@ impl Client {
         places
             .data
             .or(places.result)
-            .ok_or_else(|| Error::new(ErrorKind::Protocol, format!("{PLACE}: no place in it")))
+            .ok_or_else(|| Error::new(ErrorKind::Protocol, format!("{PLACE}: no upload slot")))
     }
 }

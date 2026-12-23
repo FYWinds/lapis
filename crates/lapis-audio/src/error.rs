@@ -4,17 +4,17 @@ use symphonia::core::errors::Error as Symphonia;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Why a file does not play.
+/// Why a file cannot be played.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
-    /// The file is fine; this player has no decoder for it.
+    /// The file is valid, but there is no decoder for it.
     #[error("no decoder for {0}")]
     Unsupported(Unsupported),
     #[error("not an audio file of a known format")]
     Unrecognized,
     #[error("damaged audio file: {0}")]
     Damaged(Cow<'static, str>),
-    /// The byte source gave up.
+    /// The byte source reported an error.
     #[error("cannot read the audio file: {0}")]
     Source(Arc<io::Error>),
 }
@@ -25,7 +25,7 @@ pub enum Unsupported {
     Dolby,
     #[error("Audio Vivid")]
     AudioVivid,
-    /// What it is, as far as it could be told.
+    /// The name of the format, as far as it is known.
     #[error("{0}")]
     Other(Cow<'static, str>),
 }

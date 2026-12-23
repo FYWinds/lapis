@@ -1,4 +1,4 @@
-//! What everything one presses does the same, whatever it looks like.
+//! Behavior shared by all controls that can be pressed.
 
 use std::rc::Rc;
 
@@ -11,14 +11,14 @@ use crate::floating::{self, TipAnchor};
 use crate::focus::{PRESSED, focus_of, focus_ring};
 
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-/// Does it, and says what it did.
+/// Runs an action and returns a message about its result.
 type Act = Rc<dyn Fn(&mut Window, &mut App) -> Option<SharedString>>;
 type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// How faded a control is that has a reason to do nothing.
+/// Opacity of a locked control.
 const LOCKED: f32 = 0.4;
 
-/// What a button lies on while the pointer is over it.
+/// Background of a button while the pointer is over it.
 pub(crate) struct Under {
     hover: Hsla,
     pressed: Hsla,
@@ -34,15 +34,14 @@ impl Under {
         }
     }
 
-    /// The pointer becomes a hand over it.
+    /// Shows the hand cursor.
     pub fn pointing(mut self) -> Self {
         self.points = true;
         self
     }
 }
 
-/// The ring of the focus, what a button says about itself, and what a click
-/// does.
+/// The focus ring, tooltip and click behavior of a button.
 #[derive(Default)]
 pub(crate) struct Manner {
     pub tooltip: Option<SharedString>,
@@ -52,13 +51,13 @@ pub(crate) struct Manner {
     pub anchor: Option<TipAnchor>,
     pub focus: Option<FocusHandle>,
     pub on_click: Option<ClickHandler>,
-    /// Done after that. What it returns is said for a moment.
+    /// Runs after `on_click`. The returned message is shown for a moment.
     pub act: Option<Act>,
     pub on_hover: Option<HoverHandler>,
 }
 
 impl Manner {
-    /// Of something that is only clicked.
+    /// For a control that only needs a click handler.
     pub fn of(on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         Self {
             on_click: Some(Rc::new(on_click)),
@@ -66,12 +65,12 @@ impl Manner {
         }
     }
 
-    /// Whether a click does what the button is for.
+    /// Whether a click runs the action of the button.
     pub fn is_live(&self) -> bool {
         !self.disabled && self.locked.is_none()
     }
 
-    /// Without `under` the button looks after itself under the pointer.
+    /// Without `under`, the button has to style its own hover state.
     pub fn apply(
         self,
         id: &ElementId,
@@ -88,7 +87,7 @@ impl Manner {
             .relative()
             .track_focus(&focus)
             .key_context(PRESSED)
-            // Whatever it is in may have a use for them as well.
+            // Surrounding elements may have bindings for these keys as well.
             .on_key_down(|event, _, cx| {
                 let key = &event.keystroke;
                 if matches!(&*key.key, "space" | "enter") && !key.modifiers.modified() {
@@ -146,16 +145,16 @@ impl Manner {
     }
 }
 
-/// The setters of what a button says and does, for one with a `manner`.
+/// Setters for the tooltip and behavior of a button with a `manner` field.
 macro_rules! manner {
     () => {
-        /// What the button does, shown when the pointer rests on it.
+        /// What the button does, shown in a tooltip on hover.
         pub fn tooltip(mut self, text: impl Into<gpui::SharedString>) -> Self {
             self.manner.tooltip = Some(text.into());
             self
         }
 
-        /// Looks pressed and says nothing, while what it opened is showing.
+        /// Looks pressed and shows no tooltip, while its menu or popover is open.
         pub fn held(mut self, held: bool) -> Self {
             self.manner.held = held;
             self
@@ -166,21 +165,21 @@ macro_rules! manner {
             self
         }
 
-        /// There is a reason why it does nothing now. It is faded then, and
-        /// says the reason instead of what it is for; a click says it at once
-        /// and does nothing else.
+        /// Disables the action for the given reason. The button is faded and
+        /// its tooltip shows the reason; a click shows it immediately and does
+        /// nothing else.
         pub fn locked(mut self, why: Option<gpui::SharedString>) -> Self {
             self.manner.locked = why;
             self
         }
 
-        /// Where it stands, to have it say something with [`TipAnchor::flash`].
+        /// Tracks the position of the button, for [`TipAnchor::flash`].
         pub fn anchor(mut self, anchor: &crate::TipAnchor) -> Self {
             self.manner.anchor = Some(anchor.clone());
             self
         }
 
-        /// The focus it has, for whoever wants to put it there.
+        /// The focus handle to use, so that the button can be focused by others.
         pub fn focus(mut self, focus: &gpui::FocusHandle) -> Self {
             self.manner.focus = Some(focus.clone());
             self
@@ -237,7 +236,7 @@ mod tests {
                 .on_action(heard.note::<Outside>("outside"))
                 .on_key_down(heard.note("a key outside"))
                 .child(Button::new("button", "it").on_click(heard.note("button")))
-                // Its button is only drawn for the pointer and the keys.
+                // Its play button is only drawn for hover and keyboard focus.
                 .child(SongRow::new("song", "A song").on_play(heard.note("song")))
                 .child(
                     Button::new("locked", "it")
@@ -265,7 +264,7 @@ mod tests {
             cx.run_until_parked();
             cx.simulate_keystrokes("space");
             cx.simulate_event(KeyUpEvent {
-                keystroke: Keystroke::parse("space").expect("a key"),
+                keystroke: Keystroke::parse("space").expect("valid keystroke"),
             });
             assert_eq!(heard.0.take(), expected);
         }

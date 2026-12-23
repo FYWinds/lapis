@@ -1,5 +1,5 @@
-//! What the buttons and the keys for the player do, the same in every window
-//! and wherever the system has some of its own.
+//! What the player buttons and shortcuts do. Shared by all windows and by the
+//! controls the system provides.
 
 use std::time::Duration;
 
@@ -15,34 +15,34 @@ use crate::playing::roaming;
 use crate::services::services;
 use crate::text::{common, playing_controls as text};
 
-/// How fast a podcast can play by one press.
+/// The podcast speeds offered as presets.
 pub const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
-/// How much louder or quieter one press makes it, in percent.
+/// The volume change per key press or scroll step, in percent.
 pub const VOLUME_STEP: i16 = 5;
-/// How far the buttons beside the large one jump in a podcast.
+/// How far the buttons next to the play button jump in a podcast.
 const LEAP: Duration = Duration::from_secs(15);
-/// How far an arrow jumps in a song.
+/// How far the arrow keys jump in a song.
 const STEP: Duration = Duration::from_secs(5);
 
-/// The buttons that work the player, as they are now.
+/// The current state of the player buttons.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Buttons {
     pub back: Back,
     pub play: Play,
-    /// There is something to work them for.
+    /// Whether there is a current track.
     pub is_there: bool,
-    /// The next song of the radio is not there yet.
+    /// Whether roaming is still waiting for its next song.
     pub is_waiting: bool,
 }
 
-/// What stands before the large button.
+/// The button before the play button.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Back {
     #[default]
     Previous,
-    /// Roaming has no way back. One can only say that the song is not wanted.
+    /// Roaming cannot go back, so the user can only dislike the song.
     Dislike,
-    /// Some seconds in a podcast.
+    /// Jumps back a few seconds in a podcast.
     Leap,
 }
 
@@ -122,7 +122,7 @@ pub fn queue(cx: &App) -> &Queue {
     &services(cx).playback.read(cx).snapshot().queue
 }
 
-/// Does what the button before the large one stands for.
+/// Runs the action of the button before the play button.
 pub fn back(cx: &mut App) {
     match Buttons::get(cx).back {
         Back::Previous => player(cx).previous(),
@@ -131,7 +131,7 @@ pub fn back(cx: &mut App) {
     }
 }
 
-/// The same for the one after it.
+/// Runs the action of the button after the play button.
 pub fn on(cx: &App) {
     if Buttons::get(cx).is_episode() {
         leap(false, cx);
@@ -140,7 +140,7 @@ pub fn on(cx: &App) {
     }
 }
 
-/// Jumps to a place in the track, from 0 to 1.
+/// Seeks to a position in the track, from 0 to 1.
 pub fn seek(to: f32, cx: &App) {
     let player = player(cx);
     if let Some(length) = player.position().length {
@@ -148,7 +148,7 @@ pub fn seek(to: f32, cx: &App) {
     }
 }
 
-/// Jumps on in a podcast, or back.
+/// Jumps forward or back in a podcast.
 pub fn leap(back: bool, cx: &App) {
     jump(LEAP, back, cx);
 }
@@ -165,7 +165,7 @@ fn jump(by: Duration, back: bool, cx: &App) {
     player.seek(to);
 }
 
-/// Sets how fast podcasts play.
+/// Sets the playback speed of podcasts.
 pub fn set_speed(speed: f32, cx: &mut App) {
     let now = services(cx).settings.read(cx).remembered.podcast_speed;
     if (now - speed).abs() > 0.001 {
@@ -173,14 +173,15 @@ pub fn set_speed(speed: f32, cx: &mut App) {
     }
 }
 
-/// Podcasts go on at the next speed there is.
+/// Switches to the next faster preset speed for podcasts, or back to the
+/// slowest one after the fastest.
 pub fn next_speed(cx: &mut App) {
     let speed = services(cx).settings.read(cx).remembered.podcast_speed;
     let faster = SPEEDS.iter().find(|it| **it > speed + 0.001);
     set_speed(*faster.unwrap_or(&SPEEDS[0]), cx);
 }
 
-/// Makes it louder or quieter by some percent.
+/// Changes the volume by some percent and unmutes.
 pub fn turn_volume(by: i16, cx: &mut App) {
     crate::settings::change(cx, |settings| {
         let volume = i16::from(settings.remembered.volume) + by;
@@ -189,7 +190,7 @@ pub fn turn_volume(by: i16, cx: &mut App) {
     });
 }
 
-/// Shows the lyrics on the desktop or hides them, and says which.
+/// Toggles the desktop lyrics and returns the message to show.
 pub fn toggle_desktop_lyrics(cx: &mut App) -> &'static str {
     let shown = !services(cx).settings.read(cx).desktop_lyrics.shown;
     crate::settings::change(cx, |settings| settings.desktop_lyrics.shown = shown);
@@ -200,8 +201,9 @@ pub fn toggle_desktop_lyrics(cx: &mut App) -> &'static str {
     }
 }
 
-/// Has the keys work the player that mean the same in every window. Those for
-/// songs go to other songs whatever plays: that is what is written on them.
+/// Handles the player shortcuts that are the same in every window. The previous
+/// and next track keys always change the track, even during a podcast, because
+/// that is how they are labeled.
 pub fn on_keys<E: InteractiveElement>(element: E) -> E {
     let jump = |back: bool, cx: &App| {
         let is_episode = Buttons::get(cx).is_episode();

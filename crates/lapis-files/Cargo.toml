@@ -1,6 +1,6 @@
 [package]
 name = "lapis-files"
-description = "Music files on this computer: the user's own, and the ones lapis downloads"
+description = "Music files on this computer: the user's own and the ones downloaded by lapis"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

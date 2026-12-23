@@ -1,5 +1,5 @@
-//! Starting together with the system. Windows keeps a list of what to start,
-//! and beside it what the user has turned off in the task manager.
+//! Autostart. Windows has one registry key for the programs to start and a
+//! second one for those the user has disabled in Task Manager.
 
 use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Global, Task};
 use lapis_ui::{Toast, ToastTone, toast};
@@ -10,12 +10,11 @@ use crate::services::services;
 use crate::text::{app, desktop};
 
 const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-/// By the same names as in the list. An odd first byte means turned off.
+/// Uses the same value names as `LIST`. An odd first byte means disabled.
 const TURNED_OFF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// Tells such a start from the ones the user makes.
+/// Marks a launch by autostart, as opposed to one by the user.
 const BY_SYSTEM: &str = "--autostart";
 
-/// Whether it was the system that started this.
 pub fn is_by_system() -> bool {
     std::env::args_os().skip(1).any(|it| it == BY_SYSTEM)
 }
@@ -27,13 +26,13 @@ enum State {
     TurnedOff,
 }
 
-/// What starts this program. It stays the same when a new version takes over.
+/// The command line to register. The path does not change with updates.
 fn command() -> std::io::Result<String> {
     let program = std::env::current_exe()?;
     Ok(format!("\"{}\" {BY_SYSTEM}", program.display()))
 }
 
-/// Takes this program off the list, whatever it is called there.
+/// Removes all autostart entries of this program, whatever their names.
 pub fn forget() -> Result<()> {
     forget_command(CURRENT_USER, &command()?)
 }
@@ -54,7 +53,7 @@ fn forget_command(root: &Key, command: &str) -> Result<()> {
     Ok(())
 }
 
-/// Lapis in the list.
+/// The autostart entry of this installation.
 #[derive(Clone)]
 struct Entry {
     name: String,
@@ -62,7 +61,8 @@ struct Entry {
 }
 
 impl Entry {
-    /// Lapis with other data is another one, and so is a development build.
+    /// Portable copies, separate data directories and development builds each
+    /// get their own entry.
     fn new(cx: &App) -> std::io::Result<Self> {
         let mut name = if Home::here().and_then(Home::data).is_some() {
             "lapis-portable".to_owned()
@@ -77,8 +77,8 @@ impl Entry {
         Ok(Self { name, command })
     }
 
-    /// Has the system find it where it is now. Whether it is started stays as
-    /// it is.
+    /// Updates the registered path if the program has moved. Does not change
+    /// whether autostart is on.
     fn follow_move(&self, root: &Key) -> Result<()> {
         let list = root.create(LIST)?;
         match list.get_string(&self.name) {
@@ -88,7 +88,7 @@ impl Entry {
     }
 
     fn state(&self, root: &Key) -> State {
-        // One for a program that is somewhere else now starts nothing.
+        // An entry with an outdated path does not start this program.
         let is_listed = root
             .open(LIST)
             .and_then(|list| list.get_string(&self.name))
@@ -113,7 +113,7 @@ impl Entry {
                 Err(_) => Ok(()),
             }
         };
-        // What is chosen in lapis is the later word on it.
+        // A choice made in lapis overrides the one in Task Manager.
         forget(TURNED_OFF)?;
         if on {
             root.create(LIST)?.set_string(&self.name, &self.command)
@@ -125,7 +125,7 @@ impl Entry {
 
 pub struct Autostart {
     entry: Entry,
-    /// What the system does, as far as it is known here.
+    /// Whether autostart is on in the system, as of the last check.
     is_on: bool,
     is_turned_off: bool,
     work: Option<Task<()>>,
@@ -133,11 +133,11 @@ pub struct Autostart {
 
 impl Global for Autostart {}
 
-/// Call once, when there are services.
+/// Call once, after the services are set up.
 pub fn start(cx: &mut App) {
     let entry = match Entry::new(cx) {
         Ok(entry) => entry,
-        Err(error) => return log::error!("where is this program? {error}"),
+        Err(error) => return log::error!("cannot find the program's own path: {error}"),
     };
     let settings = services(cx).settings.clone();
     let is_on = settings.read(cx).system.autostart;
@@ -145,7 +145,7 @@ pub fn start(cx: &mut App) {
         let entry = entry.clone();
         cx.background_spawn(async move {
             if let Err(error) = entry.follow_move(CURRENT_USER) {
-                log::warn!("the system may start lapis from where it was: {error}");
+                log::warn!("cannot update the path of the autostart entry: {error}");
             }
         })
         .detach();
@@ -159,7 +159,7 @@ pub fn start(cx: &mut App) {
     cx.observe(&settings, |_, cx| follow(cx)).detach();
 }
 
-/// Whether the task manager keeps the system from starting lapis.
+/// Whether autostart is disabled in Task Manager.
 pub fn is_turned_off(cx: &App) -> bool {
     cx.try_global::<Autostart>()
         .is_some_and(|it| it.is_turned_off)
@@ -169,7 +169,7 @@ fn is_wanted(cx: &App) -> bool {
     services(cx).settings.read(cx).system.autostart
 }
 
-/// Has the system do what the setting says.
+/// Applies the setting to the system.
 fn follow(cx: &mut App) {
     let wanted = is_wanted(cx);
     let autostart = cx.global::<Autostart>();
@@ -184,7 +184,7 @@ fn follow(cx: &mut App) {
         }) {
             let written = cx.background_spawn(async move { entry.set(CURRENT_USER, on) });
             if let Err(error) = written.await {
-                log::error!("the list of what is started cannot be changed: {error}");
+                log::error!("cannot change the autostart entry: {error}");
                 cx.update(|cx| {
                     let failed =
                         Toast::new(app::not_changed()).description(desktop::autostart_refused());
@@ -203,7 +203,7 @@ fn follow(cx: &mut App) {
     cx.global_mut::<Autostart>().work = Some(work);
 }
 
-/// Looks what the system does: it can be changed in other places.
+/// Reads the state from the system, because it can also be changed elsewhere.
 pub fn look(cx: &mut App) {
     let is_free = |autostart: &Autostart| autostart.work.is_none();
     if !cx.try_global().is_some_and(is_free) {
@@ -213,15 +213,15 @@ pub fn look(cx: &mut App) {
         learn(false, cx).await;
         cx.update(|cx| {
             cx.global_mut::<Autostart>().work = None;
-            // For what was chosen meanwhile.
+            // The setting may have been changed in the meantime.
             follow(cx);
         });
     });
     cx.global_mut::<Autostart>().work = Some(work);
 }
 
-/// Takes over into the settings what the system does. Not over what the user
-/// has chosen since it was asked for, unless that `has_failed`.
+/// Copies the state of the system into the settings. Keeps a choice the user
+/// has made since the last check, unless applying it `has_failed`.
 async fn learn(has_failed: bool, cx: &mut AsyncApp) {
     let entry = cx.read_global(|autostart: &Autostart, _| autostart.entry.clone());
     let state = cx.background_spawn(async move { entry.state(CURRENT_USER) });

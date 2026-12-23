@@ -1,5 +1,5 @@
-//! Where the card is: its form, the corner of the window it hangs in, and how
-//! both get to another place, by themselves or in a hand.
+//! Placement of the card: its layout and size, the window corner it is anchored
+//! to, and how these change through animations and by dragging.
 
 use std::time::{Duration, Instant};
 
@@ -19,61 +19,61 @@ use super::{
 };
 use crate::services::services;
 
-/// How long the card takes to another size.
+/// Duration of a change of the card's size.
 const GROW: Duration = Duration::from_millis(420);
-/// A few frames, for the card to be on screen in a second place.
+/// A few frames, long enough for the card to be drawn at its second position.
 const DRAWN: Duration = Duration::from_millis(50);
 
-/// The card on its way to another size.
+/// A running animation of the card to another size.
 #[derive(Clone, Copy)]
 pub struct Morph {
     pub from: Frame,
-    /// What was on it.
+    /// The layout before the change.
     pub before: Layout,
     pub offset: Size,
     pub since: Instant,
 }
 
-/// What a hand does with the card.
+/// What the user is doing with the card while the button is down.
 enum Grip {
-    /// `is_second` of a double click.
+    /// `is_second` marks the second press of a double click.
     Moving { drag: Drag, is_second: bool },
     Stretching {
         drag: Drag,
         edges: Edges,
-        /// The card hangs in the corner that stays.
+        /// The card is anchored to the corner that stays in place.
         is_ready: bool,
     },
 }
 
-/// What a hand has done when it lets go.
+/// What the user has done with the card when the button is released.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LetGo {
-    /// It held nothing.
+    /// The card was not held.
     Nothing,
     Clicked,
     ClickedTwice,
-    /// The card is somewhere else, or has another size.
+    /// The card was moved or resized.
     Changed,
 }
 
 pub struct Placement {
     pub handle: Handle,
     pub layout: Layout,
-    /// What it changes to as soon as the window has moved.
+    /// The layout to switch to once the window has moved.
     next: Option<Layout>,
-    /// Where it is, or is going.
+    /// The current frame, or the target of the running animation.
     pub frame: Frame,
     slot: Slot,
     pub morph: Option<Morph>,
-    /// Where the card is drawn as well, before the window moves there.
+    /// A second position where the card is also drawn before the window moves.
     pub second: Option<Slot>,
     moving: Task<()>,
-    /// What the window is limited to.
+    /// The visible region of the window.
     parts: Vec<RECT>,
     grip: Option<Grip>,
     guide: Option<Guide>,
-    /// From then on it does not change its place without being seen.
+    /// The card is visible. Until then, its place changes without an animation.
     is_shown: bool,
 }
 
@@ -103,15 +103,15 @@ impl Placement {
         matches!(self.grip, Some(Grip::Stretching { .. }))
     }
 
-    /// The size the user gave a shape, as far as there is room.
+    /// The size the user chose for a shape, limited to the space on the screen.
     fn wanted(shape: Shape, work: RECT, scale: f32, cx: &App) -> Size {
         let remembered = &services(cx).settings.read(cx).remembered;
         frame::fitted(shape.size(remembered), work, scale)
     }
 
-    // ------------------------------------------------------------ where it is
+    // ----------------------------------------------------------- position
 
-    /// How far the card has come on its way.
+    /// Progress of the size animation, from 0 to 1.
     fn come(&self, cx: &App) -> f32 {
         let Some(morph) = self.morph.as_ref().filter(|_| !cx.reduce_motion()) else {
             return 1.;
@@ -120,8 +120,9 @@ impl Placement {
         motion::EMPHASIZED_OUT.sample(part.min(1.))
     }
 
-    /// Whether it still moves. What it was before is forgotten when it has
-    /// come, and nothing of that is seen after `faded` either.
+    /// Whether the size animation is still running. Once it has finished and
+    /// `faded` has passed, nothing of the old content is visible any more and
+    /// `morph` is cleared.
     pub fn moves(&mut self, faded: Duration, cx: &App) -> bool {
         if self.come(cx) < 1. {
             return true;
@@ -131,7 +132,7 @@ impl Placement {
         false
     }
 
-    /// The card at this moment.
+    /// The frame and slot at this point of the animation.
     pub fn current(&self, cx: &App) -> (Frame, Slot) {
         let part = self.come(cx);
         match &self.morph {
@@ -147,7 +148,7 @@ impl Placement {
         }
     }
 
-    /// The same on the desktop.
+    /// The current rectangle of the card on the desktop.
     pub fn on_desktop(&self, scale: f32, cx: &App) -> RECT {
         let (frame, slot) = self.current(cx);
         let part = slot.part(frame.size, scale);
@@ -160,8 +161,8 @@ impl Placement {
         }
     }
 
-    /// Whether a place on the desktop is in the part of the window that is
-    /// there. In it is more than the card: its shadow, and what is open.
+    /// Whether a point on the desktop is in the visible region of the window.
+    /// Besides the card, that includes its shadow and open popups.
     pub fn takes(&self, at: POINT) -> bool {
         let all = self.handle.rect();
         let inside = POINT {
@@ -171,7 +172,7 @@ impl Placement {
         self.parts.iter().any(|part| contains(*part, inside))
     }
 
-    /// What the card and its shadow take of the window, on all of its way.
+    /// The area that the card and its shadow cover during the whole animation.
     fn around_card(&self, scale: f32) -> RECT {
         let there = self.slot.part(self.frame.size, scale);
         let all = match &self.morph {
@@ -187,16 +188,16 @@ impl Placement {
         around(all, physical(MARGIN, scale))
     }
 
-    /// Limits the window to what is seen of it: the card and what is open. Call
-    /// while it is painted.
+    /// Limits the window to its visible parts: the card and open popups. Call
+    /// this while painting.
     pub fn limit(&mut self, open: impl IntoIterator<Item = Bounds<Pixels>>, scale: f32, cx: &App) {
-        // It is drawn in two places, of which only the old one is to be seen.
+        // While the card is drawn twice, only the old position may be visible.
         if self.second.is_some() || !self.is_shown {
             return;
         }
         let mut parts = vec![self.around_card(scale)];
         if let Some(Grip::Stretching { is_ready: true, .. }) = &self.grip {
-            // All that it can become, instead of a new part for every step.
+            // Use the whole window, instead of a new region for every step.
             let all = frame::physical_size(ROOM, scale);
             parts = vec![RECT {
                 right: all.x,
@@ -221,7 +222,7 @@ impl Placement {
         }
     }
 
-    /// What of the window is on the screen, for menus to stay in.
+    /// The part of the window that is on the screen, to keep menus inside it.
     pub fn on_screen(&self, scale: f32) -> Bounds<Pixels> {
         let all = self.handle.rect();
         let part = self.slot.part(self.frame.size, scale);
@@ -238,8 +239,8 @@ impl Placement {
         )
     }
 
-    /// Finds the place for a window that is not shown yet, where the card was
-    /// when it was closed: where the window goes, and what is seen of it.
+    /// Places the card of a window that is not shown yet where it was when it
+    /// was last closed. Returns the window rectangle and its visible region.
     pub fn first(&mut self, scale: f32, cx: &mut App) -> (RECT, Vec<RECT>) {
         let remembered = &services(cx).settings.read(cx).remembered;
         let place = remembered.mini_player.as_ref().map(|place| POINT {
@@ -272,16 +273,16 @@ impl Placement {
         (self.slot.window(card, scale), self.parts.clone())
     }
 
-    /// It has its place, and is seen there from now on.
+    /// Marks the card as visible, once the window is in its place.
     pub fn show(&mut self) {
         self.is_shown = true;
     }
 
-    // -------------------------------------------------------- another size
+    // ----------------------------------------------------------- resizing
 
-    /// Gives the card the form it is to have now. Says whether that is another.
+    /// Switches the card to `layout`. Returns whether that is a new layout.
     pub fn lay_out(&mut self, layout: Layout, scale: f32, cx: &mut Context<Self>) -> bool {
-        // What a hand holds keeps its form until it is let go.
+        // Keep the layout while the card is being dragged or resized.
         if layout == self.next.unwrap_or(self.layout) || self.grip.is_some() {
             return false;
         }
@@ -316,7 +317,7 @@ impl Placement {
         if stands {
             arrive(self, slot.away(card, to, scale), cx);
         } else {
-            // It waits where it is until the window has moved.
+            // Keep the card in place until the window has moved.
             self.morph = None;
             self.frame = from;
             self.slot = seen;
@@ -327,16 +328,16 @@ impl Placement {
         true
     }
 
-    /// Everything in the window has another scale now. The card stays in the
-    /// corner of the screen that it is nearest to. Says where the window goes
-    /// for that, and what is seen of it.
+    /// Applies a new scale to everything in the window. The card changes its
+    /// size as in [`frame::resized`]. Returns the new window rectangle and its
+    /// visible region.
     pub fn rescale(
         &mut self,
         before: f32,
         scale: f32,
         cx: &mut Context<Self>,
     ) -> Option<(RECT, Vec<RECT>)> {
-        // [`first`](Self::first) does it.
+        // [`first`](Self::first) takes care of it.
         if !self.is_shown {
             return None;
         }
@@ -357,18 +358,18 @@ impl Placement {
         Some((self.slot.window(to, scale), self.parts.clone()))
     }
 
-    /// Whether the window is there.
+    /// Whether the window is already at this position.
     fn hangs(&self, at: RECT) -> bool {
         let now = self.handle.rect();
         (now.left, now.top) == (at.left, at.top)
     }
 
-    /// Has the card hang in another corner of the window, for a card that is
-    /// going to `to`, or stays. It does not move on screen. The window and its
-    /// picture do not change at the same time by themselves, so the card is
-    /// drawn in both places before the window goes from one to the other. A
-    /// large one would lie over itself: there the two have to come together.
-    /// `then` is told how far the card is from `to`.
+    /// Anchors the card to another corner of the window without moving it on
+    /// screen. `to` is where the card goes next, or `None` if it stays. The
+    /// position of the window and its content do not change at the same time, so
+    /// the card is drawn at both positions before the window moves. If these
+    /// overlap, as with a large card, the window is redrawn and moved in one
+    /// step instead. `then` receives the offset of the card from `to`.
     fn move_window(
         &mut self,
         slot: Slot,
@@ -413,7 +414,7 @@ impl Placement {
         });
     }
 
-    /// Remembers where the card is.
+    /// Saves the position of the card.
     fn placed(&self, card: RECT, cx: &mut App) {
         let place = Place {
             x: card.left as f32,
@@ -423,7 +424,8 @@ impl Placement {
         set_mini_place(Some(card), cx);
     }
 
-    /// Has it hang in the corner it is to grow from next, after it was moved.
+    /// Saves the position of the card after it was moved, and anchors it to the
+    /// corner that it should grow from next.
     fn settle(&mut self, scale: f32, cx: &mut Context<Self>) {
         let card = self.on_desktop(scale, cx);
         self.placed(card, cx);
@@ -433,7 +435,7 @@ impl Placement {
         }
     }
 
-    /// Brings a card back that is not on any screen now.
+    /// Moves the card back if it is no longer on any screen.
     pub fn come_back(&mut self, scale: f32, cx: &mut Context<Self>) {
         let card = self.on_desktop(scale, cx);
         let kept = kept_within(card, work_around(card));
@@ -444,15 +446,15 @@ impl Placement {
         }
     }
 
-    // ------------------------------------------------------------ by hand
+    // ----------------------------------------------------------- dragging
 
-    /// A hand takes the card at a place of the window, to move it.
+    /// Starts dragging the card from a position in the window.
     pub fn grab(&mut self, at: Point<Pixels>, is_second: bool, scale: f32, cx: &mut Context<Self>) {
         if self.next.is_some() {
             return;
         }
         let at = self.handle.on_desktop(at, scale);
-        // It is where it was going.
+        // Skip to the end of the animation.
         self.morph = None;
         self.grip = Some(Grip::Moving {
             drag: Drag::begin(self.on_desktop(scale, cx), at),
@@ -461,7 +463,7 @@ impl Placement {
         cx.notify();
     }
 
-    /// The same by its edges, for another size.
+    /// Starts resizing the card by these edges.
     pub fn stretch(&mut self, edges: Edges, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) {
         if self.next.is_some() {
             return;
@@ -485,7 +487,7 @@ impl Placement {
         cx.notify();
     }
 
-    /// The hand that holds it is elsewhere.
+    /// Handles pointer movement while the card is held.
     pub fn follow(&mut self, at: Point<Pixels>, scale: f32, cx: &mut Context<Self>) {
         let at = self.handle.on_desktop(at, scale);
         let card = self.on_desktop(scale, cx);
@@ -499,7 +501,7 @@ impl Placement {
                 later(cx, move || put(handle, place));
                 if self.guide.is_none() && dragged.is_centered {
                     self.guide = Guide::new(cx.theme().accent)
-                        .inspect_err(|error| log::warn!("there is no line to show: {error}"))
+                        .inspect_err(|error| log::warn!("failed to create the guide: {error}"))
                         .ok();
                 }
                 if let Some(guide) = &self.guide {
@@ -525,7 +527,7 @@ impl Placement {
         }
     }
 
-    /// The hand lets go.
+    /// Handles the release of the card.
     pub fn put_down(&mut self, scale: f32, cx: &mut Context<Self>) -> LetGo {
         if let Some(guide) = &self.guide {
             guide.hide();
@@ -567,7 +569,7 @@ pub fn put(handle: Handle, at: RECT) {
         y: at.top,
     };
     if let Err(error) = handle.place(place, size_of_rect(at)) {
-        log::warn!("the mini player is in the wrong place: {error}");
+        log::warn!("failed to position the mini player: {error}");
     }
 }
 
@@ -577,12 +579,12 @@ pub fn put_drawn(handle: Handle, at: RECT) {
         y: at.top,
     };
     if let Err(error) = handle.place_drawn(place, size_of_rect(at)) {
-        log::warn!("the mini player is in the wrong place: {error}");
+        log::warn!("failed to position the mini player: {error}");
     }
 }
 
 pub fn limit(handle: Handle, parts: &[RECT]) {
     if let Err(error) = handle.set_parts(parts) {
-        log::warn!("the mini player takes the wrong part of the screen: {error}");
+        log::warn!("failed to set the visible region of the mini player: {error}");
     }
 }

@@ -1,4 +1,4 @@
-//! The cards with the items of a section.
+//! Draws the groups of a section as cards.
 
 use gpui::{
     AnyElement, Bounds, Context, ElementId, FontWeight, IntoElement, Pixels, SharedString, Window,
@@ -161,7 +161,8 @@ impl SettingsLayer {
             .child(
                 div()
                     .when(item.is_dim, |content| {
-                        // The keyboard still comes by, but presses nothing.
+                        // Focus can still move through the item with Tab, but
+                        // other keys do nothing.
                         content.opacity(0.4).capture_key_down(|event, _, cx| {
                             if !matches!(event.keystroke.key.as_str(), "tab" | "escape") {
                                 cx.stop_propagation();
@@ -170,7 +171,7 @@ impl SettingsLayer {
                     })
                     .child(content)
                     .when(item.is_dim, |content| {
-                        // Over the controls, so that none of them is pressed. The
+                        // Covers the controls so that they cannot be clicked. The
                         // wheel still scrolls the page.
                         let cover = div().absolute().inset_0();
                         content.child(cover.block_mouse_except_scroll())
@@ -180,7 +181,7 @@ impl SettingsLayer {
             .children(reveal)
     }
 
-    /// Scrolls until what it lies on can be seen.
+    /// Scrolls the item it is placed in into view after keyboard navigation.
     fn reveal(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         const AROUND: f32 = 12.;
         let (scroll, tabbed, this) = (self.scroll.clone(), self.tabbed.clone(), cx.weak_entity());
@@ -209,7 +210,7 @@ impl SettingsLayer {
         .inset_0()
     }
 
-    /// Shows up under the pointer, before the control.
+    /// The reset button in front of the control, visible on hover.
     fn undo(&self, item: &Item) -> impl IntoElement + use<> {
         let (settings, undo) = (item.settings.clone(), item.undo.clone());
         let button = IconButton::new(
@@ -234,9 +235,10 @@ impl SettingsLayer {
             .child(button)
     }
 
-    /// Brings what was looked for into view, and lights it up for a while.
+    /// Scrolls the item that was searched for into view and highlights it for a
+    /// while.
     fn lit(&self, jump: &Jump, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // It stays for a good half of the time, then it goes faster and faster.
+        // Stays fully visible for just over half the time, then fades out.
         const STAYS: f32 = 0.55;
         let gone = if !jump.is_lit {
             1.
@@ -251,7 +253,7 @@ impl SettingsLayer {
         let this = cx.weak_entity();
         div()
             .absolute()
-            // Off the edges of the card, whose corners are round.
+            // Keeps clear of the rounded corners of the card.
             .inset(px(4.))
             .rounded(theme.radius_md)
             .opacity(1. - gone)
@@ -277,7 +279,7 @@ impl SettingsLayer {
                         let mut offset = scroll.offset();
                         offset.y = (offset.y - off).clamp(-scroll.max_offset().y, px(0.));
                         scroll.set_offset(offset);
-                        // What is drawn now is where it was.
+                        // This frame still uses the old scroll offset.
                         window.on_next_frame(move |_, cx| {
                             let _ = this.update(cx, |_, cx| cx.notify());
                         });

@@ -1,57 +1,57 @@
-//! Where the row of covers is while it is turned, by a spring or by a hand.
+//! Position of the row of covers while a spring or a drag moves it.
 
 use std::time::{Duration, Instant};
 
 use super::super::spring::Spring;
 
-/// Of the spring that turns the covers: there after some four tenths of a
-/// second.
+/// Stiffness of the spring that turns the covers. It settles after about 0.4
+/// seconds.
 const PULL: f32 = 13.;
-/// How fast the colours follow, per second. They are a moment behind, so that
-/// turning through several covers does not flash.
+/// How fast the colors follow, per second. They lag slightly, so that turning
+/// through several covers does not flash.
 const COLOR_RATE: f32 = 9.;
-/// Farther than this it is a drag and no click.
+/// A press that moves farther than this is a drag instead of a click.
 const DRAG: f32 = 6.;
-/// Who holds still for so long before letting go does not throw it.
+/// If the pointer rests this long before the release, the row is not thrown.
 const HELD: Duration = Duration::from_millis(90);
-/// How far a throw carries, as a time at its speed.
+/// How far a throw carries the row, in seconds at the release speed.
 const THROW: f32 = 0.18;
-/// Two notches of the wheel closer than this turn one cover.
+/// Wheel notches closer together than this turn only one cover.
 const NOTCH: Duration = Duration::from_millis(170);
 const TURN: f32 = 40.;
 
-/// The pointer is down on the covers.
+/// An active pointer press on the covers.
 struct Press {
     x: f32,
-    /// Where the row was then.
+    /// Position of the row when the press started.
     from: f32,
     last: (f32, Instant),
-    /// Covers a second.
+    /// Covers per second.
     speed: f32,
     moved: bool,
 }
 
-/// What the wheel turned by so far without turning a cover.
+/// Wheel movement accumulated since a cover was last turned.
 #[derive(Default)]
 struct Wheel {
     turned: Option<Instant>,
     sum: (f32, f32),
 }
 
-/// What it was when the pointer was let go of.
+/// How a press on the covers ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Release {
     Click,
-    /// It goes on to this one, which may be past the ends.
+    /// The index to move to, which may be past either end.
     Drag(isize),
 }
 
 #[derive(Default)]
 pub struct Turning {
-    /// 0 is the first cover in front, 1.5 is halfway from the second to the
-    /// third.
+    /// 0 means that the first cover is in front, 1.5 is halfway between the
+    /// second and the third.
     at: Spring,
-    /// How much of the colours of each the page shows.
+    /// Weight of each item's colors in the page background.
     mix: Vec<f32>,
     press: Option<Press>,
     wheel: Wheel,
@@ -66,21 +66,21 @@ impl Turning {
         &self.mix
     }
 
-    /// The covers at both sides of where it is, and how far it is from the
-    /// first of them to the second.
+    /// Returns the index of the cover to the left of the current position, and
+    /// the progress from there to the next cover, from 0 to 1.
     pub fn between(&self) -> (usize, f32) {
         let first = self.at.x.floor().max(0.);
         (first as usize, (self.at.x - first).clamp(0., 1.))
     }
 
-    /// Nothing moves: this one of so many is in front.
+    /// Stops all motion, with cover `front` of `count` in front.
     pub fn rest(&mut self, front: usize, count: usize) {
         self.at = Spring::at(front as f32);
         self.mix = (0..count).map(|at| f32::from(at == front)).collect();
     }
 
-    /// Goes on for a time towards the one in front, or stays in the hand.
-    /// Whether something still moves.
+    /// Advances the animation towards `front` by `time` seconds. During a drag
+    /// only the colors change. Returns whether something is still moving.
     pub fn advance(&mut self, front: usize, time: f32) -> bool {
         let held = self.is_held();
         let moves = !held && self.at.step(front as f32, PULL, time, 0.0008);
@@ -121,13 +121,13 @@ impl Turning {
         self.press.is_some()
     }
 
-    /// It follows the pointer.
+    /// Whether the row is being dragged.
     pub fn is_held(&self) -> bool {
         self.press.as_ref().is_some_and(|press| press.moved)
     }
 
-    /// The pointer is at `x`, and it is `step` from one cover to the next.
-    /// Whether the row went with it.
+    /// Moves the row with the pointer, which is at `x`. `step` is the distance
+    /// between two covers. Returns whether the row moved.
     pub fn drag(&mut self, x: f32, step: f32, now: Instant) -> bool {
         let last = self.mix.len().saturating_sub(1) as f32;
         let Some(press) = &mut self.press else {
@@ -142,7 +142,7 @@ impl Turning {
             press.from = self.at.x + far / step;
         }
         let at = press.from - far / step;
-        // Past either end it follows a third of the way.
+        // Past either end, the row moves only a third as far as the pointer.
         self.at.x = if at < 0. {
             at / 3.
         } else if at > last {
@@ -170,7 +170,7 @@ impl Turning {
         Some(Release::Drag(to.round() as isize))
     }
 
-    /// What the wheel turns by, one way or the other, once it is enough.
+    /// Accumulates wheel movement. Returns 1 or -1 once it turns a cover.
     pub fn wheel(&mut self, (x, y): (f32, f32), now: Instant) -> Option<isize> {
         let is_soon = |turned: Instant| now.duration_since(turned) < NOTCH;
         if self.wheel.turned.is_some_and(is_soon) {
@@ -198,7 +198,7 @@ impl Turning {
 mod tests {
     use super::*;
 
-    /// Until then the page is drawn again and again.
+    /// The page keeps requesting frames until the row has settled.
     #[test]
     fn it_comes_to_rest_on_the_one_in_front() {
         let mut turning = Turning::default();

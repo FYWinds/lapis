@@ -1,4 +1,4 @@
-//! How the pages look, how fast things move, and what time it is on them.
+//! Options for the appearance, the animation speed and the current time.
 
 use std::{cell::Cell, rc::Rc};
 
@@ -11,13 +11,13 @@ use lapis_ui::{clock, motion};
 use super::{Named, OFF_AND_ON, deeds, setting};
 use crate::onboarding;
 
-/// What moves is hard to judge at its own pace.
+/// Slows down all animations so that they can be inspected.
 pub fn offer_pace(cx: &mut App) {
     let pace = Rc::new(Cell::new(1));
     let now = pace.clone();
     let choice = Choice::of(
         "pace",
-        "动画快慢",
+        "动画速度",
         &[
             (1, "normal", "原速"),
             (8, "slow", "慢 8 倍"),
@@ -29,13 +29,13 @@ pub fn offer_pace(cx: &mut App) {
             motion::set_pace(times);
         },
     );
-    lapis_devtools::offer(cx, choice.note("所有动画一起变慢，好看清中间的样子"));
+    lapis_devtools::offer(cx, choice.note("放慢所有动画，便于观察中间过程"));
 }
 
 pub fn offer(cx: &mut App) {
     setting(
         "home",
-        "首页的样子",
+        "首页样式",
         &[
             (Home::Cover, "covers", "封面"),
             (Home::Today, "today", "今天"),
@@ -49,7 +49,7 @@ pub fn offer(cx: &mut App) {
         "动画",
         &[
             (Motion::System, "system", "跟随系统"),
-            (Motion::Full, "full", "都有"),
+            (Motion::Full, "full", "完整"),
             (Motion::Reduced, "reduced", "减少"),
         ],
         |settings| &mut settings.appearance.motion,
@@ -80,7 +80,7 @@ pub fn offer(cx: &mut App) {
         "lyric-font",
         "歌词字体",
         &[
-            (LyricFont::Interface, "interface", "跟界面一样"),
+            (LyricFont::Interface, "interface", "跟随界面"),
             (LyricFont::Song, "song", "宋体"),
             (LyricFont::Kai, "kai", "楷体"),
             (LyricFont::FangSong, "fangsong", "仿宋"),
@@ -98,9 +98,9 @@ pub fn offer(cx: &mut App) {
     );
     deeds(
         "first-start",
-        "首次启动",
-        "和设置里的是同一个",
-        &[(false, "none", "照旧"), (true, "again", "重新走一遍")],
+        "首次设置",
+        "与设置中的“重新运行首次设置”相同",
+        &[(false, "none", "不操作"), (true, "again", "重新运行")],
         |again, cx| {
             if again {
                 onboarding::open_again(cx);
@@ -111,8 +111,8 @@ pub fn offer(cx: &mut App) {
     offer_time(cx);
 }
 
-/// What the clock is told to say: another hour of the day, and so many days
-/// later.
+/// Overrides the clock: sets the hour of the day and moves the date ahead by
+/// `days`.
 #[derive(Debug, Clone, Copy, Default)]
 struct Time {
     hour: Option<i8>,
@@ -127,7 +127,7 @@ impl Time {
             None => Ok(now.clone()),
         };
         let then = then.and_then(|then| then.checked_add(self.days.days()));
-        // Fails only at the end of time.
+        // Only fails if the date is out of range.
         clock::set_ahead(
             then.map_or_else(|_| Default::default(), |then| then.duration_since(&now)),
         );
@@ -139,9 +139,9 @@ fn offer_time(cx: &mut App) {
     let (now, then) = (time.clone(), time.clone());
     let choice = Choice::of(
         "hour",
-        "现在几点",
+        "当前时间",
         &[
-            (None, "clock", "看钟"),
+            (None, "clock", "系统时间"),
             (Some(8), "8", "8:40"),
             (Some(14), "14", "14:40"),
             (Some(21), "21", "21:40"),
@@ -153,7 +153,7 @@ fn offer_time(cx: &mut App) {
             then.get().tell();
         },
     );
-    lapis_devtools::offer(cx, choice.note("首页的问候和推荐跟着它变，回到首页时才换"));
+    lapis_devtools::offer(cx, choice.note("影响首页的问候和推荐，回到首页时更新"));
     let now = time.clone();
     const DAYS: [Named<i64>; 3] = [
         (0, "today", "今天"),
@@ -162,7 +162,7 @@ fn offer_time(cx: &mut App) {
     ];
     let choice = Choice::of(
         "day",
-        "现在哪天",
+        "当前日期",
         &DAYS,
         move |_| now.get().days,
         move |days, _| {
@@ -172,6 +172,6 @@ fn offer_time(cx: &mut App) {
     );
     lapis_devtools::offer(
         cx,
-        choice.note("页面上写的多久前和每天的推荐跟着它变，假数据里的时间不变"),
+        choice.note("影响页面上的相对时间和每日推荐，模拟数据中的时间不变"),
     );
 }

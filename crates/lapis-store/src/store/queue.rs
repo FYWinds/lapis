@@ -7,15 +7,15 @@ use crate::Reply;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedQueue {
-    /// Exactly what was saved.
+    /// The data exactly as it was saved.
     pub data: Vec<u8>,
-    /// In the current track.
+    /// Position in the current track.
     pub position: Duration,
 }
 
 impl Profile {
-    /// For when the queue is another one, or goes on to another track. In
-    /// between, [`Self::save_position`] is enough.
+    /// Must be called when the queue or the current track changes. In between,
+    /// [`Self::save_position`] is enough.
     pub fn save_queue(&self, data: Vec<u8>, position: Duration) -> Reply<()> {
         self.run(move |file, owner| {
             let change = file.transaction()?;
@@ -29,8 +29,8 @@ impl Profile {
         })
     }
 
-    /// Cheap, however long the queue is. It belongs to the queue that was saved
-    /// last.
+    /// Fast, regardless of the length of the queue. The position belongs to the
+    /// queue that was saved last.
     pub fn save_position(&self, position: Duration) -> Reply<()> {
         self.run(move |file, owner| {
             file.prepare_cached("REPLACE INTO queue_positions VALUES (?, ?)")?

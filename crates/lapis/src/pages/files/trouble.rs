@@ -1,4 +1,5 @@
-//! What a scan could not make sense of. Three kinds, each with what cures it.
+//! Problems found by a scan: missing, unnamed and unplayable files, each with a
+//! way to fix them.
 
 use std::sync::Arc;
 
@@ -23,13 +24,13 @@ use crate::text::{common, files_rows, files_trouble as text};
 use crate::words;
 
 const SIDE: f32 = 40.;
-/// Of each kind only so many show at first.
+/// Maximum number of songs per section before it is expanded.
 const FEW: usize = 4;
-/// A library where thousands went is one whose folder was moved: a look at
-/// some of them tells as much as all.
+/// Maximum number of songs in an expanded section. Thousands of missing files
+/// usually mean that a folder was moved, and listing them all would not help.
 const MOST: usize = 200;
 
-/// The songs that need attention, kept until there are others.
+/// The songs that need attention, cached until the library changes.
 pub struct Trouble {
     pub missing: Vec<Arc<LocalSong>>,
     pub unnamed: Vec<Arc<LocalSong>>,
@@ -54,7 +55,7 @@ impl Trouble {
     }
 }
 
-/// Which of the three show all they have.
+/// A section of the page, used to track which ones are expanded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Missing,
@@ -144,7 +145,7 @@ impl Block<'_> {
     }
 }
 
-/// The button that asks the service about all files without a name.
+/// The button that asks the service to identify all unnamed files.
 fn name_all(library: &Shelf, unnamed: &[Arc<LocalSong>], cx: &App) -> AnyElement {
     let theme = cx.theme();
     if let Some((done, all)) = library.naming() {
@@ -269,7 +270,7 @@ pub fn view(
         .into_any_element()
 }
 
-/// Says no more about files that do not play.
+/// Stops listing files that do not play. The files stay on the disk.
 fn ignore(songs: &[Arc<LocalSong>], cx: &mut App) {
     let ids: Vec<FileId> = songs.iter().map(|song| song.id).collect();
     let answer = services(cx).engine.local().remove(ids.clone(), false);

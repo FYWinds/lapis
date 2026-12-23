@@ -1,7 +1,8 @@
-//! What the service's client writes into a file to know its song again: a line
-//! of text in the comment tag, or in front of the sound of an `.ncm` file.
+//! The note that the official client writes into a file to recognize its song
+//! later. It is a line of text in the comment tag, or before the audio in an
+//! `.ncm` file.
 //!
-//! Anybody can write one, so it is a hint and no proof.
+//! Anyone can write such a note, so it is only a hint.
 
 use std::{
     sync::{Arc, LazyLock},
@@ -21,11 +22,11 @@ use crate::ncm::{fixed_key, open_blocks, seal_blocks};
 const MARK: &str = "163 key(Don't modify):";
 static KEY: LazyLock<[u8; 16]> = LazyLock::new(|| fixed_key("IzE0bGprXyFcXSYwVTwnKA=="));
 
-/// The content of such a line.
+/// The decrypted content of a note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
     pub kind: NoteKind,
-    /// As it was written.
+    /// The original JSON text.
     pub json: String,
 }
 
@@ -33,7 +34,7 @@ pub struct Note {
 pub enum NoteKind {
     Song,
     Episode,
-    /// A video, or something newer than this client.
+    /// A video, or a kind that was added later.
     Other(String),
 }
 
@@ -42,7 +43,7 @@ impl Note {
         text.starts_with(MARK)
     }
 
-    /// `None` for any other text, and for a note that was cut off or changed.
+    /// Returns `None` for any other text, and for a truncated or modified note.
     pub fn parse(text: &str) -> Option<Self> {
         let sealed = text.strip_prefix(MARK)?.trim_end_matches(['\0', ' ']);
         let plain = open_blocks(&KEY, STANDARD.decode(sealed).ok()?)?;
@@ -58,7 +59,7 @@ impl Note {
         })
     }
 
-    /// The line to be written.
+    /// Returns the encrypted line to write into the file.
     pub fn text(&self) -> String {
         let kind = match &self.kind {
             NoteKind::Song => "music",
@@ -73,7 +74,7 @@ impl Note {
         text
     }
 
-    /// For the file of a song. `sealed` is for the note inside an `.ncm` file.
+    /// Creates the note for a song. `sealed` means that it goes into an `.ncm` file.
     pub fn of_song(song: &Song, label: &Label, file: &FileFacts, sealed: bool) -> Self {
         let json = to_json(&SongNote {
             music_id: song.id.to_string(),
@@ -103,7 +104,7 @@ impl Note {
         }
     }
 
-    /// For the file of an episode.
+    /// Creates the note for an episode.
     pub fn of_episode(
         episode: &Episode,
         label: &Label,
@@ -146,8 +147,8 @@ impl Note {
         }
     }
 
-    /// The song that is meant. Files of all ages have different fields, with
-    /// numbers as text or as numbers.
+    /// Returns the song that the note describes. Older files have different fields,
+    /// and numbers can be strings.
     pub fn song(&self) -> Option<NotedSong> {
         if self.kind != NoteKind::Song {
             return None;
@@ -176,7 +177,7 @@ impl Note {
             duration: Duration::from_millis(number(&json["duration"]).unwrap_or(0)),
             quality: number(&json["bitrate"]).and_then(nominal_quality),
             md5: json["mp3DocId"].as_str().map(Into::into),
-            // Zero says that it is not known.
+            // Zero means that the gain is unknown.
             gain: json["volumeDelta"]
                 .as_f64()
                 .filter(|gain| *gain != 0.0)
@@ -184,7 +185,7 @@ impl Note {
         })
     }
 
-    /// The episode that is meant.
+    /// Returns the episode that the note describes.
     pub fn episode(&self) -> Option<Episode> {
         if self.kind != NoteKind::Episode {
             return None;
@@ -223,7 +224,7 @@ impl Note {
     }
 }
 
-/// The song a note tells about. What is missing is empty or zero.
+/// The song described by a note. Missing values are empty or zero.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotedSong {
     pub id: SongId,
@@ -231,29 +232,29 @@ pub struct NotedSong {
     pub artists: Arc<[ArtistRef]>,
     pub album: AlbumRef,
     pub duration: Duration,
-    /// What the service called it, if that was written down.
+    /// The quality level of the service, if it was saved.
     pub quality: Option<Quality>,
-    /// Of the file as the service sent it, before anything was written into it.
+    /// The checksum of the original file, before any tags were written.
     pub md5: Option<Arc<str>>,
     /// Loudness correction in dB.
     pub gain: Option<f32>,
 }
 
-/// What goes into a note about the file itself.
+/// Information about the file itself that is part of a note.
 #[derive(Debug, Clone, Copy)]
 pub struct FileFacts<'a> {
     /// Bits per second; see [`nominal_bitrate`].
     pub bitrate: u32,
-    /// Before anything was written into it.
+    /// The checksum before any tags were written.
     pub md5: &'a str,
-    /// The extension.
+    /// The file extension.
     pub format: &'a str,
     /// Loudness correction in dB.
     pub gain: Option<f32>,
 }
 
-/// The numbers the service uses for the qualities, in their order. They are not
-/// the real bit rates.
+/// The values that the service uses for the quality levels, in order. They are not
+/// the actual bit rates.
 const NOMINAL: [(Quality, u32); 10] = [
     (Quality::Standard, 128_000),
     (Quality::Higher, 192_000),
@@ -301,10 +302,10 @@ fn address(artwork: &Artwork) -> &str {
 }
 
 fn to_json(note: &impl Serialize) -> String {
-    serde_json::to_string(note).expect("texts and numbers only")
+    serde_json::to_string(note).expect("the note only contains strings and numbers")
 }
 
-/// Without a value it is zero, and whole numbers have no fraction.
+/// Writes a missing value as zero, and whole numbers without a fraction.
 fn gain<S: Serializer>(gain: &Option<f32>, to: S) -> Result<S::Ok, S::Error> {
     let gain = gain.unwrap_or(0.0);
     if gain.fract() == 0.0 {
@@ -313,7 +314,7 @@ fn gain<S: Serializer>(gain: &Option<f32>, to: S) -> Result<S::Ok, S::Error> {
     to.serialize_f32(gain)
 }
 
-// The fields in the order that the service's client writes them in.
+// The fields are in the same order as in the official client.
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

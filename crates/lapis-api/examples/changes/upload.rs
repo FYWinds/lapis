@@ -1,4 +1,5 @@
-//! A made-up sound that goes into the cloud drive and out again.
+//! A generated sound file that is uploaded to the cloud drive and deleted
+//! again.
 
 use std::{
     f32::consts::TAU,
@@ -20,23 +21,23 @@ const FILES: &str = "read   /api/v1/cloud/get            (every page)";
 const NAME: &str = "lapis test.wav";
 const RATE: u32 = 44_100;
 const NOTES: usize = 12;
-/// Of one note, in samples.
+/// Length of one note, in samples.
 const NOTE: usize = RATE as usize / 2;
 
 pub const STEPS: [Step; 4] = [
     Step {
-        what: "Look at the cloud drive",
+        what: "Check the cloud drive",
         requests: &[FILES, DEVICES],
         run: Walk::look_at_drive,
     },
     Step {
-        what: "Make up six seconds of sound and upload them as \"lapis test\"",
+        what: "Generate six seconds of sound and upload them as \"lapis test\"",
         requests: &[
             "read   /api/pc/version",
             "read   /api/v1/cloud/get            (first page)",
             "CHANGE /api/cloud/upload/check",
             "CHANGE /api/whale/token/alloc",
-            "CHANGE the file itself              to the storage named there; not kept apart",
+            "CHANGE the file itself              to the assigned storage, without pauses",
             "CHANGE /api/upload/cloud/info/v2",
             "read   /api/v1/cloud/music/status   until it is ready",
             "CHANGE /api/cloud/pub/v2",
@@ -50,13 +51,13 @@ pub const STEPS: [Step; 4] = [
         run: Walk::unload,
     },
     Step {
-        what: "Look at the devices once more",
+        what: "Check the devices again",
         requests: &[DEVICES],
         run: |walk| walk.no_new_devices(),
     },
 ];
 
-/// The cloud drive as it was.
+/// The cloud drive before the test.
 #[derive(Default)]
 pub struct Drive {
     songs: Vec<SongId>,
@@ -64,7 +65,7 @@ pub struct Drive {
 }
 
 pub struct Sound {
-    /// Holds the file, and takes it along in the end.
+    /// Contains the file, and is deleted when this is dropped.
     dir: TempDir,
     size: u64,
     song: Option<SongId>,
@@ -98,7 +99,7 @@ impl Walk {
         );
         if files.iter().any(is_ours) {
             return Err(format!(
-                "there is a file called \"{TITLE}\" already; delete it by hand first"
+                "there is already a file called \"{TITLE}\"; delete it manually first"
             )
             .into());
         }
@@ -129,14 +130,14 @@ impl Walk {
         while let Some(step) = wait(steps.next()) {
             match step? {
                 UploadStep::Sent(bytes) => println!("    {bytes} of {size} bytes"),
-                UploadStep::Processing => println!("    the service looks at it"),
+                UploadStep::Processing => println!("    the service is processing it"),
                 UploadStep::Done(file) => done = Some(*file),
             }
         }
         self.no_alarm()?;
-        let done = done.ok_or("the upload ended without a word")?;
+        let done = done.ok_or("the upload ended without a result")?;
         println!(
-            "    it was {} with a song of the catalogue",
+            "    it was {} with a song in the catalog",
             if done.matched {
                 "MATCHED"
             } else {
@@ -149,17 +150,17 @@ impl Walk {
 
         let (files, space) = self.files()?;
         let mut found = files.iter().filter(|file| is_ours(file));
-        let file = found.next().ok_or("NOT SO: it is in the drive")?;
-        expect(found.next().is_none(), "it is in the drive, once")?;
+        let file = found.next().ok_or("FAILED: it is in the drive")?;
+        expect(found.next().is_none(), "it is in the drive exactly once")?;
         expect(
             file.song.id == done.song.id && file.size == size,
-            "its number and size are right",
+            "its ID and size are right",
         )?;
         let others = files.iter().filter(|file| !is_ours(file));
         let others: Vec<SongId> = others.map(|file| file.song.id).collect();
         expect(
             others == self.before.drive.songs,
-            "the other files are the same",
+            "the other files are unchanged",
         )?;
         println!(
             "    {} bytes used now, {} before",
@@ -167,7 +168,7 @@ impl Walk {
         );
         expect(
             space.used > self.before.drive.used,
-            "there is less room than before",
+            "more space is used than before",
         )
     }
 
@@ -180,11 +181,11 @@ impl Walk {
         let songs: Vec<SongId> = files.iter().map(|file| file.song.id).collect();
         expect(
             songs == self.before.drive.songs,
-            "the files are those from before",
+            "the files are the same as before",
         )?;
         expect(
             space.used == self.before.drive.used,
-            "there is as much room as before",
+            "the used space is the same as before",
         )?;
         self.undos.pop();
         self.sound = None;
@@ -193,8 +194,8 @@ impl Walk {
 }
 
 impl Sound {
-    /// Another melody every time: the service does not ask for a file it has
-    /// seen already.
+    /// Generates a different melody every time, because the service does not
+    /// request a file it already has.
     fn make() -> io::Result<Self> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -202,7 +203,7 @@ impl Sound {
         let mut state = now.as_nanos() as u64 | 1;
         let mut samples = Vec::with_capacity(NOTES * NOTE * 2);
         for _ in 0..NOTES {
-            // Xorshift: any melody will do.
+            // Xorshift is random enough for a melody.
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
@@ -221,7 +222,7 @@ impl Sound {
         file.extend_from_slice(&(36 + length).to_le_bytes());
         file.extend_from_slice(b"WAVEfmt ");
         file.extend_from_slice(&16_u32.to_le_bytes());
-        // Plain samples, one channel.
+        // PCM, one channel.
         file.extend_from_slice(&[1, 0, 1, 0]);
         file.extend_from_slice(&RATE.to_le_bytes());
         file.extend_from_slice(&(RATE * 2).to_le_bytes());

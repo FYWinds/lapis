@@ -40,7 +40,7 @@ fn new_tags(vectors: &Value) -> NewTags<'_> {
     }
 }
 
-/// The same file without tags, and with the room that they take.
+/// The same file without tags, with padding of the same size instead.
 fn bare_flac(labelled: &[u8]) -> Vec<u8> {
     let vendor = b"reference libFLAC 1.3.2 20170101";
     let mut bare = labelled[..42].to_vec();
@@ -70,7 +70,7 @@ fn files_become_what_the_service_makes_of_them() {
     let expected = bytes(&vectors["flac"]["file"]);
     assert_eq!(labelled(&bare_flac(&expected), &whole("flac")), expected);
 
-    // What goes into an `.ncm` file has neither a note nor a cover.
+    // The audio in an `.ncm` file has neither a note nor a cover.
     let expected = bytes(&vectors["ncm"]["inner"]);
     assert_eq!(labelled(&bare_flac(&expected), &tags), expected);
 }

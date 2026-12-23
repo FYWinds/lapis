@@ -1,4 +1,4 @@
-//! Which page is open, and the way back to the ones before it.
+//! The current page and the back and forward history.
 
 use std::rc::Rc;
 
@@ -13,25 +13,25 @@ use crate::seams;
 use crate::services::services;
 use crate::shell::route::Route;
 
-/// Pages that are kept to go back to. Older ones are forgotten.
+/// Maximum number of pages in the back history. Older ones are dropped.
 const KEPT: usize = 50;
 
-/// What a page is to the shell around it. Its view fills the whole window and
-/// draws a [`PageFrame`](lapis_ui::PageFrame) with the scroll it names here.
+/// A page as the shell sees it. Its view fills the whole window and draws a
+/// [`PageFrame`](lapis_ui::PageFrame) with the scroll state from `scroll`.
 pub trait Page: Render + Sized {
     fn scroll(&self) -> &PageScroll;
 
-    /// What the top bar says once the page's title has scrolled away.
+    /// What the top bar shows once the page's title has scrolled out of view.
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline>;
 
-    /// One comes back to it after another page.
+    /// Called when the user goes back or forward to this page.
     fn returned(_this: &Entity<Self>, _cx: &mut App) {}
 
-    /// Leads to what plays, if it is somewhere on this page.
+    /// Scrolls to the current track, if it is on this page.
     fn show_playing(_this: &Entity<Self>, _cx: &mut App) {}
 
-    /// Shows another place in itself, one it has a part for. That is not a new
-    /// page, so it does not get into the history.
+    /// Switches to `route` within the page, for example to another tab, and
+    /// returns whether the page can show it. This adds no history entry.
     fn turn_to(_this: &Entity<Self>, _route: Route, _cx: &mut App) -> bool {
         false
     }
@@ -42,19 +42,19 @@ pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct Headline {
     pub title: Wording,
     pub cover: CoverArt,
-    /// It is what plays now.
+    /// Whether the page's content is playing.
     pub playing: bool,
-    /// What the play button beside it does.
+    /// Action of the play button next to the title.
     pub play: Option<Action>,
 }
 
-/// The side of the picture in a [`Headline`].
+/// Size of the cover in a [`Headline`].
 pub const HEADLINE_COVER: f32 = 26.;
 
 type HeadlineOf = Rc<dyn Fn(&mut Window, &mut App) -> Option<Headline>>;
 type TurnTo = Rc<dyn Fn(Route, &mut App) -> bool>;
 
-/// A page as the navigator keeps it.
+/// An open page with its type erased.
 #[derive(Clone)]
 pub struct OpenPage {
     pub route: Route,
@@ -92,11 +92,11 @@ impl OpenPage {
 pub struct Navigator {
     window: AnyWindowHandle,
     current: OpenPage,
-    /// The pages themselves, not only their names: one comes back to where one
-    /// was scrolled to, without asking for anything again.
+    /// Keeps the pages themselves, not only their routes, so that going back
+    /// restores the scroll position without new requests.
     back: Vec<OpenPage>,
     forward: Vec<OpenPage>,
-    /// Counts page changes, so each one plays the entrance again.
+    /// Counts page changes, so that each one replays the entrance animation.
     turns: usize,
     backwards: bool,
 }
@@ -105,7 +105,7 @@ struct Installed(Entity<Navigator>);
 
 impl Global for Installed {}
 
-/// Call while building the main window.
+/// Must be called while the main window is being built.
 pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Navigator> {
     let current = pages::open(route, window, cx);
     let navigator = cx.new(|_| Navigator::new(current, window));
@@ -118,7 +118,7 @@ pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Naviga
     navigator
 }
 
-/// Opens a page, remembering the one left behind.
+/// Opens a page and adds the current one to the back history.
 pub fn go(route: Route, cx: &mut App) {
     with_window(cx, move |this, window, cx| {
         if route == this.current.route {
@@ -141,8 +141,8 @@ pub fn go(route: Route, cx: &mut App) {
     });
 }
 
-/// Opens the page something is played from, unless it is there already, and
-/// shows where on it that is.
+/// Opens the page the current track is played from, unless it is already open,
+/// and scrolls to the track.
 pub fn show_playing(route: Route, cx: &mut App) {
     if installed(cx).is_some_and(|it| it.read(cx).current.route != route) {
         go(route, cx);
@@ -153,8 +153,8 @@ pub fn show_playing(route: Route, cx: &mut App) {
     });
 }
 
-/// Forgets the way here and opens a page, or the current one again, for a
-/// change of account.
+/// Clears the history and opens `route`, or reloads the current page if it is
+/// `None`. Used when the account changes.
 pub fn restart(route: Option<Route>, cx: &mut App) {
     with_window(cx, move |this, window, cx| {
         this.back.clear();
@@ -164,7 +164,7 @@ pub fn restart(route: Option<Route>, cx: &mut App) {
     });
 }
 
-/// Opens a page in place of the current one, if that is still `from`.
+/// Opens `to` in place of the current page, if that is still `from`.
 pub fn replace(from: Route, to: Route, cx: &mut App) {
     with_window(cx, move |this, window, cx| {
         if this.current.route == from {
@@ -174,21 +174,22 @@ pub fn replace(from: Route, to: Route, cx: &mut App) {
     });
 }
 
-/// Follows which page is open. `None` while the window is being built.
+/// Returns the navigator, to observe page changes. `None` while the window is
+/// being built.
 pub fn installed(cx: &App) -> Option<Entity<Navigator>> {
     cx.try_global::<Installed>()
         .map(|Installed(navigator)| navigator.clone())
 }
 
-/// Whether this is the page one sees.
+/// Whether `route` is the current page.
 pub fn is_at(route: Route, cx: &App) -> bool {
     installed(cx).is_some_and(|it| it.read(cx).current.route == route)
 }
 
-/// Does something in the main window, once that is free.
+/// Runs `then` in the main window once nothing else is updating it.
 pub fn in_window(cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
     with_window(cx, move |_, window, cx| {
-        // The navigator is held as well until then.
+        // The navigator is still borrowed here, so defer once more.
         window.defer(cx, then);
     });
 }
@@ -200,8 +201,8 @@ fn with_window(
     let Some(navigator) = cx.try_global::<Installed>().map(|it| it.0.clone()) else {
         return;
     };
-    // Called from the window's own handlers, which hold it, and from pages
-    // that are being made, while the navigator is held.
+    // Deferred because the window is borrowed in its own event handlers, and
+    // the navigator while pages are being created.
     cx.defer(move |cx| {
         let window = navigator.read(cx).window;
         let _ = window.update(cx, |_, window, cx| {
@@ -211,7 +212,7 @@ fn with_window(
 }
 
 impl Navigator {
-    /// Begins with this page, and with no way back.
+    /// Starts with `current` and an empty history.
     pub fn new(current: OpenPage, window: &Window) -> Self {
         Self {
             window: window.window_handle(),
@@ -223,8 +224,8 @@ impl Navigator {
         }
     }
 
-    /// Puts another page in place of the current one, of which nobody else is
-    /// told.
+    /// Replaces the current page without updating anything outside the
+    /// navigator, such as the artwork cache.
     pub fn show(&mut self, page: OpenPage, cx: &mut Context<Self>) {
         self.current = page;
         self.turns += 1;
@@ -236,7 +237,7 @@ impl Navigator {
         &self.current
     }
 
-    /// Of every page one can get to by going back or forward, and this one.
+    /// The routes of all pages in the history and of the current page.
     pub fn routes(&self) -> impl Iterator<Item = Route> {
         let others = self.back.iter().chain(&self.forward);
         others.chain([&self.current]).map(|page| page.route)
@@ -246,7 +247,7 @@ impl Navigator {
         !self.back.is_empty()
     }
 
-    /// Whether going back leads there.
+    /// Whether going back leads to `route`.
     pub fn comes_from(&self, route: Route) -> bool {
         self.back.last().is_some_and(|page| page.route == route)
     }
@@ -255,12 +256,12 @@ impl Navigator {
         !self.forward.is_empty()
     }
 
-    /// Changes with every page change.
+    /// The number of page changes so far.
     pub fn turns(&self) -> usize {
         self.turns
     }
 
-    /// Whether the last change went back.
+    /// Whether the last page change went back.
     pub fn is_backwards(&self) -> bool {
         self.backwards
     }
@@ -283,7 +284,7 @@ impl Navigator {
 
     fn come_back(&mut self, backwards: bool, cx: &mut Context<Self>) {
         self.turned(backwards, cx);
-        // The page may want to know where it is.
+        // Deferred because the page may read the navigator.
         let returned = self.current.returned.clone();
         cx.defer(move |cx| returned(cx));
     }
@@ -293,7 +294,8 @@ impl Navigator {
         self.backwards = backwards;
         seams::set_route(self.current.route, cx);
         services(cx).artwork.clone().update(cx, ArtworkCache::turn);
-        // Turned with the keys, the pointer has not left what it explained.
+        // With keyboard navigation the pointer does not move, so the tooltip of
+        // the old page would stay open.
         in_window(cx, lapis_ui::hide_tip);
         cx.notify();
     }

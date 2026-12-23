@@ -1,12 +1,12 @@
-//! Identity of components, for the development pick tool.
+//! Component metadata for the development pick tool.
 //!
-//! Every component declares a [`ComponentMeta`] and wraps what it renders with
-//! [`ComponentUse::tag`]. With the `devtools` feature each tagged component
-//! records where it painted, so a picked region can be traced to the component
-//! that produced it, where that component is defined and where it was used.
-//! Without the feature all of this compiles to nothing.
+//! Every component declares a [`ComponentMeta`] and wraps its output with
+//! [`ComponentUse::tag`]. With the `devtools` feature, each tagged component
+//! records where it was painted, so a picked region can be traced back to its
+//! component, the component's definition and the place it was used. Without the
+//! feature all of this compiles to nothing.
 
-/// What a component is called and where it is defined.
+/// A component's name and where it is defined.
 pub struct ComponentMeta {
     pub name: &'static str,
     pub file: &'static str,
@@ -14,7 +14,7 @@ pub struct ComponentMeta {
     pub column: u32,
 }
 
-/// A [`ComponentMeta`] pointing at the place of the macro call.
+/// Creates a [`ComponentMeta`] that points at the macro call.
 #[macro_export]
 macro_rules! component_meta {
     ($name:literal) => {
@@ -72,19 +72,19 @@ mod enabled {
     use std::panic::Location;
 
     /// One use of a component: which component, where it was constructed, and
-    /// what it was given.
+    /// its properties.
     #[derive(Clone)]
     pub struct ComponentUse {
         pub meta: &'static ComponentMeta,
         pub used: &'static Location<'static>,
         /// Structural properties, such as an index or a variant.
         pub props: Option<SharedString>,
-        /// Text the component displays. May be data from a server.
+        /// The text the component displays. May be data from a server.
         pub text: Option<SharedString>,
     }
 
     impl ComponentUse {
-        /// Records the caller as the place of use; call it from a
+        /// Records the caller as the place of use. Call it from a
         /// `#[track_caller]` constructor to record the constructor's caller.
         #[track_caller]
         pub fn new(meta: &'static ComponentMeta) -> Self {
@@ -106,7 +106,7 @@ mod enabled {
             self
         }
 
-        /// Wraps the element this use renders.
+        /// Wraps the element that this component renders.
         pub fn tag(self, element: impl IntoElement) -> ComponentTag {
             ComponentTag {
                 usage: self,
@@ -139,9 +139,9 @@ mod enabled {
     impl Global for ComponentFrame {}
 
     impl ComponentFrame {
-        /// Forgets the previous frame of `window`. The root view of a window
-        /// calls this at the start of its render; the root is rendered before
-        /// anything is prepainted.
+        /// Clears the previous frame of `window`. The window's root view calls
+        /// this at the start of its render, which happens before anything is
+        /// prepainted.
         pub fn begin(window: &Window, cx: &mut App) {
             let frame = cx
                 .default_global::<Self>()
@@ -158,7 +158,7 @@ mod enabled {
                 .map_or(&[], |frame| &frame.components)
         }
 
-        /// The components `target` lies in, innermost first.
+        /// The components that contain `target`, innermost first.
         pub fn chain(&self, window: WindowId, target: Bounds<Pixels>) -> Vec<&TaggedComponent> {
             chain(self.components(window), target)
         }
@@ -168,7 +168,7 @@ mod enabled {
         components: &[TaggedComponent],
         target: Bounds<Pixels>,
     ) -> Vec<&TaggedComponent> {
-        // Layout rounds to device pixels; allow for it.
+        // Allow for layout rounding to device pixels.
         let slack = px(0.5);
         let encloses = |outer: &Bounds<Pixels>| {
             outer.left() <= target.left() + slack
@@ -184,8 +184,8 @@ mod enabled {
             }
             depth
         };
-        // A region larger than every component around it (a page background)
-        // belongs to the component under its centre.
+        // A region larger than every component (a page background) belongs to
+        // the component at its center.
         let center = target.center();
         let innermost = (0..components.len())
             .filter(|&index| encloses(&components[index].bounds))
@@ -204,8 +204,8 @@ mod enabled {
         chain
     }
 
-    /// Element that records where a component painted. It adds no layout node:
-    /// its bounds are the bounds of what it wraps.
+    /// Element that records where a component was painted. It adds no layout
+    /// node: its bounds are those of its child.
     pub struct ComponentTag {
         usage: ComponentUse,
         child: AnyElement,

@@ -1,4 +1,4 @@
-//! Tables of an id and what is written down about it.
+//! Tables that map an id to a JSON record.
 
 use lapis_store::{
     Database, Opened, Reply,
@@ -26,10 +26,10 @@ pub(crate) fn delete(file: &Connection, table: &str, id: u64) -> rusqlite::Resul
     Ok(())
 }
 
-/// How one of them is written down.
+/// Serializes one record.
 pub(crate) fn text(id: u64, row: &impl Serialize) -> Option<String> {
     serde_json::to_string(row)
-        .inspect_err(|error| log::error!("record {id} is not written down: {error}"))
+        .inspect_err(|error| log::error!("record {id} could not be serialized: {error}"))
         .ok()
 }
 
@@ -38,10 +38,10 @@ pub(crate) fn texts<'a, T: Serialize + 'a>(rows: impl Iterator<Item = (u64, &'a 
         .collect()
 }
 
-/// `None` for one that is not understood. It stays as it is.
+/// Returns `None` for a record that cannot be parsed. It stays in the database.
 pub(crate) fn parse<T: DeserializeOwned>(id: u64, record: &str) -> Option<T> {
     serde_json::from_str(record)
-        .inspect_err(|error| log::warn!("record {id} is not understood: {error}"))
+        .inspect_err(|error| log::warn!("record {id} could not be parsed: {error}"))
         .ok()
 }
 
@@ -65,22 +65,22 @@ pub(crate) fn forget(database: &Database, table: &'static str, ids: Vec<u64>) ->
     })
 }
 
-/// Reads what was written down the last time, and tells how the file was found.
+/// Loads the saved records and reports how the database was opened.
 pub(crate) async fn load<T: Send + 'static>(
     database: &Database,
     read: fn(&mut Connection) -> rusqlite::Result<T>,
 ) -> (Option<T>, Opened) {
     let mut loaded = database.run(read).await;
     if loaded.is_err() {
-        // The first try may have found out that the file is damaged. There is
-        // another one now.
+        // The first attempt may have found the file damaged, in which case it has
+        // been replaced by now.
         loaded = database.run(read).await;
     }
     let opened = database.opened().await.unwrap_or(Opened::AsLeft);
     (loaded.ok(), opened)
 }
 
-/// Albums and artists without a number once had a zero there.
+/// Older versions stored albums and artists without an id with the id 0.
 pub(crate) fn without_zeros(file: &Connection, table: &str) -> rusqlite::Result<()> {
     file.execute_batch(&format!(
         r#"UPDATE {table} SET record = replace(replace(replace(record,

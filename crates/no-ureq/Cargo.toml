@@ -1,7 +1,7 @@
 [package]
-# Taken in place of the crate of this name, see [patch.crates-io] of the workspace.
+# Replaces the crate of this name, see [patch.crates-io] of the workspace.
 name = "ureq"
-description = "Stands in for the HTTP client of Velopack, which lapis does not use"
+description = "Stub for the HTTP client of Velopack, which lapis does not use"
 version = "3.6.0"
 edition.workspace = true
 license.workspace = true

@@ -18,7 +18,7 @@ static META: ComponentMeta = component_meta!("Select");
 /// Rows shown before the list scrolls.
 const VISIBLE_ROWS: f32 = 9.5;
 const ROW_HEIGHT: Pixels = px(32.);
-/// Room kept between the list and the window edge.
+/// Space kept between the list and the window edge.
 const WINDOW_MARGIN: Pixels = px(8.);
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
@@ -53,7 +53,7 @@ impl SelectOption {
     }
 }
 
-/// What a select remembers between frames.
+/// State of a select, kept between frames.
 struct SelectState {
     open: bool,
     highlighted: Option<usize>,
@@ -63,8 +63,8 @@ struct SelectState {
     scroll: ScrollHandle,
 }
 
-/// A button showing the chosen option that opens the list of options below
-/// it. The owner holds the chosen index and passes it back in.
+/// A button that shows the selected option and opens the list of options below
+/// it. The owner stores the selected index and passes it back in.
 #[derive(IntoElement)]
 pub struct Select {
     id: ElementId,
@@ -102,13 +102,13 @@ impl Select {
         self
     }
 
-    /// Lower and without a ground, to stand at the end of a row of tabs.
+    /// Smaller and without a background, for the end of a row of tabs.
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
     }
 
-    /// Otherwise it is as wide as its longest label.
+    /// Sets a fixed width. By default, it is as wide as its longest label.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
         self
@@ -284,7 +284,7 @@ impl RenderOnce for Select {
             })
             .child(
                 // As wide as the longest label, so choosing does not resize it.
-                // Without a ground that would only look like a gap.
+                // Without a background, that would only look like a gap.
                 div()
                     .flex_1()
                     .min_w_0()

@@ -1,4 +1,4 @@
-//! The top of the page: a photo, the name and what can be done.
+//! The page header: the photo, the name and the actions.
 
 use gpui::{
     Context, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative,
@@ -110,7 +110,7 @@ impl ArtistPage {
         });
         let text = theme.text;
         let introduction = artist.introduction.clone().map(|introduction| {
-            // Paragraphs would leave the two lines there are half empty.
+            // Join the paragraphs, so that both visible lines are filled.
             let words = introduction.split_whitespace().collect::<Vec<_>>();
             let words = div()
                 .id("introduction")

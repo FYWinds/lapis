@@ -1,6 +1,7 @@
 use std::{env, fs, path::Path};
 
-/// Makes the functions of what is said, and gives the program its icon, and the name and the version the system shows.
+/// Generates the functions for the interface texts, and embeds the icon and the
+/// version information shown by the system.
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     lapis_text::generate::generate("zh-CN");
@@ -8,14 +9,14 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let of = |name: &str| env::var(name).expect("cargo sets it for every build script");
+    let of = |name: &str| env::var(name).expect("cargo sets this for build scripts");
     let icon = Path::new(&of("CARGO_MANIFEST_DIR")).join("assets/lapis.ico");
     let icon = icon.display().to_string().replace('\\', "/");
     let version = of("CARGO_PKG_VERSION");
     let numbers = ["MAJOR", "MINOR", "PATCH"].map(|part| of(&format!("CARGO_PKG_VERSION_{part}")));
     let numbers = numbers.join(",");
-    // 1 is where gpui looks for the icon of its windows. 0x40004 and 1 say that
-    // this is a program for Windows; 0x409 and 1200 that the texts are Unicode.
+    // gpui loads its window icon from resource 1. FILEOS 0x40004 and FILETYPE 1
+    // mean a Windows application; 0x409 and 1200 mean US English and Unicode.
     let script = format!(
         r#"1 ICON "{icon}"
 1 VERSIONINFO
@@ -46,8 +47,8 @@ FILETYPE 1
 "#
     );
     let path = Path::new(&of("OUT_DIR")).join("lapis.rc");
-    fs::write(&path, script).expect("the folder of the build can be written to");
+    fs::write(&path, script).expect("cannot write to OUT_DIR");
     embed_resource::compile(&path, embed_resource::NONE)
         .manifest_required()
-        .expect("the resource compiler of the Windows SDK takes it");
+        .expect("the resource compiler of the Windows SDK failed");
 }

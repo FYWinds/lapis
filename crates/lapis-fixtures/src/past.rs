@@ -1,5 +1,5 @@
-//! Two weeks somebody listened to music on this machine, for a profile that
-//! has nothing yet.
+//! Two weeks of listening history on this machine, for a profile that has none
+//! yet.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,8 +13,8 @@ use super::backend::now;
 use super::home::{DAY, SUGGESTED, playlist, songs};
 use super::{albums, podcasts};
 
-/// What was left in the middle, how long was heard on each day, the songs heard
-/// most, and episodes left in the middle.
+/// Unfinished lists, the listening time of each day, the most played songs, and
+/// unfinished episodes.
 type Past = (
     Vec<ListProgress>,
     [Duration; 14],
@@ -22,7 +22,7 @@ type Past = (
     Vec<UnfinishedEpisode>,
 );
 
-/// Two weeks somebody listened to music on this machine.
+/// Returns two weeks of listening history.
 pub fn past() -> Past {
     let now = now();
     let list =
@@ -42,7 +42,7 @@ pub fn past() -> Past {
         };
     let album = |id: u64, index: u32, hours: i64| {
         let album = albums::album(AlbumId(id), &albums::Kept::new(std::iter::empty()))
-            .expect("there are so many");
+            .expect("the album exists");
         let (summary, count) = (album.summary, album.songs.len() as u32);
         let index = index.min(count - 1);
         let song = album.songs[index as usize].id;
@@ -51,7 +51,7 @@ pub fn past() -> Past {
     };
     let some_list = |number: u64, index: u32, hours: i64| {
         let id = PlaylistId(SUGGESTED + number);
-        let playlist = playlist(id, now).expect("there are so many");
+        let playlist = playlist(id, now).expect("the playlist exists");
         let count = playlist.entries.len() as u32;
         let index = index.min(count - 1);
         let song = playlist.entries[index as usize].song;

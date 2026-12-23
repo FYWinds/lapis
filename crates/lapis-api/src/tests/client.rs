@@ -1,4 +1,4 @@
-//! What all requests have in common.
+//! Behavior that all requests share.
 
 use std::sync::{Arc, PoisonError};
 
@@ -38,7 +38,7 @@ fn change(bench: &Bench, during: Option<Epoch>) -> Result<(), ErrorKind> {
 fn a_change_goes_out_once_and_only_as_whoever_made_it() {
     let bench = Bench::signed_in();
     let before = bench.api.client.state().epoch();
-    // Nobody knows whether it happened; doing it again could do it twice.
+    // It is not known whether the change was made, so a retry could repeat it.
     bench.service.say(THING, Say::Goodbye);
     assert_eq!(change(&bench, Some(before)), Err(ErrorKind::Offline));
     assert_eq!(bench.service.count(THING), 1);
@@ -54,14 +54,17 @@ fn a_change_goes_out_once_and_only_as_whoever_made_it() {
 fn every_secret_goes_only_where_it_belongs() {
     let mut bench = Bench::new();
     assert_eq!(block_on(bench.api.account()), Ok(None));
-    assert!(bench.service.seen().is_empty(), "nothing is sent unasked");
+    assert!(bench.service.seen().is_empty(), "nothing is sent at first");
     bench.sign_in();
     block_on(bench.api.my_playlists()).expect("playlists");
 
     let seen = bench.service.seen();
     let has = |request: &Seen, name| request.cookie().contains(&format!("; {name}="));
     let confirmed = |request: &Seen| request.path == "/api/w/nuser/account/get";
-    let confirmed = seen.iter().position(confirmed).expect("whose it is");
+    let confirmed = seen
+        .iter()
+        .position(confirmed)
+        .expect("the account request");
     assert!(!seen[0].cookie().contains("MUSIC_"));
     for request in &seen[1..confirmed] {
         assert!(has(request, "MUSIC_A") && !has(request, "MUSIC_U"));
@@ -71,11 +74,11 @@ fn every_secret_goes_only_where_it_belongs() {
         assert!(!has(request, "MUSIC_R_U"));
     }
 
-    // The next run goes on from there, with a new token.
+    // The next run continues the session with a new token.
     bench.reopen(SignerConfig::default(), Upkeep::default());
     assert!(block_on(bench.api.account()).expect("an answer").is_some());
     let refresh = "/api/login/token/refresh";
-    eventually("the sign-in is refreshed", || {
+    eventually("the session is refreshed", || {
         bench.service.count(refresh) == 1
     });
     assert!(has(&bench.service.last(refresh), "MUSIC_R_U"));
@@ -155,7 +158,7 @@ fn a_refused_visitor_registers_again_but_not_forever() {
     for _ in 0..6 {
         block_on(bench.api.songs(vec![SongId(1)])).expect_err("refused");
     }
-    // Once to begin with, then until it has happened four times in a minute.
+    // Once at the start, then until it has happened four times within a minute.
     assert_eq!(bench.service.count("/api/register/anonimous"), 4);
 }
 
@@ -176,7 +179,7 @@ fn useless_answers_say_what_kind_they_are() {
     let bench = Bench::signed_in();
     for (say, kind) in [
         (Say::Status(502), ErrorKind::Server),
-        // From in front of the service, without encryption.
+        // From a server in front of the service, without encryption.
         (
             Say::Bytes(br#"{"code":404,"msg":"m"}"#.to_vec()),
             ErrorKind::NotFound,
@@ -207,7 +210,7 @@ fn a_change_is_carried_out_although_nobody_waits_for_it() {
     let bench = Bench::signed_in();
     let held = bench.service.hold("/api/user/playlist");
     let answer = bench.api.delete_playlist(PlaylistId(11));
-    eventually("its lists are asked for", || {
+    eventually("the account's playlists are requested", || {
         bench.service.count("/api/user/playlist") == 1
     });
     drop(answer);

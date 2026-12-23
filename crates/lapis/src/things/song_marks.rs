@@ -1,4 +1,4 @@
-//! What is said about a song beside its name, wherever songs are listed.
+//! Artists, album and badges of a song, wherever songs are listed.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -14,8 +14,7 @@ use crate::shell::route::Route;
 use crate::text::song_marks as text;
 use crate::words;
 
-/// A name, with the way to its page. Names of files on this machine lead
-/// nowhere.
+/// Adds a name that links to its page. Names from local files have no page.
 fn name(line: LinkText, name: &Arc<str>, page: Option<Route>) -> LinkText {
     match page {
         Some(page) => line.link(name.clone(), move |_, cx| navigator::go(page, cx)),
@@ -31,7 +30,7 @@ pub fn title(song: &Song, cx: &App) -> Wording {
     Wording::new(song.title.clone(), scripts::song(song, cx).title)
 }
 
-/// Those of a song, each leading to their page.
+/// The artists of a song, each linked to their page.
 pub fn artists(song: &Song, cx: &App) -> LinkText {
     let script = scripts::song(song, cx).artists;
     credits(LinkText::new("artists").script(script), &song.artists)
@@ -42,12 +41,12 @@ pub fn album_artists(album: &AlbumSummary, cx: &App) -> LinkText {
     credits(LinkText::new("artists").script(script), &album.artists)
 }
 
-/// Those of a song in plain words.
+/// The artists of a song as plain text.
 pub fn by(song: &Song, cx: &App) -> Wording {
     Wording::new(names(&song.artists), scripts::song(song, cx).artists)
 }
 
-/// The artists, on a line of its own kind.
+/// Adds artists to `line`, each linked to their page.
 pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
     artists.iter().enumerate().fold(line, |line, (at, artist)| {
         let line = if at > 0 { line.text(" / ") } else { line };
@@ -55,7 +54,7 @@ pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
     })
 }
 
-/// Artists in plain words.
+/// Artist names as plain text.
 pub fn names(artists: &[ArtistRef]) -> SharedString {
     if let [one] = artists {
         return one.name.clone().into();
@@ -64,7 +63,7 @@ pub fn names(artists: &[ArtistRef]) -> SharedString {
     names.join(" / ").into()
 }
 
-/// A line in which what was looked for stands out.
+/// A line with the search matches highlighted.
 pub fn marked(line: impl Into<Wording>, hits: Vec<Range<usize>>, cx: &App) -> Div {
     let line = line.into();
     let hit = HighlightStyle {
@@ -77,7 +76,7 @@ pub fn marked(line: impl Into<Wording>, hits: Vec<Range<usize>>, cx: &App) -> Di
     div().min_w_0().truncate().script(line.script()).child(text)
 }
 
-/// What keeps a song from playing, in a word.
+/// A short reason why a song cannot be played.
 pub fn block(why: Block) -> &'static str {
     match why {
         Block::NoCopyright => text::no_copyright(),
@@ -89,8 +88,8 @@ pub fn block(why: Block) -> &'static str {
     }
 }
 
-/// What stops a song from playing first, then what it costs, then its quality,
-/// each with a word about it. `is_free`: nothing about what it costs.
+/// The badges of a song, each with a tooltip: why it cannot be played, then its
+/// price, then its quality. `is_free` leaves out anything about the price.
 pub fn marks(
     song: &Song,
     is_free: bool,
@@ -109,7 +108,7 @@ fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
     Some((mark, Some(text::best_quality(name).into())))
 }
 
-/// The same for rows with little room.
+/// Same as [`marks`] without the quality, for rows with little space.
 pub fn marks_without_quality(
     song: &Song,
     cx: &App,
@@ -127,7 +126,7 @@ fn rights(
     let is_blocked = why.is_some();
     let blocked = match why {
         Some(Block::Payment) if is_free => None,
-        // The mark of the price says that already.
+        // The price badge already says that.
         Some(Block::Payment) if access.tag == Some(Tag::Paid) => None,
         Some(why) => {
             let mark = Badge::new(block(why)).tone(BadgeTone::Neutral);

@@ -1,4 +1,4 @@
-//! The fixed-key transformations of requests and answers.
+//! Encryption of requests and answers with the service's fixed keys.
 
 use std::{io::Read, sync::LazyLock};
 
@@ -16,26 +16,26 @@ use serde::de::IgnoredAny;
 
 use crate::params::{Extras, Params, escape};
 
-/// What the service has fixed, the same for everybody. In base64, so that nobody
-/// comes upon it by searching for it.
+/// Constants of the service, the same for every user. Stored as base64 so that
+/// they cannot be found with a plain text search.
 static BODY_KEY: LazyLock<[u8; BLOCK]> = LazyLock::new(|| key("ZTgyY2tlbmg4ZGljaGVuOA=="));
 static CACHE_KEY: LazyLock<[u8; BLOCK]> = LazyLock::new(|| key("KSgxM2RhcVBAc3N3MHJkfg=="));
 static MASK: LazyLock<Vec<u8>> = LazyLock::new(|| fixed("M2dvOCYkOCozKjNoMGsoMiky"));
-/// Goes around the path and the parameters in what a digest is made of.
+/// Text around the path and the parameters in the input of a digest.
 static DIGESTED: LazyLock<[Vec<u8>; 3]> =
     LazyLock::new(|| ["bm9ib2R5", "dXNl", "bWQ1Zm9yZW5jcnlwdA=="].map(fixed));
 static BETWEEN: LazyLock<String> = LazyLock::new(|| {
     let between = fixed("LTM2Y2Q0NzliNmI1LQ==");
-    String::from_utf8(between).expect("it is text")
+    String::from_utf8(between).expect("the constant is text")
 });
 const BLOCK: usize = 16;
 
 fn fixed(text: &str) -> Vec<u8> {
-    STANDARD.decode(text).expect("it is written above")
+    STANDARD.decode(text).expect("the constant is valid base64")
 }
 
 fn key(text: &str) -> [u8; BLOCK] {
-    fixed(text).try_into().expect("a block")
+    fixed(text).try_into().expect("the key is one block long")
 }
 
 /// The form body of an unsigned request.
@@ -63,11 +63,11 @@ pub fn unsigned_body(path: &str, json: &str) -> String {
     body
 }
 
-/// The text of an answer. The error says what was wrong with the bytes, never
-/// what was in them.
+/// Decrypts and unpacks an answer. The error describes what was wrong but never
+/// contains any of the data.
 pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
-    // Refusals from in front of the service need not be encrypted. Told by
-    // looking for JSON, because an encrypted answer can start with a brace too.
+    // Servers in front of the service may return unencrypted errors. The JSON
+    // is checked because an encrypted answer can start with a brace too.
     if sealed.starts_with(b"{") && serde_json::from_slice::<IgnoredAny>(&sealed).is_ok() {
         return String::from_utf8(sealed).map_err(|_| "not text");
     }
@@ -75,8 +75,8 @@ pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
     if !plain.starts_with(&[0x1F, 0x8B]) {
         return String::from_utf8(plain).map_err(|_| "not text");
     }
-    // The last four bytes are the unpacked size; bounded because nothing has
-    // checked them yet.
+    // The last four bytes are the unpacked size. It is limited because it has
+    // not been verified yet.
     let size = plain
         .last_chunk()
         .map_or(0, |size| u32::from_le_bytes(*size) as usize);
@@ -87,7 +87,7 @@ pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
     }
 }
 
-/// Some endpoints want their own parameters again in this form.
+/// Encrypts the parameters into the cache key that some endpoints require.
 pub fn cache_key(params: &Params, check_token: Option<&str>) -> String {
     let extras = Extras {
         check_token,
@@ -97,14 +97,14 @@ pub fn cache_key(params: &Params, check_token: Option<&str>) -> String {
     STANDARD.encode(encrypt(&CACHE_KEY, sorted.into_bytes()))
 }
 
-/// `?cache_key=…`, to go behind the address.
+/// Returns `?cache_key=…`, to be appended to the URL.
 pub fn cache_key_query(key: &str) -> String {
     let mut query = String::from("?cache_key=");
     query.extend(escape(key));
     query
 }
 
-/// The name a device registers under when nobody is signed in.
+/// The name a device registers under without an account.
 pub fn visitor_name(device_id: &str) -> String {
     STANDARD.encode(format!("{device_id} {}", masked_digest(device_id)))
 }
@@ -124,7 +124,7 @@ pub fn random<const N: usize>() -> [u8; N] {
     bytes
 }
 
-/// The way storages want a digest of a file.
+/// Lowercase hex, as the storage services expect file digests.
 pub fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);
     push_hex(&mut text, bytes, b"0123456789abcdef");
@@ -167,7 +167,7 @@ fn push_hex(out: &mut String, bytes: &[u8], digits: &[u8; 16]) {
     }
 }
 
-/// The other side of the wire, for the pretend server.
+/// The server side of the encryption, for the mock server.
 #[cfg(test)]
 pub mod server {
     use std::io::Write;
@@ -176,7 +176,7 @@ pub mod server {
 
     use super::*;
 
-    /// The path and the parameters a body was made from.
+    /// Returns the path and the parameters contained in a request body.
     pub fn open_body(body: &str) -> (String, serde_json::Value) {
         let digits = body.strip_prefix("params=").expect("an unsigned body");
         let sealed = (0..digits.len())
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn answers_open_in_every_form() {
-        // Whole blocks of text still carry a block of padding.
+        // Text that ends on a block boundary still gets a block of padding.
         let text = "0123456789abcdef";
         for compress in [false, true] {
             let sealed = server::seal_answer(text, compress);
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn cache_keys_match_the_reference() {
-        // In the order of their names.
+        // Already sorted by name.
         let params = Params::default().with("id", "3000003").with("top", 50);
         assert_eq!(
             cache_key(&params, None),
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn visitor_names_match_the_reference() {
-        // This one tells the two base64 alphabets apart.
+        // This value differs between the two base64 alphabets.
         assert_eq!(
             visitor_name("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0014"),
             "MDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUYwMTIzNDU2Nzg5QUJDREVGMDAxNCBzSGtTRE4tdy1qYlZxbVFfTFJna2h3PT0="

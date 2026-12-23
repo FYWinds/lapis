@@ -1,6 +1,6 @@
-//! Checks that the identity of this machine has the right form. Prints verdicts
-//! only: even a short digest would give a hardware address away to somebody who
-//! tries them all.
+//! Checks that the identity of this machine has the right format. Prints only the
+//! results, because even a short digest would allow someone to find the hardware
+//! address by brute force.
 
 use lapis_device::{Identity, os_version};
 
@@ -22,7 +22,7 @@ fn describe(identity: &Identity) {
         matches!(id.len(), 40 | 52) && id.bytes().all(is_upper_hex),
     );
 
-    // From the end, because an empty first segment has no separator.
+    // Split from the end, because an empty first segment has no separator.
     let mut segments = identity.client_sign.rsplit("@@@");
     let mut segment = || segments.next().unwrap_or_default();
     let (uuid, board, disk, mac) = (segment(), segment(), segment(), segment());
@@ -60,7 +60,7 @@ fn is_os_version(text: &str) -> bool {
         .is_some_and(|(_, build)| build.parse::<u32>().is_ok())
 }
 
-/// A value the machine may not have.
+/// Checks a value that the machine may not have.
 fn optional(name: &str, value: &str, is_valid: impl Fn(&str) -> bool) {
     if value.is_empty() {
         println!("  {name:<14}missing");

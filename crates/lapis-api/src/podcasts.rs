@@ -96,17 +96,18 @@ impl Podcasts for Api {
 const SUBSCRIPTIONS: u32 = 1000;
 const EPISODES_PER_PAGE: u32 = 100;
 const PODCASTS_PER_PAGE: u32 = 20;
-/// The service takes no more at once.
+/// The service does not accept more in one request.
 const EPISODES_PER_REQUEST: usize = 500;
 const EPISODE_REQUESTS_AT_ONCE: usize = 4;
 const EPISODES: &str = "/api/dj/program/batch/detail";
 const CATEGORIES: &str = "/api/dj/radio/category/list";
 
-/// The charts of podcasts everybody should hear and of today's episodes.
+/// The chart of must-listen podcasts and the chart of today's episodes.
 const PODCAST_CHART: u32 = 7;
 const EPISODE_CHART: u32 = 3;
 
-/// No episode has a number like this; times and noise do.
+/// Real episode numbers are always smaller; timestamps and invalid values are
+/// not.
 const NUMBER_LIMIT: u32 = 100_000;
 
 #[derive(Deserialize)]
@@ -116,7 +117,7 @@ struct SubscriptionsReply {
     dj_radios: List<PodcastRecord>,
 }
 
-/// Many answers have what matters in here.
+/// Wraps the content of many answers.
 #[derive(Deserialize)]
 struct Data<T> {
     data: T,
@@ -137,7 +138,7 @@ struct EpisodesOfPodcast {
     count: Option<u32>,
     #[serde(default, deserialize_with = "loose")]
     more: bool,
-    /// The order it really is in.
+    /// The order the list is actually in.
     #[serde(default, deserialize_with = "loose")]
     asc: Option<bool>,
 }
@@ -263,7 +264,7 @@ impl Client {
                 .with("limit", EPISODES_PER_PAGE)
                 .with("offset", offset)
                 .with("asc", earliest_first)
-                // Nobody asked for the service to remember the order.
+                // The user did not ask the service to remember the order.
                 .with("updateOrder", false),
         );
         let reply: Data<EpisodesOfPodcast> = self.ask(&request).await?;
@@ -353,7 +354,8 @@ impl Client {
         places.sort_by_key(|entry| entry.place.rank);
         let mut episodes =
             self.episodes_from(places.into_iter().map(|entry| entry.episode).collect());
-        // The chart does not say which podcast they are from, nor what they cost.
+        // The chart does not contain an episode's podcast or whether it costs
+        // money.
         let ids = episodes.iter().map(|episode| episode.id).collect();
         let whole = aside(self.clone().episodes(ids).await).unwrap_or_default();
         let mut whole: HashMap<_, _> = whole
@@ -394,7 +396,8 @@ impl Client {
         let (songs, _) = std::mem::take(&mut record.songs).readable("songs of an episode");
         let mut privileges = None;
         if !songs.is_empty() {
-            // They come without, and would all look as if they could be played.
+            // These songs come without privileges, so all of them would seem to
+            // be playable.
             let ids = songs.iter().map(|song| song.id);
             privileges = aside(self.privileges(ids).await);
         }
@@ -442,7 +445,7 @@ impl Client {
         batches::collect(&ids, requests, at_once, EPISODES, |episode| episode.id).await
     }
 
-    /// The episodes, and how many could not be read.
+    /// Returns the episodes, and how many could not be read.
     async fn episode_batch(self: &Arc<Self>, ids: &[EpisodeId]) -> Result<(Vec<Episode>, usize)> {
         let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
         let request = Request::new(EPISODES, Params::default().with("programIds", ids));
@@ -493,8 +496,8 @@ impl Client {
         part: Option<PodcastCategoryId>,
         from: Option<Cursor>,
     ) -> Result<Page<PodcastSummary>> {
-        // The part stands in the cursor: whoever asks for all of a category need
-        // not look it up again.
+        // The cursor contains the subcategory, so that the one for a whole
+        // category does not have to be looked up again for every page.
         let (part, place) = match from.as_ref().map(|from| from.as_str().split_once('/')) {
             Some(Some((part, place))) => (part.into(), Some(place)),
             Some(None) => return Err(pages::foreign()),
@@ -524,8 +527,8 @@ impl Client {
         })
     }
 
-    /// The part that stands for all of a category. The service wants one named,
-    /// and puts this one first.
+    /// Returns the subcategory that stands for a whole category. The service
+    /// requires a subcategory, and lists this one first.
     async fn whole_of(self: &Arc<Self>, category: &PodcastCategoryId) -> Result<Arc<str>> {
         self.category_records()
             .await?
@@ -533,13 +536,13 @@ impl Client {
             .find(|known| known.id == category.0)
             .and_then(|known| known.parts.items.into_iter().next())
             .map(|part| part.id)
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such category of podcasts"))
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such podcast category"))
     }
 }
 
 impl Place {
-    /// Where the next piece starts. One that brought nothing, or that leads to
-    /// where it came from, is the last.
+    /// Returns where the next page starts. There is none after an empty page,
+    /// or if the cursor leads back to the same page.
     fn after(self, from: Option<&str>, received: usize) -> Option<String> {
         let place = match self.cursor {
             Value::String(place) if !place.is_empty() => place,
@@ -559,15 +562,16 @@ fn summaries(records: List<PodcastRecord>, label: &str) -> Result<Vec<PodcastSum
         .collect())
 }
 
-/// Some endpoints write times or noise where the number of an episode belongs.
+/// Some endpoints send timestamps or invalid values as the episode number.
 fn believable(serial: i64) -> Option<u32> {
     u32::try_from(serial)
         .ok()
         .filter(|number| (1..NUMBER_LIMIT).contains(number))
 }
 
-/// Which episodes of their podcast these are. When what the service says cannot
-/// be that, their place in the list tells.
+/// Returns the numbers of the episodes in their podcast. If the service's
+/// numbers are not plausible, they are calculated from the position in the
+/// list.
 fn numbers(
     serials: &[i64],
     earliest_first: bool,
@@ -609,7 +613,7 @@ mod tests {
                 .map(Option::unwrap_or_default)
                 .collect::<Vec<_>>()
         };
-        // One was deleted in between.
+        // An episode in between was deleted.
         assert_eq!(numbers(&[9, 7, 6], false, 0, Some(8)), [9, 7, 6]);
         let times = [1_700_000_000_002, 1_700_000_000_001];
         assert_eq!(numbers(&times, false, 100, Some(102)), [2, 1]);

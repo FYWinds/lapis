@@ -12,18 +12,18 @@ static ICON_BUTTON: ComponentMeta = component_meta!("IconButton");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
-    /// A quiet surface.
+    /// A subtle background, for ordinary actions.
     #[default]
     Secondary,
-    /// The one action a view wants taken.
+    /// The main action of a view.
     Primary,
-    /// No surface until hovered.
+    /// No background until hovered.
     Ghost,
-    /// An action that destroys something.
+    /// A destructive action.
     Danger,
 }
 
-/// Background at rest, hovered and pressed, and the ink on it.
+/// Background at rest, hovered and pressed, and the text color.
 fn palette(variant: ButtonVariant, cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
     let theme = cx.theme();
     match variant {
@@ -46,7 +46,7 @@ fn palette(variant: ButtonVariant, cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
     }
 }
 
-/// A push button with a text label and an optional icon before it.
+/// A push button with a text label and optional icons before and after it.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -91,7 +91,7 @@ impl Button {
         self
     }
 
-    /// An icon behind the words, for one that leads on.
+    /// Shows an icon after the label, for buttons that lead to another view.
     pub fn icon_after(mut self, icon: IconName) -> Self {
         self.icon_after = Some(icon);
         self
@@ -102,48 +102,48 @@ impl Button {
         self
     }
 
-    /// Marks the button as the chosen one of a group.
+    /// Marks the button as the selected one in a group.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
     }
 
-    /// Lower, with smaller words.
+    /// Less height and smaller text.
     pub fn small(mut self) -> Self {
         self.small = true;
         self
     }
 
-    /// Higher, with larger words, for a page that has nothing else on it.
+    /// More height and larger text, for pages with little other content.
     pub fn large(mut self) -> Self {
         self.large = true;
         self
     }
 
-    /// Its words are as quiet as those around it.
+    /// Uses the secondary text color for the label.
     pub fn muted(mut self) -> Self {
         self.muted = true;
         self
     }
 
-    /// With round ends.
+    /// Fully rounded ends.
     pub fn round(mut self) -> Self {
         self.is_round = true;
         self
     }
 
-    /// What it stands for is on: it takes the accent colour.
+    /// Uses the accent color to show that the button is on.
     pub fn lit(mut self, lit: bool) -> Self {
         self.is_lit = lit;
         self
     }
 
-    /// Whether it is what the view around it is for.
+    /// Whether this is the main action of its view.
     pub(crate) fn is_main(&self) -> bool {
         matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Danger)
     }
 
-    /// What a click does, unless it does nothing now.
+    /// The click handler, or `None` while the button is disabled or locked.
     pub(crate) fn handler(&self) -> Option<ClickHandler> {
         let manner = &self.manner;
         manner.on_click.clone().filter(|_| manner.is_live())
@@ -182,7 +182,7 @@ impl RenderOnce for Button {
             radius
         };
 
-        // Round ones stand among other quiet things.
+        // Round ghost buttons are placed next to other low-contrast controls.
         let quiet = self.is_round && self.variant == ButtonVariant::Ghost;
         let ink = match self.variant {
             _ if self.is_lit => accent,
@@ -196,7 +196,7 @@ impl RenderOnce for Button {
             .h(px(height))
             .px(px(padding))
             .gap(px(if self.icon_after.is_some() { 4. } else { 7. }))
-            // As wide as a quiet select, which stands beside it.
+            // Matches the padding of a quiet select, which it is shown next to.
             .when(quiet && self.icon_after.is_some(), |button| {
                 button.pl(px(10.)).pr(px(6.))
             })
@@ -281,7 +281,7 @@ impl IconButton {
         self
     }
 
-    /// Diameter of the button. The icon is half of it unless set.
+    /// Diameter of the button. The icon defaults to half of it.
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
         self
@@ -292,7 +292,7 @@ impl IconButton {
         self
     }
 
-    /// Colour of the icon; the variant decides it otherwise.
+    /// Color of the icon. The default depends on the variant.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
@@ -309,7 +309,7 @@ impl RenderOnce for IconButton {
         let ink = self
             .color
             .unwrap_or(if quiet { theme.text_secondary } else { ink });
-        // Under the pointer it is as clear as text.
+        // On hover the icon switches to the primary text color.
         let lit = quiet && self.manner.is_live();
         let icon = Icon::new(self.icon)
             .size(self.icon_size.unwrap_or(self.size * 0.5))
@@ -347,11 +347,11 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// What the icon of an [`IconButton`] goes by to know the pointer is there.
+/// Hover group that lets the icon react to the pointer being over its button.
 const GROUP: &str = "lapis-icon-button";
 
-/// A large round button: an icon, or words with an icon after them. For the few
-/// things a page is there for.
+/// A large round button with an icon, or a pill with an icon and a label. For
+/// the main actions of a page.
 #[derive(IntoElement)]
 pub struct LargeButton {
     id: ElementId,
@@ -386,26 +386,26 @@ impl LargeButton {
         self
     }
 
-    /// With less room beside the words.
+    /// Reduces the horizontal padding.
     pub fn narrow(mut self, narrow: bool) -> Self {
         self.narrow = narrow;
         self
     }
 
-    /// In the accent colour, for something that is so.
+    /// Uses the accent color to show that the button is on.
     pub fn lit(mut self, lit: bool) -> Self {
         self.lit = lit;
         self
     }
 
-    /// The size of the icon, `1` when it is at rest.
+    /// Scale of the icon, for animating it. `1` is the normal size.
     pub fn grown(mut self, grown: f32) -> Self {
         self.grown = grown;
         self
     }
 
-    /// Turns in place of the icon and does nothing, until what was asked for
-    /// is there.
+    /// Disables the button and shows a spinner instead of the icon while the
+    /// requested content is loading.
     pub fn waits(mut self, waits: bool) -> Self {
         self.waits = waits;
         self.manner.disabled = waits;
@@ -429,7 +429,7 @@ impl RenderOnce for LargeButton {
         let sign = if self.waits {
             Spinner::new(px(side), ink).into_any_element()
         } else {
-            // It grows about its middle and moves nothing around it.
+            // Fixed-size box, so scaling the icon does not move the label.
             div()
                 .flex()
                 .items_center()

@@ -1,5 +1,5 @@
-//! The development panel: experiment overrides, debug switches, and where the
-//! development build keeps its files.
+//! The development panel: experiment overrides, debug switches, and the paths
+//! of the development build's files.
 
 use gpui::{App, Context, IntoElement, Render, SharedString, Window, div, prelude::*};
 use lapis_experiments::Source;
@@ -177,21 +177,21 @@ impl Render for DevPanel {
                     ),
             )
             .children(cards)
-            .child(heading("假数据和外观"))
+            .child(heading("模拟数据和外观"))
             .children(choices)
             .child(heading("调试开关"))
             .child(switch(
                 FLAG_COMPONENT_OUTLINES,
                 "组件边框",
-                "给每个带标识的组件画出边界",
+                "显示所有已标记组件的边框",
             ))
             .child(switch(
                 FLAG_FRAME_LOG,
-                "测帧间隔",
-                "每次动起来再停下，把帧间隔的中位、95% 和最大写到标准输出。重启后窗口在后台也按全速画",
+                "记录帧间隔",
+                "每次动画或滚动停止后，把帧间隔的中位数、95% 分位数和最大值输出到标准输出。重启后，窗口在后台也会全速绘制",
             ))
             .child(
-                Button::new("exercise", "滚动当前页测一次")
+                Button::new("exercise", "滚动当前页面并测量")
                     .disabled(!dev.state.flag(FLAG_FRAME_LOG))
                     .on_click(|_, _, cx| crate::frame_log::exercise(cx)),
             )
@@ -221,7 +221,8 @@ impl Render for DevPanel {
 
 fn set_treatment(cx: &mut App, experiment: &'static str, index: usize, treatment: &'static str) {
     update_experiments(cx, |experiments| {
-        // The first treatment is the default: choosing it removes the override.
+        // The first treatment is the default, so selecting it removes the
+        // override.
         if index == 0 {
             experiments.clear_override(experiment);
         } else if let Err(err) = experiments.set_override(experiment, treatment) {

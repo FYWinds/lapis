@@ -1,4 +1,4 @@
-//! Where the sound of a track is.
+//! Gets the URL of a track's audio.
 
 use std::{sync::Arc, time::Duration};
 
@@ -21,10 +21,10 @@ use crate::{
     transport::Request,
 };
 
-/// For something that has to be bought first.
+/// Returned for songs that have to be bought first.
 const NOT_BOUGHT: i64 = -110;
 
-/// How long addresses work, for an answer that does not say.
+/// How long URLs stay valid if the answer does not say.
 const VALID_FOR: Duration = Duration::from_secs(1200);
 
 #[derive(Deserialize)]
@@ -66,7 +66,7 @@ pub struct MediaRecord {
     right_source: i64,
 }
 
-/// Seconds in the whole song.
+/// Position in the whole song, in seconds.
 #[derive(Deserialize)]
 struct Excerpt {
     start: f64,
@@ -85,7 +85,7 @@ impl Client {
             Track::Episode(id) => (self.episode_sound(id).await?, Scene::Elsewhere),
             Track::File(_) => return Err(local_file()),
         };
-        // The other places exist only for an account.
+        // The other scenes require an account.
         let scene = match self.state().account() {
             Some(_) => scene,
             None => Scene::Elsewhere,
@@ -114,16 +114,17 @@ impl Client {
         if code != refusal::OK {
             let message = record.message.as_deref();
             let mut error = refusal::of_question(request.label(), code, message);
-            // For a song "not found" means that this account gets no address:
-            // the service answers it for songs that are plainly there.
+            // For a song, "not found" means that this account gets no URL: the
+            // service also returns it for songs that exist.
             if error.kind == ErrorKind::NotFound || code == NOT_BOUGHT {
                 error.kind = ErrorKind::Denied;
             }
             return Err(error);
         }
         let media = record.into_media(track, asked, request.label())?;
-        // For these the service's own client takes the lossless file and does
-        // the rest itself. It counts as having played what was chosen.
+        // For these qualities the official client takes the lossless file and
+        // does the processing itself. It reports the selected quality as
+        // played.
         let is_made_up_for = matches!(asked, Quality::JyEffect | Quality::JyMaster)
             && media.quality == Quality::Lossless;
         let mut state = self.state();
@@ -131,7 +132,7 @@ impl Client {
         Ok(media)
     }
 
-    /// The quality to ask for, and the form surround sound should have.
+    /// Returns the quality to request, and the format for surround sound.
     pub async fn wanted(
         self: &Arc<Self>,
         song: SongId,
@@ -142,8 +143,8 @@ impl Client {
         } else {
             0
         };
-        // Surround sound comes in one form for two channels and in others for
-        // more; two is what every device can play.
+        // Surround sound has one format for two channels and others for more.
+        // Every device can play two channels.
         let immersion = if quality == Quality::Sky {
             "ste"
         } else {
@@ -152,7 +153,7 @@ impl Client {
         Ok((quality_to_ask(quality, flags), immersion))
     }
 
-    /// Which special qualities a song has.
+    /// Returns the flags that contain a song's special qualities.
     async fn flags(self: &Arc<Self>, song: SongId) -> Result<i64> {
         let known = self.state().catalogue.songs.get(&song).copied();
         if let Some(flags) = known.and_then(|song| song.flags) {
@@ -165,7 +166,8 @@ impl Client {
             .map_or(0, |privilege| privilege.flag);
         let mut state = self.state();
         state.catalogue.note(&privileges);
-        // Also when there was no word of it: once is enough.
+        // Also stored if the answer does not contain the song, so that it is
+        // only requested once.
         state.catalogue.songs.entry(song).or_default().flags = Some(flags);
         Ok(flags)
     }
@@ -176,14 +178,14 @@ impl MediaRecord {
         self.code.0.unwrap_or(refusal::OK)
     }
 
-    /// For an answer whose [`code`](Self::code) is that of success. `asked`
-    /// stands in for a quality the service gives no known name.
+    /// For an answer whose [`code`](Self::code) means success. `asked` is used
+    /// if the service does not return a known quality.
     pub fn into_media(self, track: Track, asked: Quality, label: &str) -> Result<Media> {
         let (Some(url), Some(md5)) = (
             self.url.filter(|url| !url.is_empty()),
             self.md5.filter(|md5| !md5.is_empty()),
         ) else {
-            let detail = format!("{label}: no address for the song");
+            let detail = format!("{label}: no URL for the song");
             return Err(Error::new(ErrorKind::Denied, detail));
         };
 
@@ -192,26 +194,27 @@ impl MediaRecord {
             Some(excerpt) => match (seconds(excerpt.start), seconds(excerpt.end)) {
                 (Some(start), Some(end)) if start < end => Some(Trial { start, end }),
                 _ => {
-                    let detail = format!("{label}: an excerpt from nowhere");
+                    let detail = format!("{label}: invalid range of a preview clip");
                     return Err(Error::new(ErrorKind::Protocol, detail));
                 }
             },
             None => None,
         };
-        // Of an excerpt nobody knows whether this is its length or the song's.
+        // For a preview clip, it is not known whether this is its length or the
+        // song's.
         let duration = Some(self.time).filter(|&time| time > 0 && trial.is_none());
         Ok(Media {
             track,
             url: encrypted(url).into(),
             quality: match self.level.as_deref() {
                 Some(level) => quality_named(level).unwrap_or(asked),
-                // Seen with episodes.
+                // Happens with episodes.
                 None => Quality::of_rate(self.br).unwrap_or(asked),
             },
             container: self.container.as_deref().map(container),
             size: self.size,
             bitrate: self.br,
-            // Nothing measured is written as zero.
+            // Zero means that nothing was measured.
             gain: self.gain.filter(|gain| gain.abs() >= 0.0001),
             peak: self.peak.filter(|peak| *peak > 0.0),
             md5: Some(md5.to_ascii_lowercase().into()),

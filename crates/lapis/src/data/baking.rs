@@ -1,5 +1,5 @@
-//! Pictures made of a cover, once for each: blurred so much that they can be
-//! small, for what is behind a page or a card.
+//! Backgrounds for pages and cards, rendered once per cover. They are blurred so
+//! much that they can be small.
 
 use std::{
     sync::Arc,
@@ -13,22 +13,22 @@ use lapis_ui::Palette;
 
 use crate::data::artwork;
 
-/// The side of the cover that is asked for when there is none on the disk.
+/// Side of the cover to request when there is none on disk, in pixels.
 const ASKED: u32 = 300;
 
-/// What is made of one cover. All of it takes a while.
+/// The images rendered from one cover. Rendering is slow.
 pub trait Baked: Send + Sync + Sized + 'static {
     fn of_file(file: &[u8]) -> Option<Self>;
-    /// For what has no cover: from the colours that stand in for one.
+    /// For items without a cover: uses the colors of the placeholder.
     fn of_palette(palette: Palette) -> Option<Self>;
     fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>>;
 }
 
-/// A cover, or the number of what stands in for one.
+/// A cover, and the seed of its placeholder.
 type Of = (Artwork, u64);
 
-/// What was made of the latest cover, and of the one before for as long as that
-/// fades.
+/// The images of the current cover, and those of the previous one while they
+/// fade out.
 pub struct Bakery<T> {
     of: Option<Option<Of>>,
     now: Option<Arc<T>>,
@@ -54,12 +54,12 @@ impl<T: Baked> Bakery<T> {
         self.now.as_ref()
     }
 
-    /// The one before, and since when it goes.
+    /// The previous images, and when they started to fade out.
     pub fn leaving(&self) -> Option<(&Arc<T>, Instant)> {
         self.before.as_ref().zip(self.changed)
     }
 
-    /// Goes over to this cover, or to none.
+    /// Switches to this cover, or to none.
     pub fn bake(&mut self, of: Option<Of>, cx: &mut Context<Self>) {
         if self.of.as_ref() == Some(&of) {
             return;
@@ -90,24 +90,24 @@ impl<T: Baked> Bakery<T> {
         });
     }
 
-    /// Lets go of all there is, for one that goes itself.
+    /// Releases all images. Call this before dropping the bakery.
     pub fn let_go(&mut self, cx: &mut App) {
         self.forget(cx);
         self.before = self.now.take();
         self.forget(cx);
     }
 
-    /// Lets go of the one before.
+    /// Releases the previous images.
     pub fn forget(&mut self, cx: &mut App) {
         let before = self.before.take();
-        // Whoever still draws it in this frame has it in there already.
+        // If the current frame still draws one, it already contains it.
         for image in before.iter().flat_map(|baked| baked.images()) {
             cx.drop_image(image.clone(), None);
         }
     }
 }
 
-/// More or less colourful, and lighter or darker.
+/// Scales the saturation and the brightness; 1 leaves them unchanged.
 pub fn tune(picture: &mut RgbaImage, saturation: f32, brightness: f32) {
     for pixel in picture.pixels_mut() {
         let [r, g, b, _] = pixel.0.map(f32::from);
@@ -118,7 +118,7 @@ pub fn tune(picture: &mut RgbaImage, saturation: f32, brightness: f32) {
     }
 }
 
-/// The way round that gpui and [`Palette::from_bgra`] take the colours.
+/// Converts to the channel order that gpui and [`Palette::from_bgra`] expect.
 pub fn bgra(picture: RgbaImage) -> Vec<u8> {
     let mut pixels = picture.into_raw();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -127,7 +127,7 @@ pub fn bgra(picture: RgbaImage) -> Vec<u8> {
     pixels
 }
 
-/// `None` for a picture without a side.
+/// Returns `None` for an empty picture.
 pub fn finished(picture: RgbaImage) -> Option<Arc<RenderImage>> {
     let (width, height) = picture.dimensions();
     let frame = ImageFrame::from_bgra(width, height, bgra(picture), Duration::ZERO).ok()?;

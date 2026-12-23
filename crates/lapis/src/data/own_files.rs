@@ -1,5 +1,5 @@
-//! The files on this machine of songs and episodes of the service: they play
-//! from there, whatever the service says about them.
+//! Local files of songs and episodes of the service. They are played from disk,
+//! regardless of whether the service allows playback.
 
 use gpui::App;
 use lapis_model::{Block, Playability, Song, Track};
@@ -8,7 +8,7 @@ use lapis_ui::OnDisk;
 use crate::engine::OwnFile;
 use crate::services::services;
 
-/// Notifies when there are others than before.
+/// Notifies when the local files change.
 pub struct OwnFiles;
 
 fn file_of(track: Track, cx: &App) -> Option<OwnFile> {
@@ -19,7 +19,7 @@ fn file_of(track: Track, cx: &App) -> Option<OwnFile> {
     services.engine.file_of(track)
 }
 
-/// The sign for it, in a list.
+/// The icon for a local file, in a list.
 pub fn on_disk(track: Track, cx: &App) -> Option<OnDisk> {
     file_of(track, cx).map(|file| match file {
         OwnFile::Download(_) => OnDisk::Downloaded,
@@ -27,7 +27,7 @@ pub fn on_disk(track: Track, cx: &App) -> Option<OnDisk> {
     })
 }
 
-/// What keeps something from playing.
+/// Why a track cannot be played. `None` if there is a local file.
 pub fn blocked(track: Track, song: &Song, cx: &App) -> Option<Block> {
     match song.access.play {
         Playability::Blocked(why) => file_of(track, cx).is_none().then_some(why),

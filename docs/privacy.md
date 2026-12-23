@@ -2,33 +2,44 @@
 
 lapis 没有自己的服务器，不收集使用数据、日志和崩溃信息。
 
-## 会连接的地方
+## 网络连接
 
-| 连接 | 发送什么 | 怎样关闭 |
+| 服务 | 发送的内容 | 如何关闭 |
 |---|---|---|
-| 网易云音乐 | 登录、搜索、播放等操作需要的内容，以及设备标识。设备标识默认由本机的硬件信息算出 | 可以改用随机标识：“设置 → 隐私” |
-| 网易云音乐，播放记录 | 听了哪些歌、听了多久，会记入账号的最近播放 | “设置 → 隐私 → 上报播放记录” |
-| GitHub | 每次启动时检查一次新版本，不带任何身份信息 | “设置 → 关于 → 自动检查更新” |
-| 签名服务 | 只在你填写了地址以后使用。它能看到你搜索和播放的内容，请只填写可信的地址 | 默认不使用 |
-| Discord | 正在播放的内容，交给本机运行的 Discord | 默认关闭 |
+| 网易云音乐 | 登录、搜索、播放等操作所需的数据，以及设备标识。设备标识默认根据本机硬件信息生成 | 可在“设置 → 隐私”中改用随机标识 |
+| 网易云音乐（播放记录） | 播放的歌曲和播放时长，会计入账号的最近播放 | “设置 → 隐私 → 上报播放记录” |
+| GitHub | 启动时检查新版本，不附带身份信息 | “设置 → 关于 → 自动检查更新” |
+| 签名服务 | 部分请求的内容，包括搜索和播放的歌曲。请只填写可信的服务地址 | 默认不启用 |
+| Discord | 正在播放的歌曲，发送给本机运行的 Discord | 默认不启用 |
 
-网易云音乐如何使用收到的信息，见它自己的隐私政策。
+网易云音乐如何处理这些数据，请查看网易云音乐的隐私政策。
 
-## 保存在本机的内容
+## 本地数据
 
-登录状态、设置、播放和搜索记录、缓存、日志，都在 `%LOCALAPPDATA%\lapis`；便携版在程序旁边的 `data` 文件夹。登录状态经过加密，只有当前的 Windows 用户能读取。
+登录状态、设置、播放记录、搜索记录、缓存和日志保存在 `%LOCALAPPDATA%\lapis`，便携版保存在程序目录的 `data` 文件夹。登录状态已加密，只有当前 Windows 用户可以读取。
 
-卸载不会删除这些内容，需要时可以手动删除。
+卸载 lapis 不会删除这些数据，如不再需要可以手动删除。
 
 ---
 
 # Privacy
 
-lapis has no server of its own and collects no usage data, logs or crash reports.
+lapis has no server of its own and does not collect usage data, logs or crash reports.
 
-- **NetEase Cloud Music** receives what signing in, searching and playing take, and a device identifier made from the hardware of the computer, or a random one if you choose so in the settings. Whether plays are reported to your account is your choice.
-- **GitHub** is asked for a new version at each start. This can be turned off.
-- **A sign backend** is only used once you have entered one. It can see what you search for and play.
-- **Discord** on your computer is told what you play only if you turn that on.
+## Network connections
 
-The session, settings, history, cache and logs stay in `%LOCALAPPDATA%\lapis`, or in `data` beside a portable copy. The session is encrypted for your Windows user. Uninstalling leaves all of this in place; delete it by hand if you want.
+| Service | Data sent | How to turn it off |
+|---|---|---|
+| NetEase Cloud Music | Data required for signing in, searching and playing, and a device identifier. The identifier is derived from your hardware by default | A random identifier can be used instead, in the privacy settings |
+| NetEase Cloud Music (play history) | Songs played and for how long; they appear in the recent plays of your account | Privacy settings |
+| GitHub | A check for new versions at startup, without identifying information | About page of the settings |
+| Signing service | The content of some requests, including what you search for and play. Only use a service you trust | Off by default |
+| Discord | The song that is playing, sent to the Discord app on your computer | Off by default |
+
+See the privacy policy of NetEase Cloud Music for how it handles this data.
+
+## Local data
+
+The session, settings, play history, search history, cache and logs are stored in `%LOCALAPPDATA%\lapis`, or in the `data` folder of a portable copy. The session is encrypted and can only be read by the current Windows user.
+
+Uninstalling lapis does not delete this data. You can delete it manually.

@@ -1,4 +1,4 @@
-//! Which columns a list of tracks has, and how they share its width.
+//! The columns of a track list, and how they share its width.
 
 use gpui::{Pixels, Styled as _};
 
@@ -9,43 +9,44 @@ pub(super) const PADDING: f32 = 8.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrackColumn {
-    /// The position, and a play button under the pointer.
+    /// The position, with a play button on hover.
     Index,
     Cover,
     Title,
-    /// The artists on their own. Without this column they stand under the
-    /// title, unless rows are dense.
+    /// The artists in a column of their own. Without it they are shown under
+    /// the title, unless rows are dense.
     Artists,
-    /// Only the artists that do not go without saying in this list.
+    /// Only the artists that are not obvious from the list itself.
     Guests,
-    /// How it came to its place on a chart.
+    /// How its position on a chart has changed.
     Move,
-    /// Why it is in the list. Where there is no room it follows the artists.
+    /// Why it is in the list. If the column does not fit, this follows the
+    /// artists.
     Reason,
     Album,
     Like,
-    /// How far it was heard, for episodes of podcasts.
+    /// How much of it has been heard, for podcast episodes.
     Heard,
     /// How often it was played.
     Plays,
-    /// The same as a part of the most played one, with a bar.
+    /// The same, with a bar that compares it to the most played track.
     Times,
     Added,
     /// When it was last played.
     Played,
-    /// When it came out.
+    /// When it was released.
     Released,
-    /// The day it came out, which rows next to each other may share.
+    /// The day it was released, which consecutive rows may share.
     Published,
-    /// What it was played on.
+    /// The device it was played on.
     Device,
-    /// Of its file.
+    /// Size of its file.
     Size,
     Format,
     Duration,
 }
 
-/// Where in its column something stands.
+/// Alignment within a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Start,
@@ -55,15 +56,16 @@ pub(super) enum Side {
 
 pub(super) struct Spec {
     pub label: fn() -> &'static str,
-    /// At least this wide; at most `most`, or `share` of the row.
+    /// Minimum width. The column can grow to `most`, or to `share` of the row
+    /// if that is wider.
     least: f32,
     most: f32,
     share: f32,
-    /// Who goes first when it gets narrow, the highest number first. Zero
-    /// stays.
+    /// Order in which columns are dropped when there is not enough room, highest
+    /// number first. Columns with zero always stay.
     drop: u8,
     pub side: Side,
-    /// Whether a list can be put in the order of it.
+    /// Whether the list can be sorted by this column.
     pub sorts: bool,
 }
 
@@ -78,7 +80,7 @@ impl Side {
 }
 
 impl Spec {
-    /// Always so wide.
+    /// A column that always has the same width.
     const fn fixed(label: fn() -> &'static str, width: f32, drop: u8) -> Self {
         Self::growing(label, width, width, 0., drop)
     }
@@ -122,7 +124,7 @@ impl TrackColumn {
         match self {
             Self::Index => Spec::fixed(|| "#", 28., 0).middle().unsorted(),
             Self::Cover => Spec::fixed(|| "", 40., 0).unsorted(),
-            // Takes what the others leave.
+            // Also gets the space that the others leave.
             Self::Title => Spec::fixed(text::title, 170., 0),
             Self::Like => Spec::fixed(|| "", 28., 3).middle().unsorted(),
             Self::Heard => Spec::fixed(|| "", 124., 5).end().unsorted(),
@@ -145,7 +147,7 @@ impl TrackColumn {
     }
 }
 
-/// The columns that fit, and how wide each is.
+/// The columns that fit, and their widths.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackColumns {
     pub(super) fitted: Vec<(TrackColumn, f32)>,
@@ -153,8 +155,8 @@ pub struct TrackColumns {
 }
 
 impl TrackColumns {
-    /// Of `columns`, the ones a list this wide has room for. Those that go
-    /// first are the ones one can do without.
+    /// Returns those of `columns` that fit into a list of this width. The least
+    /// important ones are dropped first.
     pub fn fit(columns: &[TrackColumn], dense: bool, width: Pixels) -> Self {
         let room = width.as_f32() - 2. * PADDING;
         let mut kept: Vec<(TrackColumn, Spec)> = columns
@@ -181,7 +183,7 @@ impl TrackColumns {
         let mut fitted: Vec<(TrackColumn, f32)> = kept
             .iter()
             .map(|(column, spec)| {
-                // The ones that can grow take their part before the title does.
+                // Columns that can grow take their share before the title does.
                 let most = spec.most.max((room * spec.share).round());
                 let more = (most - spec.least).min((spare * 0.4).floor()).max(0.);
                 spare -= more;
@@ -201,7 +203,8 @@ impl TrackColumns {
         self.fitted.iter().any(|(fitted, _)| *fitted == column)
     }
 
-    /// The line between rows starts at the text, not at the cover.
+    /// Left edge of the line between rows, which starts at the text instead of
+    /// the cover.
     pub(super) fn text_left(&self) -> f32 {
         self.fitted
             .iter()

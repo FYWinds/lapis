@@ -12,21 +12,22 @@ use std::{
 
 use symphonia::core::io::MediaSource;
 
-/// The bytes of one audio file, some of which may still be on their way.
+/// The bytes of one audio file, which may still be downloading.
 ///
-/// There is one reader at a time. Where it reads is the only sign of what it
-/// needs: after a jump it asks for an offset far from the last one, and goes on
-/// from there. Dropping the source is the sign that nothing more is needed.
+/// There is one reader at a time, and the source can only tell from the offsets
+/// of its reads which data is needed. After a seek, the reads continue from an
+/// offset far from the last one. When the source is dropped, no more data is
+/// needed.
 pub trait ByteSource: Send + Sync + 'static {
-    /// Length of the whole file, known from the start.
+    /// Size of the whole file, which is known from the start.
     fn size(&self) -> u64;
 
-    /// Copies what is there at `offset`, at least one byte and as much as fits.
-    /// Zero bytes mean the end of the file.
+    /// Copies the data available at `offset`, at least one byte and at most as
+    /// much as fits. Zero bytes mean the end of the file.
     ///
-    /// Pending when nothing is there yet; the waker is called once that
-    /// changes, including for the worse. An error is final: whoever loads the
-    /// file retries on its own before reporting one.
+    /// Returns `Pending` if there is no data yet. The waker is called once that
+    /// changes, or if loading fails. An error is final: implementations retry on
+    /// their own before they report one.
     fn poll_read_at(
         &self,
         cx: &mut Context<'_>,
@@ -66,12 +67,12 @@ impl ByteSource for FileSource {
     }
 }
 
-/// Gets a thread out of waiting for bytes.
+/// Interrupts a thread that is waiting for data.
 #[derive(Default)]
 pub(crate) struct Interrupt(AtomicBool);
 
 impl Interrupt {
-    /// The thread has to be unparked afterwards.
+    /// The thread must be unparked afterwards.
     pub fn raise(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -93,8 +94,8 @@ impl Wake for Unpark {
     }
 }
 
-/// Reads a source front to back for the decoders, blocking the thread that
-/// made it.
+/// Reads a source sequentially for the decoders. Blocks the thread that created
+/// it, so it must be used there.
 #[derive(Clone)]
 pub(crate) struct SourceReader {
     source: Arc<dyn ByteSource>,
@@ -127,9 +128,9 @@ impl Read for SourceReader {
         }
         let mut cx = Context::from_waker(&self.waker);
         loop {
-            // Not `ErrorKind::Interrupted`: readers above take that as "again".
+            // Not `ErrorKind::Interrupted`, because callers would retry on that.
             if self.interrupt.is_raised() {
-                return Err(io::Error::other("no longer wanted"));
+                return Err(io::Error::other("the read was interrupted"));
             }
             match self.source.poll_read_at(&mut cx, self.position, buf) {
                 Poll::Ready(read) => {

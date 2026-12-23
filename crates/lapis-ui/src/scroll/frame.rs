@@ -1,4 +1,4 @@
-//! What a page is put into.
+//! The scrolling frame around a page.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,13 +18,13 @@ use crate::tip::tipped;
 use crate::toast::has_toasts;
 use crate::{ActiveTheme, GlassButton, Icon, IconName, PageRoom, Rgb, motion};
 
-/// One notch of a mouse wheel is three lines, a hundred pixels as in browsers.
+/// One notch of a mouse wheel is three lines, or a hundred pixels as in browsers.
 const LINE: f32 = 100. / 3.;
 
 type OnWheel = Rc<dyn Fn(Point<Pixels>, f32, &mut Window, &mut App) -> bool>;
 
-/// The scrolling frame of a page. Everything given to it scrolls; it keeps
-/// clear of the bars itself.
+/// The scrolling frame of a page. All its children scroll, with padding that
+/// keeps them clear of the bars.
 #[derive(IntoElement)]
 pub struct PageFrame {
     id: ElementId,
@@ -37,7 +37,7 @@ pub struct PageFrame {
 }
 
 impl PageFrame {
-    /// `id` tells the pages apart; one page has one frame.
+    /// `id` identifies the page; each page has one frame.
     pub fn new(id: impl Into<ElementId>, scroll: &PageScroll) -> Self {
         Self {
             id: id.into(),
@@ -50,24 +50,24 @@ impl PageFrame {
         }
     }
 
-    /// Fades this colour of a cover out from the top of the page. Only for a
-    /// page that is about one thing with a cover. The shell's
-    /// [`PageTint`](crate::PageTint) draws it.
+    /// Fades out this color of a cover from the top of the page. Only for a page
+    /// about a single item with a cover. Drawn by the shell's
+    /// [`PageTint`](crate::PageTint).
     pub fn tint(mut self, color: Option<Rgb>) -> Self {
         self.look.tint = color;
         self
     }
 
-    /// Puts all of the page, and what is behind the glass around it, into the
-    /// light of [these colours](crate::Palette::field).
+    /// Lights the whole page, and the background of the glass around it, in
+    /// [these colors](crate::Palette::field).
     pub fn field(mut self, field: Option<([Rgb; 4], f32)>) -> Self {
         self.look.field = field;
         self
     }
 
-    /// Asked about a mouse wheel first, with where the pointer is and how many
-    /// pixels it turned by, downwards positive. With `true` something else
-    /// moved and the page stays.
+    /// Called first when the mouse wheel turns, with the pointer position and
+    /// the distance in pixels, positive for down. If it returns `true`, the
+    /// page does not scroll.
     pub fn on_wheel(
         mut self,
         handler: impl Fn(Point<Pixels>, f32, &mut Window, &mut App) -> bool + 'static,
@@ -76,8 +76,8 @@ impl PageFrame {
         self
     }
 
-    /// Helps with getting about in the page's list. Without it the page has
-    /// none, or does not show it now.
+    /// Adds navigation aids for the page's list. Leave it out if the page has
+    /// no list or does not show it at the moment.
     pub fn guide(mut self, guide: ListGuide) -> Self {
         self.guide = Some(guide);
         self
@@ -123,7 +123,7 @@ impl RenderOnce for PageFrame {
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 move |_, hitbox, window, _| {
                     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                        // Only a mouse wheel; a touchpad is smooth by itself.
+                        // Only for a mouse wheel; touchpads scroll smoothly.
                         let ScrollDelta::Lines(lines) = event.delta else {
                             grip.scroll.0.glide.set(None);
                             return;
@@ -151,7 +151,7 @@ impl RenderOnce for PageFrame {
             .size_full()
         };
 
-        // How long the page is shows only when it has been laid out: the bar
+        // The length of the page is only known after layout, so the scroll bar
         // drawn before that is one frame behind.
         let resized = {
             let (scroll, view) = (scroll.clone(), grip.view);
@@ -178,7 +178,7 @@ impl RenderOnce for PageFrame {
                     .id("page-scroll")
                     .size_full()
                     .overflow_y_scroll()
-                    // A swipe to the side belongs to a shelf, or to nobody.
+                    // Horizontal swipes are for shelves and never move the page.
                     .restrict_scroll_to_axis()
                     .track_scroll(&scroll.0.handle)
                     .child(
@@ -200,7 +200,7 @@ impl RenderOnce for PageFrame {
     }
 }
 
-/// The button back to the song that plays, while its row is out of sight.
+/// The button that scrolls to the current song while its row is out of sight.
 fn locate_button(
     grip: &Grip,
     playing: Option<usize>,
@@ -209,7 +209,7 @@ fn locate_button(
 ) -> impl IntoElement + use<> {
     let scroll = &grip.scroll;
     let page = scroll.page_height();
-    // Above the page's view or below it; nothing while one sees it.
+    // Direction of the row from the visible area; `None` while it is visible.
     let way = playing.zip(scroll.0.rows.get()).and_then(|(row, span)| {
         let middle = scroll.row_top(span, row) + 0.5 * span.row - scroll.offset().as_f32();
         if middle < TOP_BAR + span.head {
@@ -231,13 +231,13 @@ fn locate_button(
         window,
         cx,
     );
-    // It keeps its direction while it goes.
+    // Keeps its direction while it fades out.
     let last = window.use_keyed_state("locate-way", cx, |_, _| Cell::new(IconName::ChevronDown));
     if let Some(way) = way {
         last.read(cx).set(way);
     }
     let way = last.read(cx).get();
-    // Over the bar for several rows and over a message, never beside them.
+    // Placed above the bar for several selected rows and above toasts.
     let room = PageRoom::get(cx);
     let clear = match (room.batch, has_toasts(cx)) {
         (true, true) => 100.,

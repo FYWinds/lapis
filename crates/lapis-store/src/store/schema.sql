@@ -1,5 +1,5 @@
--- `owner` is the number of an account, or zero for when nobody is signed in.
--- Lengths of time are milliseconds.
+-- `owner` is the ID of an account, or zero if nobody is signed in.
+-- Durations are in milliseconds.
 
 CREATE TABLE searches (
     owner INTEGER NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE episodes (
     PRIMARY KEY (owner, episode)
 ) WITHOUT ROWID;
 
--- Where lists were left. `origin` is JSON.
+-- Playback positions in lists. `origin` is JSON.
 CREATE TABLE lists (
     owner INTEGER NOT NULL,
     origin TEXT NOT NULL,
@@ -31,8 +31,8 @@ CREATE TABLE lists (
     PRIMARY KEY (owner, origin)
 ) WITHOUT ROWID;
 
--- One row each time something was listened to. `song` is null for
--- episodes and for files that are no song of the service.
+-- One row for each time something was played. `song` is null for episodes and
+-- for files that are not a song of the service.
 CREATE TABLE plays (
     owner INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -42,8 +42,8 @@ CREATE TABLE plays (
 );
 CREATE INDEX plays_by_time ON plays (owner, at);
 
--- Apart from each other, because the position changes all the time and the queue
--- can be large.
+-- Two separate tables, because the position changes constantly and the queue can
+-- be large.
 CREATE TABLE queues (
     owner INTEGER NOT NULL PRIMARY KEY,
     data BLOB NOT NULL
@@ -53,7 +53,7 @@ CREATE TABLE queue_positions (
     position INTEGER NOT NULL
 );
 
--- The collection as the user last saw it.
+-- The state of the collection when the user last saw it.
 CREATE TABLE seen (
     owner INTEGER NOT NULL,
     kind INTEGER NOT NULL,

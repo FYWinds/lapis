@@ -1,9 +1,9 @@
-//! The settings: a large dialog over the main window, with the sections on the
-//! left and what is in one of them on the right. Whatever is changed counts at
-//! once; there is nothing to save.
+//! The settings: a large dialog over the main window, with the list of sections
+//! on the left and the selected section on the right. Changes apply immediately;
+//! there is nothing to save.
 //!
-//! Opening it asks nobody for anything: what has to be fetched is fetched when
-//! the user says so.
+//! Opening the dialog sends no requests. Anything that has to be fetched is only
+//! fetched when the user asks for it.
 
 mod about;
 mod account;
@@ -60,19 +60,19 @@ static META: ComponentMeta = component_meta!("Settings");
 
 const WIDTH: f32 = 960.;
 const HEIGHT: f32 = 680.;
-/// The part with the sections.
+/// The width of the list of sections.
 const SIDE: f32 = 208.;
-/// Beside the cards.
+/// The padding on both sides of the cards.
 const AROUND: f32 = 28.;
 
-/// How wide the cards are. In a small window the dialog is less wide.
+/// The width of the cards. The dialog is narrower in a small window.
 fn room(window: &Window) -> f32 {
     let dialog = (window.viewport_size().width.as_f32() - 96.).min(WIDTH);
     let border = 1.;
     dialog - 2. * border - SIDE - 2. * AROUND
 }
 
-/// How long what was looked for stays lit.
+/// How long an item found by the search stays highlighted.
 const LIT: Duration = Duration::from_millis(2_600);
 
 macro_rules! sections {
@@ -136,50 +136,53 @@ sections! {
 }
 
 impl Section {
-    /// Whether a line sets it and what follows apart from what is above.
+    /// Whether there is a divider above this section in the list.
     fn begins(self) -> bool {
         matches!(self, Self::Sound | Self::Keys | Self::Account)
     }
 }
 
-/// What a section has, and what it knows while the dialog is there.
+/// The content of a section, and its state.
 trait Shows: Sized + 'static {
     fn groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group>;
 
-    /// What the search goes through, if that is not what is shown now.
+    /// The groups used for searching and resetting, if they differ from the ones
+    /// currently shown.
     fn all_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         self.groups(window, cx)
     }
 
-    /// The dialog has opened, or gone over to this section. A good time to look
-    /// at what is on this machine, but not to ask anybody else.
+    /// Called when the dialog opens or switches to this section. May refresh
+    /// local state, but should not send requests.
     fn entered(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
-    /// Dialogs of its own, over the settings. Drawn while they are closed as
-    /// well.
+    /// Dialogs of the section, shown over the settings. They are drawn even while
+    /// the settings are closed.
     fn over(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
         None
     }
 
-    /// What it is called while it shows something further in.
+    /// The title of the inner page, while one is open.
     fn inner_page(&self) -> Option<&'static str> {
         None
     }
 
     fn leave_inner_page(&mut self, _: &mut Context<Self>) {}
 
-    /// Every key is for it alone now, whatever that does otherwise.
+    /// Whether the section currently handles all keys itself, overriding their
+    /// usual function.
     fn takes_keys(&self) -> bool {
         false
     }
 
-    /// Something waits in here. The colour of the mark, and what it means.
+    /// The color and the tooltip of the dot in the list of sections, if
+    /// something needs attention.
     fn news(&self, _: &App) -> Option<(gpui::Hsla, &'static str)> {
         None
     }
 }
 
-/// A section, whichever it is.
+/// Type-erased [`Shows`].
 trait AnySection {
     fn groups(&self, window: &mut Window, cx: &mut App) -> Vec<Group>;
     fn all_groups(&self, window: &mut Window, cx: &mut App) -> Vec<Group>;
@@ -230,12 +233,12 @@ struct Held {
     _watching: Subscription,
 }
 
-/// Opens the settings where they were left.
+/// Opens the settings at the section that was shown last.
 pub fn open(cx: &mut App) {
     with_layer(cx, |this, window, cx| this.open(None, window, cx));
 }
 
-/// Opens one section, and leads to something in it if `item` is not empty.
+/// Opens a section, and jumps to an item in it if `item` is not empty.
 pub fn open_at(section: Section, item: &'static str, cx: &mut App) {
     let item = (!item.is_empty()).then(|| item.into());
     with_layer(cx, move |this, window, cx| {
@@ -247,7 +250,7 @@ pub fn close(cx: &mut App) {
     installed::with(cx, |this: &mut SettingsLayer, cx| this.close(cx));
 }
 
-/// Brings something in the section that is shown into view.
+/// Scrolls an item of the current section into view.
 pub fn reveal(item: &'static str, cx: &mut App) {
     with_layer(cx, |this, _, cx| {
         this.jump = Some(Jump {
@@ -261,16 +264,15 @@ pub fn reveal(item: &'static str, cx: &mut App) {
     });
 }
 
-/// Whether what is changed now is changed in here.
 pub fn is_open(cx: &App) -> bool {
     let layer = installed::get::<SettingsLayer>(cx);
     layer.is_some_and(|layer| layer.read(cx).is_open)
 }
 
-/// A section shows something further in: that comes in from the top, like a
-/// section does.
+/// Called when a section opens an inner page. Scrolls to the top and plays the
+/// same animation as for switching sections.
 fn turned(cx: &mut App) {
-    // The section is being changed.
+    // Deferred because the section is still being updated.
     cx.defer(|cx| {
         installed::with(cx, |this: &mut SettingsLayer, cx| {
             this.since = Some(Instant::now());
@@ -289,34 +291,35 @@ fn with_layer(
     });
 }
 
-/// Something that was looked for, and since when it is shown.
+/// An item to scroll to, and when that was requested.
 struct Jump {
     item: SharedString,
     since: Instant,
     is_lit: bool,
-    /// Whether it was brought into view already.
+    /// Whether it has already been scrolled into view.
     is_there: Rc<Cell<bool>>,
     _over: Task<()>,
 }
 
-/// Lies over the shell, and shows nothing while it is closed.
+/// Lies over the shell and shows nothing while it is closed.
 pub struct SettingsLayer {
     is_open: bool,
     section: Section,
-    /// Made when the settings are opened for the first time.
+    /// Created when the settings are opened for the first time.
     contents: Vec<Held>,
     find: Entity<InputState>,
-    /// What the hits are for.
+    /// The query that `hits` belongs to.
     query: SharedString,
     hits: Vec<Hit>,
     active: usize,
     scroll: ScrollHandle,
     hits_scroll: ScrollHandle,
-    /// When the section came. The first one comes with the dialog.
+    /// When the current section was opened, for its animation. `None` if it
+    /// appeared together with the dialog.
     since: Option<Instant>,
     jump: Option<Jump>,
     focused: Option<gpui::FocusHandle>,
-    /// The keyboard went on to something that may be out of view.
+    /// The keyboard has moved the focus to an element that may be out of view.
     tabbed: Rc<Cell<bool>>,
     _watching: [Subscription; 2],
 }
@@ -382,7 +385,7 @@ impl SettingsLayer {
         }
         self.show(section, item, window, cx);
         if !was_open {
-            // It comes with the dialog, not on its own.
+            // The section appears with the dialog and is not animated separately.
             self.since = None;
         }
     }
@@ -461,7 +464,7 @@ impl SettingsLayer {
         cx.notify();
     }
 
-    /// Esc first empties the search. Returns whether it had to.
+    /// Esc clears the search first. Returns whether there was anything to clear.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.typed(cx).is_empty() {
             return false;
@@ -509,7 +512,7 @@ impl SettingsLayer {
             .pt(px(14.))
             .flex()
             .flex_col()
-            // It lies in the corners of the dialog, inside of its border.
+            // The corners of the dialog, minus its border.
             .rounded_l(theme.radius_xl - px(1.))
             .bg(theme.ink(0.03))
             .border_r_1()

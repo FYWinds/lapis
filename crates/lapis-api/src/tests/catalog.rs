@@ -1,4 +1,4 @@
-//! What the service has, looked up by its number.
+//! Songs, albums and artists looked up by ID.
 
 use std::time::Duration;
 
@@ -12,10 +12,7 @@ use super::{
 
 pub fn serve(service: &Service) {
     service.on("/api/v6/playlist/detail", |request| {
-        assert_eq!(
-            request.params["n"], "0",
-            "songs are asked for by themselves"
-        );
+        assert_eq!(request.params["n"], "0", "songs are requested separately");
         let playlist = json!({
             "id": 10, "name": "Liked", "userId": 7, "description": "", "tags": null,
             "createTime": 1, "updateTime": 2, "trackCount": 3, "cloudTrackCount": 1,
@@ -37,8 +34,8 @@ pub fn serve(service: &Service) {
     });
 }
 
-/// Songs from 1000 on exist unless their number ends in two zeros; the fourth
-/// is a file the catalogue does not know.
+/// Songs exist unless their ID ends in two zeros. Song 4 is a file that is not
+/// in the catalog.
 fn songs(wanted: &str) -> Value {
     let wanted: Vec<Value> = serde_json::from_str(wanted).expect("a list");
     let ids: Vec<u64> = wanted
@@ -68,12 +65,12 @@ fn songs(wanted: &str) -> Value {
 fn a_song_is_read_with_what_the_account_may_do() {
     let bench = Bench::signed_in();
     let songs = json!([{"id": 1}, {"id": 2}, {"id": {"unexpected": true}}]);
-    // By their numbers, in an order of their own.
+    // Matched by ID, because the order is different.
     let privileges = json!([{"id": 2, "st": -200}, {"id": 1, "pl": 320_000}]);
     let answer = json!({"code": 200, "songs": songs, "privileges": privileges});
     bench.service.say("/api/v3/song/detail", Say::json(answer));
 
-    // The third song is unreadable: it is missing, its neighbours are not.
+    // The third song is unreadable and left out. The others are not affected.
     let ids = [1, 2, 3].map(SongId).to_vec();
     let songs = block_on(bench.api.songs(ids)).expect("songs");
     let play: Vec<_> = songs.iter().map(|song| song.access.play).collect();
@@ -84,7 +81,7 @@ fn a_song_is_read_with_what_the_account_may_do() {
 #[test]
 fn the_same_recording_stands_in_for_a_song_that_is_not_given() {
     let bench = Bench::signed_in();
-    // Of the last one there is only another recording.
+    // For the last one there is only a different recording.
     let songs = [(1, 1), (2, 1), (3, 1), (4, 3)]
         .map(|(id, kind)| json!({"id": id, "noCopyrightRcmd": {"type": kind, "songId": id + 10}}));
     let privileges = json!([
@@ -99,14 +96,14 @@ fn the_same_recording_stands_in_for_a_song_that_is_not_given() {
     let songs = block_on(bench.api.songs((1..=4).map(SongId).collect())).expect("songs");
     let stand_ins: Vec<_> = songs.iter().map(|song| song.access.stand_in).collect();
     let expected = [Some(SongId(11)), None, None, None];
-    assert_eq!(stand_ins, expected, "only for what cannot be paid for");
+    assert_eq!(stand_ins, expected, "only for songs that cannot be bought");
     assert_eq!(songs[0].access.play, Playability::Playable);
 }
 
 #[test]
 fn many_songs_come_in_batches_and_in_order() {
     let bench = Bench::signed_in();
-    // 1000 and up exist, except the multiples of 100.
+    // All of these exist except the multiples of 100.
     let mut ids: Vec<SongId> = (1001..2101).rev().map(SongId).collect();
     ids.push(SongId(1001));
     let songs = block_on(bench.api.songs(ids.clone())).expect("songs");
@@ -129,7 +126,7 @@ fn many_songs_come_in_batches_and_in_order() {
     sizes.sort_unstable();
     assert_eq!(sizes, [100, 500, 500]);
 
-    // A batch of nothing readable does not take the others along.
+    // A batch with nothing readable does not affect the others.
     bench.service.on("/api/v3/song/detail", |request| {
         let wanted = request.params["c"].as_str().expect("text");
         if wanted.contains(r#""3""#) {
@@ -169,7 +166,7 @@ fn an_album_can_do_without_its_numbers() {
 #[test]
 fn an_artist_is_followed_when_the_latest_answer_says_so() {
     let bench = Bench::signed_in();
-    // The page may have been kept for anybody.
+    // The page may have been cached for all users.
     let page = json!({"code": 200, "artist": {"id": 5, "name": "A", "followed": false}});
     bench.service.say("/api/artist/v3/detail", Say::json(page));
     let now = json!({"code": 200, "followed": true});
@@ -184,7 +181,8 @@ fn an_artist_is_followed_when_the_latest_answer_says_so() {
 fn files_get_their_songs_by_place() {
     let bench = Bench::new();
     let path = "/api/search/match/new";
-    // Knows the files whose title is a number, by that number, last one first.
+    // Matches files whose title is a number to the song with that ID, in
+    // reverse order.
     bench.service.on(path, |request| {
         let files = request.params["songs"].as_str().expect("text");
         let files: Vec<Value> = serde_json::from_str(files).expect("a list");

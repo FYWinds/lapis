@@ -1,5 +1,4 @@
-//! Requests on the wire: which form they take, what goes with them, and how the
-//! answer is read.
+//! Sends requests: their format, headers and cookies, and reading the answers.
 
 use std::{
     borrow::Cow,
@@ -33,21 +32,21 @@ use crate::{
     turns::Turns,
 };
 
-/// How often one request is sent before the service counts as out of reach.
+/// How often a request is sent before the service is considered unreachable.
 const ATTEMPTS: u32 = 3;
 
 pub struct Request {
     /// Starts with `/api/`.
     path: Cow<'static, str>,
-    /// Names the endpoint where `path` would name somebody.
+    /// Names the endpoint in logs, because `path` can identify a user.
     label: &'static str,
     params: Params,
-    /// For the endpoints that want proof of a human.
+    /// For endpoints that require proof that the user is human.
     check_token: Option<String>,
     route: Route,
-    /// Not to be repeated when the connection breaks.
+    /// Do not retry when the connection breaks.
     once: bool,
-    /// Whose request it is; it does not go out as anybody else's.
+    /// The session the request belongs to. It is not sent with any other.
     epoch: Option<Epoch>,
 }
 
@@ -59,22 +58,22 @@ pub enum Route {
 }
 
 impl Request {
-    /// For an endpoint with a path of its own. What else the endpoint wants is
-    /// looked up in [`endpoints`].
+    /// For an endpoint with a fixed path. Its special requirements are looked
+    /// up in [`endpoints`].
     pub fn new(path: &'static str, params: Params) -> Self {
         Self::to(path.into(), path, params)
     }
 
-    /// For the endpoints whose path ends in a number or the like. `label` takes
-    /// its place in logs and errors: `/api/user/follow/*`.
+    /// For endpoints whose path ends in an ID or similar. `label` replaces the
+    /// path in logs and errors, for example `/api/user/follow/*`.
     pub fn below(prefix: &str, last: impl Display, label: &'static str, params: Params) -> Self {
         Self::to(format!("{prefix}{last}").into(), label, params)
     }
 
-    /// For a path that comes from elsewhere.
+    /// For a path that is determined at runtime.
     pub fn to(path: Cow<'static, str>, label: &'static str, params: Params) -> Self {
-        // There is no way to get a token here; an empty one says so, as the
-        // service's own client does until it has its first.
+        // The token cannot be obtained here. The official client also sends an
+        // empty one until it has its first.
         let check_token = endpoints::is_checked(&path).then(String::new);
         Self {
             path,
@@ -87,7 +86,7 @@ impl Request {
         }
     }
 
-    /// What to call the endpoint in logs and errors.
+    /// The name of the endpoint in logs and errors.
     pub fn label(&self) -> &'static str {
         self.label
     }
@@ -107,8 +106,8 @@ impl Request {
         self
     }
 
-    /// For the last step of several: only for whoever was signed in at the
-    /// first one.
+    /// For the last of several steps: sends the request only if the session is
+    /// still the one from the first step.
     pub fn during(mut self, epoch: Epoch) -> Self {
         self.epoch = Some(epoch);
         self
@@ -121,12 +120,12 @@ impl Request {
 
 pub struct Reply {
     pub set_cookies: Vec<String>,
-    /// [`refusal::OK`] also when the answer has none, or zero.
+    /// Also [`refusal::OK`] if the answer has no code or a code of zero.
     pub code: i64,
     pub message: Option<String>,
     label: &'static str,
     body: String,
-    /// The body once more, when it had to be put right.
+    /// The corrected body, if the original could not be parsed.
     merged: OnceLock<String>,
 }
 
@@ -186,7 +185,7 @@ impl Reply {
             }
         });
         read.map_err(|error| {
-            // The error itself quotes values.
+            // The original error quotes values.
             let detail = format!(
                 "{}: unexpected answer at {}:{}: {}",
                 self.label,
@@ -202,17 +201,20 @@ impl Reply {
 pub struct Received {
     headers: HeaderMap,
     body: Vec<u8>,
-    /// For the log: how the request went out, and how long it took.
+    /// For the log: how the request was sent, and how long it took.
     note: String,
 }
 
-/// Any address there. The service believes this over where a request comes from.
+/// An arbitrary address in mainland China. The service trusts this header more
+/// than the actual source address.
 const MAINLAND: HeaderValue = HeaderValue::from_static("118.88.88.88");
 
 pub struct Transport {
-    /// The system of this run; unlike the identity it may be new every time.
+    /// The current system version. Unlike the identity, it can change between
+    /// runs.
     osver: String,
-    /// Made up when a page of the service's own client opens; once per run here.
+    /// The official client generates this when it opens a page. Here it is
+    /// generated once per run.
     visit: String,
     exit: Mutex<Exit>,
     ways: Mutex<Ways>,
@@ -243,18 +245,19 @@ impl Transport {
     }
 }
 
-/// Who the service takes this machine for.
+/// The device as the service sees it.
 pub struct Device {
     pub identity: Identity,
-    /// What does not change about its cookies.
+    /// The part of the device's cookies that does not change.
     cookies: String,
-    /// Held while it registers; says whether that was turned down.
+    /// Held while the device registers. `true` if the registration was refused.
     pub visitor: AsyncMutex<bool>,
 }
 
 impl Device {
     pub fn new(identity: Identity, transport: &Transport) -> Self {
-        // Whatever its maker called the machine must not end the cookie.
+        // The manufacturer's name for the machine must not terminate the
+        // cookie.
         let mode: String = identity
             .mode
             .chars()
@@ -280,7 +283,7 @@ impl Client {
             .lines(&self.tuning)
     }
 
-    /// What is under way goes on as it began.
+    /// Requests in progress are not affected.
     pub fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
         let new = Exit::new(proxy, &self.tuning)?;
         let exit = &self.transport.exit;
@@ -294,18 +297,19 @@ impl Client {
             .map_err(unusable)?
             .lines(&self.tuning);
         let answer = lines.http.head(&self.tuning.base).send().await;
-        // Any answer has come all the way, but for that of the proxy itself.
+        // Any answer means that the service was reached, unless the proxy sent
+        // it.
         match answer {
             Ok(answer) if answer.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED => Err(
-                Error::new(ErrorKind::Denied, "the proxy wants another login"),
+                Error::new(ErrorKind::Denied, "the proxy requires another login"),
             ),
             Ok(_) => Ok(()),
             Err(error) => Err(Error::new(ErrorKind::Offline, describe(&error))),
         }
     }
 
-    /// Repeats a request whose connection failed, and says "offline" when that
-    /// does not help.
+    /// Retries a request whose connection failed, and returns an `Offline`
+    /// error if that does not help.
     async fn deliver(
         &self,
         request: reqwest::Request,
@@ -314,9 +318,7 @@ impl Client {
     ) -> Result<(HeaderMap, Vec<u8>)> {
         let mut attempt = 1;
         loop {
-            let copy = request
-                .try_clone()
-                .expect("a body that is text can be sent again");
+            let copy = request.try_clone().expect("a text body can be cloned");
             #[cfg(feature = "probe")]
             let turn = self.transport.care.turn().await?;
             let answer = {
@@ -332,7 +334,7 @@ impl Client {
                 Ok((StatusCode::OK, headers, body)) => return Ok((headers, body)),
                 Ok((status, _, body)) => {
                     let mut detail = format!("{label}: HTTP {}", status.as_u16());
-                    // Whatever refused may have said why.
+                    // The body may contain a reason.
                     if let Some((code, message)) = reason(body) {
                         let _ = write!(detail, ", code {code} {message}");
                     }
@@ -342,7 +344,7 @@ impl Client {
                 Err(error) => error,
             };
             log::debug!("{label}: attempt {attempt}: {}", describe(&error));
-            // It may have arrived before the connection broke.
+            // The request may have arrived before the connection broke.
             let is_risky = once && !error.is_connect();
             if attempt == ATTEMPTS || is_risky {
                 let detail = format!("{label}: {}", describe(&error));
@@ -365,8 +367,8 @@ impl Client {
 }
 
 impl Client {
-    /// Sends a request and reads the answer. `jar` replaces the cookies kept
-    /// here; new ones are left to the caller either way.
+    /// Sends a request and reads the answer. `jar` replaces the stored cookies.
+    /// In either case the caller has to store new cookies.
     pub async fn exchange(
         self: &Arc<Self>,
         engine: &Arc<Engine>,
@@ -417,7 +419,10 @@ impl Client {
         loop {
             let sealed = self.seal(engine, &request.params, extras, route).await;
             if route == Route::Signed && sealed.is_none() {
-                return Err(Error::new(ErrorKind::Protocol, "nothing to sign with"));
+                return Err(Error::new(
+                    ErrorKind::Protocol,
+                    "there is no key to sign with",
+                ));
             }
             let signed = sealed.is_some();
             let body = sealed.unwrap_or_else(|| {
@@ -452,13 +457,13 @@ impl Client {
                 started.elapsed().as_millis()
             );
             let accepted = !signed || self.judge(engine, &headers);
-            // What was turned down comes without a body. With one, somebody has
-            // taken the request in, and that must not happen twice.
+            // A rejected request has an empty body. Otherwise the request was
+            // processed, and that must not happen twice.
             let is_answered = request.once && !body.is_empty();
             if !accepted && !is_answered && route == Route::ByHealth {
-                // The server did not take the signature. Without one it answers
-                // the same question.
-                log::debug!("{}: HTTP 200, turned down, {note}", request.label);
+                // The server rejected the signature, but accepts the same
+                // request unsigned.
+                log::debug!("{}: HTTP 200, rejected, {note}", request.label);
                 route = Route::Unsigned;
                 continue;
             }
@@ -470,11 +475,11 @@ impl Client {
         }
     }
 
-    /// Asks a host of the service that wants requests in another form than the
-    /// usual one: `form` makes the rest of the request. Sent once, and only as
-    /// whoever was signed in during `epoch`.
+    /// Sends a request to a host of the service that expects a different
+    /// format. `form` completes the request. It is sent once, and only if the
+    /// session of `epoch` is still active.
     ///
-    /// `target` is the path as it goes out, `label` the endpoint's own.
+    /// `target` is the path that is sent, `label` the endpoint's own path.
     pub async fn ask_elsewhere(
         self: &Arc<Self>,
         host: &str,
@@ -508,8 +513,8 @@ impl Client {
         Ok(reply)
     }
 
-    /// The headers in the order the service's own client sends them. `reason`
-    /// is why the request is not signed.
+    /// Returns the headers in the order in which the official client sends
+    /// them. `reason` is why the request is not signed.
     fn headers(
         &self,
         engine: &Engine,
@@ -519,7 +524,7 @@ impl Client {
         reason: Option<&'static str>,
     ) -> Result<HeaderMap> {
         let version = &engine.version;
-        // The version of the configuration snapshot is that of having none.
+        // Version 0 means that there is no configuration snapshot.
         let config = format!(
             r#"{{"{}":{{"version":0,"appver":"{}"}}}}"#,
             version.mconfig_key, version.appver
@@ -581,8 +586,8 @@ impl Client {
             headers.insert(HeaderName::from_static("x-real-ip"), MAINLAND);
         }
         if ways.compress {
-            // Compressed before it is encrypted. The usual header for this only
-            // compresses what is encrypted, which does little.
+            // Compresses the answer before it is encrypted. The usual header
+            // only compresses the encrypted data, which has little effect.
             headers.insert(
                 HeaderName::from_static("x-aeapi"),
                 HeaderValue::from_static("true"),
@@ -591,28 +596,28 @@ impl Client {
         Ok(headers)
     }
 
-    /// From the next request on.
+    /// Applies to new requests.
     pub fn set_ways(&self, ways: Ways) {
         *self.transport.ways() = ways;
     }
 
-    /// The cookies kept here, unless `epoch` is over or they are for another
-    /// device by now.
+    /// Returns the stored cookies. Fails if `epoch` is over or if the device
+    /// has changed since.
     pub fn cookies_of(
         &self,
         engine: &Engine,
         epoch: Option<Epoch>,
         target: &str,
     ) -> Result<String> {
-        // Compared under the same lock: whoever signs in next is not to be
-        // the one who asks.
+        // Checked under the same lock, so that the request is not sent with the
+        // cookies of a user who signs in later.
         let state = self.state();
         if epoch.is_some_and(|epoch| epoch != state.epoch()) {
-            let detail = "somebody else is signed in by now";
+            let detail = "the session has changed";
             return Err(Error::new(ErrorKind::SignedOut, detail));
         }
         if !Arc::ptr_eq(&state.device, &engine.device) {
-            let detail = "the device is another one by now";
+            let detail = "the device has changed";
             return Err(Error::new(ErrorKind::Server, detail));
         }
         Ok(self.cookie_line(engine, &state.saved.cookies, target))
@@ -629,7 +634,7 @@ impl Client {
         line
     }
 
-    /// The device as unsigned requests describe it in their body.
+    /// The description of the device in the body of unsigned requests.
     fn device_header(&self, engine: &Engine, check_token: Option<&str>) -> String {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
@@ -661,12 +666,12 @@ pub fn header(value: String) -> Result<HeaderValue> {
     HeaderValue::try_from(value.into_bytes()).map_err(|_| {
         Error::new(
             ErrorKind::Protocol,
-            "the device or the session has characters a header cannot carry",
+            "the device or the session contains characters that are not allowed in a header",
         )
     })
 }
 
-/// The body of an answer whose status is that of success.
+/// Sends a request and returns the body if the status is 200.
 pub async fn receive(request: RequestBuilder) -> Result<Vec<u8>> {
     fetch(request).await.and_then(succeeded)
 }
@@ -692,7 +697,7 @@ fn reason(body: Vec<u8>) -> Option<(i64, String)> {
     Some((head.code.0?, head.msg.or(head.message).unwrap_or_default()))
 }
 
-/// Without the address, which is of no use to a reader.
+/// Omits the URL, which does not help the reader.
 pub fn describe(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timed out"

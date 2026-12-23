@@ -1,5 +1,4 @@
-//! What was searched for before. Whoever shows or changes it asks here, so all
-//! of them have the same.
+//! The search history, shared by everything that shows or changes it.
 
 use gpui::{Context, Task};
 use lapis_store::{PastSearch, Reply};
@@ -9,7 +8,7 @@ use crate::services::services;
 use crate::{text, words};
 
 pub struct History {
-    /// The latest first. `None` until they are read.
+    /// Most recent first. `None` until loaded.
     past: Option<Vec<PastSearch>>,
     reading: Task<()>,
 }
@@ -26,7 +25,7 @@ impl History {
         self.past.as_deref()
     }
 
-    /// Everybody has their own.
+    /// Reloads the history after a change of account: each has its own.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         self.past = None;
         cx.notify();
@@ -42,7 +41,7 @@ impl History {
                     this.past = Some(past);
                     cx.notify();
                 }
-                Err(error) => log::warn!("nobody knows what was searched for: {error}"),
+                Err(error) => log::warn!("could not load the search history: {error}"),
             });
         });
     }
@@ -52,7 +51,8 @@ impl History {
         self.once(added, cx, |_, _| {});
     }
 
-    /// What is read has to be from after the change.
+    /// Cancels a pending read and reads again once the change is done, so that
+    /// outdated history is never shown.
     fn once(
         &mut self,
         done: Reply<()>,
@@ -89,7 +89,7 @@ impl History {
         self.told(cleared, text::search::not_cleared(), said, gone, cx);
     }
 
-    /// Says that they are gone once they are, with the way back.
+    /// Confirms the deletion once it is done, and offers to undo it.
     fn told(
         &mut self,
         done: Reply<()>,
@@ -160,11 +160,11 @@ mod tests {
 
         history.update(cx, |history, cx| {
             let last = history.past().map(|past| past[0].clone());
-            history.remove(last.expect("it is there"), cx);
+            history.remove(last.expect("the history has entries"), cx);
         });
         assert_eq!(cx.read(|cx| words(&history, cx)), ["rain"]);
         let kept = cx.read(|cx| services(cx).engine.profile().searches());
-        let kept = futures_lite::future::block_on(kept).expect("they can be read");
+        let kept = futures_lite::future::block_on(kept).expect("the history can be read");
         assert_eq!(kept.len(), 1);
     }
 }

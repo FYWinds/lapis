@@ -16,39 +16,40 @@ use super::trigger::measured;
 use super::{FADE, GROW, floats, is_anything_open, redraw, shown_in};
 use crate::{ActiveTheme, Glass, Wording, motion};
 
-/// The pointer rests this long on a control before its tooltip shows.
+/// How long the pointer must rest on a control before its tooltip appears.
 const TIP_DELAY: Duration = Duration::from_millis(520);
-/// How long a tooltip stays that says what a click just did.
+/// How long a tooltip with the result of a click stays visible.
 const TIP_FLASH: Duration = Duration::from_millis(1300);
 
 enum TipState {
-    /// Until the pointer has rested long enough. Dropping the task cancels it.
-    Waiting(#[expect(dead_code, reason = "dropping it is all")] Task<()>),
+    /// Waiting for the pointer to rest long enough. Dropping the task cancels it.
+    Waiting(#[expect(dead_code, reason = "only held to be dropped")] Task<()>),
     Shown(Instant),
     Leaving(Instant),
 }
 
 pub(super) struct Tip {
     owner: (ElementId, Point<Pixels>),
-    /// Which of those with that name it is, once it was drawn under the pointer.
+    /// The element's path, which tells it from others with the same id. Known
+    /// once it has been drawn under the pointer.
     path: Option<GlobalElementId>,
     anchor: Bounds<Pixels>,
     text: Wording,
     state: TipState,
-    /// There for as long as the pointer rests on the anchor.
+    /// Whether it is only shown while the pointer rests on the anchor.
     rests: bool,
-    /// Tells the timers of one tooltip from those of the next.
+    /// Distinguishes the timers of consecutive tooltips.
     number: usize,
 }
 
 impl Tip {
-    /// Whether the pointer, now at `position`, has left what it is about.
+    /// Whether the pointer, now at `position`, has left the control.
     pub fn is_left(&self, position: Point<Pixels>) -> bool {
         self.rests && !self.anchor.contains(&position)
     }
 }
 
-/// Changes the tooltip after a while, unless another one has taken its place.
+/// Changes the tooltip after `delay`, unless another one has replaced it.
 fn later(
     number: usize,
     delay: Duration,
@@ -68,7 +69,7 @@ fn later(
     })
 }
 
-/// The pointer came to rest on a control with a tooltip, or left it.
+/// Call when the pointer enters or leaves a control with a tooltip.
 pub(crate) fn hover_tip(
     id: &ElementId,
     anchor: Bounds<Pixels>,
@@ -88,7 +89,7 @@ pub(crate) fn hover_tip(
         }
         return;
     }
-    // A tooltip would lie over what is open.
+    // A tooltip would cover the open menu or panel.
     if is_anything_open(window, cx) {
         return;
     }
@@ -117,8 +118,8 @@ fn next_number(window: &Window, cx: &mut App) -> usize {
     floats.tips
 }
 
-/// Shows a tooltip at once: at a point the pointer is choosing, such as a time
-/// on the progress rim, until [`hide_tip`].
+/// Shows a tooltip immediately at a point the user is selecting, such as a time
+/// on the progress rim. It stays until [`hide_tip`] is called.
 pub fn point_tip(
     id: &ElementId,
     at: Point<Pixels>,
@@ -139,7 +140,7 @@ fn show_tip(
 ) -> usize {
     let number = next_number(window, cx);
     let floats = floats(window, cx);
-    // One that is already up changes in place.
+    // If a tooltip is already visible, only its content changes.
     let since = match &floats.tip {
         Some(Tip {
             state: TipState::Shown(since),
@@ -160,7 +161,7 @@ fn show_tip(
     number
 }
 
-/// Says what a click on the control at `anchor` just did, for a moment.
+/// Briefly shows the result of a click on the control at `anchor`.
 pub(crate) fn flash_tip(
     id: &ElementId,
     anchor: Bounds<Pixels>,
@@ -175,9 +176,10 @@ pub(crate) fn flash_tip(
     .detach();
 }
 
-/// Has a tooltip stay with its control, now at `at`, when that moves, as it
-/// does on a page that is still coming. No pointer has to move for that, so
-/// nobody else tells when the control has left it. Asked while drawing it.
+/// Keeps a tooltip attached to its control, now at `at`, when the control
+/// moves, for example while a page is loading. This happens without mouse
+/// events, so it also checks whether the control is still under the pointer.
+/// Call while drawing the control.
 pub(super) fn follow_tip(id: &ElementId, at: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let is_about = |tip: &Tip| tip.rests && tip.owner.0 == *id;
     let is_under = at.contains(&window.mouse_position());
@@ -193,7 +195,7 @@ pub(super) fn follow_tip(id: &ElementId, at: Bounds<Pixels>, window: &mut Window
     let Some(tip) = floats.tip.as_mut().filter(|tip| is_about(tip)) else {
         return;
     };
-    // Others may have the same name.
+    // Other elements may have the same id.
     if tip.path.as_ref().map_or(!is_under, |own| *own != path) {
         return;
     }
@@ -207,7 +209,7 @@ pub(super) fn follow_tip(id: &ElementId, at: Bounds<Pixels>, window: &mut Window
     }
 }
 
-/// Takes back what is said about a control that has something else to say now.
+/// Hides the tooltip of a control if its text has changed.
 pub(crate) fn correct_tip(
     id: &ElementId,
     at: Bounds<Pixels>,
@@ -224,7 +226,7 @@ pub(crate) fn correct_tip(
     }
 }
 
-/// Takes a tooltip away whose control goes without the pointer leaving it.
+/// Hides the tooltip. Call it when a control disappears under the pointer.
 pub fn hide_tip(window: &mut Window, cx: &mut App) {
     let tip = &mut floats(window, cx).tip;
     match tip.as_mut().map(|tip| &mut tip.state) {
@@ -237,8 +239,8 @@ pub fn hide_tip(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// What a tip was about has moved from under the pointer, or a moment later
-/// will have.
+/// Hides the tooltip on scrolling, because its control has moved away from the
+/// pointer or is about to.
 pub(crate) fn scrolled(window: &mut Window, cx: &mut App) {
     let tip = shown_in(window, cx).and_then(|floats| floats.tip.as_ref());
     if tip.is_some_and(|tip| !matches!(tip.state, TipState::Leaving(_))) {
@@ -289,9 +291,9 @@ pub(super) fn draw_tip(
     Some(bubble.into_any_element())
 }
 
-/// A control that says something about itself where it stands: what a key just
-/// did to it, or why nothing happened. Buttons take one; put anything else
-/// into [`Self::wrap`].
+/// Shows messages at a control, such as the effect of a key press or the reason
+/// why nothing happened. Buttons accept one directly; use [`Self::wrap`] for
+/// other elements.
 #[derive(Clone, Default)]
 pub struct TipAnchor(Rc<Cell<Bounds<Pixels>>>);
 
@@ -300,12 +302,12 @@ impl TipAnchor {
         Self::default()
     }
 
-    /// `child`, remembering where it is.
+    /// Wraps `child` and records its bounds.
     pub fn wrap(&self, child: impl IntoElement) -> impl IntoElement {
         measured(child, self.0.clone())
     }
 
-    /// Says `text` above the control at once, for a moment.
+    /// Briefly shows `text` above the control, without a delay.
     pub fn flash(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         flash_tip(&"tip-anchor".into(), self.0.get(), text, window, cx);
     }

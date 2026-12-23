@@ -1,5 +1,5 @@
-//! `he-sweep.aac` has a sweep and noise in both channels, `he.aac` and
-//! `he-v2.aac` have 1.5 seconds of the tone.
+//! `he-sweep.aac` contains a sweep with noise in both channels. `he.aac` and
+//! `he-v2.aac` contain 1.5 seconds of the tone.
 
 use super::{
     mp4_files::{Gaps, PACKET, RATE, mp4, packets},
@@ -7,12 +7,12 @@ use super::{
 };
 use crate::testing::{db, rms};
 
-/// Half the rate, and nothing about the rest.
+/// A configuration with half the sample rate that does not mention SBR.
 const UNMARKED: &[u8] = &[0x13, 0x90];
 
-/// How much two recordings of the same differ, in dB below the first one. Only
-/// below the upper half of the spectrum: there the noise is made up, and that is
-/// not the same everywhere after a jump.
+/// Returns how far the difference between two versions of the same audio is below
+/// the first one, in dB. Only compares the lower half of the spectrum. The noise
+/// in the upper half is synthesized and is not the same after every seek.
 fn difference(a: &[f32], b: &[f32]) -> f64 {
     let smooth = |samples: &[f32]| -> Vec<f64> {
         let means = |samples: &[f64]| samples.windows(16).map(|part| part.iter().sum()).collect();
@@ -26,8 +26,9 @@ fn difference(a: &[f32], b: &[f32]) -> f64 {
 
 #[test]
 fn all_of_it_plays_however_it_is_marked() {
-    // Not at all, in an addition that older decoders pass over, or in front. And
-    // tracks count the samples of the plain stream, or all of them.
+    // Without any signaling, with an extension that older decoders ignore, or
+    // with SBR declared first. The timescale of a track is either the rate of
+    // the AAC-LC core or the full sample rate.
     for (name, config, timescale) in [
         ("he.aac", UNMARKED, RATE / 2),
         ("he.aac", &[0x13, 0x90, 0x56, 0xe5, 0xa0], RATE),
@@ -39,7 +40,7 @@ fn all_of_it_plays_however_it_is_marked() {
         assert_eq!((format.sample_rate, format.channels), (RATE, 2), "{name}");
         let packets = packets(name);
         assert_eq!(bare.len() / 2, packets.len() * PACKET, "{name}");
-        // Going by the first packets.
+        // An estimate based on the first packets.
         let length = duration(bare.len() as u64 / 2, RATE);
         let off = format.duration.unwrap().abs_diff(length);
         assert!(off < Duration::from_millis(300), "{name}: off by {off:?}");
@@ -53,13 +54,13 @@ fn all_of_it_plays_however_it_is_marked() {
     }
 }
 
-/// 1.5 seconds of the tone, from the beginning of a wave.
+/// 1.5 seconds of the tone, starting at the beginning of a period.
 #[test]
 fn nothing_but_the_recording_plays() {
     const LENGTH: u32 = 3 * RATE / 4;
     let packets = packets("he.aac");
-    // The encoder is 2048 samples of the plain stream late, and what the decoder
-    // adds is not mentioned in the note, but is in the edit list.
+    // The encoder delay is 2048 samples of the AAC-LC core. The decoder delay is
+    // not included in the iTunes tag, but it is in the edit list.
     let note = Gaps {
         note: Some([2048, LENGTH]),
         ..Gaps::default()
@@ -75,10 +76,11 @@ fn nothing_but_the_recording_plays() {
         let tone = fit(&left(&samples)[2205..][..44_100], TONE, RATE);
         let late = (0.5 * TAU - tone.phase).rem_euclid(TAU) - 0.5 * TAU;
         let late = late / (TAU * TONE / f64::from(RATE));
-        // The encoder is not that exact itself.
+        // The encoder itself is not more precise than this.
         assert!(late.abs() < 2.0, "late by {late}");
     }
-    // One that has counted it: there would be too little sound after it.
+    // An iTunes tag that includes the decoder delay. Skipping the delay again
+    // would leave too little audio.
     let skip = 2048 + 481;
     let whole = packets.len() as u32 * PACKET as u32 / 2;
     let gaps = Gaps {
@@ -121,7 +123,7 @@ fn damage_is_silent_or_an_error() {
     };
     let samples = read_all(&mut damage(30, 40));
     assert_eq!(samples.len(), good.len());
-    // As soon as the decoder is told again how to read the upper half.
+    // From the next SBR header on, the upper half can be decoded again.
     let after = 2 * PACKET * (40 + 25);
     assert!(difference(&good[after..], &samples[after..]) > 40.0);
 

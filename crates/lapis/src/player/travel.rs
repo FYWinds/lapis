@@ -2,17 +2,17 @@ use std::time::{Duration, Instant};
 
 use lapis_ui::motion;
 
-/// The shortest any part of the way takes.
+/// The minimum duration of an animation, however short the distance.
 const LEAST: Duration = Duration::from_millis(140);
 
-/// Something between not at all (0) and entirely (1), which can be turned back
-/// on the way.
+/// An animation between 0 (hidden) and 1 (shown) that can be reversed at any
+/// time.
 #[derive(Debug, Clone, Copy)]
 pub struct Travel {
     from: f32,
     to: f32,
     since: Instant,
-    /// What the whole way takes.
+    /// The duration of the full distance from 0 to 1.
     length: Duration,
 }
 
@@ -26,7 +26,7 @@ impl Travel {
         }
     }
 
-    /// Sets out for being there, or for being gone.
+    /// Starts moving to 1 if `there` is true, otherwise to 0.
     pub fn go(&mut self, there: bool) {
         let to = f32::from(there);
         if self.to != to {
@@ -39,7 +39,7 @@ impl Travel {
         }
     }
 
-    /// Whether it is there, or on its way.
+    /// Returns whether the value is 1 or moving towards it.
     pub fn comes(&self) -> bool {
         self.to == 1.
     }

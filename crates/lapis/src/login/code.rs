@@ -1,5 +1,5 @@
-//! The code to scan with the phone, and everything that can come of it. The
-//! sign-in dialog shows it, and so does the first start.
+//! The QR code to scan with the phone, and every state the sign-in can be in.
+//! Used by the sign-in dialog and the first-run tour.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -24,30 +24,30 @@ use crate::text::{common, login};
 
 /// The square with the code.
 const CARD: f32 = 208.;
-/// Room for three lines, whatever is said, so that the square never moves.
+/// Always room for three lines of text, so that the square never moves.
 const SAYING: f32 = 78.;
 const PICTURE: f32 = 92.;
-/// How long it can be seen that it worked.
+/// How long the success message stays visible.
 const DONE: Duration = Duration::from_millis(1_300);
-/// How fast what is on the square changes.
+/// How long a change of the square's content takes.
 const CHANGE: Duration = Duration::from_millis(300);
 
-/// How far it has come.
+/// Progress of the sign-in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stage {
-    /// Getting a code.
+    /// Requesting a code.
     Asking,
     /// The code can be scanned.
     Waiting,
-    /// Somebody did, and has to agree on their phone.
+    /// The code was scanned and has to be confirmed on the phone.
     Scanned(UserRef),
-    /// The code no longer works. The service does not say whether it was too
-    /// old or whether they did not agree; it can be told by what came before.
+    /// The code no longer works. The service doesn't say whether it expired or
+    /// was declined on the phone. It was declined if it had been scanned.
     Over {
         scanned: bool,
     },
     Offline,
-    /// Something else went wrong, and this is what to say about it.
+    /// Something else went wrong. Contains the message to show.
     Failed(SharedString),
     Done(UserRef),
 }
@@ -56,8 +56,8 @@ impl Stage {
     fn failed(error: &Error) -> Self {
         match (error.kind, &error.notice) {
             (ErrorKind::Offline, _) => Self::Offline,
-            // The puzzle the service wants solved is its own, on a page of its
-            // own, and only its own clients can show that.
+            // The service requires a captcha on its own page, which only the
+            // official clients can show.
             (ErrorKind::Verification, _) => Self::Failed(login::verify_first().into()),
             (_, Some(notice)) => Self::Failed(notice.clone().into()),
             _ => Self::Failed(login::no_answer().into()),
@@ -78,20 +78,20 @@ impl Stage {
     }
 }
 
-/// Somebody did sign in, and it could be seen for a moment.
+/// Emitted after a sign-in, once the success message has been shown.
 pub struct SignedIn;
 
-/// The square with the code and the lines under it.
+/// The square with the code and the text below it.
 pub struct CodeLogin {
     stage: Stage,
-    /// When the stage changed. The one it begins with does not move in.
+    /// When the stage changed. `None` for the first one, which isn't animated.
     since: Option<Instant>,
-    /// The latest code; it stays for as long as it takes to fade away.
+    /// The latest code. Kept so that it can fade out.
     code: Option<Rc<QrCode>>,
-    /// Follows the code. The service is no longer asked once it is dropped.
+    /// Polls the state of the code. Dropping it stops the requests.
     following: Task<()>,
-    /// Counts how often it began: what changes on the square does not go on
-    /// from where it was the last time.
+    /// Number of starts. Part of the transition IDs, so that animations don't
+    /// continue from the previous run.
     times: usize,
 }
 
@@ -108,7 +108,7 @@ impl CodeLogin {
         }
     }
 
-    /// Begins anew, with another code.
+    /// Starts over with a new code.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.code = None;
         self.times += 1;
@@ -116,7 +116,7 @@ impl CodeLogin {
         self.since = None;
     }
 
-    /// Whoever scans the code after this scans it in vain.
+    /// Stops polling. Scanning the code has no effect after this.
     pub fn stop(&mut self) {
         self.following = Task::ready(());
     }
@@ -137,18 +137,18 @@ impl CodeLogin {
         }
     }
 
-    /// Gets a new code and follows that one.
+    /// Requests a new code and follows it.
     fn ask(&mut self, cx: &mut Context<Self>) {
         self.show(Stage::Asking, cx);
         self.following = cx.spawn(async move |this, cx| {
             if let Err(error) = Self::follow(&this, cx).await {
-                log::warn!("signing in: {error}");
+                log::warn!("sign-in failed: {error}");
                 let _ = this.update(cx, |this, cx| this.show(Stage::failed(&error), cx));
             }
         });
     }
 
-    /// Returns when it is decided, one way or the other.
+    /// Returns when the sign-in has succeeded or the code no longer works.
     async fn follow(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(), Error> {
         let code = cx
             .update(|cx| services(cx).ask(|it| it.login_code()))
@@ -157,7 +157,7 @@ impl CodeLogin {
         let drawn = cx.background_spawn(async move { QrCode::new(&content) });
         let drawn = drawn
             .await
-            .ok_or_else(|| Error::new(ErrorKind::Protocol, "the code is too long to be drawn"))?;
+            .ok_or_else(|| Error::new(ErrorKind::Protocol, "login URL too long for a QR code"))?;
         let _ = this.update(cx, |this, cx| {
             this.code = Some(Rc::new(drawn));
             this.show(Stage::Waiting, cx);
@@ -170,7 +170,8 @@ impl CodeLogin {
                 LoginStep::Scanned { name, avatar } => {
                     scanned = true;
                     Stage::Scanned(UserRef {
-                        // Not told yet; it only colours a missing picture.
+                        // Not known yet. Only affects the color of the
+                        // placeholder avatar.
                         id: lapis_model::UserId(0),
                         name,
                         avatar,
@@ -180,7 +181,8 @@ impl CodeLogin {
                 LoginStep::Done(account) => {
                     let user = account.user.clone();
                     let _ = this.update(cx, |this, cx| {
-                        // Everything behind this fills while one reads it.
+                        // The app loads in the background while the success
+                        // message is visible.
                         session::change(Change::SignedIn(account), cx);
                         this.show(Stage::Done(user), cx);
                     });
@@ -197,7 +199,7 @@ impl CodeLogin {
         }
     }
 
-    /// A button that starts again with a new code.
+    /// A button that requests a new code.
     fn again(label: &'static str, cx: &mut Context<Self>) -> Button {
         Button::new("login-again", label)
             .icon(IconName::RotateCw)
@@ -205,7 +207,7 @@ impl CodeLogin {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask(cx)))
     }
 
-    /// What is on the square, above the code.
+    /// The content of the square, on top of the code.
     fn sign(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
         let (tertiary, spinning) = (theme.text_tertiary, theme.text_secondary);
@@ -236,7 +238,7 @@ impl CodeLogin {
                 .relative()
                 .child(avatar(user, PICTURE, window, cx))
                 .child(
-                    // The line around it is the panel's own colour.
+                    // The ring around it has the color of the panel.
                     div()
                         .absolute()
                         .right(px(-6.))
@@ -260,7 +262,7 @@ impl CodeLogin {
         })
     }
 
-    /// How far what is new on the square, and what is said, has come in.
+    /// Progress of the entrance animation for the current stage.
     fn arrival(&self, length: Duration, window: &mut Window, cx: &App) -> f32 {
         self.since.map_or(1., |since| {
             motion::since(since, length, motion::EMPHASIZED_OUT, window, cx)
@@ -300,7 +302,7 @@ impl CodeLogin {
                     .absolute()
                     .inset_0()
                     .p(px(18.))
-                    // Dark on light in both appearances: a camera wants it so.
+                    // Dark on light in both themes, because cameras need that.
                     .child(code.draw(rgb(0x15151a).into())),
                 Effect::new().opacity(opacity).blur(px(3.) * blur),
             )
@@ -334,7 +336,7 @@ impl CodeLogin {
             .children(sign)
     }
 
-    /// The lines under the square.
+    /// The text below the square.
     fn saying(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let arrived = self.arrival(Duration::from_millis(360), window, cx);
         let link = matches!(self.stage, Stage::Scanned(_)).then(|| {
@@ -417,7 +419,7 @@ impl Render for CodeLogin {
     }
 }
 
-/// A few words to click under something.
+/// A small text link.
 pub fn link(
     id: &'static str,
     label: &'static str,

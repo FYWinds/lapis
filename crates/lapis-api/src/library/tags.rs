@@ -1,4 +1,4 @@
-//! What playlists are tagged with, and by which tags their songs are sorted.
+//! Tags for playlists, and tags that group the songs in them.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -16,7 +16,7 @@ use crate::{
 struct TagsReply {
     #[serde(default)]
     tags: List<TagRecord>,
-    /// Names by number.
+    /// Category names by number.
     #[serde(default, deserialize_with = "loose")]
     categories: HashMap<String, Arc<str>>,
 }

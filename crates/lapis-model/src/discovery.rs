@@ -7,27 +7,28 @@ use crate::{
     Song, SongId,
 };
 
-/// What the service suggests.
+/// Recommendations and charts from the service.
 pub trait Discovery: Send + Sync + 'static {
-    /// Today's songs.
+    /// Today's recommended songs.
     fn daily_songs(&self) -> Answer<Vec<DailySong>>;
 
-    /// One section of the home page; `None` when the service has none for this
-    /// account. Each is asked for by itself, so each can fail and be asked for
-    /// again by itself; a backend gets several with one request where it can.
+    /// Loads one section of the home page; `None` if the service has none for
+    /// this account. Sections are requested individually so that each can fail
+    /// and be retried on its own; a backend combines several into one request
+    /// where possible.
     ///
-    /// Asking for the same one again brings another batch, if there is one.
-    /// What is in a section and unknown to this client is left out.
+    /// Requesting the same section again returns another batch, if available.
+    /// Items this client does not support are omitted.
     fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>>;
 
-    /// Charts that are web pages and not lists of songs are left out.
+    /// Charts that are web pages rather than song lists are omitted.
     fn charts(&self) -> Answer<Vec<ChartGroup>>;
 
     fn similar_songs(&self, song: SongId) -> Answer<Vec<Song>>;
 
     fn similar_artists(&self, artist: ArtistId) -> Answer<Vec<ArtistSummary>>;
 
-    /// Some playlists with this tag, one of
+    /// A selection of playlists with this tag, which must be one of
     /// [`Library::playlist_tags`](crate::Library::playlist_tags).
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>>;
 }
@@ -35,36 +36,36 @@ pub trait Discovery: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailySong {
     pub song: Song,
-    /// Why it was chosen, to be shown as it is.
+    /// The reason for the recommendation, shown as is.
     pub reason: Option<Arc<str>>,
-    /// The service's name for why it was chosen. It wants it back when the song
-    /// is disliked.
+    /// The service's identifier for the reason. It must be sent back when the
+    /// user dislikes the song.
     pub alg: Option<Arc<str>>,
 }
 
-/// The sections all kinds of home pages are put together from.
+/// The sections used to build the home page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HomeKind {
-    /// A few things for this time of the day: [`HomeContent::Features`].
+    /// A few items for the current time of day: [`HomeContent::Features`].
     Today,
     Playlists,
-    /// Songs like one the account often plays.
+    /// Songs similar to one the account often plays.
     SimilarSongs,
-    /// Songs of one style.
+    /// Songs in one style.
     StyleSongs,
     MemberSongs,
     /// [`HomeContent::Releases`].
     NewReleases,
-    /// Episodes about music, with the songs in them.
+    /// Episodes about music, including the songs played in them.
     MusicEpisodes,
-    /// Episodes the account might like, of all kinds of podcasts.
+    /// Recommended episodes from all types of podcasts.
     EpisodePicks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeSection {
-    /// In the service's words: which song the others are like, which style it
-    /// is.
+    /// The service's own title. It names the style, or the song the others are
+    /// similar to.
     pub title: Arc<str>,
     pub content: HomeContent,
 }
@@ -81,7 +82,7 @@ pub enum HomeContent {
     Episodes(Vec<Episode>),
 }
 
-/// A playlist where there is room for its picture and name only.
+/// A playlist shown with only its cover and title.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistCard {
     pub id: PlaylistId,
@@ -90,7 +91,7 @@ pub struct PlaylistCard {
     pub play_count: u64,
 }
 
-/// One thing put in front, with words that say why.
+/// A featured item with a short text explaining why it is recommended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Feature {
     pub target: FeatureTarget,
@@ -98,7 +99,7 @@ pub struct Feature {
     pub subtitle: Option<Arc<str>>,
     pub reason: Option<Arc<str>>,
     pub artwork: Artwork,
-    /// The ones to show with it, not all there are.
+    /// A few songs to show with the item, not the complete list.
     #[serde(default)]
     pub songs: Vec<Song>,
 }
@@ -117,15 +118,15 @@ pub struct ChartGroup {
     pub charts: Vec<Chart>,
 }
 
-/// A chart is a playlist, and is opened as one.
+/// A chart is a playlist and opens as one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chart {
     pub id: PlaylistId,
     pub title: Arc<str>,
     pub artwork: Artwork,
-    /// How often it changes, in words.
+    /// The update schedule, as text.
     pub schedule: Arc<str>,
-    /// Its first places. Only the main charts come with them.
+    /// The top entries. Only included for the main charts.
     #[serde(default)]
     pub top: Vec<ChartEntry>,
 }
@@ -133,9 +134,9 @@ pub struct Chart {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LastRank {
     At(u32),
-    /// It was not on the chart.
+    /// Was not on the chart before.
     New,
-    /// The chart does not tell.
+    /// The chart does not provide this.
     #[default]
     Unknown,
 }

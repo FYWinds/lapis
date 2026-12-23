@@ -1,4 +1,4 @@
-//! The covers, the names over them and what holds their place.
+//! The covers, the slot names above them and the loading placeholder.
 
 use std::{time::Duration, time::Instant};
 
@@ -17,15 +17,15 @@ use super::sizes::{GAP, Sizes};
 use super::words::{menu, tertiary, waiting_rows};
 use crate::data::artwork;
 
-/// How far above and below the covers their shadows can be seen.
+/// How far the shadows of the covers extend above and below them.
 const SHADOW: [f32; 2] = [104., 152.];
-/// What a cover is loaded as, whatever size the window gives it: so many
-/// physical pixels, and more where the interface is larger than usual.
+/// Size at which covers are loaded, in physical pixels, regardless of the
+/// window size. Covers are loaded larger if the interface is scaled up.
 const PICTURE: f32 = 800.;
-/// Without motion things only fade in.
+/// With reduced motion, items only fade in.
 const FADE: Duration = Duration::from_millis(150);
 
-/// Loaded in one size, not anew with every pixel the window grows by.
+/// Returns one fixed size, so that resizing the window does not reload covers.
 fn picture(window: &Window) -> Pixels {
     let scale = window.display_scale_factor().min(window.scale_factor());
     px(PICTURE / scale)
@@ -98,7 +98,7 @@ impl Covers {
             .into_any_element()
     }
 
-    /// One of the covers, `away` from the front.
+    /// Draws one cover. `away` is its distance from the front, in covers.
     fn cover(
         &self,
         at: usize,
@@ -114,7 +114,7 @@ impl Covers {
         } else {
             artwork::cover(&item.artwork, item.seed, size, window, cx)
         };
-        // The one that is covered up shrinks a little and goes dark.
+        // A cover shrinks a little and darkens as the next one slides over it.
         let scale = 1. + away.min(0.) * 0.05;
         let own = side * scale;
         let left = away.max(0.) * (side + GAP);
@@ -182,7 +182,7 @@ impl Covers {
             .filter_map(|at| {
                 let away = at as f32 - self.turning.at();
                 if away <= -1. || away >= 2.2 {
-                    // Those beside it are fetched before one gets there.
+                    // Preload covers that are about to become visible.
                     if away.abs() < 2.5 {
                         let item = &self.items[at];
                         let size = picture(window);
@@ -245,7 +245,7 @@ impl Covers {
         let held = self.turning.is_held();
         let this = cx.entity();
         let follow = self.turning.is_pressed();
-        // Bound to the window: the pointer may leave the covers with them.
+        // Listens on the window, because a drag can leave the covers.
         let follow = canvas(
             move |bounds, _, _| place.set(bounds),
             move |_, (), window: &mut Window, _: &mut App| {
@@ -273,7 +273,7 @@ impl Covers {
             .absolute()
             .left(px(sizes.deck(width)))
             .top(px(sizes.deck_top()))
-            // With the part of the next one that shows.
+            // Includes the visible part of the next cover.
             .w(px(side + GAP + sizes.peek))
             .h(px(side))
             .cursor(if held {
@@ -369,8 +369,8 @@ impl Covers {
             .h(px(above + sizes.height() + below))
             .mt(px(14. - above))
             .mb(px(40. - below))
-            // To the sides the covers go on. What is cut off there is cut off
-            // above and below as well.
+            // Clips the covers that extend past the sides. This also clips
+            // above and below, so the height includes room for the shadows.
             .overflow_hidden()
             .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 let ScrollDelta::Pixels(by) = event.delta else {

@@ -1,4 +1,4 @@
-//! What hearing an episode takes that hearing a song does not.
+//! The additional steps for playing podcast episodes.
 
 use std::sync::Arc;
 
@@ -16,10 +16,10 @@ use crate::{
     transport::Request,
 };
 
-/// Whether the account may hear an episode.
+/// Whether the account can play an episode.
 pub struct PlayCheck {
     pub can_play: bool,
-    /// Why not, in the service's words.
+    /// The service's message about why not.
     pub notice: Option<Arc<str>>,
 }
 
@@ -40,7 +40,7 @@ struct CheckRecord {
     fee_configs: List<FeeRecord>,
 }
 
-/// One way to pay for it.
+/// One way to pay for the episode.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FeeRecord {
@@ -61,14 +61,14 @@ impl Client {
         } = self.ask::<CheckReply>(&request).await?.data;
         let offers = fee_configs.items.into_iter();
         Ok(PlayCheck {
-            // Asking for the sound itself settles what this does not say.
+            // If this is missing, the request for the audio itself decides.
             can_play: can_play.unwrap_or(true),
             notice: text(cannot_play_reason)
                 .or_else(|| offers.filter_map(|offer| text(offer.guide_text)).next()),
         })
     }
 
-    /// What to ask for to hear an episode, once it is known that it may be.
+    /// Returns the song ID of an episode's audio, if the account can play it.
     pub async fn episode_sound(self: &Arc<Self>, id: EpisodeId) -> Result<SongId> {
         let known = self.state().catalogue.sounds.get(&id).copied();
         let sound = async {
@@ -82,7 +82,7 @@ impl Client {
         if check.can_play {
             return Ok(sound);
         }
-        let error = Error::new(ErrorKind::Denied, "the account may not hear the episode");
+        let error = Error::new(ErrorKind::Denied, "the account cannot play the episode");
         Err(match check.notice {
             Some(notice) => error.with_notice(notice),
             None => error,
@@ -93,5 +93,5 @@ impl Client {
 pub fn sound_of(record: &EpisodeRecord) -> Result<SongId> {
     record
         .sound()
-        .ok_or_else(|| Error::new(ErrorKind::Protocol, "an episode without a sound"))
+        .ok_or_else(|| Error::new(ErrorKind::Protocol, "the episode has no audio"))
 }

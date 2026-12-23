@@ -1,21 +1,22 @@
 //! Music files on this computer.
 //!
-//! - [`Library`] has the songs in the folders that the user chose.
-//! - [`Downloads`] loads songs and episodes into a folder of its own, which may
-//!   be the one of the service's client; see [`official_folder`].
-//! - [`Uploads`] puts files into the cloud drive of an account.
-//! - [`Meter`] finds out how loud the files are.
-//! - [`AudioFile`] reads the sound of any of them from any place on, also when
-//!   it is inside an `.ncm` file; [`ncm`] reads and writes those.
-//! - [`read`] and [`label`] read and write what a file says about itself, and
-//!   [`Note`] is what the service's client knows its own files by.
+//! - [`Library`] indexes the songs in the folders the user chose.
+//! - [`Downloads`] downloads songs and episodes into their own folder, which
+//!   may be the download folder of the official client; see
+//!   [`official_folder`].
+//! - [`Uploads`] uploads files to the cloud drive of an account.
+//! - [`Meter`] measures the loudness of files.
+//! - [`AudioFile`] reads the audio data of any of these files at any offset,
+//!   even inside an `.ncm` file; [`ncm`] reads and writes that format.
+//! - [`read`] and [`label`] read and write the tags of a file. A [`Note`] is
+//!   the metadata by which the official client recognizes its own files.
 //!
 //! The first four keep their records in a [`Database`](lapis_store::Database)
-//! that has to be opened with [`LIBRARY_SCHEMA`], [`DOWNLOADS_SCHEMA`],
-//! [`UPLOADS_SCHEMA`] and [`LOUDNESS_SCHEMA`], and never make the caller wait
-//! for a disk or the network. Functions that do say so.
+//! that must be opened with [`LIBRARY_SCHEMA`], [`DOWNLOADS_SCHEMA`],
+//! [`UPLOADS_SCHEMA`] and [`LOUDNESS_SCHEMA`]. They never block the caller on
+//! disk or network access. Functions that do block say so.
 //!
-//! Points in time are milliseconds since the epoch.
+//! Timestamps are in milliseconds since the Unix epoch.
 
 mod beside;
 mod clock;
@@ -46,7 +47,7 @@ pub use download::{
     FailureKind, Item, Job, JobId, JobState, Loaded, MoveState, Moving, Pictures, ReadAt,
     SCHEMA as DOWNLOADS_SCHEMA, Space, Upgrade, check_folder, name_of,
 };
-/// Tells when the state of one of them is another one.
+/// Notifies about changes to the state of the types above.
 pub use lapis_disk::Watch;
 pub use library::{
     CuePart, FileState, Folder, Group, Library, LibraryOptions, LibraryState, LocalSong,

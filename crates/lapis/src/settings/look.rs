@@ -1,4 +1,4 @@
-//! Colours, the logo, sizes, motion, and which of the home pages.
+//! Appearance: colors, the logo, sizes, motion and the home page.
 
 use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 use lapis_store::settings::{
@@ -17,7 +17,7 @@ use crate::shell::{navigator, sidebar};
 use crate::text::{common, settings_look as text};
 
 pub struct Content {
-    /// For the user's own colour of the logo.
+    /// For the custom color of the logo.
     picker: Entity<ColorPicker>,
 }
 
@@ -43,7 +43,6 @@ impl Content {
     }
 }
 
-/// The colour scheme of an accent.
 fn scheme(accent: Accent) -> lapis_ui::ColorScheme {
     looks::of(&Appearance {
         accent,
@@ -173,7 +172,7 @@ impl Shows for Content {
     }
 }
 
-/// Shows the scale that is in use. The one that was chosen may be too large for
+/// Shows the scale that is in use, because the chosen one may be too large for
 /// the screen.
 fn whole_scale(cx: &App) -> Item {
     let now = scale::now(cx);
@@ -202,7 +201,7 @@ fn whole_scale(cx: &App) -> Item {
     .of(setting!(appearance.scale))
 }
 
-/// What the logo of the program shows.
+/// The symbol in the app logo.
 fn icons() -> Item {
     let choices = AppIcon::ALL.iter().map(|&icon| {
         let name = match icon {

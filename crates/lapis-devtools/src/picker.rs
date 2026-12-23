@@ -1,10 +1,10 @@
 //! The pick tool: pick a region of the window, comment on it, and send the
 //! comments to a coding agent.
 //!
-//! Picking is gpui's inspector, which can select any `div`, `img` or `svg` and
-//! knows where in the source it was created. This module supplies the panel
-//! the inspector shows, adds which components the region belongs to and a
-//! picture of it, and talks to the agent through `lapis-dev-bridge`.
+//! Picking uses gpui's inspector, which can select any `div`, `img` or `svg`
+//! and knows where in the source it was created. This module provides the panel
+//! that the inspector shows, adds a picture of the region and the components it
+//! belongs to, and talks to the agent through `lapis-dev-bridge`.
 
 use std::collections::BTreeMap;
 use std::panic::Location;
@@ -22,15 +22,15 @@ use lapis_ui::{ActiveExperiments, ActiveTheme, Button, ButtonVariant, ComponentF
 use crate::capture::{self, Region};
 use crate::{DevTools, picker_width};
 
-/// Logical pixels of surroundings kept around the picked region in its picture.
+/// Margin around the picked region in its picture, in logical pixels.
 const PICTURE_MARGIN: f32 = 24.;
-/// A picture is at least this large in logical pixels, so that a small
-/// element is seen in its context.
+/// Minimum size of a picture in logical pixels, so that a small element is
+/// shown in its context.
 const PICTURE_MIN: (f32, f32) = (640., 360.);
 
 pub(crate) fn init(cx: &mut App) {
-    // gpui hands the bounds of the selected element to renderers registered
-    // for its inspector state; this one only takes the bounds.
+    // gpui passes the bounds of the selected element to renderers registered
+    // for its inspector state. This one only stores the bounds.
     cx.register_inspector_element(|window, cx| {
         let picker = entity(window, cx);
         move |id: InspectorElementId, state: &DivInspectorState, _: &mut Window, cx: &mut App| {
@@ -53,13 +53,13 @@ fn render_panel(
     picker.update(cx, |picker, cx| {
         picker.sync(handle, picking, active, window, cx)
     });
-    // Runs the renderer registered in `init`; what it returns is not shown.
+    // Runs the renderer registered in `init`. Its output is not shown.
     drop(inspector.render_inspector_states(window, cx));
     picker.into_any_element()
 }
 
-/// The one picker of the app, created on first use. It outlives the
-/// inspector, so comments collected so far survive closing the panel.
+/// The app's only picker, created on first use. It outlives the inspector, so
+/// comments that were not sent yet are kept when the panel is closed.
 fn entity(window: &mut Window, cx: &mut App) -> Entity<Picker> {
     if let Some(picker) = cx.global::<DevTools>().picker.clone() {
         return picker;
@@ -72,7 +72,7 @@ fn entity(window: &mut Window, cx: &mut App) -> Entity<Picker> {
 #[derive(Clone)]
 struct Selection {
     id: InspectorElementId,
-    /// Known one frame after the element is selected.
+    /// Available one frame after the element is selected.
     bounds: Option<Bounds<Pixels>>,
 }
 
@@ -112,14 +112,14 @@ impl Status {
 
 pub(crate) struct Picker {
     inspector: Option<WeakEntity<Inspector>>,
-    /// The inspector is following the mouse; a click selects.
+    /// The inspector follows the mouse, and a click selects an element.
     picking: bool,
     selection: Option<Selection>,
     comment: Entity<TextareaState>,
     /// Comments not yet sent.
     items: Vec<Item>,
     targets: Vec<Target>,
-    /// Pid of the agent session feedback goes to.
+    /// Pid of the agent session that receives the feedback.
     chosen: Option<u32>,
     status: Option<Status>,
     sending: bool,
@@ -131,7 +131,7 @@ impl Picker {
         let comment = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(4)
-                .placeholder("对这个元素的意见。Ctrl+Enter 加入列表")
+                .placeholder("填写对这个元素的意见，按 Ctrl+Enter 加入列表")
         });
         let _comment_events = cx.subscribe_in(
             &comment,
@@ -161,7 +161,7 @@ impl Picker {
         this
     }
 
-    /// Takes over the inspector's state. Called while the panel renders, so it
+    /// Copies the state of the inspector. Called while the panel renders, so it
     /// must not notify.
     fn sync(
         &mut self,
@@ -176,7 +176,7 @@ impl Picker {
             self.selection = active.map(|id| Selection { id, bounds: None });
         }
         if self.picking && !picking {
-            // A click just chose an element: put the caret in the comment box.
+            // A click just selected an element, so focus the comment box.
             let comment = self.comment.clone();
             window.defer(cx, move |window, cx| {
                 comment.update(cx, |state, cx| state.focus(window, cx))
@@ -206,19 +206,19 @@ impl Picker {
     fn add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.comment.read(cx).value().trim().to_owned();
         let Some(selection) = self.selection.clone() else {
-            self.status = Status::error("先选一个元素");
+            self.status = Status::error("请先选择一个元素");
             cx.notify();
             return;
         };
         if comment.is_empty() {
-            self.status = Status::error("先写意见");
+            self.status = Status::error("请先填写意见");
             cx.notify();
             return;
         }
         self.items.push(build_item(comment, &selection, window, cx));
         self.comment
             .update(cx, |state, cx| state.set_value("", window, cx));
-        self.status = Status::ok(format!("已加入，列表里有 {} 条", self.items.len()));
+        self.status = Status::ok(format!("已加入，列表中有 {} 条", self.items.len()));
         cx.notify();
     }
 
@@ -229,7 +229,7 @@ impl Picker {
             .find(|target| Some(target.endpoint.pid) == self.chosen)
             .map(|t| t.endpoint.clone())
         else {
-            self.status = Status::error("没有可以发送的编程助手会话");
+            self.status = Status::error("没有可用的编程助手会话");
             cx.notify();
             return;
         };
@@ -257,12 +257,12 @@ impl Picker {
                                 format!("已发送 {} 条，编程助手空闲，已开始处理", this.items.len())
                             }
                             Delivered::Steer => format!(
-                                "已发送 {} 条，会在编程助手下一次工具调用的间隙送达",
+                                "已发送 {} 条，编程助手会在两次工具调用之间收到",
                                 this.items.len()
                             ),
                             Delivered::FollowUp => {
                                 format!(
-                                    "已发送 {} 条，排在编程助手这一轮结束之后",
+                                    "已发送 {} 条，编程助手完成当前任务后会收到",
                                     this.items.len()
                                 )
                             }
@@ -278,7 +278,7 @@ impl Picker {
         .detach();
     }
 
-    /// Looks for agent sessions and asks each whether it is alive and busy.
+    /// Finds agent sessions and checks whether each one is alive and busy.
     fn refresh_targets(&mut self, cx: &mut Context<Self>) {
         let endpoints = bridge::rendezvous_dir()
             .map(|dir| bridge::discover(&dir))
@@ -314,7 +314,7 @@ impl Picker {
                             Err(_) => TargetState::Gone,
                         };
                     }
-                    // Feedback should not default to a session that has ended.
+                    // By default, do not select a session that has ended.
                     let chosen_gone = this.targets.iter().any(|target| {
                         Some(target.endpoint.pid) == this.chosen
                             && target.state == TargetState::Gone
@@ -343,7 +343,8 @@ fn source(location: &Location<'_>) -> String {
     )
 }
 
-/// The components `selection` lies in, innermost first, as the bridge wants them.
+/// The components that contain `selection`, innermost first, in the format of
+/// the bridge, and the text of the innermost one.
 fn components(
     selection: &Selection,
     window: &Window,
@@ -402,7 +403,7 @@ fn build_item(comment: String, selection: &Selection, window: &mut Window, cx: &
     }
 }
 
-/// A picture of `bounds` and its surroundings, cut from the frame on screen.
+/// A picture of `bounds` and its surroundings, cropped from the current frame.
 fn picture(bounds: Bounds<Pixels>, window: &mut Window) -> Option<bridge::Image> {
     let frame = match window.render_to_image() {
         Ok(frame) => frame,
@@ -441,7 +442,7 @@ fn picture(bounds: Bounds<Pixels>, window: &mut Window) -> Option<bridge::Image>
 fn context(window: &Window, cx: &App) -> bridge::Context {
     let dev = cx.global::<DevTools>();
     let viewport = window.viewport_size();
-    // Report the size the UI is laid out in, without the pick tool's panel.
+    // Report the size available to the UI, without the panel of the pick tool.
     let panel = if dev.picker_open {
         picker_width(window)
     } else {
@@ -508,7 +509,7 @@ impl Render for Picker {
                 });
             card()
                 .child(note(if self.picking {
-                    "鼠标下的元素".into()
+                    "鼠标指向的元素".into()
                 } else {
                     "选中的元素".into()
                 }))
@@ -628,7 +629,7 @@ impl Render for Picker {
             }))
             .when(self.targets.is_empty(), |card| {
                 card.child(note(
-                    "没有找到编程助手的会话。它要实现 docs/dev-bridge.md，并且正在运行。".into(),
+                    "没有找到编程助手的会话。请确认编程助手正在运行，并且支持 docs/dev-bridge.md 中的协议。".into(),
                 ))
             });
 
@@ -648,13 +649,13 @@ impl Render for Picker {
                             .on_click(cx.listener(|this, _, window, cx| this.send(Deliver::Steer, window, cx))),
                     )
                     .child(
-                        Button::new("send-follow-up", "做完再发")
+                        Button::new("send-follow-up", "完成后发送")
                             .disabled(cannot_send)
                             .on_click(cx.listener(|this, _, window, cx| this.send(Deliver::FollowUp, window, cx))),
                     ),
             )
             .child(note(
-                "中途插入：编程助手在下一次工具调用的间隙读到。做完再发：等它这一轮全部结束。编程助手空闲时两种都立刻开始。".into(),
+                "中途插入：编程助手会在两次工具调用之间收到反馈。完成后发送：编程助手完成当前任务后才会收到反馈。如果编程助手空闲，两种方式都会立即开始处理。".into(),
             ));
 
         let status = self.status.as_ref().map(|status| {
@@ -688,7 +689,7 @@ impl Render for Picker {
                 ),
             )
             .when(self.picking, |panel| {
-                panel.child(note("移动鼠标高亮元素，滚轮在内外层之间切换，点击选中。选中之前这个面板点不了；Ctrl+Shift+C 退出。".into()))
+                panel.child(note("移动鼠标高亮元素，滚动滚轮切换内外层元素，点击选中。选中元素之前无法操作这个面板，按 Ctrl+Shift+C 退出。".into()))
             })
             .children(selection)
             .children(editor)

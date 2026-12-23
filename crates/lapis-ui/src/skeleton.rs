@@ -9,8 +9,8 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta};
 
 static META: ComponentMeta = component_meta!("Skeleton");
 
-/// A block that stands in for content still loading. It has no size or
-/// corners of its own: give it the geometry of what it replaces.
+/// A placeholder block for content that is still loading. It has no size or
+/// corners of its own: give it the geometry of the content.
 #[derive(IntoElement)]
 pub struct Skeleton {
     base: Div,
@@ -26,7 +26,7 @@ impl Skeleton {
         }
     }
 
-    /// In place of a line of text.
+    /// Placeholder for a line of text.
     #[track_caller]
     pub fn bar(width: impl Clone + Into<Length>, height: impl Clone + Into<Length>) -> Self {
         Self::new().w(width).h(height).rounded_full()
@@ -48,8 +48,8 @@ impl Styled for Skeleton {
 
 impl RenderOnce for Skeleton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Every skeleton breathes on one shared clock, so a screen of them
-        // pulses together; a slow pulse needs no more than 30 frames a second.
+        // All skeletons share one clock, so that they pulse together. The pulse
+        // is slow enough for 30 frames per second.
         let pulse = Animation::new(Duration::from_millis(2800))
             .repeat_synced()
             .with_max_fps(30.)

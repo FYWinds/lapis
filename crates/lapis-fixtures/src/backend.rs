@@ -46,7 +46,7 @@ use super::{
     world::World,
 };
 
-/// What became of a question, before it is put into words.
+/// The result of a request before its error kind is turned into an [`Error`].
 type Made<T> = std::result::Result<T, ErrorKind>;
 
 /// The playlist of liked songs.
@@ -59,7 +59,7 @@ pub enum Scene {
     Usual,
     /// Ten thousand liked songs.
     Long,
-    /// Pages never get their answer.
+    /// Requests for pages never complete.
     Loading,
     Empty,
     Error,
@@ -67,60 +67,61 @@ pub enum Scene {
     SignedOut,
     /// Another account is signed in.
     SomebodyElse,
-    /// The playlist is there, but its songs cannot be had.
+    /// The playlist loads, but the details of its songs do not.
     SongsFail,
     Gone,
     Denied,
-    /// Songs never begin to play.
+    /// Songs never finish loading.
     NoSound,
-    /// Songs cannot be loaded, though everything else can.
+    /// Audio cannot be loaded, but everything else can.
     NoMedia,
-    /// Recommendations cannot be had.
+    /// Recommendations cannot be loaded.
     NoPicks,
-    /// Of the songs of a long list some cannot be had.
+    /// Some songs of a long list cannot be loaded.
     HalfSongs,
-    /// A playlist was changed by another program meanwhile.
+    /// Another program changed the playlist in the meantime.
     ChangedElsewhere,
-    /// Of what a playlist says about itself only the words are taken.
+    /// Changes to the text of a playlist are saved, but not its cover or its
+    /// visibility.
     HalfSaved,
     /// The account has not subscribed to any podcast.
     NoPodcasts,
-    /// Artists, podcasts and playlists have something new.
+    /// Artists, podcasts and playlists have new content.
     News,
-    /// Some sections of a page fail that has several.
+    /// On pages with several sections, some sections fail to load.
     HalfHome,
-    /// And some the service does not have.
+    /// The service does not have some sections of the home page.
     ThinHome,
 }
 
 impl Scene {
-    /// Identifier and name of each, for the development panel.
+    /// Each scene with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 21] = [
-        (Self::Usual, "usual", "平常"),
+        (Self::Usual, "usual", "正常"),
         (Self::Long, "long", "一万首"),
         (Self::Loading, "loading", "加载中"),
-        (Self::Empty, "empty", "空"),
+        (Self::Empty, "empty", "没有内容"),
         (Self::Error, "error", "出错"),
         (Self::Offline, "offline", "离线"),
         (Self::SignedOut, "signed-out", "未登录"),
         (Self::SomebodyElse, "somebody-else", "另一个账号"),
-        (Self::SongsFail, "songs-fail", "歌曲信息取不到"),
-        (Self::Gone, "gone", "歌单不在了"),
+        (Self::SongsFail, "songs-fail", "歌曲信息加载失败"),
+        (Self::Gone, "gone", "歌单已删除"),
         (Self::Denied, "denied", "没有权限"),
-        (Self::NoSound, "no-sound", "歌一直在加载"),
-        (Self::NoMedia, "no-media", "歌放不了"),
+        (Self::NoSound, "no-sound", "歌曲一直在加载"),
+        (Self::NoMedia, "no-media", "歌曲无法播放"),
         (Self::NoPicks, "no-picks", "没有推荐"),
-        (Self::HalfSongs, "half-songs", "一部分歌取不到"),
+        (Self::HalfSongs, "half-songs", "部分歌曲加载失败"),
         (
             Self::ChangedElsewhere,
             "changed-elsewhere",
-            "歌单在别处改过",
+            "歌单被其他程序修改",
         ),
-        (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
-        (Self::NoPodcasts, "no-podcasts", "没订阅播客"),
+        (Self::HalfSaved, "half-saved", "歌单只保存了一部分修改"),
+        (Self::NoPodcasts, "no-podcasts", "没有订阅播客"),
         (Self::News, "news", "有更新"),
-        (Self::HalfHome, "half-home", "页面一部分取不到"),
-        (Self::ThinHome, "thin-home", "首页少给了几样"),
+        (Self::HalfHome, "half-home", "页面部分内容加载失败"),
+        (Self::ThinHome, "thin-home", "首页缺少部分栏目"),
     ];
 
     fn size(self) -> Size {
@@ -131,7 +132,7 @@ impl Scene {
         }
     }
 
-    /// What asking for the content of a page ends with, if not with content.
+    /// The error for requests for page content, if they fail in this scene.
     fn failure(self) -> Option<ErrorKind> {
         match self {
             Self::Error => Some(ErrorKind::Server),
@@ -159,7 +160,7 @@ impl Scene {
     }
 }
 
-/// Answers like the service would, after about as long, from nothing.
+/// Answers like the service, with similar delays, but with generated data.
 #[derive(Default)]
 pub struct FakeBackend(Arc<Mutex<State>>);
 
@@ -170,18 +171,18 @@ struct State {
     trials: Arc<Trials>,
     devices: SignedIn,
     scene: Scene,
-    /// How many batches of suggestions were asked for: each is another one.
+    /// Number of requested batches of suggestions. Each batch is different.
     batches: u64,
-    /// Nothing was heard on this machine before this run.
+    /// There is no listening history on this machine from before this run.
     is_new: bool,
-    /// What was liked or no longer liked since the start, the latest last.
+    /// Songs liked or unliked since the start, newest last.
     hearts: Vec<(SongId, bool)>,
     /// `None` until the development panel chooses one.
     membership: Option<Membership>,
     phone: Phone,
-    /// Counts the codes, so that no two are the same.
+    /// Number of login codes created, which makes each one unique.
     codes: u32,
-    /// How often the latest code was looked at.
+    /// How often the latest code was polled.
     looks: u32,
     /// The saved session cannot be removed.
     session_stays: bool,
@@ -194,14 +195,14 @@ struct State {
     gallery: Gallery,
     drive: Drive,
     verses: Verses,
-    /// The songs whose words were asked for, the latest last.
+    /// Songs whose lyrics were requested, newest last.
     sung: Vec<SongId>,
-    /// The songs that were reported as played, the latest last.
+    /// Songs reported as played, newest last.
     heard: Vec<Played<Song>>,
 }
 
 pub(super) fn failed(kind: ErrorKind) -> Error {
-    Error::new(kind, "made up")
+    Error::new(kind, "simulated error")
 }
 
 pub(super) fn now() -> i64 {
@@ -210,23 +211,22 @@ pub(super) fn now() -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
-/// Nobody looks on, so nothing has to take as long as it would.
+/// Skips the simulated delays.
 static AT_ONCE: AtomicBool = AtomicBool::new(false);
 
-/// Has everything here answer at once from now on, in the whole process. For
-/// tests.
+/// Removes the simulated delays in the whole process from now on. For tests.
 pub fn answer_at_once() {
     AT_ONCE.store(true, Ordering::Relaxed);
 }
 
-/// Takes as long as the service would.
+/// Blocks for `time` to simulate the delay of the service.
 pub(super) fn take(time: Duration) {
     if !AT_ONCE.load(Ordering::Relaxed) {
         thread::sleep(time);
     }
 }
 
-/// Answers after so many milliseconds.
+/// Answers after `delay` milliseconds.
 pub(super) fn after<T: Send + 'static>(
     delay: u64,
     answer: impl FnOnce() -> Result<T> + Send + 'static,
@@ -246,14 +246,14 @@ impl FakeBackend {
         self.state().scene
     }
 
-    /// Only what is asked for from now on changes.
+    /// Only affects requests made from now on.
     pub fn set_scene(&self, scene: Scene) {
         let mut state = self.state();
         state.scene = scene;
         state.is_new = scene == Scene::Empty;
     }
 
-    /// Whether something was heard on this machine before this run.
+    /// Whether this machine has listening history from before this run.
     pub fn has_past(&self) -> bool {
         !self.state().is_new
     }
@@ -274,7 +274,8 @@ impl FakeBackend {
         self.state().traffic = traffic;
     }
 
-    /// Gets the picture at an address, as far as the line allows it.
+    /// Returns a function that loads the picture at an address, with the delays
+    /// and errors of the selected [`PictureLine`].
     pub fn pictures(&self) -> Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync> {
         let backend = Self(self.0.clone());
         let get = move |address: Arc<str>| -> Answer<Bytes> {
@@ -305,7 +306,7 @@ impl FakeBackend {
         self.state().gallery.line = line;
     }
 
-    /// Goes for the next code.
+    /// Sets how the phone reacts to login codes.
     pub fn set_phone(&self, phone: Phone) {
         self.state().phone = phone;
     }
@@ -318,12 +319,12 @@ impl FakeBackend {
         self.state().verses
     }
 
-    /// What the songs are given to be sung from now on.
+    /// Sets the kind of lyrics that songs have from now on.
     pub fn set_verses(&self, verses: Verses) {
         self.state().verses = verses;
     }
 
-    /// The songs whose words were asked for so far.
+    /// The songs whose lyrics were requested so far.
     pub fn sung(&self) -> Vec<SongId> {
         self.state().sung.clone()
     }
@@ -337,13 +338,13 @@ impl FakeBackend {
         self.state().session_stays = stays;
     }
 
-    /// Signs the account out from the far side.
+    /// Ends the session from the side of the service.
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
     }
 
-    /// What there is to play on.
+    /// The simulated audio outputs.
     pub fn silence(&self) -> Silence {
         self.state().silence.clone()
     }
@@ -356,7 +357,7 @@ impl FakeBackend {
         self.state().devices.how = how;
     }
 
-    /// Who signs what is asked for.
+    /// The simulated signing service.
     pub fn signer(&self) -> Arc<Signing> {
         self.state().signing.clone()
     }
@@ -365,7 +366,7 @@ impl FakeBackend {
         self.state().trials.clone()
     }
 
-    /// Who is signed in.
+    /// The account that is signed in.
     pub fn me(&self) -> Option<Account> {
         let user = match self.scene() {
             Scene::SignedOut => return None,
@@ -378,8 +379,8 @@ impl FakeBackend {
         })
     }
 
-    /// What there is to say about podcasts. Most of it is for anybody;
-    /// `is_private` is what is not.
+    /// Answers a request about podcasts. `is_private` marks requests that
+    /// require signing in.
     fn about_podcasts<T: Send + 'static>(
         &self,
         is_private: bool,
@@ -429,7 +430,7 @@ impl FakeBackend {
         playlist
     }
 
-    /// Changes something, if the scene lets one.
+    /// Applies a change, unless the scene makes it fail.
     fn change<T: Send + 'static>(&self, change: impl FnOnce(&mut State) -> Made<T>) -> Answer<T> {
         let mut state = self.state();
         let answer = match state.scene.failure() {
@@ -446,8 +447,8 @@ impl FakeBackend {
         self.change(|state| change(&mut state.shelf, state.scene.size(), now()))
     }
 
-    /// What a page asks for, made from the account's collection; `None` when
-    /// there is no such thing.
+    /// Answers a page request with data created from the account's collection.
+    /// `make` returns `None` if the requested item does not exist.
     fn show<T: Send + 'static>(
         &self,
         is_public: bool,
@@ -461,7 +462,7 @@ impl FakeBackend {
         })
     }
 
-    /// A section of a page that is there without it.
+    /// A section of a page that can also be shown without it.
     fn part<T: Send + 'static>(&self, make: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
         if self.scene() == Scene::HalfHome {
             return after(300, || Err(failed(ErrorKind::Server)));
@@ -469,7 +470,7 @@ impl FakeBackend {
         self.show(true, |_, _| Some(make()))
     }
 
-    /// A list of the account's own, which can be empty.
+    /// A list that belongs to the account and can be empty.
     fn list<T: Send + 'static>(
         &self,
         make: impl FnOnce(&World) -> Vec<T> + Send + 'static,
@@ -479,7 +480,7 @@ impl FakeBackend {
         })
     }
 
-    /// A piece of what a search finds.
+    /// One page of search results.
     fn found<T: Send + 'static>(
         &self,
         query: SearchQuery,
@@ -492,7 +493,8 @@ impl FakeBackend {
         self.show(true, move |_, _| Some(make(&query, from.as_ref())))
     }
 
-    /// What the scene makes of a question. `is_public`: one need not be signed in.
+    /// Answers a request according to the scene. Requests with `is_public` do
+    /// not require signing in.
     fn answer<T: Send + 'static>(
         &self,
         is_public: bool,
@@ -528,8 +530,7 @@ impl FakeBackend {
         *batches - 1
     }
 
-    /// What the service has whatever else goes wrong, as long as there is a
-    /// network.
+    /// Answers regardless of the scene, unless it is offline.
     fn always<T: Send + 'static>(&self, delay: u64, answer: T) -> Answer<T> {
         let is_offline = self.scene() == Scene::Offline;
         after(delay, move || match is_offline {
@@ -567,7 +568,7 @@ impl Accounts for FakeBackend {
         after(700, move || match failure {
             Some(error) => Err(error),
             None => {
-                // As long as a real one, so that the drawing is as dense.
+                // As long as a real key, so that the QR code is equally dense.
                 let key = format!("{number:08}-0000-4000-8000-00000000cafe");
                 Ok(LoginCode {
                     content: format!("https://music.example.com/login?codekey={key}").into(),
@@ -581,7 +582,7 @@ impl Accounts for FakeBackend {
         let (phone, looks) = {
             let mut state = self.state();
             state.looks += 1;
-            log::debug!("code {} is looked at, time {}", state.codes, state.looks);
+            log::debug!("login code {} polled, attempt {}", state.codes, state.looks);
             (state.phone, state.looks)
         };
         let who = match phone {
@@ -665,7 +666,8 @@ impl Library for FakeBackend {
         after(200, move || {
             match scene {
                 Scene::SignedOut => return Err(failed(ErrorKind::SignedOut)),
-                // An answer would count as a network that is back.
+                // The app would take an answer as a sign that the network is
+                // back.
                 Scene::Offline => return Err(failed(ErrorKind::Offline)),
                 _ => {}
             }
@@ -822,12 +824,12 @@ impl Catalog for FakeBackend {
                 songs: Vec::new(),
                 ..it
             });
-        // Those of others can be seen by anybody.
+        // Playlists of other users are visible without signing in.
         let is_public = playlist
             .as_ref()
             .is_some_and(|it| !matches!(it.summary.kind, PlaylistKind::Liked | PlaylistKind::Own));
         after(350, move || match scene.failure() {
-            Some(ErrorKind::SignedOut) if is_public => Ok(playlist.expect("it is there")),
+            Some(ErrorKind::SignedOut) if is_public => Ok(playlist.expect("the playlist exists")),
             Some(kind) => Err(failed(kind)),
             None => playlist.ok_or_else(|| failed(ErrorKind::NotFound)),
         })
@@ -838,7 +840,7 @@ impl Catalog for FakeBackend {
         let is_member = self.state().membership != Some(Membership::None);
         after(250, move || match scene {
             Scene::SongsFail | Scene::Offline => Err(failed(ErrorKind::Offline)),
-            // Large questions come from lists that want all of their songs.
+            // Only lists that load all of their songs send requests this large.
             Scene::HalfSongs if ids.len() > 300 && ids[0].0.is_multiple_of(3) => {
                 Err(failed(ErrorKind::Server))
             }
@@ -881,7 +883,7 @@ impl Catalog for FakeBackend {
     }
 
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
-        // As long as it takes to see how far it is.
+        // Slow enough for the progress to be visible.
         after(700, move || Ok(files::identified(&files)))
     }
 }
@@ -1331,7 +1333,7 @@ impl Cloud for FakeBackend {
             return Box::pin(stream::once(Err(failed(ErrorKind::Limit))));
         }
         let state = self.0.clone();
-        // The bytes that have arrived; then the service is busy; then it is done.
+        // Reports the bytes sent, then the processing step, then the result.
         let steps = stream::unfold(Some(0_u64), move |at| {
             let (state, upload) = (state.clone(), upload.clone());
             async move {

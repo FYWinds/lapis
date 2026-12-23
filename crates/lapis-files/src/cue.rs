@@ -1,7 +1,7 @@
-//! Sheets that cut one audio file into songs.
+//! Cue sheets, which split one audio file into tracks.
 //!
-//! There are many programs that write them and no standard that they follow, so
-//! everything that is not understood is passed over.
+//! Many programs write them and there is no standard they all follow, so
+//! anything that is not recognized is ignored.
 
 use std::{
     collections::HashMap,
@@ -12,10 +12,10 @@ use std::{
 
 use crate::{tags::Format, text};
 
-/// Longer than any real one.
+/// Larger than any real cue sheet.
 const LIMIT: u64 = 2 * 1024 * 1024;
-/// What is beyond is not read. Each track gets a copy of the texts of the whole
-/// sheet, so a small sheet could otherwise fill the memory.
+/// Anything beyond these limits is ignored. Each track gets a copy of the texts
+/// of the whole sheet, so a small sheet could otherwise use up the memory.
 const TRACKS: usize = 1000;
 const TEXT: usize = 1000;
 
@@ -30,18 +30,18 @@ pub struct CueSheet {
 pub struct CueTrack {
     pub number: u32,
     pub title: String,
-    /// That of the whole sheet if the track has none.
+    /// The performer of the whole sheet if the track has none.
     pub performer: String,
-    /// As the sheet names it; see [`CueSheet::find_audio`].
+    /// The file name as written in the sheet; see [`CueSheet::find_audio`].
     pub file: String,
     pub start: Duration,
-    /// Where the next track of the same file starts. `None` for the last one:
-    /// it lasts as long as the file.
+    /// Where the next track in the same file starts. `None` for the last track,
+    /// which lasts until the end of the file.
     pub end: Option<Duration>,
 }
 
 impl CueSheet {
-    /// Reads from the disk while the caller waits.
+    /// Reads a sheet from disk. Blocks the caller.
     pub fn read(path: &Path) -> io::Result<Self> {
         if fs::metadata(path)?.len() > LIMIT {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "not a sheet"));
@@ -113,7 +113,7 @@ impl CueSheet {
         let Some(mut open) = open else {
             return;
         };
-        // One that never says where it starts cannot be played.
+        // A track without a start position cannot be played.
         let Some((file, start)) = open.start.or(open.gap) else {
             return;
         };
@@ -130,10 +130,10 @@ impl CueSheet {
         });
     }
 
-    /// The audio file that is meant. Often it was converted after the sheet was
-    /// made, or the sheet was renamed along with it.
+    /// Finds the audio file that the sheet refers to. The audio was often
+    /// converted after the sheet was written, or renamed together with it.
     ///
-    /// Looks at the disk while the caller waits.
+    /// Accesses the disk and blocks the caller.
     pub fn find_audio(sheet: &Path, file: &str) -> Option<PathBuf> {
         let named = place(sheet, file);
         if named.is_file() {
@@ -149,9 +149,9 @@ impl CueSheet {
     }
 }
 
-/// Where a sheet says that its audio is. It can only be named from where the
-/// sheet is: other places are those of another computer, or of somebody who
-/// wants this one to connect to theirs.
+/// Returns the path of the audio file named in a sheet. Only paths relative to
+/// the sheet are followed: an absolute path belongs to another computer, or was
+/// written to make this one connect to an attacker's server.
 fn place(sheet: &Path, file: &str) -> PathBuf {
     let is_elsewhere = file.starts_with(['/', '\\']) || file.contains(':');
     if is_elsewhere {
@@ -159,11 +159,11 @@ fn place(sheet: &Path, file: &str) -> PathBuf {
         return sheet.with_file_name(name);
     }
     let named = sheet.with_file_name(file);
-    // The same file has the same path, whatever way leads to it.
+    // Normalizes the path, so that the same file always has the same path.
     std::path::absolute(&named).unwrap_or(named)
 }
 
-/// What a whole disc is kept as, the likeliest first.
+/// The formats used for whole discs, the most likely first.
 const AUDIO: [Format; 8] = [
     Format::Flac,
     Format::Ape,
@@ -175,11 +175,11 @@ const AUDIO: [Format; 8] = [
     Format::Wma,
 ];
 
-/// A track that may get more lines.
+/// A track whose lines are still being read.
 struct Open {
     track: CueTrack,
     start: Option<(String, Duration)>,
-    /// The silence in front of it.
+    /// The pregap (`INDEX 00`).
     gap: Option<(String, Duration)>,
 }
 
@@ -197,7 +197,7 @@ fn short(text: &str) -> &str {
     &text[..text.floor_char_boundary(TEXT)]
 }
 
-/// Without quotes, the last word is the kind of the file.
+/// Parses the argument of `FILE`. Without quotes, the last word is the file type.
 fn file_name(text: &str) -> &str {
     short(quoted(text).unwrap_or_else(|| {
         let name = text.rsplit_once(char::is_whitespace);
@@ -205,7 +205,7 @@ fn file_name(text: &str) -> &str {
     }))
 }
 
-/// Minutes, seconds and frames, 75 of them in a second.
+/// Parses minutes, seconds and frames. There are 75 frames per second.
 fn time(text: &str) -> Option<Duration> {
     let mut parts = text.split(':').map(|part| part.parse::<u32>().ok());
     let (minutes, seconds, frames) = (parts.next()??, parts.next()??, parts.next()??);
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_sheet_does_not_lead_to_other_computers() {
-        // Nothing here looks whether these are there.
+        // `place` does not check whether these exist.
         let sheet = Path::new(r"D:\music\disc\a.cue");
         for (file, expected) in [
             (r"\\203.0.113.5\s\a.wav", r"D:\music\disc\a.wav"),

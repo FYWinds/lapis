@@ -1,8 +1,8 @@
-//! Who has the keys while the page covers the rest of the window.
+//! Keyboard focus while the page covers the rest of the window.
 
 use gpui::{App, FocusHandle, Window};
 
-/// Takes the focus from what gets covered, and gives it back.
+/// Takes the focus from the covered elements and restores it afterwards.
 pub struct Hold {
     focus: FocusHandle,
     before: Option<FocusHandle>,
@@ -18,12 +18,14 @@ impl Hold {
         }
     }
 
-    /// For what covers: a press on nothing in particular there comes to it.
+    /// Returns the handle for the covering element. A click on an empty area of
+    /// that element focuses it.
     pub fn focus(&self) -> &FocusHandle {
         &self.focus
     }
 
-    /// Call when it is drawn, before anything of it is.
+    /// Call this during rendering, before any content of the covering element
+    /// is rendered.
     pub fn follow(&mut self, covers: bool, window: &mut Window, cx: &mut App) {
         if std::mem::replace(&mut self.is_held, covers) == covers {
             return;
@@ -32,7 +34,7 @@ impl Hold {
             self.before = window.focused(cx);
             self.focus.focus(window, cx);
         } else if let Some(before) = self.before.take()
-            // Unless something else has asked for it since.
+            // Unless something else has taken the focus in the meantime.
             && self.focus.contains_focused(window, cx)
         {
             before.focus(window, cx);
@@ -49,7 +51,7 @@ mod tests {
 
     use super::*;
 
-    /// A list and a field, and something that can cover them.
+    /// A list and a text field, and a page that can cover them.
     struct Covered {
         list: FocusHandle,
         field: FocusHandle,

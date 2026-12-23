@@ -1,4 +1,4 @@
-//! One track of a list.
+//! A row for one track of a list.
 
 use std::rc::Rc;
 
@@ -22,8 +22,8 @@ use crate::{
 static META: ComponentMeta = component_meta!("TrackRow");
 
 const GROUP: &str = "track-row";
-/// A name keeps room for six characters, whatever else is on its line; the
-/// artists after it are not worth less than this.
+/// Minimum width of a title, enough for six characters, and of the artists after
+/// it, which are left out if there is less room for them.
 const LEAST_TITLE: f32 = 90.;
 const LEAST_BY: f32 = 48.;
 
@@ -32,28 +32,28 @@ type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static
 type LikeHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// What a row shows in place of a track.
+/// What a row shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Content {
     Track,
-    /// Not known yet: bars where the text will be.
+    /// Not loaded yet: shows bars in place of the text.
     Loading,
-    /// Known not to be there, with the reason in place of the title.
+    /// Not available: shows the reason in place of the title.
     Missing,
 }
 
-/// What stands in one of the columns that are the same for all kinds of lists.
+/// The contents of a column that works the same way in all kinds of lists.
 pub enum Cell {
-    /// A word about it: when, how often, how long.
+    /// Short text, such as a date, a count or a duration.
     Text(SharedString),
-    /// The same as in the row before, so it steps back.
+    /// The same text as in the row before, which is dimmed.
     Again(SharedString),
-    /// Names, which may lead somewhere.
+    /// Names, which may be links.
     Links(LinkText),
-    /// With a bar for what part of the most that is, from 0 to 1.
+    /// Text with a bar that shows a fraction of the maximum, from 0 to 1.
     Share(SharedString, f32),
     Sign(IconName, SharedString),
-    /// And what it means.
+    /// A badge with an optional tooltip.
     Mark(Badge, Option<SharedString>),
     Any(AnyElement),
 }
@@ -112,7 +112,7 @@ impl Cell {
     }
 }
 
-/// A button that shows on a row under the pointer.
+/// A button on a row that is visible on hover.
 struct Act {
     name: &'static str,
     icon: IconName,
@@ -128,13 +128,13 @@ enum Does {
     Opens(OpensMenu),
 }
 
-/// One track in a list. It goes into a [`TrackTable`], which gives it its
-/// columns; on its own it lays out the usual ones for a width.
+/// One track in a list. It goes into a [`TrackTable`], which sets its columns;
+/// on its own, it uses the default columns for an estimated width.
 #[derive(IntoElement)]
 pub struct TrackRow {
     id: ElementId,
     index: usize,
-    /// Shown instead of its place.
+    /// Shown instead of its position.
     number: Option<u32>,
     leads: bool,
     content: Content,
@@ -145,7 +145,7 @@ pub struct TrackRow {
     artists: LinkText,
     note: Option<SharedString>,
     cells: Vec<(TrackColumn, Cell)>,
-    /// Stands under the title instead of the artists.
+    /// Shown under the title instead of the artists.
     under: Option<AnyElement>,
     reason: Option<SharedString>,
     marks: Marks,
@@ -155,13 +155,13 @@ pub struct TrackRow {
     ticked: Option<bool>,
     focused: bool,
     pointed: bool,
-    /// A line parts it from the next one.
+    /// Whether a line separates it from the next row.
     pub(super) is_parted: bool,
     liked: bool,
-    /// How far it is on its way out of the list.
+    /// Progress of its removal from the list.
     leaving: f32,
     coming: f32,
-    /// The current track, and whether it is moving.
+    /// Set for the current track; `true` while it is playing.
     playing: Option<bool>,
     light: f32,
     menu: Option<MenuBuilder>,
@@ -174,14 +174,14 @@ pub struct TrackRow {
     usage: ComponentUse,
 }
 
-/// Pressing a button twice is not a double click on its row.
+/// Keeps two clicks on a button from counting as a double click on its row.
 fn keep(_: &gpui::ClickEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
 impl TrackRow {
-    /// `index` counts from zero; the row shows it from one. `id` should stay
-    /// with the track when that moves to another row.
+    /// `index` counts from zero, but the row shows it counting from one. `id`
+    /// should stay with the track when it moves to another row.
     #[track_caller]
     pub fn new(id: impl Into<ElementId>, index: usize) -> Self {
         Self {
@@ -223,7 +223,7 @@ impl TrackRow {
         }
     }
 
-    /// A row whose track is not known yet.
+    /// A row whose track is not loaded yet.
     #[track_caller]
     pub fn loading(id: impl Into<ElementId>, index: usize) -> Self {
         Self {
@@ -232,8 +232,8 @@ impl TrackRow {
         }
     }
 
-    /// A row whose track could not be had; `reason` stands where its title
-    /// would.
+    /// A row whose track is not available; `reason` is shown in place of its
+    /// title.
     #[track_caller]
     pub fn missing(id: impl Into<ElementId>, index: usize, reason: impl Into<Wording>) -> Self {
         Self {
@@ -243,7 +243,7 @@ impl TrackRow {
         }
     }
 
-    /// How high a row is. `dense` as the table was asked to be.
+    /// Height of a row. `dense` is whether the table was set to be dense.
     pub fn height(dense: bool, cx: &App) -> Pixels {
         Self::height_of(is_dense(dense, cx))
     }
@@ -252,7 +252,7 @@ impl TrackRow {
         px(if dense { 40. } else { 56. })
     }
 
-    /// The side of the picture in a row, for loading one of that size.
+    /// Side length of the cover in a row, for loading a picture of that size.
     pub fn cover_size(dense: bool, cx: &App) -> Pixels {
         Self::cover_side(is_dense(dense, cx))
     }
@@ -266,19 +266,19 @@ impl TrackRow {
         self
     }
 
-    /// The pointer is over it, so its buttons need their room.
+    /// The pointer is over the row, so its buttons need space.
     pub(super) fn pointed(mut self, pointed: bool) -> Self {
         self.pointed = pointed;
         self
     }
 
-    /// Whether anything is drawn behind it.
+    /// Whether the row has a visible background.
     pub(super) fn is_on_ground(&self, window: &mut Window, cx: &App) -> bool {
         self.pointed || self.selected || Self::is_held(self.id.clone(), window, cx)
     }
 
-    /// Which one it is where that is not the same as its place in the list: on
-    /// its disc.
+    /// The number to show if it differs from the position in the list: the
+    /// number of the track on its disc.
     pub fn number(mut self, number: Option<u32>) -> Self {
         self.number = number;
         self
@@ -294,7 +294,7 @@ impl TrackRow {
         self
     }
 
-    /// Dimmed after the title: a translation or another name.
+    /// A translation or another name, dimmed after the title.
     pub fn alias(mut self, alias: Option<impl Into<Wording>>) -> Self {
         self.alias = alias.map(Into::into);
         self
@@ -305,53 +305,53 @@ impl TrackRow {
         self
     }
 
-    /// What stands in a column, if the list has that. The last one for a column
-    /// counts.
+    /// Sets the contents of a column, for lists that have it. Replaces earlier
+    /// contents of the same column.
     pub fn cell(mut self, column: TrackColumn, cell: impl Into<Cell>) -> Self {
         self.cells.retain(|(other, _)| *other != column);
         self.cells.push((column, cell.into()));
         self
     }
 
-    /// Puts something else under the title than the artists: the line of its
-    /// words that was looked for.
+    /// Replaces the artists under the title with another line, such as the line
+    /// of the lyrics that matches a search.
     pub fn under(mut self, line: impl IntoElement) -> Self {
         self.under = Some(line.into_any_element());
         self
     }
 
-    /// Why it is in the list, in words.
+    /// Why the track is in the list.
     pub fn reason(mut self, reason: Option<SharedString>) -> Self {
         self.reason = reason;
         self
     }
 
-    /// Dimmed where the artists stand, after them if there are any.
+    /// Dimmed text in place of the artists, or after them if there are any.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
     }
 
-    /// A short mark before the artists: payment, quality. `tip` says what it
-    /// means.
+    /// Adds a badge before the artists, such as for payment or quality. `tip`
+    /// explains it.
     pub fn mark(mut self, mark: Badge, tip: Option<impl Into<SharedString>>) -> Self {
         self.marks.push((mark.small(), tip.map(Into::into)));
         self
     }
 
-    /// The user keeps a file of it in the cloud drive.
+    /// The user has a file of the track in the cloud drive.
     pub fn in_cloud(mut self, cloud: bool) -> Self {
         self.kept.in_cloud = cloud;
         self
     }
 
-    /// There is a file of it on this machine.
+    /// There is a file of the track on this computer.
     pub fn on_disk(mut self, file: Option<OnDisk>) -> Self {
         self.kept.on_disk = file;
         self
     }
 
-    /// It does not play, and why, in a word or two. Everything in it steps back.
+    /// Marks the track as not playable, with a short reason. Dims the whole row.
     pub fn blocked(mut self, why: impl Into<SharedString>) -> Self {
         self.blocked = Some(why.into());
         self
@@ -362,19 +362,19 @@ impl TrackRow {
         self
     }
 
-    /// Its number stands out.
+    /// Emphasizes its number.
     pub fn leads(mut self, leads: bool) -> Self {
         self.leads = leads;
         self
     }
 
-    /// Has a box in place of its number, ticked or not.
+    /// Shows a checkbox in place of its number.
     pub fn ticked(mut self, ticked: Option<bool>) -> Self {
         self.ticked = ticked;
         self
     }
 
-    /// The keyboard is at this row.
+    /// Set while the keyboard is on this row.
     pub fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
         self
@@ -385,38 +385,38 @@ impl TrackRow {
         self
     }
 
-    /// It is being taken out of the list, and has gone so much of the way.
+    /// Progress of the row's removal from the list, from 0 to 1.
     pub fn leaving(mut self, part: f32) -> Self {
         self.leaving = part;
         self
     }
 
-    /// What is in it takes the place of something else, and has come so far.
+    /// Progress of its contents replacing others, from 0 to 1.
     pub fn coming(mut self, part: f32) -> Self {
         self.coming = part;
         self
     }
 
-    /// This is the current track; `moving` while it is not paused.
+    /// Marks the current track; `moving` is `false` while it is paused.
     pub fn playing(mut self, moving: bool) -> Self {
         self.playing = Some(moving);
         self
     }
 
-    /// Lights the row up after one was led to it, while `scroll` says so.
+    /// Highlights the row after `scroll` has revealed it.
     pub fn lit_by(mut self, scroll: &PageScroll, window: &mut Window, cx: &App) -> Self {
         self.light = scroll.light(self.index, window, cx);
         self
     }
 
-    /// What a right click and the "more" button open.
+    /// The menu for a right click and for the "more" button.
     pub fn menu(mut self, menu: impl Fn(&mut Window, &mut App) -> Menu + 'static) -> Self {
         self.menu = Some(Rc::new(menu));
         self
     }
 
-    /// A button after the title that shows under the pointer. With `locked` it
-    /// only says that.
+    /// Adds a button after the title that is visible on hover. With `locked`, it
+    /// only shows the reason.
     pub fn act(
         mut self,
         name: &'static str,
@@ -435,7 +435,7 @@ impl TrackRow {
         self
     }
 
-    /// The same for one that opens a menu.
+    /// Like [`act`](Self::act), but the button opens a menu.
     pub fn choice(
         mut self,
         name: &'static str,
@@ -454,7 +454,8 @@ impl TrackRow {
         self
     }
 
-    /// The left button went down on it, but not on a button or a link.
+    /// Called when the left mouse button is pressed on the row, but not on a
+    /// button or a link in it.
     pub fn on_press(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -471,7 +472,7 @@ impl TrackRow {
         self
     }
 
-    /// Plays it, or pauses it where it is the one playing.
+    /// Plays the track, or pauses it if it is the one playing.
     pub fn on_play(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -480,7 +481,7 @@ impl TrackRow {
         self
     }
 
-    /// With `locked` the heart only says that.
+    /// With `locked`, the heart only shows the reason.
     pub fn on_like(
         mut self,
         locked: Option<SharedString>,
@@ -490,8 +491,8 @@ impl TrackRow {
         self
     }
 
-    /// Makes the title a link. While rows are picked, or with a key that picks
-    /// them, a click on it is one on the row.
+    /// Makes the title a link. While rows are being selected, or with a modifier
+    /// key that selects them, clicking it counts as a click on the row.
     pub fn on_title(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -555,7 +556,7 @@ impl TrackRow {
     }
 
     fn bars(&self, column: TrackColumn, columns: &TrackColumns) -> AnyElement {
-        // Uneven lengths, the same each time.
+        // Uneven lengths that are the same every time.
         const LENGTHS: [f32; 8] = [0.62, 0.44, 0.71, 0.53, 0.38, 0.66, 0.49, 0.57];
         let part = |offset: usize| LENGTHS[(self.index + offset) % LENGTHS.len()];
         let bar = |width: f32, height: f32| Skeleton::new().w(relative(width)).h(px(height));
@@ -585,7 +586,7 @@ impl TrackRow {
         }
     }
 
-    /// There is nothing to play.
+    /// Whether there is nothing to play.
     fn is_greyed(&self) -> bool {
         self.blocked.is_some() || self.content == Content::Missing
     }
@@ -599,8 +600,8 @@ impl TrackRow {
         }
     }
 
-    /// The number, which turns into a play button under the pointer; the row
-    /// that plays shows the moving bars instead.
+    /// The number, which turns into a play button on hover. The current track
+    /// shows the level bars instead.
     fn position(&mut self, cx: &App) -> AnyElement {
         if let Some(ticked) = self.ticked {
             let picked = if ticked { Picked::All } else { Picked::None };
@@ -609,7 +610,7 @@ impl TrackRow {
         let theme = cx.theme();
         let still = match self.playing {
             Some(moving) => Levels::new(px(14.), theme.accent, moving).into_any_element(),
-            // The first places of a chart, among others.
+            // Such as the first places of a chart.
             None if self.leads => div()
                 .text_size(theme.text_section)
                 .font_weight(FontWeight::BOLD)
@@ -665,8 +666,8 @@ impl TrackRow {
             .into_any_element()
     }
 
-    /// The cover. In a list without numbers the play button and the bars lie
-    /// on it.
+    /// The cover. In a list without numbers, it also has the play button and the
+    /// level bars.
     fn picture(&mut self, columns: &TrackColumns, cx: &App) -> AnyElement {
         let plays_here = !columns.has(TrackColumn::Index);
         let radius = cx.theme().radius_sm;
@@ -684,7 +685,7 @@ impl TrackRow {
         .into_any_element()
     }
 
-    /// The title and what stands under it or after it, and the row's buttons.
+    /// The title, the text under or after it, and the row's buttons.
     fn name(
         &mut self,
         columns: &TrackColumns,
@@ -707,8 +708,8 @@ impl TrackRow {
         let least = natural.min(LEAST_TITLE).ceil();
         let buttons = self.buttons_out(width - least, window, cx);
         let room = width - buttons.map_or(0., |all| self.buttons_width(all));
-        // What the name shares its line with goes first, the marks before the
-        // artists.
+        // If there is not enough room, the title is the last to shrink: first
+        // the marks are left out, then the artists.
         let by = self.artists.width(theme.text_small, window, cx).as_f32();
         let by = if is_alone { 0. } else { by.min(LEAST_BY) };
         let marks: f32 = (self.marks.iter())
@@ -748,7 +749,7 @@ impl TrackRow {
             _ => title.into_any_element(),
         };
         let alias = self.alias.take().map(|alias| {
-            // Gives way long before the title does.
+            // Shrinks long before the title does.
             div()
                 .flex_shrink(100.)
                 .min_w_0()
@@ -831,8 +832,8 @@ impl TrackRow {
             .into_any_element()
     }
 
-    /// Whether the buttons are out, and if so whether all of them: with too
-    /// little room only the one for the menu is, which has the others in it.
+    /// Whether the buttons are shown, and if so, whether all of them. With too
+    /// little room there is only the menu button, whose menu has the others.
     fn buttons_out(&self, room: f32, window: &mut Window, cx: &App) -> Option<bool> {
         let open = self.has_open(window, cx);
         let some = !self.acts.is_empty() || self.menu.is_some();
@@ -845,9 +846,8 @@ impl TrackRow {
         8. + 28. * (acts + usize::from(self.menu.is_some())) as f32
     }
 
-    /// The buttons after the title. They are out only under the pointer, or
-    /// while the menu of the row is open; without that they take no room from
-    /// the title either.
+    /// The buttons after the title. They are only shown on hover or while a menu
+    /// of the row is open; otherwise the title gets their space.
     fn buttons(&mut self, all: Option<bool>, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let all = all?;
         let id = self.menu_id("more");
@@ -923,8 +923,8 @@ impl RenderOnce for TrackRow {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let columns = self.columns.take().unwrap_or_else(|| {
             use TrackColumn::*;
-            // Not in a table, such as in the gallery: as wide as its parent
-            // most likely is.
+            // Not in a table, for example in the gallery: estimates the width
+            // of its parent.
             let width =
                 (window.viewport_size().width - px(metrics::PAGE_LEFT + 100.)).min(px(940.));
             let usual = [Index, Cover, Title, Album, Like, Duration];

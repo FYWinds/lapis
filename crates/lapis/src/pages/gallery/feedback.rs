@@ -1,4 +1,4 @@
-//! Gallery cards for the dialog, toasts and the skeleton.
+//! Gallery cards for dialogs, toasts, skeletons and messages.
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use lapis_ui::{
 
 use super::{card, row};
 
-/// Invented tracks the skeleton rows stand in for: title, artists, album,
+/// Made-up tracks that the skeleton rows stand in for: title, artists, album,
 /// duration.
 const TRACKS: [(&str, &str, &str, &str); 4] = [
     ("雨后的旧唱片机", "苏木 / 北岛电台", "城市边缘", "3:41"),
@@ -24,13 +24,13 @@ const TRACKS: [(&str, &str, &str, &str); 4] = [
 
 pub struct FeedbackDemo {
     editing: bool,
-    /// Whether a press on the scrim closes the edit dialog.
+    /// Whether clicking the scrim closes the edit dialog.
     dismissible: bool,
     public: bool,
     comments: bool,
     clearing: bool,
     deleting: bool,
-    /// What the last dialog ended with.
+    /// The result of the last dialog.
     outcome: SharedString,
     undone: usize,
     loading: bool,
@@ -51,7 +51,7 @@ impl FeedbackDemo {
         }
     }
 
-    /// A handler for components that report with neither event nor value.
+    /// Returns a handler for callbacks without an event or value.
     fn handler(
         cx: &Context<Self>,
         change: impl Fn(&mut Self, &mut Context<Self>) + 'static,
@@ -65,7 +65,7 @@ impl FeedbackDemo {
         }
     }
 
-    /// A click handler that changes the demo and redraws it.
+    /// Returns a click handler that changes the demo and redraws it.
     fn click(
         cx: &Context<Self>,
         change: impl Fn(&mut Self) + 'static,
@@ -166,7 +166,7 @@ impl FeedbackDemo {
                 this.outcome = "确认：已清空播放队列".into();
             }))
             .on_close(Self::handler(cx, |this, _| {
-                // Still open means it closed without confirming.
+                // `clearing` is still set if the user did not confirm.
                 if this.clearing {
                     this.clearing = false;
                     this.outcome = "确认：取消".into();
@@ -335,7 +335,7 @@ impl FeedbackDemo {
 
         let theme = cx.theme();
         let album = if loading {
-            // The same boxes as the loaded card below, bars centred in lines.
+            // Same boxes as the loaded card below, with bars centered in lines.
             div()
                 .flex()
                 .flex_col()
@@ -398,7 +398,7 @@ impl FeedbackDemo {
     }
 }
 
-/// Height of a line of text of `size`: gpui's default line height is 1.618 em.
+/// Line height for text of `size`. The gpui default is 1.618 em.
 fn line(size: Pixels) -> Pixels {
     size * 1.618
 }

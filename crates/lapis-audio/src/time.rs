@@ -1,4 +1,4 @@
-//! All that goes by the time asks this, so that it can also be a made-up one.
+//! Access to the clock. Tests replace it to control the time.
 
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
@@ -9,14 +9,14 @@ use std::{
 use crate::engine::Message;
 
 pub(crate) trait Time: Send + Sync {
-    /// Also asked on the output thread, so it must not wait.
+    /// Also called on the output thread, so it must not block.
     fn now(&self) -> Instant;
 
-    /// Parks the thread, but not for longer than until then.
+    /// Parks the thread, but no longer than until `until`.
     fn park(&self, until: Instant);
 
-    /// The next message for the engine, or `Timeout` when none has come for so
-    /// long.
+    /// Returns the next message for the engine, or `Timeout` if none arrives
+    /// within `longest`.
     fn receive(
         &self,
         inbox: &Receiver<Message>,

@@ -1,4 +1,4 @@
--- `owner` is as in the other file.
+-- `owner` has the same meaning as in `schema.sql`.
 
 CREATE TABLE cache (
     id INTEGER PRIMARY KEY,

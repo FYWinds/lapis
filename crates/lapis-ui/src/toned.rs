@@ -1,4 +1,4 @@
-//! Other colours for a part of a window.
+//! Different colors for a part of a window.
 
 use std::{borrow::BorrowMut, panic::Location};
 
@@ -9,7 +9,7 @@ use gpui::{
 
 use crate::Theme;
 
-/// Has `work` find other colours than those of the application.
+/// Runs `work` with another theme in place of the application's.
 pub fn with_theme<C: BorrowMut<App>, R>(
     theme: &mut Theme,
     cx: &mut C,
@@ -21,10 +21,10 @@ pub fn with_theme<C: BorrowMut<App>, R>(
     result
 }
 
-/// Has everything inside of it take its colours from another theme. Menus and
-/// tooltips that open from there keep those of the application.
+/// Draws its child with the colors of another theme. Menus and tooltips that
+/// open from inside keep those of the application.
 pub struct Toned {
-    /// Changes places with that of the application while the child is worked on.
+    /// Swapped with the application's theme while the child is processed.
     theme: Theme,
     child: AnyElement,
 }

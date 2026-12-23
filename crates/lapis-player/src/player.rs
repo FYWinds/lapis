@@ -1,4 +1,4 @@
-//! The player as everybody else sees it. What it does is in [`core`].
+//! The public interface of the player. The implementation is in [`core`].
 
 mod core;
 #[cfg(test)]
@@ -31,30 +31,30 @@ use crate::{
     queue::{Adding, Candidate, Queue, Refused, Section, Source},
 };
 
-/// Told about everything that was heard, once it is over or the account
-/// changes. Is called by whoever makes that happen, and has to return at once.
+/// Called with what was played when a track ends or the account changes. Runs on
+/// the thread that caused it and must return immediately.
 pub type OnHeard = Box<dyn Fn(Heard) + Send + Sync>;
 
-/// Told once all of a song is there that plays in a better quality than the file
-/// on this machine has. Has to return at once.
+/// Called when a song that is streamed in a better quality than its local file
+/// has been fully loaded. Must return immediately.
 pub type OnBetter = Box<dyn Fn(Better) + Send + Sync>;
 
-/// Something that was heard, whether or not the service is told of it.
+/// A track that was played, regardless of whether it is reported to the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Heard {
-    /// A file of the library that is a song of the catalogue is told as that.
+    /// A library file that matches a catalog song is given as that song.
     pub track: Track,
-    /// Time with sound. At twice the speed that is half of what was played.
+    /// Actual listening time. At double speed this is half of the played length.
     pub listened: Duration,
-    /// Of the whole track. Zero when unknown.
+    /// Duration of the whole track. Zero if unknown.
     pub duration: Duration,
 }
 
-/// How the window of the program is, for the reports of what was played.
+/// The state of the application window, included in playback reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
     pub focused: bool,
-    /// The small one has taken its place.
+    /// The mini player is shown instead of the main window.
     pub mini: bool,
 }
 
@@ -69,41 +69,42 @@ impl Default for Window {
 
 pub struct Config {
     pub backend: Arc<dyn Playback>,
-    /// As in [`Player::set_listener`]. Before the account is known, the one of
-    /// the last time will do.
+    /// See [`Player::set_listener`]. Until the account is known, use the listener
+    /// from the last session.
     pub listener: Option<Listener>,
-    /// Without one, files are kept in memory while they are played.
+    /// If `None`, files are kept in memory while they are played.
     pub cache: Option<CacheConfig>,
-    /// Without it, a [`Track::File`] does not play, and what was downloaded is
-    /// loaded again.
+    /// If `None`, a [`Track::File`] cannot be played, and downloaded songs are
+    /// streamed again.
     pub files: Option<Arc<dyn LocalFiles>>,
     pub on_better: Option<OnBetter>,
-    /// For statistics that are kept on this machine.
+    /// For local listening statistics.
     pub on_heard: Option<OnHeard>,
     pub queue: Paused,
     pub settings: Settings,
 }
 
-/// How long leaving may take when the backend does not take the last reports.
+/// How long shutdown waits for the backend to accept the last reports.
 const PARTING: Duration = Duration::from_secs(1);
 
-/// What stays the same from song to song.
+/// Settings that apply to all tracks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Amplitude, from 0 to 1.
     pub volume: f32,
-    /// The most that is asked for.
+    /// The maximum quality to request.
     pub quality: Quality,
-    /// Brings all songs to the same loudness.
+    /// Loudness normalization.
     pub normalize: bool,
     pub equalizer: Equalizer,
     pub fade: Fade,
-    /// The device to play on whenever it is there; `None` follows the system.
+    /// The preferred output device, used whenever it is available. `None` follows
+    /// the system default.
     pub device: Option<DeviceId>,
-    /// Of episodes, from [`MIN_SPEED`](crate::MIN_SPEED) to
-    /// [`MAX_SPEED`](crate::MAX_SPEED). Songs are never faster or slower.
+    /// Playback speed of episodes, from [`MIN_SPEED`](crate::MIN_SPEED) to
+    /// [`MAX_SPEED`](crate::MAX_SPEED). Songs always play at normal speed.
     pub podcast_speed: f32,
-    /// What [`Player::play_next`] does.
+    /// Determines what [`Player::play_next`] does.
     pub adding: Adding,
 }
 
@@ -122,18 +123,17 @@ impl Default for Settings {
     }
 }
 
-/// When one song fades over into the other.
+/// Crossfade settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fade {
     pub duration: Duration,
     pub curve: Curve,
-    /// When a song comes to its end. Otherwise the next one follows without a
-    /// gap.
+    /// Crossfade when a song ends. Otherwise the next one follows without a gap.
     pub at_end: bool,
-    /// When the user goes to another song.
+    /// Crossfade when the user switches to another song.
     pub on_skip: bool,
-    /// Songs of the same album follow without a gap even with `at_end`: they
-    /// may be one piece.
+    /// Play songs of the same album gaplessly even if `at_end` is set, because
+    /// they may form one continuous piece.
     pub keep_albums: bool,
 }
 
@@ -149,52 +149,52 @@ impl Default for Fade {
     }
 }
 
-/// How things are. Cheap to clone.
+/// The state of the player. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
-    /// With [`ErrorKind::NoOutput`] it goes on by itself when a device appears.
-    /// Without songs to roam it is a failure as well, and [`Player::resume`]
-    /// asks for them again.
+    /// After [`ErrorKind::NoOutput`], playback resumes automatically when a
+    /// device appears. Running out of songs while roaming is also reported as a
+    /// failure; [`Player::resume`] then requests songs again.
     ///
     /// [`ErrorKind::NoOutput`]: lapis_model::ErrorKind::NoOutput
     pub state: PlayState,
-    /// The current track, what follows and the play mode. It never changes:
-    /// the player goes on with another one.
+    /// The current track, the upcoming ones and the play mode. A queue in a
+    /// snapshot never changes: the player replaces it with a new one instead.
     pub queue: Arc<Queue>,
-    /// `None` until it is known.
+    /// `None` until the source of the current track is known.
     pub stream: Option<Stream>,
-    /// The latest one. It stays until there is another.
+    /// The latest setback. It stays until the next one replaces it.
     pub setback: Option<Setback>,
     pub settings: Settings,
     pub devices: Arc<[Device]>,
-    /// The device that is played on.
+    /// The device currently in use.
     pub output: Option<Device>,
-    /// How fast the current track plays. Positions and lengths do not depend on
-    /// it.
+    /// Playback speed of the current track. Positions and durations do not depend
+    /// on it.
     pub speed: f32,
     pub timer: Option<Timer>,
 }
 
-/// When playing pauses by itself.
+/// When playback pauses automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Timer {
-    /// At the end of the track that plays then. The next one is ready to be
-    /// played.
+    /// At the end of the current track. The next track becomes current but stays
+    /// paused.
     TrackEnd,
     At(Instant),
 }
 
-/// A queue that does not play: a new one, one that was saved, or one that made
-/// way for that of another account.
+/// A queue that is not playing: a new one, a saved one, or the one returned when
+/// switching accounts.
 #[derive(Debug, Clone)]
 pub struct Paused {
     pub queue: Arc<Queue>,
-    /// Where in its current track it goes on.
+    /// The position in its current track.
     pub at: Duration,
 }
 
 impl From<Queue> for Paused {
-    /// At the beginning of its current track.
+    /// Starts at the beginning of the current track.
     fn from(queue: Queue) -> Self {
         Self {
             queue: queue.into(),
@@ -203,11 +203,11 @@ impl From<Queue> for Paused {
     }
 }
 
-/// Something the user asked for that did not work out, while playing goes on
-/// as before.
+/// A user action that failed without interrupting playback.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setback {
-    /// Another one each time, to tell it from one that was shown already.
+    /// Unique for each setback, so that the interface can tell which ones it has
+    /// already shown.
     pub number: u64,
     pub kind: SetbackKind,
     pub error: Error,
@@ -215,13 +215,14 @@ pub struct Setback {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetbackKind {
-    /// The heartbeat mode has no songs. It is off, and the queue as it was.
+    /// No songs were found for heartbeat mode. It is off, and the queue is
+    /// unchanged.
     Heartbeat,
-    /// There are no songs to roam. What played before goes on.
+    /// No songs were found for roaming. The previous playback continues.
     Roam,
-    /// The service did not take a dislike.
+    /// The service rejected a dislike.
     Dislike,
-    /// Or did not take it back.
+    /// The service rejected undoing a dislike.
     UndoDislike,
 }
 
@@ -238,21 +239,22 @@ impl PartialEq for Snapshot {
     }
 }
 
-/// In the file that plays, which for an excerpt is not the whole song.
+/// The position in the file being played. For an excerpt, the file is only a part
+/// of the song.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Position {
     pub at: Duration,
     /// An estimate until the file is open.
     pub length: Option<Duration>,
-    /// What plays around `at` without the network.
+    /// The range around `at` that can be played without the network.
     pub buffered: Range<Duration>,
 }
 
-/// Plays a queue. All calls return at once: what takes time happens on threads
-/// of its own, and [`Player::watch`] tells when something came of it.
+/// Plays a queue. All methods return immediately: slow work runs in the
+/// background, and [`Player::watch`] reports when it changes something.
 pub struct Player {
     shared: Arc<Shared>,
-    /// Closed to end the thread.
+    /// Closed to stop the thread.
     running: Sender<()>,
     thread: Option<JoinHandle<()>>,
     executor: Arc<Executor<'static>>,
@@ -271,7 +273,7 @@ impl Shared {
         self.core.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Does something and tells everybody if that made a difference.
+    /// Runs `work`, then calls the callbacks and notifies watchers of any change.
     fn update<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
         let (result, changed, heard, better) = {
             let mut core = self.core();
@@ -298,15 +300,15 @@ impl Shared {
 }
 
 impl Player {
-    /// Plays on the sound devices of this computer.
+    /// Creates a player that uses the audio devices of this computer.
     pub fn new(config: Config) -> Result<Self, OutputError> {
         Self::build(config, Arc::new(SystemClock), |on_event| {
             Engine::new(on_event)
         })
     }
 
-    /// Plays on other outputs than the ones of this computer. `host` is called
-    /// on the thread that the outputs are used from.
+    /// Creates a player with custom outputs. `host` is called on the thread that
+    /// uses the outputs.
     pub fn with_host<H: Host + 'static>(
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
         config: Config,
@@ -323,7 +325,7 @@ impl Player {
     ) -> Result<Self, OutputError> {
         let (sender, events) = async_channel::unbounded();
         let engine = engine(Box::new(move |event| {
-            // Fails only when the player is about to be gone.
+            // Fails only while the player is being dropped.
             let _ = sender.try_send(event);
         }))?;
         let executor = Arc::new(Executor::new());
@@ -333,11 +335,11 @@ impl Player {
         }
         let (reports, reported) = async_channel::unbounded();
         let (backend, unreported) = (config.backend.clone(), reported.clone());
-        // One after the other: the service goes by the order.
+        // Send reports one at a time, because the service relies on their order.
         let report = async move {
             while let Ok(report) = reported.recv().await {
                 if let Err(error) = backend.report(report).await {
-                    log::warn!("something played goes unreported: {error}");
+                    log::warn!("failed to report playback: {error}");
                 }
             }
         };
@@ -383,9 +385,9 @@ impl Player {
         let thread = thread::Builder::new()
             .name("lapis-player".into())
             .spawn(move || {
-                // Ends with an error when the player closes its end.
+                // Returns an error when the player closes the channel.
                 let _ = block_on(runner.run(stopped.recv()));
-                // What was played before that must not be lost.
+                // Give the remaining reports time to be saved.
                 let done = future::or(reporting, clock.sleep(PARTING));
                 block_on(runner.run(done));
             })
@@ -403,20 +405,20 @@ impl Player {
         self.shared.core().snapshot()
     }
 
-    /// Where the current track is at this moment. It moves without
-    /// [`Player::watch`] telling so.
+    /// The current playback position. [`Player::watch`] does not report its
+    /// progress.
     pub fn position(&self) -> Position {
         self.shared.core().position()
     }
 
-    /// Tells about changes of the snapshot from now on.
+    /// Reports changes of the snapshot from now on.
     pub fn watch(&self) -> Watch {
         self.shared.signal.watch()
     }
 
-    // Going from track to track.
+    // Navigation.
 
-    /// Starts a list; see [`Queue::play`].
+    /// Starts playing a list; see [`Queue::play`].
     pub fn play(
         &self,
         list: impl IntoIterator<Item = Candidate>,
@@ -435,7 +437,7 @@ impl Player {
         self.shared.update(|core| core.step(Queue::previous));
     }
 
-    /// Goes to a track that is in the queue; see [`Queue::jump`].
+    /// Jumps to a track in the queue; see [`Queue::jump`].
     pub fn jump(&self, section: Section, track: Track) {
         let step = |queue: &mut Queue| queue.jump(section, track);
         self.shared.update(|core| core.step(step));
@@ -452,21 +454,22 @@ impl Player {
         self.shared.update(Core::pause);
     }
 
-    /// Goes on, also after a failure: then the track is tried again.
+    /// Resumes playback. After a failure, retries the current track.
     pub fn resume(&self) {
         self.shared.update(Core::resume);
     }
 
     pub fn seek(&self, to: Duration) {
         self.shared.update(|core| core.seek(to));
-        // The snapshot is the same, but whoever keeps the place has to know.
+        // The snapshot does not change, but watchers that track the position need
+        // to know.
         self.shared.signal.notify();
     }
 
-    // Changing the queue.
+    // Editing the queue.
 
-    /// As [`Settings::adding`] says: right after the current track, as in
-    /// [`Queue::play_next`], or at the end of the line, as in [`Queue::line_up`].
+    /// Adds tracks according to [`Settings::adding`]: after the current track
+    /// ([`Queue::play_next`]) or at the end of the line ([`Queue::line_up`]).
     pub fn play_next(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
         self.shared.update(|core| core.add(tracks, source));
     }
@@ -495,37 +498,38 @@ impl Player {
         self.shared.update(|core| core.edit(edit));
     }
 
-    /// Tells the details of songs as they become known. Songs in the queue that
-    /// turn out blocked are passed over.
+    /// Passes on song details as they are loaded. Songs in the queue that turn
+    /// out to be blocked are skipped.
     pub fn learn<'a>(&self, songs: impl IntoIterator<Item = &'a Song>) {
         let songs = songs.into_iter().map(|song| (Track::Song(song.id), song));
         self.shared.update(|core| core.learn(songs));
     }
 
-    /// The same for songs in the music library of this machine.
+    /// The same for songs in the local music library.
     pub fn learn_files<'a>(&self, files: impl IntoIterator<Item = (FileId, &'a Song)>) {
         let files = files.into_iter().map(|(id, song)| (Track::File(id), song));
         self.shared.update(|core| core.learn(files));
     }
 
-    /// To be called when there are other files on this machine than before: that
-    /// decides about songs the service does not give.
+    /// Call this when the local files have changed, because songs that the
+    /// service does not provide may have become playable or blocked.
     pub fn files_changed(&self) {
         self.shared.update(Core::files_changed);
     }
 
-    /// Where a track starts from now on, for episodes that were not heard to
-    /// their end; `None` for the beginning. Also counts when the queue comes to
-    /// the track by itself, but moves nothing that plays already. It is up to
-    /// the caller to keep it current by [`Player::position`].
+    /// Sets the position a track starts from, for resuming episodes; `None` for
+    /// the beginning. Also applies when the queue advances to the track, but does
+    /// not move a track that is already playing. The caller has to keep the value
+    /// up to date using [`Player::position`].
     pub fn set_start(&self, track: Track, start: Option<Duration>) {
         self.shared.update(|core| core.set_start(track, start));
     }
 
-    /// Turns the heartbeat mode on; see [`Queue::start_heartbeat`]. False if
-    /// that cannot be. The current song plays on in any case, and what comes
-    /// after it changes when the songs are there. If there are none, a
-    /// [`Setback`] tells. [`Player::set_mode`] with another mode turns it off.
+    /// Turns on heartbeat mode; see [`Queue::start_heartbeat`]. Returns false if
+    /// that is not possible. The current song keeps playing, and the upcoming
+    /// tracks change once the recommendations arrive. If there are none, a
+    /// [`Setback`] is reported. Call [`Player::set_mode`] with another mode to
+    /// turn it off.
     pub fn start_heartbeat(&self, liked: impl IntoIterator<Item = Candidate>) -> bool {
         self.shared.update(|core| core.start_heartbeat(liked))
     }
@@ -537,13 +541,13 @@ impl Player {
 
     // Roaming.
 
-    /// See [`Queue::start_roam`]. More songs are asked for in time.
+    /// See [`Queue::start_roam`]. More songs are requested automatically.
     pub fn start_roam(&self, like: Vec<SongId>) {
         self.shared.update(|core| core.start_roam(like));
     }
 
-    /// Gets the first songs to roam, if there are none, without playing them.
-    /// `like` is what it will be started with.
+    /// Loads the first songs for roaming without playing them, unless there are
+    /// some already. `like` must be what roaming will be started with.
     pub fn prepare_roam(&self, like: Vec<SongId>) {
         self.shared.update(|core| core.prepare_roam(like));
     }
@@ -554,44 +558,44 @@ impl Player {
         self.shared.update(|core| core.edit(edit));
     }
 
-    /// Tells the service that the user does not like the roamed song that
-    /// plays, and goes on to the next one. False if nothing was done: there is
-    /// no such song, or it is too soon after the last press. If the service
-    /// does not take it, a [`Setback`] tells.
+    /// Reports to the service that the user dislikes the current roaming song and
+    /// skips to the next one. Returns false if nothing was done, because the
+    /// current track is not a roaming song or the last press was too recent. If
+    /// the service rejects the dislike, a [`Setback`] is reported.
     pub fn dislike(&self, reason: DislikeReason) -> bool {
         self.shared.update(|core| core.dislike(reason))
     }
 
-    /// Takes back the dislike of a song, and goes back to it if that can be:
-    /// not while something else plays. The service is told in any case if the
-    /// reason is one that can be taken back. Whether it went back.
+    /// Undoes the dislike of a song and returns to it, unless something other
+    /// than roaming is playing by now. The service is notified in either case if
+    /// the reason is undoable. Returns whether playback went back to the song.
     pub fn undo_dislike(&self, song: SongId) -> bool {
         self.shared.update(|core| core.undo_dislike(song))
     }
 
-    /// The details of a song the service chose, if they came along.
+    /// The details of a recommended song, if the service included them.
     pub fn picked_song(&self, song: SongId) -> Option<Song> {
         self.shared.core().picked_song(song)
     }
 
-    /// To be called whenever that changes.
+    /// Call this whenever the window state changes.
     pub fn set_window(&self, window: Window) {
         self.shared.update(|core| core.reporter.window = window);
     }
 
-    /// Puts what plays aside for another account, or nobody, and gets out what
-    /// that one had. Nothing of the account that was there stays, also not what
-    /// was played and not reported yet. What was heard is told before this
-    /// returns. Gives back what is to be saved.
+    /// Replaces the queue when another account signs in or the user signs out.
+    /// Discards all state of the previous account, including unsent reports.
+    /// [`OnHeard`] is called for the current track before this returns. Returns
+    /// the previous queue so that it can be saved.
     pub fn switch_account(&self, listener: Option<Listener>, queue: Paused) -> Paused {
         self.shared
             .update(|core| core.switch_account(listener, queue))
     }
 
-    /// Who is signed in, and with what membership, when the current track is to
-    /// go on: the membership is another one, or somebody signs in who can take
-    /// over the queue. Files in the cache that somebody else was given are not
-    /// played.
+    /// Changes the account or membership without interrupting the current track.
+    /// Use it when the membership changes, or when a user who can keep the queue
+    /// signs in. Cached files that were returned to another listener are not
+    /// used.
     pub fn set_listener(&self, listener: Option<Listener>) {
         self.shared.update(|core| core.set_listener(listener));
     }
@@ -601,7 +605,7 @@ impl Player {
         self.shared.update(|core| core.set_timer(Timer::TrackEnd));
     }
 
-    /// Pauses after some time, whether or not it plays until then.
+    /// Pauses after the given time, whether or not anything is playing until then.
     pub fn stop_in(&self, time: Duration) {
         self.shared.update(|core| core.stop_in(time));
     }
@@ -612,20 +616,20 @@ impl Player {
 
     // The cache.
 
-    /// How many bytes the complete files in the cache have. Can be awaited on
-    /// any executor, like the other two.
+    /// The size of the complete files in the cache in bytes. The futures of the
+    /// cache methods can be awaited on any executor.
     pub fn cache_size(&self) -> impl Future<Output = u64> + Send + use<> {
         self.with_cache(Cache::size)
     }
 
-    /// Removes everything from the cache but what plays, whether or not anybody
-    /// waits for that. Gives the size that is left.
+    /// Removes everything from the cache except files in use, even if the future
+    /// is dropped. Returns the remaining size.
     pub fn clear_cache(&self) -> impl Future<Output = u64> + Send + use<> {
         self.with_cache(Cache::clear)
     }
 
-    /// Bytes, as [`CacheConfig::limit`]. Removes what is too much, whether or
-    /// not anybody waits for that. Gives the size that is left.
+    /// Sets [`CacheConfig::limit`] in bytes and evicts files above it, even if the
+    /// future is dropped. Returns the remaining size.
     pub fn set_cache_limit(&self, limit: u64) -> impl Future<Output = u64> + Send + use<> {
         if let Some(cache) = &self.cache {
             cache.set_limit(limit);
@@ -641,12 +645,12 @@ impl Player {
         if let Some(cache) = self.cache.clone() {
             let work = async move {
                 let size = unblock(move || work(&cache)).await;
-                // Fails when nobody waits.
+                // Fails if the future was dropped.
                 let _ = sender.try_send(size);
             };
             self.executor.spawn(work).detach();
         }
-        // Without a cache, and without a player, there is nothing in it.
+        // The channel is closed if there is no cache or the player is gone.
         async move { answer.recv().await.unwrap_or(0) }
     }
 
@@ -656,7 +660,7 @@ impl Player {
         self.shared.update(|core| core.set_volume(volume));
     }
 
-    /// Goes on at the same place in the new quality once that is loaded.
+    /// Continues at the same position in the new quality once it is loaded.
     pub fn set_quality(&self, quality: Quality) {
         self.shared.update(|core| core.set_quality(quality));
     }
@@ -677,7 +681,8 @@ impl Player {
         self.shared.update(|core| core.set_adding(adding));
     }
 
-    /// Of episodes, now and from now on; see [`Settings::podcast_speed`].
+    /// Sets the speed for the current and future episodes; see
+    /// [`Settings::podcast_speed`].
     pub fn set_podcast_speed(&self, speed: f32) {
         self.shared.update(|core| core.set_podcast_speed(speed));
     }

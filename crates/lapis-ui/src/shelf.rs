@@ -1,4 +1,4 @@
-//! A row of things wider than the page, to be leafed through.
+//! A horizontally scrolling row of items that is wider than the page.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,19 +17,19 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("Shelf");
 
-/// How far in what goes on beyond an edge fades.
+/// Width of the fade at an edge that has more items beyond it.
 const FADE: f32 = 44.;
 const GROUP: &str = "shelf";
-/// How long it takes to go to the next ones.
+/// How long it takes to scroll to the next items.
 const LEAF: Duration = Duration::from_millis(420);
-/// How much of what is in view one goes on by.
+/// Fraction of the visible width that a button scrolls by.
 const PAGE: f32 = 0.9;
 
 type Build = Box<dyn Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement>;
 
-/// How wide the things on it are, and where they stand.
+/// Widths of the items, and the gaps between them.
 enum Widths {
-    /// Like cards of this shape in a grid.
+    /// The same as cards of this shape in a grid.
     Cards(CardShape),
     Each {
         width: Pixels,
@@ -41,17 +41,17 @@ enum Widths {
     },
 }
 
-/// It is as wide as the page and begins at its margin, unless it is told
-/// otherwise. Only what is in view exists.
+/// By default, it is as wide as the page and starts at the page margin. Only the
+/// visible items are built.
 #[derive(IntoElement)]
 pub struct Shelf {
     id: ElementId,
     count: usize,
     widths: Widths,
-    /// Of the whole shelf, if it does not take the page.
+    /// Width of the whole shelf, if it does not fill the page.
     room: Option<Pixels>,
     margins: (f32, f32),
-    /// How far above the middle its buttons are: at that of the pictures.
+    /// How far above its middle the buttons are, to center them on the pictures.
     lift: f32,
     build: Build,
     usage: ComponentUse,
@@ -60,12 +60,12 @@ pub struct Shelf {
 #[derive(Default)]
 struct Place {
     scroll: ScrollHandle,
-    /// On its way from one place to another since then.
+    /// Running scroll animation: from, to, and when it started.
     leaf: Cell<Option<(f32, f32, Instant)>>,
 }
 
 impl Shelf {
-    /// `build` makes one of them, so wide.
+    /// `build` creates the item at an index in the given width.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -89,27 +89,27 @@ impl Shelf {
         self
     }
 
-    /// All so wide.
+    /// Gives all items the same width.
     pub fn each(mut self, width: Pixels, gap: Pixels) -> Self {
         self.widths = Widths::Each { width, gap };
         self
     }
 
-    /// Every one of a width of its own.
+    /// Gives every item its own width.
     pub fn widths(mut self, widths: Vec<Pixels>, gap: Pixels) -> Self {
         self.count = widths.len();
         self.widths = Widths::Own { widths, gap };
         self
     }
 
-    /// Beside something else, with so much room and these margins inside it.
+    /// For a shelf beside something else: sets its width and inner margins.
     pub fn within(mut self, room: Pixels, left: Pixels, right: Pixels) -> Self {
         self.room = Some(room);
         self.margins = (left.as_f32(), right.as_f32());
         self
     }
 
-    /// How far above its middle the buttons stand.
+    /// How far above its middle the buttons are placed.
     pub fn lift(mut self, lift: f32) -> Self {
         self.lift = lift;
         self
@@ -172,7 +172,7 @@ impl RenderOnce for Shelf {
             .map(|index| {
                 let width = px(widths[index]);
                 div()
-                    // What is in it may name its parts alike.
+                    // Items may use the same ids for their children.
                     .id(index)
                     .flex_none()
                     .w(width)
@@ -216,7 +216,7 @@ impl RenderOnce for Shelf {
         let row = with_effect(row, Effect::new().mask(mask));
 
         let theme = cx.theme();
-        // To a place where one of them begins.
+        // Offsets at which an item begins.
         let on_at = (starts.iter())
             .map(|start| start - left)
             .rfind(|start| *start <= at + width * PAGE && *start > at + 1.);
@@ -245,8 +245,8 @@ impl RenderOnce for Shelf {
                     .border_color(theme.border_strong)
                     .shadow(theme.shadow_floating())
                     .cursor_pointer()
-                    // Not occluding: the shelf would no longer count as hovered
-                    // and take the button away from under the pointer.
+                    // Not occluding: the shelf would no longer count as hovered,
+                    // and the button would disappear from under the pointer.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .invisible()
                     .group_hover(GROUP, |style| style.visible())

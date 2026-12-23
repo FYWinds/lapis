@@ -1,4 +1,4 @@
-//! How far what plays is, as a thin line along the edge of what it plays from.
+//! The playback progress as a thin line along the edge of the item it plays from.
 
 use std::panic::Location;
 use std::sync::LazyLock;
@@ -13,8 +13,8 @@ use crate::{ActiveTheme, Progress};
 static SHADER: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
         r#"
-// params[0]: how far it is, how far that moves in a second and the length of
-// the line, in device pixels; params[1]: its colour.
+// params[0]: position, distance it moves per second and length of the line, in
+// device pixels; params[1]: its color.
 float4 shade(ShaderInput input) {
     float at = clamp(params[0].x + params[0].y * input.time, 0.0, params[0].z);
     float4 color = params[1];
@@ -30,8 +30,8 @@ pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&SHADER, cx);
 }
 
-/// As wide as what it is in, two pixels high, and moving on by itself: nothing
-/// is drawn anew for it but the line.
+/// Fills the width of its parent and is two pixels high. The shader moves it, so
+/// only the line itself is redrawn during playback.
 #[derive(IntoElement)]
 pub struct ProgressLine(pub Progress);
 

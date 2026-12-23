@@ -1,5 +1,5 @@
-//! The menu of the icon in the notification area: a small window of its own,
-//! which goes as soon as something else is used.
+//! The menu of the notification area icon. It is a small separate window that
+//! closes as soon as it loses the focus.
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
@@ -40,10 +40,10 @@ const TRANSPORT: f32 = 52.;
 const VOLUME: f32 = 44.;
 const LINE: f32 = 9.;
 const ROW: f32 = 32.;
-/// Between the menu and the taskbar. The window ends there: beyond, it would
-/// lie over the icons.
+/// Gap between the menu and the taskbar. The window ends at the taskbar, so
+/// that it does not cover the icons.
 const GAP: f32 = 6.;
-/// Around the other sides of the menu, for its shadow.
+/// Space for the shadow on the other sides of the menu.
 const SHADE: f32 = 36.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ enum Item {
 
 fn items(cx: &App) -> &'static [Item] {
     let shown = services(cx).settings.read(cx).desktop_lyrics.shown;
-    // There is nothing to lock while the lyrics are not there.
+    // The lock item is only useful while the lyrics are shown.
     if shown {
         &[
             Item::Lyrics,
@@ -79,13 +79,13 @@ fn items(cx: &App) -> &'static [Item] {
     }
 }
 
-/// `drawn` says how long that is drawn which is to be so long.
+/// `drawn` converts a nominal length to the length it is drawn with.
 fn height(drawn: impl Fn(f32) -> f32, cx: &App) -> f32 {
     let rows = items(cx).len() as f32 * drawn(ROW);
     drawn(2. * EDGE) + drawn(HEAD) + drawn(TRANSPORT) + drawn(VOLUME) + 2. * drawn(LINE) + rows
 }
 
-/// With what is around the menu.
+/// Size of the menu including the space around it.
 fn window_size(drawn: impl Fn(f32) -> f32, cx: &App) -> gpui::Size<gpui::Pixels> {
     size(
         px(WIDTH + 2. * SHADE),
@@ -93,7 +93,7 @@ fn window_size(drawn: impl Fn(f32) -> f32, cx: &App) -> gpui::Size<gpui::Pixels>
     )
 }
 
-/// The same once there is a window, which knows the pixels.
+/// The same size, rounded to the pixels of an existing window.
 fn drawn_size(window: &Window, cx: &App) -> gpui::Size<gpui::Pixels> {
     window_size(|length| window.box_length(px(length)).as_f32(), cx)
 }
@@ -129,7 +129,7 @@ pub fn open(cx: &mut App) {
     cx.spawn(async move |cx| {
         let menu = match menu.await {
             Ok(menu) => menu,
-            Err(error) => return log::error!("the menu of the icon does not open: {error}"),
+            Err(error) => return log::error!("cannot open the tray menu: {error}"),
         };
         let handle = menu.update(cx, |_, window, cx| {
             if let Some(running) = &mut cx.global_mut::<Desktop>().running {
@@ -159,14 +159,14 @@ pub fn open(cx: &mut App) {
         at.x -= shade;
         at.y -= shade;
         if let Err(error) = handle.place(at, size) {
-            log::warn!("the menu of the icon is in the wrong place: {error}");
+            log::warn!("cannot position the tray menu: {error}");
         }
         handle.show(!seams::is_in_background());
     })
     .detach();
 }
 
-/// Once the event is over that led to it: the window still answers that.
+/// Deferred, because the window is still needed to handle the current event.
 fn close(window: &Window, cx: &mut App) {
     window.defer(cx, |window, _| window.remove_window());
 }
@@ -174,7 +174,7 @@ fn close(window: &Window, cx: &mut App) {
 struct TrayMenu {
     volume: Entity<SliderState>,
     focus: FocusHandle,
-    /// By the keys.
+    /// The row selected with the keyboard.
     selected: Option<Item>,
     _watching: Vec<Subscription>,
 }
@@ -263,7 +263,7 @@ impl TrayMenu {
                     Some(at) => at.checked_sub(1).unwrap_or(last),
                 };
                 self.selected = Some(items[next]);
-                // Where the user is now, not at what was clicked before.
+                // Moves the focus away from a control that was clicked before.
                 window.focus(&self.focus, cx);
             }
             "left" => transport::turn_volume(-VOLUME_STEP, cx),
@@ -526,7 +526,7 @@ impl TrayMenu {
             .when(item == Item::Open, |row| {
                 row.font_weight(FontWeight::SEMIBOLD)
             })
-            // Only one of them is lit.
+            // Clears the keyboard selection, so that only one row is highlighted.
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if this.selected.take().is_some() {
                     cx.notify();
@@ -539,7 +539,7 @@ impl TrayMenu {
     }
 }
 
-/// Gives the window another height, with its lower edge where it was.
+/// Changes the height of the window and keeps its lower edge in place.
 fn fit(height: gpui::Pixels, window: &Window, cx: &App) {
     let scale = window.scale_factor();
     let [now, wanted] = [window.viewport_size().height, height]
@@ -557,7 +557,7 @@ fn fit(height: gpui::Pixels, window: &Window, cx: &App) {
         let mut size = size_of_rect(rect);
         size.y += grown;
         if let Err(error) = handle.place(at, size) {
-            log::warn!("the menu of the icon has the wrong height: {error}");
+            log::warn!("cannot resize the tray menu: {error}");
         }
     });
 }
@@ -599,7 +599,7 @@ impl Render for TrayMenu {
             .child(self.transport(cx))
             .child(self.volume(cx))
             .children(rows)
-            // On top, so that it takes no room.
+            // The border is an overlay, so that it does not affect the layout.
             .child(
                 div()
                     .absolute()
@@ -611,13 +611,14 @@ impl Render for TrayMenu {
         div()
             .id("around")
             .track_focus(&self.focus)
-            // Before the slider and the buttons, which are focused once clicked.
+            // Handled before the slider and the buttons, which take the focus
+            // when clicked.
             .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .pt(px(SHADE))
             .px(px(SHADE))
             .pb(px(GAP))
-            // The shadow looks like what is behind it, which is beside the menu.
+            // To the user, the shadow is outside the menu, so a click closes it.
             .on_mouse_down(MouseButton::Left, |_, window, cx| close(window, cx))
             .on_mouse_down(MouseButton::Right, |_, window, cx| close(window, cx))
             .child(menu.relative())
@@ -641,7 +642,7 @@ mod tests {
         let at = point(px(SHADE + 150.), px(down));
         cx.simulate_click(at, Modifiers::none());
         let clicked = cx.read(volume);
-        assert!((30..70).contains(&clicked), "the slider is there");
+        assert!((30..70).contains(&clicked), "the click missed the slider");
 
         cx.simulate_keystrokes("down down");
         assert_eq!(cx.read(|cx| menu.read(cx).selected), Some(Item::Mini));

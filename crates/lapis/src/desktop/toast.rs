@@ -1,5 +1,5 @@
-//! Notifications of the system, with a cover and buttons, which gpui's own do
-//! not have. They are silent.
+//! Silent system notifications with a cover and buttons, which gpui's own do
+//! not support.
 
 use std::{
     collections::HashMap,
@@ -22,12 +22,12 @@ use windows_registry::CURRENT_USER;
 
 use super::Event;
 
-/// What was pressed on one of them.
+/// What was clicked in a notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
-    /// The notification of a song itself.
+    /// The song notification itself.
     Song,
-    /// That of the downloads.
+    /// The download notification itself.
     Downloads,
     Like,
     Back,
@@ -56,8 +56,8 @@ impl Press {
 }
 
 pub struct Toast<'a> {
-    /// What pressing it means. A new one takes the place of the old one of
-    /// the same kind.
+    /// What a click on the notification means. A new notification replaces the
+    /// previous one of the same kind.
     pub about: Press,
     pub title: &'a str,
     pub body: &'a str,
@@ -67,15 +67,15 @@ pub struct Toast<'a> {
     pub lasts: Duration,
 }
 
-/// Tells the system what to call the program and how it looks: it shows nothing
-/// of one it does not know, and only an installer would have told it.
+/// Registers the name and icon of the program. The system does not show
+/// notifications of unregistered programs, and normally an installer does this.
 pub fn introduce(app_id: &str, icon: &Path) -> Result<()> {
     let key = CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{app_id}"))?;
     key.set_string("DisplayName", "lapis")?;
     key.set_string("IconUri", icon.to_string_lossy())
 }
 
-/// Takes that back.
+/// Removes the registration made by [`introduce`].
 pub fn forget(app_id: &str) -> Result<()> {
     let apps = CURRENT_USER.create(r"Software\Classes\AppUserModelId")?;
     match apps.open(app_id) {
@@ -88,12 +88,12 @@ pub struct Toasts {
     id: HSTRING,
     notifier: ToastNotifier,
     presses: Sender<Event>,
-    /// Pressing one is reported only while it is kept.
+    /// Clicks are only reported while the notification object is alive.
     shown: Mutex<HashMap<&'static str, ToastNotification>>,
 }
 
 impl Toasts {
-    /// Only once the program is [introduced](introduce).
+    /// The program has to be registered with [`introduce`] first.
     pub fn new(app_id: &str, presses: Sender<Event>) -> Result<Self> {
         let id = HSTRING::from(app_id);
         Ok(Self {
@@ -132,14 +132,14 @@ impl Toasts {
 }
 
 impl Drop for Toasts {
-    /// Nobody would hear of a press any more.
+    /// Clears the notifications, whose clicks could no longer be handled.
     fn drop(&mut self) {
         _ = ToastNotificationManager::History().and_then(|kept| kept.ClearWithId(&self.id));
     }
 }
 
 fn after(time: Duration) -> DateTime {
-    /// From 1601, where `DateTime` begins, to 1970, in seconds.
+    /// Seconds from 1601, the epoch of `DateTime`, to 1970.
     const EPOCH: u64 = 11_644_473_600;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -157,7 +157,7 @@ fn xml(toast: &Toast) -> String {
         escape(toast.title),
         escape(toast.body),
     );
-    // Writing to a string does not fail.
+    // Writing to a string cannot fail.
     if let Some(cover) = toast.cover {
         let place = r#"<image placement="appLogoOverride" src="file:///"#;
         _ = write!(xml, r#"{place}{}"/>"#, address(cover));
@@ -171,7 +171,7 @@ fn xml(toast: &Toast) -> String {
     xml
 }
 
-/// A path as it stands in an address.
+/// Encodes a path for use in a URL.
 fn address(path: &Path) -> String {
     let mut address = String::new();
     for byte in path.to_string_lossy().bytes() {
@@ -179,7 +179,7 @@ fn address(path: &Path) -> String {
             b'\\' => address.push('/'),
             b'/' | b':' | b'.' | b'-' | b'_' => address.push(byte.into()),
             _ if byte.is_ascii_alphanumeric() => address.push(byte.into()),
-            // Writing to a string does not fail.
+            // Writing to a string cannot fail.
             _ => _ = write!(address, "%{byte:02X}"),
         }
     }
@@ -194,7 +194,7 @@ fn escape(text: &str) -> String {
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
-            // Not allowed in XML at all.
+            // Control characters are not allowed in XML.
             c if c.is_control() => escaped.push(' '),
             c => escaped.push(c),
         }

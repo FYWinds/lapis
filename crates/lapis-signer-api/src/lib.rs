@@ -1,11 +1,11 @@
-//! Wire contract between the lapis client and a sign backend.
+//! Wire contract between the lapis client and a signing backend.
 //!
 //! A backend is either a remote service (one HTTP path per operation) or an
-//! in-process module (one C entry point taking an operation code). Both take and
-//! return the same bytes: JSON for every message except the output of
+//! in-process module (one C entry point taking an operation code). Both use the
+//! same bytes for input and output: JSON for every message except the output of
 //! [`Op::SealRequest`], which is the request body text itself.
 //!
-//! The client treats `key_blob` and `ctx` as opaque: it stores them and hands
+//! The client treats `key_blob` and `ctx` as opaque: it stores them and passes
 //! them back unchanged.
 
 use serde::{Deserialize, Serialize};
@@ -47,8 +47,8 @@ impl Op {
         Op::ALL.into_iter().find(|op| op.code() == code)
     }
 
-    /// Whether it is given anything to work on. The remote service takes a
-    /// `POST` then, and a `GET` otherwise.
+    /// Whether the operation has an input. The remote service expects a `POST`
+    /// if it does, and a `GET` otherwise.
     pub const fn takes_input(self) -> bool {
         !matches!(self, Op::Describe)
     }
@@ -64,11 +64,11 @@ impl Op {
     }
 }
 
-/// Output of [`Op::Describe`]: the protocol version the backend acts as.
+/// Output of [`Op::Describe`]: the client version the signing service emulates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Describe {
     pub api: u32,
-    /// Revision of the client-side rules this version expects. A client that
+    /// Revision of the client-side rules this version requires. A client that
     /// does not implement it must not send signed requests.
     pub algo_rev: u32,
     pub platform: String,
@@ -84,14 +84,14 @@ pub enum KeyRequestType {
     Passive,
 }
 
-// Nothing below that holds keys or what a user asks for can be printed: it would
-// end up in a log.
+// The types below that hold keys or request contents do not implement `Debug`,
+// so that they cannot end up in a log.
 
 /// Input of [`Op::KeyRequest`].
 #[derive(Clone, Serialize, Deserialize)]
 pub struct KeyRequestIn {
-    /// The version the client acts as, from [`Describe::appver`]. The backend
-    /// may have moved on to another one since.
+    /// The version the client emulates, from [`Describe::appver`]. The signing
+    /// service may have switched to another one since.
     pub appver: String,
     /// The cached key material for this version, if any.
     pub key_blob: Option<String>,
@@ -111,7 +111,7 @@ pub struct KeyRequestOut {
     pub params: Vec<(String, String)>,
     /// Value to send as this request's check token.
     pub check_token: String,
-    /// Hand back to [`Op::OpenKeyResponse`] unchanged.
+    /// Pass back to [`Op::OpenKeyResponse`] unchanged.
     pub ctx: String,
 }
 
@@ -138,13 +138,13 @@ pub struct Session {
     pub id: String,
 }
 
-/// What a request is encrypted with.
+/// The key a request is encrypted with.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SealKey {
     Session(Session),
-    /// Until there is a session: standard base64 of 16 random bytes, generated
-    /// and reused by the client.
+    /// Used until there is a session: standard base64 of 16 random bytes,
+    /// generated and reused by the client.
     Spare(String),
 }
 
@@ -169,7 +169,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    /// Status the remote service answers with.
+    /// HTTP status the remote service responds with.
     pub const fn http_status(self) -> u16 {
         match self {
             ErrorCode::BadRequest => 400,
@@ -187,7 +187,7 @@ pub struct ErrorInfo {
     pub message: String,
 }
 
-/// Body of every failed call, on both backends.
+/// Body of every failed call, for both kinds of signing backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: ErrorInfo,
@@ -197,7 +197,8 @@ pub struct ErrorBody {
 mod tests {
     use super::*;
 
-    /// The two sides are built apart, so what one writes the other has to read.
+    /// The client and the signing backend are built separately, so the format
+    /// is fixed.
     #[test]
     fn requests_to_seal_are_written_as_agreed() {
         let input = |key| SealRequestIn {

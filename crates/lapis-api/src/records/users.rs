@@ -8,8 +8,8 @@ use super::{
     pictures::picture,
 };
 
-/// Somebody, in as much detail as the place allows: a profile, the maker of a
-/// playlist, the author of a comment, an entry in a list of people.
+/// A user. The available fields depend on the source: a profile, the creator of
+/// a playlist, the author of a comment, or an entry in a list of users.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserRecord {
@@ -21,29 +21,29 @@ pub struct UserRecord {
     pub avatar_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub signature: Option<Arc<str>>,
-    /// Zero for none.
+    /// Zero if the user is not a member.
     #[serde(default, deserialize_with = "loose")]
     pub vip_type: i64,
     #[serde(default, deserialize_with = "loose")]
     pub followed: bool,
-    /// Each follows the other.
+    /// The two users follow each other.
     #[serde(default, deserialize_with = "loose")]
     pub mutual: bool,
-    /// Only in profiles.
+    /// Only present in profiles.
     #[serde(default, deserialize_with = "loose")]
     pub follow_me: bool,
-    /// How many follow this one.
+    /// Number of followers.
     #[serde(default, deserialize_with = "loose")]
     pub followeds: Option<u64>,
-    /// How many this one follows.
+    /// Number of users that this user follows.
     #[serde(default, deserialize_with = "loose")]
     pub follows: Option<u64>,
     #[serde(default, deserialize_with = "moment")]
     pub create_time: Option<i64>,
-    /// What the service confirms somebody to be.
+    /// What the service has verified the user as.
     #[serde(default, deserialize_with = "loose")]
     pub main_auth_type: Option<AuthRecord>,
-    /// Of a podcast host.
+    /// Only for podcast hosts.
     #[serde(default, deserialize_with = "loose")]
     pub brand: Option<Arc<str>>,
 }
@@ -59,7 +59,7 @@ impl UserRecord {
         self.vip_type != 0
     }
 
-    /// `None` for a record without a number: nobody.
+    /// Returns `None` if the record has no user ID.
     pub fn into_ref(self) -> Option<UserRef> {
         Some(UserRef {
             id: UserId(self.user_id?),

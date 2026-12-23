@@ -1,6 +1,6 @@
 [package]
 name = "lapis-text"
-description = "What the lapis client says, from files: typed functions made of Fluent messages"
+description = "Interface texts of the lapis client: typed functions generated from Fluent messages"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Making the functions. For build scripts.
+# Generates the functions. For build scripts.
 generate = ["dep:fluent-syntax"]
 
 [dependencies]

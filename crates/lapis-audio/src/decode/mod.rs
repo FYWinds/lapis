@@ -1,5 +1,5 @@
-//! From the bytes of a file to stereo samples at the file's own rate, exactly
-//! the ones the recording consists of.
+//! Decodes a file to stereo samples at the file's own sample rate. The output
+//! is exactly the recording, without encoder delay and padding.
 
 mod aac;
 mod he_aac;
@@ -41,38 +41,38 @@ use symphonia::{
 use self::{aac::Core, he_aac::HeAac, mp3::Mp3};
 use crate::{Error, Part, Result, Unsupported, source::SourceReader};
 
-/// Damaged packets in a row after which the file is given up: about a second.
+/// Consecutive damaged packets after which decoding fails: about a second.
 const MAX_DAMAGED: u32 = 50;
-/// Seconds that can be missing in the middle and are played as silence.
+/// Longest gap in the middle of a file that is filled with silence, in seconds.
 const MAX_GAP: u64 = 10;
-/// No codec has more samples in a packet.
+/// No codec has more samples per packet.
 const MAX_PACKET: u64 = 1 << 16;
-/// Decades of sound.
+/// In samples. Far longer than any real recording.
 const MAX_LENGTH: u64 = 1 << 40;
-/// Far louder than anything a file can mean by 1 being full scale.
+/// Far louder than any valid sample, where 1 is full scale.
 const MAX_SAMPLE: f32 = 1e6;
-/// MP3 frames to decode before the wanted one. The sound of a frame depends on
-/// the one before it, and its data may start several frames earlier.
+/// MP3 frames to decode before the requested one. The output of a frame depends
+/// on the previous frame, and its data may start several frames earlier.
 const MP3_LEAD: u64 = 10;
 /// The same for AAC, in samples.
 const AAC_LEAD: u64 = 2048;
-/// For HE-AAC it is longer until the upper half of the spectrum is right: that is
-/// told as changes, and how to read them only now and then.
+/// HE-AAC needs longer until the upper half of the spectrum is correct. SBR
+/// data is coded as differences, and its headers are only sent now and then.
 const HE_AAC_LEAD: Duration = Duration::from_secs(1);
-/// And for Vorbis: half of its longest block, of which only the end comes out
-/// right.
+/// The same for Vorbis: half of its longest block, of which only the end is
+/// decoded correctly.
 const VORBIS_LEAD: u64 = 4096;
 
-/// What a file turned out to be.
+/// The detected format of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Format {
     pub codec: Codec,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Per sample, for codecs that keep them all.
+    /// Bits per sample, for lossless codecs.
     pub bits: Option<u32>,
-    /// Missing when the file does not say. An estimate for MP3 files that do
-    /// not say, and for AAC without a container.
+    /// `None` if the file does not specify it. For MP3 files that do not
+    /// specify it and for AAC without a container, this is an estimate.
     pub duration: Option<Duration>,
 }
 
@@ -90,7 +90,7 @@ enum Backend {
     Symphonia(Box<dyn AudioDecoder>),
     HeAac {
         decoder: HeAac,
-        /// Decodes the plain half, to tell damaged packets.
+        /// Decodes the AAC-LC core to detect damaged packets.
         check: Box<dyn AudioDecoder>,
         core: Core,
     },
@@ -107,17 +107,17 @@ struct Container {
     track: u32,
     /// Units per second of the container's timestamps.
     timescale: u64,
-    /// The timestamp of the first sample that is decoded. Ogg gives zero to the
-    /// first one of the recording.
+    /// The timestamp of the first decoded sample. In Ogg, timestamp zero is the
+    /// first sample of the recording.
     origin: i64,
-    /// Samples to decode before a wanted one.
+    /// Samples to decode before the target of a seek.
     lead: u64,
-    /// The next packet comes after a jump, or is the first one.
+    /// The next packet is the first one, or the first one after a seek.
     cold: bool,
-    /// Packets that were looked at before their turn.
+    /// Packets that were read ahead to detect SBR.
     ahead: VecDeque<Packet>,
-    /// For a decoder that does not answer at once: the number of the sample
-    /// after all that it was given.
+    /// For decoders with delayed output: the number of the sample after the
+    /// last packet that was passed to the decoder.
     fed: u64,
 }
 
@@ -126,14 +126,15 @@ pub(crate) struct Decoder {
     backend: Backend,
     format: Format,
     mix: Vec<[f32; 2]>,
-    /// The recording is `length` samples after the first `skip` decoded ones.
+    /// The recording is `length` samples long and starts after the first `skip`
+    /// decoded samples.
     skip: u64,
     length: Option<u64>,
-    /// Number of the next sample to be decoded, and of the next to be given
-    /// out. Both count from the first decoded one.
+    /// Numbers of the next sample to decode and the next sample to return. Both
+    /// count from the first decoded sample.
     decoded: u64,
     wanted: u64,
-    /// Reading or seeking broke off, so the file is not where `decoded` says.
+    /// A read or seek failed, so the file position does not match `decoded`.
     astray: bool,
     damaged: u32,
     samples: Vec<f32>,
@@ -188,25 +189,25 @@ impl Decoder {
             Kind::Ogg => Box::new(OggReader::try_new(stream, Default::default())?),
             Kind::Adts => Box::new(AdtsReader::try_new(stream, Default::default())?),
             _ => {
-                // It expects to be past the four bytes that gave it away.
+                // The reader expects the first four bytes to have been read.
                 stream.read_quad_bytes()?;
                 Box::new(IsoMp4Reader::try_new(stream, Default::default())?)
             }
         };
 
         let no_track = match kind {
-            // Those with a codec it does not know are not there.
+            // The reader omits streams with an unknown codec.
             Kind::Ogg => other("an unknown codec in Ogg"),
-            _ => Error::Damaged("no sound track".into()),
+            _ => Error::Damaged("no audio track".into()),
         };
         let track = reader.default_track(TrackType::Audio);
         let track = track.ok_or(no_track)?.clone();
         if kind == Kind::Ogg && reader.tracks().len() > 1 {
-            // A jump would never come to an end.
+            // A seek would never finish.
             return Err(other("Ogg with several streams"));
         }
         let Some(CodecParameters::Audio(params)) = &track.codec_params else {
-            return Err(Error::Damaged("no sound track".into()));
+            return Err(Error::Damaged("no audio track".into()));
         };
         let codec_kind = codec_kind(params.codec);
         let mut container = Container {
@@ -218,7 +219,7 @@ impl Decoder {
                     u64::from(base.denom.get()) / u64::from(base.numer.get())
                 })
                 .max(1),
-            // Everywhere else it is zero.
+            // In all other containers it is zero.
             origin: match kind {
                 Kind::Ogg => track.start_ts.get(),
                 _ => 0,
@@ -240,8 +241,8 @@ impl Decoder {
         let (backend, sample_rate, channels, bits) = match core {
             Some(core) => {
                 let decoder = HeAac::new(core).map_err(|error| {
-                    log::warn!("Windows does not decode HE-AAC: {error}");
-                    other("HE-AAC, which this Windows cannot decode")
+                    log::warn!("Windows cannot decode HE-AAC: {error}");
+                    other("HE-AAC on this Windows installation")
                 })?;
                 let (rate, channels) = (decoder.sample_rate(), decoder.channels());
                 let check = plain_decoder(core)?;
@@ -256,7 +257,7 @@ impl Decoder {
                 let codec = get_codecs()
                     .make_audio_decoder(params, &options)
                     .map_err(|error| explain(error, params))?;
-                // The decoder may know better than the container.
+                // The decoder can be more accurate than the container.
                 let params = codec.codec_params();
                 let channels = params.channels.as_ref().map_or(0, Channels::count);
                 let (rate, bits) = (params.sample_rate, params.bits_per_sample);
@@ -264,7 +265,7 @@ impl Decoder {
             }
         };
         let sample_rate = sample_rate
-            // Beyond any real file, and within what can be converted.
+            // Wider than any real file needs, and supported by the resampler.
             .filter(|rate| (4_000..=768_000).contains(rate))
             .ok_or(Error::Damaged("no usable sample rate".into()))?;
         let to_samples = |ticks: u64, timescale: u32| {
@@ -287,7 +288,7 @@ impl Decoder {
                 (skip, length)
             }
             (None, Kind::Ogg) => {
-                // The end is a timestamp, not a length.
+                // `num_frames` is the timestamp of the end, not a length.
                 let origin = container.origin;
                 if origin.unsigned_abs() > MAX_LENGTH {
                     return Err(Error::Damaged("no usable timestamps".into()));
@@ -297,14 +298,14 @@ impl Decoder {
                 let length = end.map(|end| end.saturating_sub(start as u64));
                 ((start - origin) as u64, length)
             }
-            // Only what the first packets suggest.
+            // `num_frames` is only an estimate based on the first packets.
             (None, Kind::Adts) => (0, None),
             (None, _) => (0, track.num_frames),
         };
         let mut frames = track.num_frames;
         if core.is_some() {
             container.lead = sample_at(HE_AAC_LEAD, sample_rate);
-            // The container may count the samples of the plain stream.
+            // The container may count samples at the rate of the AAC-LC core.
             frames = frames.map(|frames| container.samples(frames, sample_rate));
         }
         let estimate = length.or(frames);
@@ -336,8 +337,8 @@ impl Decoder {
         })
     }
 
-    /// Leaves only a part of the recording: from here on everything counts from
-    /// its start.
+    /// Restricts the decoder to a part of the recording. All positions are then
+    /// relative to the start of that part.
     pub fn cut(&mut self, part: Part) -> Result<()> {
         let rate = self.format.sample_rate;
         let end = part.end.map(|end| sample_at(end, rate));
@@ -359,12 +360,12 @@ impl Decoder {
         &self.format
     }
 
-    /// Number of the sample `read` goes on with.
+    /// Number of the next sample that `read` returns.
     pub fn position(&self) -> u64 {
         self.wanted - self.skip
     }
 
-    /// Samples in the whole recording, as well as it can be told so far.
+    /// Length of the recording in samples, as far as it is known.
     pub fn expected(&self) -> Option<u64> {
         self.length.or_else(|| match &self.demuxer {
             Demuxer::Mp3(mp3) => Some((mp3.skip + mp3.expected()?).saturating_sub(self.skip)),
@@ -372,7 +373,7 @@ impl Decoder {
         })
     }
 
-    /// Makes `read` go on with exactly this sample.
+    /// Makes `read` continue from exactly this sample.
     pub fn seek(&mut self, sample: u64) -> Result<()> {
         let wanted = self.skip + sample.min(self.length.unwrap_or(u64::MAX - self.skip));
         if wanted == self.wanted && !self.astray {
@@ -403,7 +404,7 @@ impl Decoder {
         Ok(())
     }
 
-    /// Appends the next few samples, left and right in turn. False at the end.
+    /// Appends the next few samples, interleaved. Returns false at the end.
     pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
         loop {
             let end = self.length.map_or(u64::MAX, |length| self.skip + length);
@@ -418,8 +419,8 @@ impl Decoder {
             let start = self.decoded;
             self.decoded += count as u64;
             if start > self.wanted {
-                // A stretch is missing, or the container could not get to an
-                // earlier place.
+                // Samples are missing, or the container could not seek to an
+                // earlier position.
                 let gap = start.min(end) - self.wanted;
                 out.resize(out.len() + 2 * gap as usize, 0.0);
                 self.wanted += gap;
@@ -434,7 +435,7 @@ impl Decoder {
         }
     }
 
-    /// Decodes a packet into `samples` and tells how many per channel.
+    /// Decodes a packet into `samples` and returns the samples per channel.
     fn decode(&mut self) -> Result<Option<usize>> {
         let codec = match &mut self.backend {
             Backend::Symphonia(codec) => codec,
@@ -477,15 +478,16 @@ impl Decoder {
                     self.mix = stereo_mix(&buffer);
                 }
                 if leads_in {
-                    // The first block of Vorbis only prepares the next one. What
-                    // comes out of it is not even as long as it counts for.
+                    // The first Vorbis block only prepares the next one. Its
+                    // output is even shorter than the duration of the packet.
                     self.samples.clear();
                     return Ok(Some(count as usize));
                 }
                 Ok(Some(buffer.frames()))
             }
-            // Damage can look like a feature the decoder does not have, but not
-            // in the first packet. Silence in its place keeps the time right.
+            // After the first packet, an unsupported feature also means that
+            // the packet is damaged. Silence in its place keeps the timing
+            // correct.
             Err(error)
                 if self.damaged < MAX_DAMAGED
                     && (!self.mix.is_empty() || !matches!(error, Symphonia::Unsupported(_))) =>
@@ -498,8 +500,8 @@ impl Decoder {
         }
     }
 
-    /// The same for HE-AAC, where the sound of a packet comes later than the
-    /// packet, and none at all if it is damaged.
+    /// Same as `decode`, for HE-AAC. The decoder returns the audio of a packet
+    /// with a delay, and none at all for a damaged packet.
     fn decode_he_aac(&mut self) -> Result<Option<usize>> {
         let (
             Backend::HeAac {
@@ -510,25 +512,25 @@ impl Decoder {
             Demuxer::Container(container),
         ) = (&mut self.backend, &mut self.demuxer)
         else {
-            unreachable!("HE-AAC is only looked for in containers");
+            unreachable!("HE-AAC is only detected in containers");
         };
         let rate = self.format.sample_rate;
         let end = self.length.map_or(u64::MAX, |length| self.skip + length);
         loop {
             if let Some(start) = decoder.take(&mut self.samples).map_err(crashed)? {
-                // Nothing came of the packets before, if it is later.
+                // If `start` is later, the previous packets had no output.
                 self.decoded = self.decoded.max(start);
                 silence_damage(&mut self.samples);
                 return Ok(Some(self.samples.len() / self.mix.len()));
             }
             if decoder.is_drained() {
-                // The last ones may have been damaged.
+                // The last packets may have been damaged.
                 let missing = container.fed.saturating_sub(self.decoded);
                 self.samples.clear();
                 return Ok((missing > 0).then_some(missing as usize));
             }
-            // Once the MP4 reader has come to the end of the file, it does not find
-            // back from there.
+            // Stop before the end of the file, because the MP4 reader cannot
+            // seek back once it has reached it.
             let packet = match container.fed < end {
                 true => container.next()?,
                 false => None,
@@ -537,16 +539,16 @@ impl Decoder {
                 decoder.drain().map_err(crashed)?;
                 continue;
             };
-            // Windows makes something up for damaged packets, and does not say so.
+            // For damaged packets, Windows makes up audio without an error.
             match check.decode(&packet) {
                 Ok(_) => self.damaged = 0,
                 Err(_) if self.damaged < MAX_DAMAGED => {
                     self.damaged += 1;
-                    // It takes the channels from the first packet it sees and never
-                    // lets go of them.
+                    // The decoder takes its channels from the first packet and
+                    // never changes them. That may have been this packet.
                     *check = plain_decoder(*core)?;
                 }
-                Err(_) => return Err(Error::Damaged("nothing in it can be decoded".into())),
+                Err(_) => return Err(Error::Damaged("too many damaged packets in a row".into())),
             }
             let next = container.fed.max(self.decoded);
             let start = container.start(&packet, next, rate).unwrap_or(next);
@@ -588,9 +590,10 @@ impl Container {
         }
     }
 
-    /// The number of the first sample of a packet. A damaged stretch can be left
-    /// out without a word: then it is not the `next` one. `None` when the number
-    /// is no use, as when it is part of the damage.
+    /// Returns the number of the first sample of a packet. This is not always
+    /// `next`, because the reader can skip damaged data without an error.
+    /// Returns `None` if the timestamp is unusable, for example if it is
+    /// damaged as well.
     fn start(&self, packet: &Packet, next: u64, sample_rate: u32) -> Option<u64> {
         let rate = u64::from(sample_rate);
         let start = packet.pts.get().saturating_sub(self.origin).max(0) as u64;
@@ -599,7 +602,7 @@ impl Container {
         (start < next + MAX_GAP * rate).then_some(start.max(next))
     }
 
-    /// How many samples a packet stands for.
+    /// Returns the duration of a packet in samples.
     fn count(&self, packet: &Packet, sample_rate: u32) -> u64 {
         let ticks = packet.dur.get() + packet.trim_start.get() + packet.trim_end.get();
         self.samples(ticks, sample_rate).min(MAX_PACKET)
@@ -616,20 +619,20 @@ impl Container {
                 Ok(Some(_)) => {}
                 Ok(None) => return Ok(None),
                 Err(error) if is_end(&error) => return Ok(None),
-                // Another recording begins.
+                // Another recording starts here.
                 Err(Symphonia::ResetRequired) => return Ok(None),
-                // What looked like a frame was none; it goes on behind that.
+                // This was not a frame after all. The reader continues after it.
                 Err(Symphonia::DecodeError(_)) if self.kind == Kind::Adts => {}
                 Err(error) => return Err(error.into()),
             }
         }
     }
 
-    /// What HE-AAC has inside, if this is any.
+    /// Returns the parameters of the AAC-LC core if this is HE-AAC.
     fn he_aac(&mut self, params: &AudioCodecParameters) -> Result<Option<Core>> {
         let (core, sbr) = match params.extra_data.as_deref().map(aac::Config::read) {
             Some(Some(config)) => (config.core, config.sbr),
-            // symphonia says what is wrong with it.
+            // symphonia reports what is wrong with it.
             Some(None) => return Ok(None),
             None => {
                 let core = Core {
@@ -648,11 +651,11 @@ impl Container {
         Ok(Some(core))
     }
 
-    /// Looks at the next packets, which still come in their turn. Those that are
-    /// alike count as one: in silence, chance would have it the same in all.
+    /// Reads ahead and checks the packets for SBR. Identical packets count as
+    /// one, because in silence a false match would repeat in all of them.
     fn has_sbr(&mut self) -> bool {
         let mut sample: Vec<usize> = Vec::new();
-        // An error comes again.
+        // An error is ignored here because the next read returns it again.
         while sample.len() < aac::SAMPLED
             && self.ahead.len() < aac::FARTHEST
             && let Ok(Some(packet)) = self.read()
@@ -666,8 +669,8 @@ impl Container {
         aac::found(sample.iter().map(|at| &self.ahead[*at]))
     }
 
-    /// Gets to a packet at or before `sample` and tells which sample it starts
-    /// with.
+    /// Seeks to a packet at or before `sample` and returns the number of its
+    /// first sample.
     fn seek(&mut self, sample: u64, sample_rate: u32) -> Result<u64> {
         let rate = u128::from(sample_rate);
         let timescale = u128::from(self.timescale);
@@ -675,8 +678,8 @@ impl Container {
         self.ahead.clear();
         self.cold = true;
         self.fed = 0;
-        // FLAC and Ogg are searched by bisecting the bytes, which fails close to
-        // the end of the file and can land late. From further back it works out.
+        // The FLAC and Ogg readers seek by bisection, which fails close to the
+        // end of the file and can land too late. Starting further back works.
         let mut result = Err(Error::Damaged("cannot seek".into()));
         let least = if self.kind == Kind::Ogg { self.lead } else { 0 };
         for back in [self.lead, second, 10 * second, u64::MAX] {
@@ -726,8 +729,8 @@ enum Kind {
     Adts,
 }
 
-/// Tells the format from the first bytes and where they are: tags may come
-/// before them.
+/// Detects the format from its first bytes. Also returns their position,
+/// because tags may come before them.
 fn identify(mut file: SourceReader) -> Result<(Kind, u64)> {
     let mut start = 0;
     loop {
@@ -764,7 +767,7 @@ fn identify(mut file: SourceReader) -> Result<(Kind, u64)> {
                     result => result?,
                 }
                 match next {
-                    // One frame, or a tag behind the last one.
+                    // A single frame, or a tag after the last one.
                     [0, 0] | [b'T', b'A'] => {}
                     [0xff, sync] if sync & 0xf6 == 0xf0 => {}
                     _ => return Ok((Kind::Mp3, start)),
@@ -774,7 +777,7 @@ fn identify(mut file: SourceReader) -> Result<(Kind, u64)> {
                 }
                 Kind::Adts
             }
-            // Nothing marks an MP3 file: its frames have to be looked for.
+            // MP3 files have no signature. `Mp3::open` searches for frames.
             _ => Kind::Mp3,
         };
         return Ok((kind, start));
@@ -794,7 +797,7 @@ fn check_mp4_codec(codec: [u8; 4]) -> Result<()> {
 
 const AAC_WITH_LIMITS: &str = "AAC other than LC and HE with up to two channels";
 
-/// symphonia only says that something is beyond its decoders.
+/// Names the unsupported codec, which symphonia's error does not.
 fn explain(error: Symphonia, params: &AudioCodecParameters) -> Error {
     match error {
         Symphonia::Unsupported(_) if params.codec == CODEC_ID_AAC => other(AAC_WITH_LIMITS),
@@ -814,12 +817,12 @@ fn codec_kind(codec: AudioCodecId) -> Codec {
         CODEC_ID_FLAC => Codec::Flac,
         CODEC_ID_ALAC => Codec::Alac,
         CODEC_ID_VORBIS => Codec::Vorbis,
-        // The only other decoder built in.
+        // PCM is the only other built-in decoder.
         _ => Codec::Pcm,
     }
 }
 
-/// For the stream that HE-AAC has inside.
+/// Creates a decoder for the AAC-LC core of HE-AAC.
 fn plain_decoder(core: Core) -> Result<Box<dyn AudioDecoder>> {
     let mut params = AudioCodecParameters::new();
     params
@@ -833,13 +836,13 @@ fn plain_decoder(core: Core) -> Result<Box<dyn AudioDecoder>> {
     Ok(get_codecs().make_audio_decoder(&params, &options)?)
 }
 
-/// Not even a damaged file is a reason for this.
+/// Even a damaged file should not cause such an error.
 fn crashed(error: windows::core::Error) -> Error {
-    Error::Damaged(format!("the decoder of Windows failed: {error}").into())
+    Error::Damaged(format!("the Windows decoder failed: {error}").into())
 }
 
-/// Whoever wrote what is no number, or far too loud, that is damage. Filters and
-/// converters would spread it over all that comes after.
+/// Silences samples that are NaN, infinite or far too loud. The filters and the
+/// resampler would spread them to everything that follows.
 fn silence_damage(samples: &mut [f32]) {
     for sample in samples {
         if !(-MAX_SAMPLE..=MAX_SAMPLE).contains(sample) {
@@ -848,7 +851,7 @@ fn silence_damage(samples: &mut [f32]) {
     }
 }
 
-/// Whether the file ended where more was expected. What came before it plays.
+/// Whether the file ended early. The audio before that is still played.
 fn is_end(error: &Symphonia) -> bool {
     matches!(error, Symphonia::IoError(error) if error.kind() == io::ErrorKind::UnexpectedEof)
 }
@@ -858,13 +861,13 @@ pub(crate) fn duration(samples: u64, rate: u32) -> Duration {
     Duration::from_nanos(nanos as u64)
 }
 
-/// The sample nearest to a point in time.
+/// Returns the sample closest to `time`.
 pub(crate) fn sample_at(time: Duration, rate: u32) -> u64 {
     ((time.as_nanos() * u128::from(rate) + 500_000_000) / 1_000_000_000) as u64
 }
 
-/// How much of each channel goes to the left and to the right (ITU-R BS.775,
-/// without the low-frequency channel).
+/// Gains of each channel in the left and right output (ITU-R BS.775, without
+/// the LFE channel).
 fn stereo_mix(buffer: &GenericAudioBufferRef<'_>) -> Vec<[f32; 2]> {
     const LEFT: Position = Position::FRONT_LEFT;
     const RIGHT: Position = Position::FRONT_RIGHT;
@@ -872,7 +875,7 @@ fn stereo_mix(buffer: &GenericAudioBufferRef<'_>) -> Vec<[f32; 2]> {
 
     let channels = buffer.spec().channels();
     let Channels::Positioned(positions) = channels else {
-        // Unnamed channels: the first two are the usual pair.
+        // Without channel positions, the first two are left and right.
         return (0..channels.count())
             .map(|channel| match channel {
                 0 => [1.0, 0.0],

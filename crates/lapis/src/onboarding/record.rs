@@ -1,5 +1,5 @@
-//! The step for what the service is told about what one hears, with a small
-//! picture of what comes of it.
+//! The step for whether plays are reported to the service, with a small
+//! illustration of the effect.
 
 use std::time::Duration;
 
@@ -70,7 +70,7 @@ impl Tour {
         let reports = now(cx).privacy.report_plays;
         let grows = timed(Duration::from_millis(500), motion::EMPHASIZED_OUT);
         let shows = motion::enter();
-        // It gets there a moment after it was sent.
+        // The song reaches the phone a moment after it was sent.
         let sent = motion::paced(Duration::from_millis(260));
         let (grows, shows) = if reports {
             (grows.delay(sent), shows.delay(sent))
@@ -82,7 +82,7 @@ impl Tour {
         let shown = transition("record-shown", target, shows, window, cx);
 
         let mut songs = example::list(preview::songs()).enumerate();
-        let (_, playing) = songs.next().expect("something plays");
+        let (_, playing) = songs.next().expect("the example has songs");
         let mut heard = preview::heard().lines();
         let just_now = heard.next().unwrap_or_default();
         let theme = cx.theme();
@@ -90,7 +90,7 @@ impl Tour {
         let name = theme.text_of(66.);
         let lapis = card(cx)
             .flex_1()
-            // The name of the song has to fit, if only just.
+            // Just wide enough for the song title.
             .min_w(px(93.) + name)
             .max_w(px(220.))
             .pt(px(14.))
@@ -146,7 +146,7 @@ impl Tour {
             .into_any_element()
     }
 
-    /// The song that has this place in the example.
+    /// A song row. `at` is the song's index in the example.
     fn song(
         &self,
         at: usize,
@@ -218,8 +218,8 @@ fn head(icon: IconName, name: &'static str, cx: &App) -> Div {
         .child(name)
 }
 
-/// The line between the two, whole or broken. It is white in either
-/// appearance, because it lies on the stone.
+/// The line between the two devices, solid or dashed. It is white in both
+/// themes because it lies on the stone.
 fn link(is_whole: bool, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let whole = transition(
         "record-link",

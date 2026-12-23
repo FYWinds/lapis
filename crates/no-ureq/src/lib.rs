@@ -1,9 +1,9 @@
-//! As much of `ureq` as Velopack names, without anything behind it.
+//! A stub with the parts of the `ureq` API that Velopack references.
 //!
-//! lapis gives Velopack everything it loads, by the proxy of the user. The real
-//! one would never be called, but brings a second TLS library with it: more than
-//! a megabyte in the program, and what it says to the log has whole downloads in
-//! it. Whoever does call this one is told so.
+//! lapis makes all requests for Velopack itself, through the user's proxy, so
+//! the real crate would never be called. It would still add a second TLS
+//! library, which is more than a megabyte in the executable, and its log output
+//! contains entire downloads. Requests made with this stub return an error.
 
 use std::{convert::Infallible, error, fmt, io, time::Duration};
 
@@ -11,7 +11,7 @@ pub struct Agent;
 pub struct Config;
 pub struct ConfigBuilder;
 pub struct RequestBuilder;
-/// There never is one.
+/// Never constructed, because every request fails.
 pub struct Body(Infallible);
 
 #[derive(Debug)]

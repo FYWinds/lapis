@@ -1,11 +1,11 @@
-//! Playing music: the queue, and what turns its songs into sound.
+//! The playback queue, and the player that turns it into sound.
 //!
-//! A [`Player`] goes through a [`queue::Queue`]. For each song it gets the
-//! address from the backend, or a file from the cache, and gives the audio
-//! engine something to read that loads while it plays. Files of the user's own
-//! come from [`LocalFiles`], also for songs of the service unless that has a
-//! better one. What comes next is loaded ahead of time, so that
-//! one song follows the other without a gap.
+//! A [`Player`] works through a [`queue::Queue`]. For each song it requests the
+//! address from the backend, or opens a file from the cache, and gives the audio
+//! engine a source that can be read while it is still loading. Local files come
+//! from [`LocalFiles`]. They are also used for songs of the service, unless the
+//! service offers a better quality. The next track is loaded ahead of time for
+//! gapless playback.
 
 mod cache;
 mod clock;

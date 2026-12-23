@@ -16,8 +16,8 @@ const GROUP: &str = "section";
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Under a heading, one of several parts of a page. It is as wide as the page;
-/// the heading stands at the margin, and what is under it keeps its own.
+/// A part of a page with a heading. It is as wide as the page: the heading is
+/// placed at the page margin, and the contents set their own margin.
 #[derive(IntoElement)]
 pub struct Section {
     id: ElementId,
@@ -61,37 +61,38 @@ impl Section {
         self
     }
 
-    /// A few quiet words after the heading.
+    /// A few words in a muted color after the heading.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = Some(note.into());
         self
     }
 
-    /// At the right end of the heading, before the way on.
+    /// Adds a control at the right end of the heading, before the `more` link.
     pub fn tool(mut self, tool: impl IntoElement) -> Self {
         self.tools.push(tool.into_any_element());
         self
     }
 
-    /// Right after the heading: what it is about, to be chosen.
+    /// Adds a control right after the heading, to choose what the section shows.
     pub fn beside_heading(mut self, tool: impl IntoElement) -> Self {
         self.beside.push(tool.into_any_element());
         self
     }
 
-    /// A small button that only shows under the pointer.
+    /// Adds a small button that is only visible while the section is hovered.
     pub fn quiet_tool(mut self, tool: impl IntoElement) -> Self {
         self.quiet.push(tool.into_any_element());
         self
     }
 
-    /// Shows those anyway, for as long as one of them has a menu open.
+    /// Keeps the quiet tools visible, for as long as one of them has a menu
+    /// open.
     pub fn reached(mut self, is_reached: bool) -> Self {
         self.is_reached = is_reached;
         self
     }
 
-    /// A quiet button before the way on: another batch.
+    /// A muted button before the `more` link, for example for another batch.
     pub fn act(
         mut self,
         icon: IconName,
@@ -102,13 +103,13 @@ impl Section {
         self
     }
 
-    /// It stands right of another one, whose margin is enough for both.
+    /// For a section right of another one, whose margin is enough for both.
     pub fn beside(mut self) -> Self {
         self.left = 0.;
         self
     }
 
-    /// Where there is more of it. The heading leads there, too.
+    /// A link to the full contents. Clicking the heading opens them as well.
     pub fn more(
         mut self,
         label: impl Into<SharedString>,
@@ -125,7 +126,7 @@ impl ParentElement for Section {
     }
 }
 
-/// A quiet button of words, as high as the heading beside it.
+/// A muted text button for the heading row.
 fn pill(
     id: ElementId,
     face: impl IntoElement,
@@ -169,7 +170,7 @@ impl RenderOnce for Section {
                 .child(icon)
                 .child(label);
             let id = ElementId::from((self.id.clone(), "act"));
-            // Its text ends where the button does.
+            // Without an icon at the end, both sides need the same padding.
             pill(id, face, act, window, cx).pr(px(10.))
         });
         let more = self.more.as_ref().map(|(label, open)| {

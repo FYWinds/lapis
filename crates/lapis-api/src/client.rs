@@ -1,4 +1,4 @@
-//! What all requests share: who is signed in, and what requests are made up with.
+//! State shared by all requests: the session, the device and signing.
 
 use std::{
     io,
@@ -36,38 +36,38 @@ use crate::{
     version::Version,
 };
 
-/// Times and places that only tests change.
+/// Timing and addresses that only tests override.
 pub struct Tuning {
     pub clock: Arc<dyn Clock>,
     pub base: String,
-    /// Takes a while.
+    /// Queries drivers, which takes a while.
     pub machine: fn() -> Identity,
     pub connect_timeout: Duration,
-    /// Without a single byte; an answer may take longer as a whole.
+    /// Limit for receiving no data at all. A whole answer may take longer.
     pub read_timeout: Duration,
     pub signer: Patience,
-    /// For finding out which kind of member the account is. Nobody should wait
-    /// for long to be signed in because of this.
+    /// Limit for looking up the account's membership, so that it does not delay
+    /// signing in for long.
     pub membership_limit: Duration,
-    /// How long the first section of the home page asked for waits for others. A
-    /// page asks for all of its sections at once.
+    /// How long the first request for a home page section waits for others. A
+    /// page requests all of its sections at once.
     pub gathering: Duration,
-    /// Between two questions about a login code.
+    /// Between two status checks of a login code.
     pub poll_interval: Duration,
-    /// Between coming to the time of a token refresh and asking for it.
+    /// Between a token refresh becoming due and requesting it.
     pub refresh_delay: Duration,
-    /// How long a transfer may bring nothing before it is given up.
+    /// How long a transfer may stall before it is aborted.
     pub silence: Duration,
-    /// The shortest pause before asking another host for the same file.
+    /// The shortest pause before requesting the same file from another host.
     pub host_pause: Duration,
-    /// The host that collects what was played.
+    /// The host that receives playback reports.
     pub logs: String,
-    /// For one attempt to connect to it, until a request can go out.
+    /// Limit for one connection attempt to it, until a request can be sent.
     pub logs_connect: Duration,
-    /// Between two rounds of sending that, until the host says otherwise.
+    /// Between two rounds of reports, until the host specifies another
+    /// interval.
     pub report_pause: Duration,
-    /// Port on this machine that stands in for the hosts of the files,
-    /// unencrypted.
+    /// Local port that replaces the file hosts, without encryption.
     #[cfg(test)]
     pub files: Option<u16>,
 }
@@ -111,26 +111,26 @@ pub struct Client {
     pub upkeep: Upkeep,
     store: Store,
     state: Mutex<State>,
-    /// Held while the sign-in is checked or refreshed: the answer to one would
-    /// be about a token the other has just replaced.
+    /// Held while the session is checked or refreshed. Otherwise the answer to
+    /// a check could refer to a token that a refresh has just replaced.
     pub watch: AsyncMutex<SignInWatch>,
-    /// Held while the account's playlists are asked for: many things want to know
-    /// them first.
+    /// Held while the account's playlists are requested, because many
+    /// operations need them first.
     pub listing: AsyncMutex<()>,
-    /// Held while the service is asked about a login code.
+    /// Held while the status of a login code is requested.
     pub login: Arc<AsyncMutex<()>>,
 }
 
-/// The time from one sign-in or sign-out to the next. Answers to questions asked
-/// in another one must not leave anything behind.
+/// The period from one sign-in or sign-out to the next. Answers to requests
+/// from an earlier epoch must not change any state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Epoch(u64);
 
 pub struct State {
-    /// Everything here is for this one.
+    /// The device that the other fields belong to.
     pub device: Arc<Device>,
     pub search: Search,
-    /// Missing until the first request.
+    /// `None` until the first request.
     pub engine: Option<Arc<Engine>>,
     pub saved: Saved,
     epoch: Epoch,
@@ -156,19 +156,19 @@ impl State {
         &self.known
     }
 
-    /// For what an answer to a question asked in `epoch` teaches. `None` when
-    /// that is over.
+    /// Returns the cache for storing what an answer to a request from `epoch`
+    /// contained, or `None` if that epoch is over.
     pub fn known_in(&mut self, epoch: Epoch) -> Option<&mut Known> {
         (self.epoch == epoch).then_some(&mut self.known)
     }
 
-    /// What the service knows the sign-in by, for when it is over here.
+    /// What is needed to end the session on the service after signing out here.
     pub fn session(&self) -> Option<(Arc<Engine>, Jar)> {
         self.token()?;
         Some((self.engine.clone()?, self.saved.cookies.clone()))
     }
 
-    /// Forgets the account and everything that has to do with it.
+    /// Clears the account and everything that belongs to it.
     pub fn end_sign_in(&mut self) {
         self.saved.account = None;
         self.saved.cookies.end_sign_in();
@@ -180,13 +180,13 @@ impl State {
         }
     }
 
-    /// Makes room for another registration of the device.
+    /// Discards the device's registration so that it can register again.
     pub fn end_visit(&mut self) {
         self.saved.cookies.remove(VISITOR);
         self.epoch.0 += 1;
     }
 
-    /// Takes the task that refreshes the sign-in, in place of an older one.
+    /// Sets the task that refreshes the session and aborts the previous one.
     pub fn refresh_with(&mut self, refresher: AbortHandle) {
         if let Some(old) = self.refresher.replace(refresher) {
             old.abort();
@@ -208,12 +208,14 @@ impl State {
     }
 }
 
-/// How requests are made up. Settled before the first one, and again when the
-/// user wants another sign service or device.
+/// The device, client version and signing used for requests. Created before the
+/// first request, and again when the user switches the signing service or
+/// device.
 pub struct Engine {
     pub device: Arc<Device>,
     pub version: Version,
-    /// `None` when no sign service was set up; else why and when none was found.
+    /// `None` if no signing service is configured. The error says why and when
+    /// connecting to it failed.
     pub signing: Result<Option<Signing>, (SigningTrouble, SystemTime)>,
 }
 
@@ -223,14 +225,14 @@ impl Engine {
     }
 }
 
-/// For what an answer is worth having without.
+/// Logs the error and returns `None`, for data that is optional.
 pub fn aside<T>(answer: Result<T>) -> Option<T> {
     answer
-        .inspect_err(|error| log::warn!("going on without: {error}"))
+        .inspect_err(|error| log::warn!("continuing without optional data: {error}"))
         .ok()
 }
 
-/// Signs the device in without an account.
+/// Registers the device without an account.
 fn registration(device: &Device) -> Request {
     let name = crypto::visitor_name(&device.identity.device_id);
     Request::new(
@@ -258,7 +260,7 @@ impl Client {
         let ending = Ending::default();
         let device_id = &state.device.identity.device_id;
         if state.saved.device_id != *device_id {
-            // Everything was handed out to another device.
+            // All of the saved data was issued to another device.
             let signed_in = state.account().is_some();
             state.saved = Saved::of_device(device_id.clone(), state.saved.version.take());
             store.save(|| state.saved.clone())?;
@@ -292,13 +294,13 @@ impl Client {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The account, for what cannot be had without one, and since when.
+    /// Returns the account and its epoch, for requests that need an account.
     pub fn signed_in(&self) -> Result<(Account, Epoch)> {
         let state = self.state();
         let account = state.account().cloned();
         account
             .map(|account| (account, state.epoch))
-            .ok_or_else(|| Error::new(ErrorKind::SignedOut, "nobody is signed in"))
+            .ok_or_else(|| Error::new(ErrorKind::SignedOut, "not signed in"))
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -309,14 +311,13 @@ impl Client {
         result
     }
 
-    /// Whether new requests are made up with it.
+    /// Whether new requests use this engine.
     pub fn is_current(&self, engine: &Engine) -> bool {
         self.state().is_current(engine)
     }
 
-    /// Goes on as another device, with nobody signed in. Fails when that cannot
-    /// be written down; then nothing has changed.
-    /// Makes the caller wait for the disk.
+    /// Switches to another device and signs out. If the new state cannot be
+    /// saved, this fails and nothing has changed. Blocks on disk access.
     pub fn set_random_device(self: &Arc<Self>, random: bool) -> io::Result<()> {
         let identity = store::identity(&self.data_dir, random, self.tuning.machine)?;
         let id = identity.device_id.clone();
@@ -327,8 +328,8 @@ impl Client {
             }
             state.saved.version.clone()
         };
-        // Before anything else: a session on the disk that belongs to the
-        // other device would come back with it.
+        // Saved first: otherwise the old session would stay on disk and come
+        // back together with its device.
         self.store
             .save(|| Saved::of_device(id.clone(), version.clone()))?;
         let session = {
@@ -341,24 +342,23 @@ impl Client {
             session
         };
         self.say_goodbye(session);
-        // Something under way may have written the old state in between;
+        // A request in progress may have saved the old state in between;
         // `save` logs failures.
         let _ = self.save();
         self.tell_signing();
         Ok(())
     }
 
-    /// Asks for something, as whoever is signed in, and reads the answer. This
-    /// is what nearly every method wants.
+    /// Sends a request with the current session and reads the answer.
     pub async fn ask<T: DeserializeOwned>(self: &Arc<Self>, request: &Request) -> Result<T> {
         self.call(request).await?.accept()?.read()
     }
 
-    /// Asks for a change. `known` are the codes that mean something particular
-    /// at this endpoint; the others are sorted the way the model wants it.
+    /// Sends a change. `known` lists the codes with a special meaning at this
+    /// endpoint; see [`refusal::of_change`] for the others.
     ///
-    /// Sent once only, unless it surely never arrived: some changes must not
-    /// happen twice.
+    /// Sent only once unless it certainly never arrived, because some changes
+    /// must not be applied twice.
     pub async fn change(
         self: &Arc<Self>,
         request: Request,
@@ -370,7 +370,7 @@ impl Client {
         self.call(&request).await?.accept_change(known)
     }
 
-    /// Sends something as whoever is signed in. The answer can be a refusal.
+    /// Sends a request with the current session. The reply can be a refusal.
     pub async fn call(self: &Arc<Self>, request: &Request) -> Result<Reply> {
         let engine = self.prepare().await?;
         let (epoch, token) = {
@@ -379,15 +379,15 @@ impl Client {
         };
         let reply = self.send(&engine, request).await?;
         if reply.code == refusal::SIGN_IN_OVER && self.upkeep.recover {
-            // A task of its own: giving up on the answer must not stop it
-            // halfway. The caller learns of the failure once it is settled
-            // whether the sign-in is over.
+            // Runs in its own task so that dropping the answer does not stop it
+            // halfway. The caller gets the failure once it is known whether the
+            // session has ended.
             let _ = tokio::spawn(self.clone().refused(epoch, token)).await;
         }
         Ok(reply)
     }
 
-    /// Everything that has to be in place before a request.
+    /// Creates the engine and registers the device if necessary.
     pub async fn prepare(self: &Arc<Self>) -> Result<Arc<Engine>> {
         let engine = self.start().await;
         if !self.is_known() {
@@ -408,20 +408,20 @@ impl Client {
         cookies.has(USER, now) || cookies.has(VISITOR, now)
     }
 
-    /// `false` when the device is turned down; much of the service answers all
-    /// the same.
+    /// Returns `false` if the device was refused. Much of the service still
+    /// works in that case.
     fn is_registered(&self, reply: Reply) -> Result<bool> {
         match reply.accept() {
             Ok(_) => Ok(true),
             Err(error) if self.upkeep.recover => {
-                log::warn!("going on without registering the device: {error}");
+                log::warn!("continuing without registering the device: {error}");
                 Ok(false)
             }
             Err(error) => Err(error),
         }
     }
 
-    /// What a visitor on this device would send, while somebody is signed in.
+    /// Cookies of a visitor on this device, for use while a user is signed in.
     pub async fn visitor_jar(self: &Arc<Self>, engine: &Arc<Engine>) -> Result<Jar> {
         let mut jar = self.state().saved.cookies.clone();
         jar.end_sign_in();
@@ -432,7 +432,7 @@ impl Client {
         Ok(jar)
     }
 
-    /// Sends with the cookies kept here, and keeps those that come back.
+    /// Sends a request with the stored cookies and stores the ones it returns.
     pub async fn send(self: &Arc<Self>, engine: &Arc<Engine>, request: &Request) -> Result<Reply> {
         let epoch = self.state().epoch;
         let reply = self.exchange(engine, request, None).await?;
@@ -445,7 +445,7 @@ impl Client {
                     .absorb(reply.set_cookies.iter().map(String::as_str), cookies::now())
         };
         if changed {
-            // The request itself worked; `save` logs failures.
+            // The request itself succeeded; `save` logs failures.
             let _ = self.save();
         }
         Ok(reply)

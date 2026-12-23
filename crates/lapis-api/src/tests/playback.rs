@@ -1,4 +1,4 @@
-//! Where the sound is.
+//! URLs of songs, episodes and downloads, and disliking songs.
 
 use lapis_model::{
     DislikeReason, EpisodeId, ErrorKind, FileId, MediaRequest, MetIn, PlayReport, Quality,
@@ -38,9 +38,10 @@ fn what_nobody_measured_is_missing() {
     let bench = Bench::signed_in();
     let ask = || {
         let wanted = sound(1, Quality::Standard, Scene::Elsewhere);
-        block_on(bench.api.media(wanted)).expect("an address")
+        block_on(bench.api.media(wanted)).expect("a URL")
     };
-    // Of an excerpt nobody knows whose length it is.
+    // It is not known whether this is the length of the preview clip or the
+    // song.
     assert_eq!(ask().duration, None);
     let item = json!({"code": 200, "url": "http://m7.music.126.net/x", "md5": "a",
         "time": 0, "gain": -0.00005, "peak": 0});
@@ -72,7 +73,7 @@ fn it_is_asked_once_which_special_qualities_a_song_has() {
     let bench = Bench::signed_in();
     let level = |song| {
         let wanted = sound(song, Quality::JyMaster, Scene::Elsewhere);
-        block_on(bench.api.media(wanted)).expect("an address");
+        block_on(bench.api.media(wanted)).expect("a URL");
         bench.service.last(MEDIA).params["level"].clone()
     };
     assert_eq!(level(1), "hires");
@@ -97,7 +98,7 @@ fn an_episode_is_heard_by_the_number_of_its_sound() {
             ..sound(0, Quality::Lossless, Scene::Liked)
         }))
     };
-    let media = ask(json!({"canPlay": true})).expect("an address");
+    let media = ask(json!({"canPlay": true})).expect("a URL");
     assert_eq!(media.track, Track::Episode(EpisodeId(5)));
     assert_eq!(bench.service.last(MEDIA).params["ids"], r#"["50"]"#);
 
@@ -115,7 +116,8 @@ fn reasons_for_not_giving_a_file_are_told_apart() {
         let answer = bench.api.download(Track::Song(SongId(1)), Quality::ExHigh);
         block_on(answer).expect_err("no file").kind
     };
-    // The same code says that the month is used up, and that it was not bought.
+    // The same code means that the monthly limit is used up, or that the song
+    // was not bought.
     for (code, fee, kind) in [
         (-110, 1, ErrorKind::Limit),
         (-110, 4, ErrorKind::Denied),
@@ -125,7 +127,7 @@ fn reasons_for_not_giving_a_file_are_told_apart() {
         bench.service.say(DOWNLOAD, Say::json(reply));
         assert_eq!(refused(), kind, "{code}");
     }
-    // Asking counts, so nothing is asked for that could not be labelled.
+    // Requests count toward the limit, so none is sent if there is no metadata.
     let sent = bench.service.count(DOWNLOAD);
     let none = json!({"code": 200, "songs": []});
     bench.service.say("/api/v3/song/detail", Say::json(none));
@@ -186,10 +188,10 @@ fn a_dislike_goes_there_and_back() {
     made_by(&[21, 22]);
     let sent = json!({"contentType": "artist", "contentIdList": "[22]"});
     assert_eq!(undo(by_artist), Ok(sent));
-    // It names somebody else: nobody is taken off the list in their place.
+    // The reason names another artist, so nothing is removed from the list.
     made_by(&[21]);
-    undo(by_artist).expect_err("nobody it could be");
-    undo(opinion).expect_err("for good");
+    undo(by_artist).expect_err("no matching artist");
+    undo(opinion).expect_err("cannot be undone");
     assert_eq!(bench.service.count(UNDO), 2);
 }
 

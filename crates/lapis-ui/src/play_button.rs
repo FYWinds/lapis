@@ -11,8 +11,8 @@ use crate::press::{ClickHandler, Manner};
 use crate::text::parts as text;
 use crate::{ActiveTheme, Icon, IconName, motion};
 
-/// The white round button on a picture that plays what it stands for. It gives
-/// a little under the pointer.
+/// The round white play button on a picture. It grows slightly under the
+/// pointer and shrinks when pressed.
 #[derive(IntoElement)]
 pub struct PlayButton {
     id: ElementId,
@@ -41,25 +41,25 @@ impl PlayButton {
         }
     }
 
-    /// It comes and goes, rising a little when it comes.
+    /// Fades in and out, rising a little as it appears.
     pub fn shown(mut self, shown: bool) -> Self {
         self.shown = shown;
         self
     }
 
-    /// Comes and goes where it is.
+    /// Appears and disappears without moving.
     pub fn still(mut self) -> Self {
         self.rises = false;
         self
     }
 
-    /// In the ink of the page, for where there is no picture under it.
+    /// Uses the text color of the page, for places without a picture below.
     pub fn plain(mut self) -> Self {
         self.is_plain = true;
         self
     }
 
-    /// What it would play does play, so it pauses that.
+    /// Set while its item is playing: the button then pauses playback.
     pub fn playing(mut self, playing: bool) -> Self {
         self.playing = playing;
         self
@@ -139,10 +139,10 @@ impl RenderOnce for PlayButton {
             .size(px(size))
             .mt(rise)
             .accessibility_label(tip)
-            // Not `invisible`: the keys would pass it by.
+            // Not `invisible`, which would make it unreachable by keyboard.
             .opacity(there)
             .cursor_pointer()
-            // The card under it is not what was pressed.
+            // Keeps the press from reaching the card below.
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 cx.stop_propagation();
                 press.update(cx, |state, cx| {

@@ -6,23 +6,23 @@ use rusqlite::params;
 use super::{Profile, duration, millis};
 use crate::Reply;
 
-/// Listening for this long counts as having played something, or for half of it
-/// if it is short.
+/// Something counts as played after this much listening time, or after half of
+/// its duration if that is shorter.
 const COUNTS: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SongPlays {
     pub song: SongId,
-    /// How many times. Skipping through does not count, but its time does.
+    /// Number of plays. A skipped song does not count, but its time does.
     pub times: u32,
     pub listened: Duration,
 }
 
 impl Profile {
-    /// Notes that something was played until now: `listened` is the time with
-    /// sound, `duration` the length of the whole track. A file that is known to
-    /// be a song of the service should be given as that: a [`Track::File`] adds
-    /// to the time, but is not among the [`Self::most_played`].
+    /// Records that something was played until now. `listened` is the time with
+    /// audio, and `duration` is the length of the whole track. If a file is known
+    /// to be a song of the service, pass the song. A [`Track::File`] adds to the
+    /// listening time, but is not included in [`Self::most_played`].
     pub fn add_play(&self, track: Track, listened: Duration, duration: Duration) -> Reply<()> {
         let at = self.now();
         self.run(move |file, owner| {
@@ -42,9 +42,9 @@ impl Profile {
         })
     }
 
-    /// How long something was heard, podcasts and files too, between each of the times
-    /// and the next one. For days, give the midnights around them: only the
-    /// caller knows where on earth it is.
+    /// Returns the listening time between each of the times and the next one,
+    /// including podcasts and files. For days, pass the midnights around them,
+    /// because only the caller knows the time zone.
     pub fn listening_time(&self, times: Vec<i64>) -> Reply<Vec<Duration>> {
         self.run(move |file, owner| {
             let mut query = file.prepare_cached(
@@ -60,7 +60,7 @@ impl Profile {
         })
     }
 
-    /// The songs that were played most within a time.
+    /// Returns the most played songs within a time range.
     pub fn most_played(&self, within: Range<i64>, limit: u32) -> Reply<Vec<SongPlays>> {
         self.run(move |file, owner| {
             let mut query = file.prepare_cached(

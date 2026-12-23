@@ -1,5 +1,5 @@
-//! Invented albums and artists. The first ones each show something special;
-//! the others follow from their number.
+//! Invented albums and artists. The first ones each show a special case; the
+//! others are derived from their id.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -17,12 +17,13 @@ use super::catalogue::{self, mix, picture};
 
 const DAY: i64 = 86_400_000;
 
-/// The songs of albums have the number of the album, the disc and the place on
-/// it in their own.
+/// Ids of songs on albums start here. They contain the id of the album, the disc
+/// and the track number.
 const SONGS: u64 = 1_000_000;
-/// Albums of one artist, whose number is in theirs.
+/// Ids of albums that belong to one artist start here. They contain the id of
+/// the artist.
 const OWN: u64 = 10_000;
-/// The usual artists, and then those with something special.
+/// Number of regular artists. The ids after them are special cases.
 const USUAL: u64 = 18;
 
 const MANY_DISCS: u64 = 3;
@@ -37,7 +38,7 @@ const UNKNOWN: u64 = 11;
 const NO_WORDS: u64 = 12;
 const LONG_NAME: u64 = 13;
 
-/// The artist with hundreds of albums, and one whose next albums fail once.
+/// The artist with hundreds of albums.
 const PROLIFIC: u64 = 3;
 
 const WORDS: &str = "写于去年冬天到今年夏天。那段时间住在河边，晚上能听见船开过去的声音，很多歌的开头就是那样来的。\n录音没有去棚里，大部分是在家里的客厅完成的，所以仔细听能听到冰箱、楼上的脚步和一只不肯安静的猫。混音的时候想过要不要去掉，最后都留下了。\n最后一首是录完以后才写的。那天所有人都已经回去了，只剩下一把没有收起来的吉他。";
@@ -54,7 +55,7 @@ const EXTRA: [(&str, &str); 6] = [
     ("Midnight Parade Club", "午夜游行俱乐部"),
 ];
 
-/// The names in the special ones are longer than any of these.
+/// The name and the alias of an artist. The alias can be empty.
 fn name(artist: u64) -> (&'static str, &'static str) {
     match artist.checked_sub(USUAL + 1) {
         Some(extra) => EXTRA[extra as usize % EXTRA.len()],
@@ -69,8 +70,8 @@ fn credit(artist: u64) -> ArtistRef {
     }
 }
 
-/// How many albums an artist has besides those that belong to everybody's
-/// songs.
+/// Number of albums an artist has in addition to those that the regular songs
+/// are on.
 fn own_albums(artist: u64) -> u64 {
     match artist {
         PROLIFIC => 236,
@@ -88,7 +89,7 @@ fn artist_of(album: u64) -> u64 {
     }
 }
 
-/// How many songs are on each disc.
+/// The number of songs on each disc.
 fn discs(album: u64) -> Vec<u64> {
     let dice = mix(album + 5);
     match album {
@@ -150,7 +151,7 @@ fn reference(album: u64) -> AlbumRef {
     }
 }
 
-/// The latest came out a few weeks ago.
+/// The newest album came out a few weeks ago.
 fn released_at(album: u64) -> i64 {
     let own = album.checked_sub(OWN).map(|own| (own % 1_000, 17));
     let (place, every) = own.unwrap_or((album, 31));
@@ -182,7 +183,7 @@ pub fn summary(id: AlbumId) -> AlbumSummary {
     }
 }
 
-/// A song of an album, from its number.
+/// The song of an album with this id.
 pub fn song(id: SongId) -> Option<Song> {
     let number = id.0.checked_sub(SONGS)?;
     let (album, disc, place) = (number / 10_000, number / 1_000 % 10, number % 1_000);
@@ -254,7 +255,7 @@ pub fn song(id: SongId) -> Option<Song> {
         access: Access {
             best,
             hears,
-            // Not everything that plays is given away as a file.
+            // Some playable songs cannot be downloaded.
             keeps: hears.filter(|_| !dice.is_multiple_of(11)),
             ..access
         },
@@ -295,7 +296,7 @@ pub fn album(id: AlbumId, kept: &Kept<AlbumId>) -> Option<Album> {
     })
 }
 
-/// The latest first.
+/// Newest first.
 fn albums_of(artist: u64) -> Vec<AlbumId> {
     let own = (0..own_albums(artist)).map(|place| OWN + artist * 1_000 + place);
     let shared = (1..=catalogue::ALBUMS)
@@ -305,7 +306,7 @@ fn albums_of(artist: u64) -> Vec<AlbumId> {
     all.into_iter().map(AlbumId).collect()
 }
 
-/// The ones played most first, which is in no order one could tell.
+/// Most played first, simulated with an arbitrary but fixed order.
 fn songs_of(artist: u64) -> Vec<Song> {
     let mut all: Vec<_> = albums_of(artist)
         .iter()
@@ -382,7 +383,7 @@ pub fn similar_artists(id: ArtistId) -> Vec<ArtistSummary> {
         .collect()
 }
 
-/// A piece of a list that is all there.
+/// Returns one page of a complete list.
 pub fn paged<T>(all: Vec<T>, from: Option<&Cursor>, size: usize) -> Page<T> {
     let start = from.and_then(|from| from.as_str().parse().ok());
     let (start, count) = (start.unwrap_or(0), all.len());
@@ -394,11 +395,10 @@ pub fn paged<T>(all: Vec<T>, from: Option<&Cursor>, size: usize) -> Page<T> {
     }
 }
 
-/// What is in a collection: what was there at the start, and what was done to
-/// it since.
+/// The contents of a collection: the initial items and the changes since then.
 #[derive(Clone)]
 pub struct Kept<T> {
-    /// The latest first.
+    /// Newest first.
     first: Vec<T>,
     since: Vec<T>,
     changed: HashMap<T, bool>,
@@ -418,7 +418,7 @@ impl<T: Copy + Eq + Hash> Kept<T> {
         changed.unwrap_or_else(|| self.first.contains(&id))
     }
 
-    /// What comes back goes where it was.
+    /// An item that is added again returns to its old position.
     pub fn set(&mut self, id: T, on: bool) {
         if on && !self.first.contains(&id) && !self.since.contains(&id) {
             self.since.insert(0, id);
@@ -434,7 +434,8 @@ impl<T: Copy + Eq + Hash> Kept<T> {
 
 impl Default for Kept<AlbumId> {
     fn default() -> Self {
-        // No factor in common with the number of albums, so none comes twice.
+        // 11 has no factor in common with the number of albums, so no album
+        // occurs twice.
         Self::new((0..64).map(|place| AlbumId(1 + place * 11 % catalogue::ALBUMS)))
     }
 }

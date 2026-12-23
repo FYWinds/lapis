@@ -1,47 +1,47 @@
-//! Works the windows from a script, for looking at states a person gets
-//! into with the pointer: hovering, dragging, the middle of an animation. The
-//! input goes into the window itself, so the pointer and the focus of whoever
-//! uses the computer stay where they are.
+//! Controls the windows from a script, to inspect states that otherwise require
+//! the pointer: hovering, dragging, the middle of an animation. The input is
+//! sent to the window directly, so it does not affect the real pointer or the
+//! focus of the user.
 //!
-//! With `LAPIS_DEV_REMOTE` set to a directory, a file `run` that appears there
-//! is taken as a script, one command to a line, and `done` is written when it
-//! is over, with what was said on the way. Times are milliseconds. Distances
-//! are the pixels that the interface is laid out in: `say` tells how many
-//! physical ones each of them has, with the scale of the system and that of the
-//! settings in it. A place that is read off a picture is divided by that.
+//! `LAPIS_DEV_REMOTE` names a directory. When a file `run` appears there, it is
+//! executed as a script with one command per line. When the script ends, `done`
+//! is written with its output. Times are in milliseconds. Distances are in
+//! layout pixels: `say` reports how many physical pixels each of them has,
+//! including the scale of the system and the one from the settings. Divide
+//! coordinates read from a picture by that number.
 //!
 //! ```text
-//! cursor X Y               where windows find the pointer when they look for it
-//!                          on the desktop, in physical pixels; `off` ends it
-//! move X Y                 with `ctrl` or `shift` after it, like all input
+//! cursor X Y               sets the desktop pointer position that windows see,
+//!                          in physical pixels; `off` removes it
+//! move X Y                 all input accepts `ctrl` or `shift` at the end
 //! down X Y [right]
 //! up X Y [right]
 //! click X Y [right] [double]
-//! drag X Y X Y TIME        down, along the line, and still held
+//! drag X Y X Y TIME        presses, moves along the line, and keeps holding
 //! glide X Y X Y TIME       the same without a button
-//! wheel X Y LINES          downwards positive
-//! pad X Y PIXELS
-//! swipe X Y PIXELS       to the right on a touch pad
+//! wheel X Y LINES          positive is down
+//! pad X Y PIXELS           vertical scrolling on a touchpad
+//! swipe X Y PIXELS         scrolls to the right on a touchpad
 //! key ctrl-a
 //! text WORDS
-//! compose LETTERS          what an input method has put together so far
-//! commit WORDS             and what became of it
-//! hold ctrl-alt            what is held down from now on; `hold none`
+//! compose LETTERS          sets the composition text of an input method
+//! commit WORDS             commits the text of an input method
+//! hold ctrl-alt            holds modifiers from now on; `hold none` releases
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
-//! carry X Y PATH           a file or folder of another program, still held
-//! drop X Y                 lets go of it
-//! leave                    or takes it away again
+//! carry X Y PATH           drags a file or folder in from another program
+//! drop X Y                 drops it
+//! leave                    drags it out of the window again
 //! burst NAME COUNT TIME [X Y W H]
 //! size W H
-//! set CHOICE OPTION        a choice of the development panel
-//! open PAGE                as it is saved, such as `playlist/2`
+//! set CHOICE OPTION        selects an option in the development panel
+//! open PAGE                opens a page by its saved route, like `playlist/2`
 //! theme dark
 //! quit
-//! say                      what the app has to say about itself
-//! even                     what is to be in the middle of something and is not
-//! on NAME                  the window that is worked from here on: `main`, or one
-//!                          that was given a name
+//! say                      reports the state of the app
+//! even                     lists elements that should be centered but are not
+//! on NAME                  selects the window for the following commands:
+//!                          `main`, or a window that was given a name
 //! ```
 
 use std::fmt::Write as _;
@@ -60,17 +60,17 @@ use lapis_ui::AppearanceMode;
 use crate::DevTools;
 
 const LOOK: Duration = Duration::from_millis(30);
-/// Between two positions of a pointer on its way.
+/// Time between two positions of a moving pointer.
 const STEP: Duration = Duration::from_millis(8);
 
-/// What the app says about itself when a script asks.
+/// Describes the state of the app for a script.
 pub type Report = Box<dyn Fn(&mut Window, &mut App) -> String>;
 
 pub(crate) fn dir() -> Option<PathBuf> {
     std::env::var_os("LAPIS_DEV_REMOTE").map(PathBuf::from)
 }
 
-/// Follows the scripts for as long as the window is there.
+/// Runs scripts until the app exits.
 pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
     let Some(dir) = dir() else {
         return;
@@ -82,7 +82,7 @@ pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
             let Ok(text) = std::fs::read_to_string(&script) else {
                 continue;
             };
-            // Renamed into place by whoever writes it, so it is complete.
+            // The writer renames the file into place, so it is complete.
             let _ = std::fs::remove_file(&script);
             let mut said = String::new();
             let mut at = window;
@@ -113,7 +113,7 @@ fn place(words: &mut SplitWhitespace) -> Outcome<Point<Pixels>> {
     Ok(point(px(number(words)?), px(number(words)?)))
 }
 
-/// The words after the places: buttons, keys held.
+/// The words after the coordinates: buttons and modifier keys.
 struct Manner {
     button: MouseButton,
     count: usize,
@@ -176,7 +176,7 @@ async fn send(
         window.update(cx, |_, window, cx| {
             window.dispatch_event(event, cx);
         })?;
-        // What it hits is only known once the last one was drawn.
+        // Hit testing uses the last frame, so wait until it was drawn.
         cx.background_executor().timer(STEP * 2).await;
     }
     Ok(())
@@ -254,7 +254,7 @@ async fn run(
             let way = number(&mut words)?;
             let manner = Manner::of(words);
             let delta = match command {
-                // As the system has it.
+                // The system turns Shift and the wheel into horizontal scrolling.
                 "wheel" if manner.modifiers.shift => ScrollDelta::Lines(point(-way, 0.)),
                 "wheel" => ScrollDelta::Lines(point(0., -way)),
                 "pad" => ScrollDelta::Pixels(point(px(0.), px(-way))),
@@ -279,7 +279,8 @@ async fn run(
             send(window, cx, events.map(PlatformInput::FileDrop)).await?;
         }
         "drop" => {
-            // Not the event for it: that brings the window to the front.
+            // The drop event would bring the window to the front, so release
+            // the mouse button instead.
             let manner = Manner::of("".split_whitespace());
             send(window, cx, [manner.up(place(&mut words)?, 1)]).await?;
             window.update(cx, |_, window, cx| {
@@ -294,7 +295,7 @@ async fn run(
             press(window, key, cx)?;
         }
         "hold" => {
-            let held = words.next().ok_or("nothing to hold")?;
+            let held = words.next().ok_or("no keys to hold")?;
             let modifiers = match held {
                 "none" => Modifiers::default(),
                 held => {
@@ -418,7 +419,7 @@ async fn run(
             })?;
             let _ = writeln!(said, "{}", report.unwrap_or_default());
         }
-        _ => return Err("not a command".into()),
+        _ => return Err("unknown command".into()),
     }
     Ok(())
 }
@@ -427,8 +428,8 @@ fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome 
     let down = key.clone();
     window.update(cx, |_, window, cx| {
         if matches!(down.key.as_str(), "enter" | "tab") {
-            // Otherwise it is taken for the character as well where no action
-            // is, which Windows does not do.
+            // `dispatch_keystroke` would also type the character if no action
+            // handles the key, which Windows does not do.
             let down = KeyDownEvent {
                 keystroke: down,
                 is_held: false,
@@ -439,15 +440,15 @@ fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome 
             window.dispatch_keystroke(down, cx);
         }
     })?;
-    // A button is only pressed when the key comes up. That is an event of its
-    // own: what the first one put off has happened by then.
+    // Buttons react when the key is released. Send that in a separate update,
+    // so that work deferred by the key press has run.
     window.update(cx, |_, window, cx| {
         window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx)
     })?;
     Ok(())
 }
 
-/// Has Windows tell the window the same as when an input method is at work.
+/// Makes Windows send the window the same messages as an input method.
 #[cfg(windows)]
 fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncApp) -> Outcome {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -458,7 +459,7 @@ fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncAp
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_IME_COMPOSITION};
 
-    // Missing in the bindings.
+    // Missing in `windows-sys`.
     #[link(name = "imm32")]
     unsafe extern "system" {
         fn ImmLockIMC(context: HIMC) -> *mut INPUTCONTEXT;
@@ -468,15 +469,15 @@ fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncAp
         HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
     })?;
     let Ok(RawWindowHandle::Win32(handle)) = handle else {
-        return Err("not a window of Windows".into());
+        return Err("not a Win32 window".into());
     };
     let handle = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
     let words: Vec<u16> = words.encode_utf16().collect();
     let what = if is_done { GCS_RESULTSTR } else { GCS_COMPSTR };
     let head = size_of::<COMPOSITIONSTRING>();
-    // SAFETY: the window belongs to this thread and is still there. It is not
-    // borrowed now, since the message comes back to it. The memory is as large
-    // as it says it is, and stays with the input context.
+    // SAFETY: the window belongs to this thread and still exists. It is not
+    // borrowed here, because the message is delivered back to it. The memory
+    // block has the size it declares, and the input context keeps it.
     let kept = unsafe {
         let context = ImmGetContext(handle);
         if context.is_null() {
@@ -517,8 +518,8 @@ fn region(words: &mut SplitWhitespace) -> Region {
     Some([next()?, next()?, next()?, next()?])
 }
 
-/// Writes what the window showed last. The file is made in the background, so
-/// that a series of pictures does not slow down what it is of.
+/// Saves the last frame of the window. The file is encoded in the background,
+/// so that taking a series of pictures does not slow down the window.
 fn capture(window: AnyWindowHandle, region: Region, file: PathBuf, cx: &mut AsyncApp) -> Outcome {
     let (picture, scale) = window.update(cx, |_, window, _| {
         (window.render_to_image(), window.scale_factor())
@@ -532,8 +533,8 @@ fn capture(window: AnyWindowHandle, region: Region, file: PathBuf, cx: &mut Asyn
         let mut pixels = picture.as_bytes().to_vec();
         for [blue, green, red, alpha] in pixels.as_chunks_mut::<4>().0 {
             std::mem::swap(blue, red);
-            // On black, where nothing or little is drawn: as it is, what fades
-            // away in a window without a ground would look all there.
+            // Blend with black. Without this, content that fades out in a
+            // window without a background would look fully opaque.
             for part in [blue, green, red] {
                 *part = (u16::from(*part) * u16::from(*alpha) / 0xff) as u8;
             }
@@ -546,7 +547,7 @@ fn capture(window: AnyWindowHandle, region: Region, file: PathBuf, cx: &mut Asyn
             let [x, y, w, h] = region.map(|side| (side * scale).max(0.) as u32);
             image = image::imageops::crop_imm(&image, x, y, w, h).to_image();
         }
-        // Whoever waits for it finds all of it or nothing.
+        // Rename the finished file, so that readers never see a partial one.
         let part = file.with_extension("part");
         if image
             .save_with_format(&part, image::ImageFormat::Png)

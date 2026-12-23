@@ -22,8 +22,8 @@ use crate::shell::navigator::{Headline, Page};
 
 static META: ComponentMeta = component_meta!("GalleryPage");
 
-/// Every component in each of its states and every kind of motion, to look
-/// at and to pick from.
+/// Shows every component in each of its states and every kind of animation, for
+/// review and comparison.
 pub struct GalleryPage {
     toggle: bool,
     clicks: usize,
@@ -39,7 +39,7 @@ pub struct GalleryPage {
     position: f32,
     region: FloatRegion,
     scroll: PageScroll,
-    /// Which end the spring demo rests at.
+    /// Whether the spring demo rests at the far end.
     spring_end: bool,
     present: bool,
     /// Counts replays of the staggered entrance.
@@ -76,7 +76,7 @@ impl GalleryPage {
         }
     }
 
-    /// A handler that changes the page and redraws it.
+    /// Returns a handler that changes the page and redraws it.
     fn set<E>(
         cx: &mut Context<Self>,
         change: impl Fn(&mut Self) + 'static,
@@ -98,7 +98,7 @@ impl Page for GalleryPage {
     }
 }
 
-/// A titled group of the gallery.
+/// A titled card in the gallery.
 pub(super) fn card(title: &'static str, note: &'static str, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
     div()
@@ -620,7 +620,7 @@ impl Render for GalleryPage {
                 .child(Cover::new(seed * 7 + 2, px(44.)))
                 .child(words)
         });
-        // As the player bar is over a page.
+        // Glass over a scrolling list, like the player bar over a page.
         let scrolled = div()
             .relative()
             .h(px(230.))
@@ -710,7 +710,7 @@ impl Render for GalleryPage {
             )
             .child(scrolled);
 
-        // Motion.
+        // Animations.
         let travel = 360.;
         let lane = |name: &'static str,
                     note: &'static str,

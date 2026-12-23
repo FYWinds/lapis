@@ -1,4 +1,4 @@
-//! What lies beside a song: its cover and its lyrics.
+//! Cover and lyrics files stored next to a song.
 
 use std::{
     collections::BTreeMap,
@@ -14,23 +14,23 @@ use serde_json::Value;
 
 use crate::{library::LocalSong, paths::storage, tags, text};
 
-/// Directories beside a song that hold covers, and those that hold lyrics.
+/// Subdirectories next to a song that may contain covers or lyrics.
 const COVERS: [&str; 4] = ["", "album", "cover", "picture"];
 const LYRICS: [&str; 3] = ["", "lyric", "lrc"];
-/// Longer than any real ones.
+/// Larger than any real lyrics file.
 const LYRICS_LIMIT: u64 = 1024 * 1024;
 
 impl LocalSong {
-    /// The picture in the file, or else one that lies beside it.
+    /// Returns the embedded picture, or a cover file next to the song.
     pub fn cover(&self) -> Answer<Option<Vec<u8>>> {
         let (path, album) = (self.path.clone(), self.tags.album.clone());
         Box::pin(async move { unblock(move || find_cover(&path, &album)).await })
     }
 
-    /// The lyrics that lie beside the file.
+    /// Returns the lyrics from a file next to the song.
     pub fn lyrics(&self) -> Answer<Option<LyricSheet>> {
-        // A song out of a sheet has the name of the sheet at best, and that
-        // would be the lyrics of all of them.
+        // A track from a cue sheet could at best match a lyrics file named
+        // after the sheet, which would then apply to every track.
         let path = self.cue.is_none().then(|| self.path.clone());
         Box::pin(async move {
             let Some(path) = path else {
@@ -42,18 +42,18 @@ impl LocalSong {
 }
 
 fn find_cover(path: &Path, album: &str) -> lapis_model::Result<Option<Vec<u8>>> {
-    // One that cannot be read may still have a cover beside it.
+    // There may still be a cover next to a file that cannot be read.
     if let Ok(Some(cover)) = tags::cover(path) {
         return Ok(Some(cover));
     }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let names = [&*stem, album].into_iter().filter(|name| !name.is_empty());
-    // Many programs call it that, whatever the song or the album.
+    // Common names that do not depend on the song or the album.
     let names = names.chain(["cover", "folder", "front"]);
     for name in names {
         for extension in ["jpg", "png", "jpeg"] {
             let file = format!("{name}.{extension}");
-            // An album can have any name, also one with a path in it.
+            // An album title can contain anything, including a path.
             if file.contains(['/', '\\', ':']) {
                 continue;
             }
@@ -85,14 +85,14 @@ fn find_lyrics(path: &Path) -> io::Result<Option<LyricSheet>> {
     Ok(Some(sheet).filter(|sheet| !sheet.lines.is_empty()))
 }
 
-/// Reads the text of an `.lrc` file. When there are two lines for the same
-/// moment, the second is the translation of the first. Text without any times is
-/// taken as it is.
+/// Parses the text of an `.lrc` file. If two lines have the same timestamp, the
+/// second is the translation of the first. Text without any timestamps is
+/// returned as untimed lines.
 pub fn parse_lyrics(text: &str) -> LyricSheet {
     let mut credits = Vec::new();
     let mut lines: BTreeMap<Duration, Vec<Arc<str>>> = BTreeMap::new();
     let mut untimed: Vec<&str> = Vec::new();
-    // Positive makes everything earlier.
+    // A positive offset makes all lines appear earlier.
     let mut offset = 0;
     for line in text.lines().map(str::trim) {
         if line.starts_with('{') {
@@ -107,7 +107,7 @@ pub fn parse_lyrics(text: &str) -> LyricSheet {
             } else if let Some(value) = mark.strip_prefix("offset:") {
                 offset = value.trim().parse().unwrap_or(0);
             } else if times.is_empty() {
-                // Who made it and the like.
+                // Metadata such as the title or the author.
                 rest = "";
                 break;
             } else {
@@ -123,7 +123,7 @@ pub fn parse_lyrics(text: &str) -> LyricSheet {
                 untimed.push(rest);
             }
         } else {
-            // One text, however often it is sung.
+            // Repeated lines share one allocation.
             let text: Arc<str> = rest.into();
             for time in times {
                 lines.entry(time).or_default().push(text.clone());
@@ -164,7 +164,7 @@ pub fn parse_lyrics(text: &str) -> LyricSheet {
     }
 }
 
-/// Minutes, seconds and a fraction, after a point or a colon.
+/// Parses minutes, seconds and a fraction that follows a period or a colon.
 fn time(mark: &str) -> Option<Duration> {
     let (minutes, rest) = mark.split_once(':')?;
     let (seconds, fraction) = rest.split_once(['.', ':']).unwrap_or((rest, ""));
@@ -178,7 +178,7 @@ fn time(mark: &str) -> Option<Duration> {
     Some(Duration::from_secs(whole) + Duration::from_millis(millis))
 }
 
-/// The service puts these in front, as JSON.
+/// Parses a credit line. The service puts these at the start, as JSON.
 fn credit(line: &str) -> Option<LyricCredit> {
     let line: Value = serde_json::from_str(line).ok()?;
     let parts = line["c"].as_array()?.iter();

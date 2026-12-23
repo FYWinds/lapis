@@ -1,4 +1,4 @@
-//! The user's own music: what is in the folders they chose.
+//! The user's own music, from the folders they chose.
 
 mod core;
 mod scan;
@@ -62,12 +62,12 @@ pub const SCHEMA: Schema = Schema {
         },
         |file| records::without_zeros(file, "library_files"),
         |file| read_again(file, "'ogg', 'm4a'"),
-        // HE-AAC.
+        // HE-AAC could not be decoded before.
         |file| read_again(file, "'aac', 'm4a'"),
     ],
 };
 
-/// For files of these formats that did not play before, and do now.
+/// Causes files of these formats that were unsupported before to be read again.
 fn read_again(file: &Connection, formats: &str) -> rusqlite::Result<()> {
     file.execute_batch(&format!(
         r#"WITH parsed AS (
@@ -86,21 +86,21 @@ fn read_again(file: &Connection, formats: &str) -> rusqlite::Result<()> {
     ))
 }
 
-/// How many songs the service is asked about at once.
+/// Number of songs per identification request.
 const BATCH: usize = 50;
-/// Answers that fail in a row before it is left alone.
+/// Number of consecutive failed requests after which identification stops.
 const FAILURES: u32 = 3;
 
-/// Waiting times, shorter in tests.
+/// Delays, which are shorter in tests.
 #[derive(Debug, Clone, Copy)]
 struct Pace {
-    /// How long files have to be left alone before they are read.
+    /// How long files must stay unchanged before they are read.
     settle: Duration,
-    /// How often the lists are renewed while songs are found.
+    /// How often the lists are updated during a scan.
     show: Duration,
-    /// How often to look whether folders came or went.
+    /// How often to check whether folders appeared or disappeared.
     look: Duration,
-    /// Until the service is asked about more songs.
+    /// Delay between identification requests.
     gap: Duration,
 }
 
@@ -117,24 +117,25 @@ impl Default for Pace {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryOptions {
-    /// Files that play for less are left out. Zero takes all of them.
+    /// Shorter files are left out. Zero includes all files.
     pub min_duration: Duration,
-    /// Follow changes in the folders as they happen. Otherwise they show after
+    /// Whether to watch the folders for changes. Otherwise, changes appear after
     /// the next scan.
     pub watch: bool,
-    /// Places that belong to somebody else, like the folder of the downloads.
+    /// Folders that are managed elsewhere, such as the download folder.
     pub excluded: Vec<PathBuf>,
-    /// Files that do, wherever they are.
+    /// Files that are managed elsewhere, in any folder.
     pub taken: Vec<Arc<Path>>,
-    /// Files in an excluded place that are the library's all the same. `None`
-    /// as long as nobody knows: then they are the ones of the last time.
+    /// Files in an excluded folder that still belong to the library. While this is
+    /// `None`, the files from the last time are used.
     pub loose: Option<Loose>,
 }
 
-/// See [`LibraryOptions::loose`]. Whoever tells of them looks for them, too.
+/// See [`LibraryOptions::loose`]. The library does not search for these files
+/// itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loose {
-    /// All of them are in here. It is not one of the [`LibraryState::folders`].
+    /// Contains all of the files. Not included in [`LibraryState::folders`].
     pub folder: PathBuf,
     pub files: Arc<[Arc<Path>]>,
 }
@@ -151,32 +152,32 @@ impl Default for LibraryOptions {
     }
 }
 
-/// A song that is about to be played.
+/// A song opened for playback.
 pub struct LocalSound {
     pub file: AudioFile,
     pub path: Arc<Path>,
-    /// The song is only this part of the file. Without an end it goes on until
-    /// that of the file.
+    /// Where the song starts and ends in the file. Without `end`, it lasts until
+    /// the end of the file.
     pub start: Duration,
     pub end: Option<Duration>,
-    /// Its number in the service's catalogue, if that is known.
+    /// Its id in the catalog of the service, if known.
     pub online: Option<SongId>,
-    /// Of the song.
+    /// The duration of the song, even if the file is longer.
     pub duration: Option<Duration>,
-    /// Bits per second; zero when unknown.
+    /// Bits per second. Zero if unknown.
     pub bitrate: u32,
     pub quality: Quality,
-    /// Loudness correction in dB, and the loudest sample; as in
+    /// Loudness correction in dB, and the peak sample value, as in
     /// [`Media`](lapis_model::Media).
     pub gain: Option<f32>,
     pub peak: Option<f32>,
 }
 
-/// Finds the songs in some folders and keeps up with them.
+/// Finds the songs in the chosen folders and keeps the lists up to date.
 ///
-/// All calls return at once, and what they ask for happens in the background,
-/// whether or not anybody waits for the answer. [`Library::watch`] tells when
-/// something came of it.
+/// All methods return immediately and their work happens in the background,
+/// whether or not the answer is awaited. [`Library::watch`] reports when the
+/// state changes.
 pub struct Library {
     shown: Arc<Shown<LibraryState>>,
     gap: Duration,
@@ -185,9 +186,9 @@ pub struct Library {
 }
 
 impl Library {
-    /// `database` has to be opened with [`SCHEMA`]. Which folders there are is
-    /// in the `preferences`, which are changed from here, so it is known even
-    /// if the database is lost. Looks for changes in all of them right away.
+    /// `database` must be opened with [`SCHEMA`]. The list of folders is stored in
+    /// `preferences`, so it survives the loss of the database. Starts by scanning
+    /// all folders for changes.
     pub fn open(
         database: Database,
         preferences: Arc<Preferences>,
@@ -222,7 +223,7 @@ impl Library {
         let thread = thread::Builder::new()
             .name("lapis library".into())
             .spawn(move || core.run(&messages))
-            .expect("a thread");
+            .expect("failed to spawn a thread");
         Self {
             shown,
             gap: pace.gap,
@@ -235,7 +236,7 @@ impl Library {
         self.shown.get()
     }
 
-    /// Tells about changes of the state from now on.
+    /// Notifies about changes to the state from now on.
     pub fn watch(&self) -> Watch {
         self.shown.watch()
     }
@@ -246,41 +247,41 @@ impl Library {
 
     // Folders.
 
-    /// Fails with [`Duplicate`](ErrorKind::Duplicate) if it is there already,
-    /// and with [`Refused`](ErrorKind::Refused) in an excluded place. In one
-    /// that is inside another, the songs belong to the inner one.
+    /// Fails with [`Duplicate`](ErrorKind::Duplicate) if the folder was already
+    /// added, and with [`Refused`](ErrorKind::Refused) if it is in an excluded
+    /// place. If one folder contains another, its songs belong to the inner one.
     pub fn add_folder(&self, path: impl Into<PathBuf>) -> Answer<FolderId> {
         let path = path.into();
         self.ask(move |core| core.add_folder(&path))
     }
 
-    /// Only leaves it alone from now on; no file is touched.
+    /// Removes a folder from the library. No files are changed.
     pub fn remove_folder(&self, folder: FolderId) {
         self.tell(move |core| core.remove_folder(folder));
     }
 
-    /// Takes it back, with everything that was known. Works until the next
-    /// start.
+    /// Restores a removed folder with everything that was known about it. Works
+    /// until the next start.
     pub fn restore_folder(&self, folder: FolderId) -> Answer<()> {
         self.ask(move |core| core.restore_folder(folder))
     }
 
-    /// Looks for changes, in all folders if none is named.
+    /// Scans a folder for changes, or all folders if `folder` is `None`.
     pub fn scan(&self, folder: Option<FolderId>) {
         self.tell(move |core| core.scan(folder));
     }
 
-    /// What was found stays.
+    /// Stops scanning. Songs that were already found are kept.
     pub fn stop_scan(&self) {
         self.tell(Core::stop_scan);
     }
 
     // Songs.
 
-    /// Takes songs off the lists; no scan brings them back. With `recycle`
-    /// their files go into the recycle bin, except for those that hold several
-    /// songs. Answers with the ones that could not go, which are still on the
-    /// lists.
+    /// Removes songs from the lists. Scans do not bring them back. With `recycle`,
+    /// their files are moved to the recycle bin, except files that contain several
+    /// songs. Returns the songs whose files could not be recycled, which stay on
+    /// the lists.
     pub fn remove(&self, songs: Vec<FileId>, recycle: bool) -> Answer<Vec<(FileId, Error)>> {
         let hidden = self.ask(move |core| Ok(core.hide(&songs)));
         let inbox = self.inbox.clone();
@@ -299,8 +300,9 @@ impl Library {
         run(work)
     }
 
-    /// Takes back [`Library::remove`]. The files come out of the recycle bin.
-    /// Answers with the ones that did not, whose songs are missing then.
+    /// Undoes [`Library::remove`] and restores the files from the recycle bin.
+    /// Returns the ones that could not be restored, which are then listed as
+    /// missing.
     pub fn restore(&self, songs: Vec<FileId>) -> Answer<Vec<(FileId, Error)>> {
         let ids = songs.clone();
         let files = self.ask(move |core| {
@@ -316,7 +318,7 @@ impl Library {
         })
     }
 
-    /// The user found the file of a song that was missing.
+    /// Sets the new location of a missing file.
     pub fn relocate(&self, song: FileId, path: impl Into<PathBuf>) -> Answer<()> {
         let path = path.into();
         let inbox = self.inbox.clone();
@@ -334,8 +336,8 @@ impl Library {
         })
     }
 
-    /// Everything it takes to play a song. Fails with
-    /// [`NotFound`](ErrorKind::NotFound) if it is not there.
+    /// Opens a song for playback. Fails with [`NotFound`](ErrorKind::NotFound) if
+    /// the file does not exist.
     pub fn sound(&self, song: FileId) -> Answer<LocalSound> {
         let song = self.state().songs.get(song).cloned();
         Box::pin(async move {
@@ -365,7 +367,7 @@ impl Library {
         })
     }
 
-    /// For [`Artwork::File`](lapis_model::Artwork::File).
+    /// Loads the picture for [`Artwork::File`](lapis_model::Artwork::File).
     pub fn cover(&self, song: FileId) -> Answer<Option<Vec<u8>>> {
         match self.state().songs.get(song) {
             Some(song) => song.cover(),
@@ -373,7 +375,7 @@ impl Library {
         }
     }
 
-    /// The lyrics that lie beside a song.
+    /// Returns the lyrics from a file next to a song.
     pub fn lyrics(&self, song: FileId) -> Answer<Option<LyricSheet>> {
         match self.state().songs.get(song) {
             Some(song) => song.lyrics(),
@@ -381,19 +383,19 @@ impl Library {
         }
     }
 
-    // Which songs they are.
+    // Matching songs with the catalog.
 
-    /// What the user decided. The state from before undoes it.
+    /// Applies matches chosen by the user. Pass the old values to undo this.
     pub fn set_online(&self, matches: Vec<(FileId, Online)>) {
         self.tell(move |core| core.set_online(matches));
     }
 
-    /// Asks the service which songs these are, a few at a time; the answers show
-    /// as they come. Answers with how many it knew. When the answer is dropped,
-    /// what was not asked yet is left out. Ends early, with an error, if the
-    /// service fails to answer several times in a row.
+    /// Asks the service to identify songs, a few at a time. The results appear in
+    /// the state as they arrive. Returns how many songs were recognized. Dropping
+    /// the answer cancels the remaining requests. Stops with an error if several
+    /// requests in a row fail.
     ///
-    /// Leaves alone what the user or the files themselves say.
+    /// Skips songs that were already matched by the user or by their files.
     pub fn identify(&self, catalog: Arc<dyn Catalog>, songs: &[Arc<LocalSong>]) -> Answer<usize> {
         let unknown = songs.iter().filter(|song| song.online == Online::Unknown);
         let songs: Vec<_> = unknown.map(|song| (song.id, song.file_tags())).collect();
@@ -407,7 +409,7 @@ impl Library {
                 let tags = songs.iter().map(|(_, tags)| tags.clone()).collect();
                 let found = match catalog.identify(tags).await {
                     Ok(found) => found,
-                    // It may only be about these songs.
+                    // The error may only concern these songs.
                     Err(error) if matches!(error.kind, ErrorKind::Server | ErrorKind::Protocol) => {
                         in_a_row += 1;
                         if in_a_row == FAILURES {
@@ -471,7 +473,7 @@ fn ask<T: Send + 'static>(
     })
 }
 
-/// Does something in the background, whether or not anybody waits for it.
+/// Runs work in the background, whether or not the answer is awaited.
 fn run<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Answer<T> {
     let (sender, answer) = async_channel::bounded(1);
     unblock(move || {
@@ -480,6 +482,6 @@ fn run<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static
     .detach();
     Box::pin(async move {
         let answer = answer.recv().await;
-        answer.unwrap_or_else(|_| Err(paths::storage("the work was given up")))
+        answer.unwrap_or_else(|_| Err(paths::storage("the work was cancelled")))
     })
 }

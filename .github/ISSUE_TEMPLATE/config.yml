@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: 安全问题
     url: https://github.com/FYWinds/lapis/security/advisories/new
-    about: 请私密报告，不要公开提交
+    about: 请通过私密漏洞报告提交，不要公开发 issue

@@ -1,7 +1,6 @@
-//! The panel below the search field: what was searched for before and what
-//! everybody searches for, and while one types what the words could become. The
-//! field keeps the focus all the time, so whatever the keyboard does here goes
-//! through it.
+//! The panel below the search field. It shows the search history and trending
+//! searches, and suggestions while the user types. The field always keeps the
+//! focus, so all keyboard input for the panel goes through it.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,27 +35,27 @@ use crate::things::cards;
 use crate::things::song_marks::{marked, names};
 
 const ID: &str = "search-panel";
-/// The field while it is in use, and what the panel is centred on.
+/// Width of the focused field, which the panel is centered on.
 const FIELD: f32 = 300.;
 const WIDTH: f32 = 440.;
 const RADIUS: f32 = 16.;
-/// So much text on glass needs the window's colour behind it.
+/// This much text on glass needs the window's color behind it.
 const BACKING: f32 = 0.72;
-/// How long one has to pause before the words are asked about.
+/// How long the user has to pause typing before suggestions are requested.
 const PAUSE: Duration = Duration::from_millis(150);
-/// What everybody searches for changes slowly.
+/// Trending searches change slowly.
 const HOT_STAYS: Duration = Duration::from_secs(10 * 60);
 const HOT: usize = 12;
 const WORDS: usize = 6;
 const DIRECT: usize = 4;
-/// Words are cut at their beginning if more than this comes before a hit, and
-/// how much of it stays.
+/// If more than `FAR` characters precede the first hit, the beginning is cut
+/// off and only `BEFORE` of them are kept.
 const FAR: usize = 20;
 const BEFORE: usize = 12;
 const CHIP: f32 = 28.;
 const CHIP_SIDES: f32 = 12.;
 
-/// One thing to choose.
+/// An item that can be selected.
 #[derive(Clone)]
 enum Item {
     Past(PastSearch),
@@ -66,7 +65,7 @@ enum Item {
 }
 
 impl Item {
-    /// What the field says while it is chosen.
+    /// The text shown in the field while this item is selected.
     fn words(&self) -> Option<&Arc<str>> {
         match self {
             Self::Past(past) => Some(&past.words),
@@ -84,7 +83,7 @@ impl Item {
     }
 }
 
-/// What came of the last words that were asked about.
+/// The result of the last request for suggestions.
 enum Found {
     Suggestions { typed: Arc<str>, found: Suggestions },
     Failed,
@@ -92,27 +91,28 @@ enum Found {
 
 pub struct SearchPanel {
     field: Entity<InputState>,
-    /// What the user wrote. Walking through the words puts others into the
-    /// field, and leaving them brings this back.
+    /// What the user typed. Moving through the items puts their words into the
+    /// field; leaving them restores this.
     typed: SharedString,
-    /// Whether that was written since the field was entered.
+    /// Whether the user has typed since the field got the focus.
     touched: bool,
-    /// Whether the field had the focus when it was last drawn. It keeps it while
-    /// another window is in use, which its own events do not tell apart.
+    /// Whether the field had the focus when it was last drawn. It keeps the
+    /// focus while another window is active, and its own events don't tell the
+    /// two cases apart.
     is_in: bool,
     history: Entity<History>,
     hot: Load<Vec<HotSearch>>,
     hot_since: Option<Instant>,
-    /// `None` while nothing was typed.
+    /// `None` while the user hasn't typed anything.
     found: Option<Found>,
     items: Vec<Item>,
     at: Option<usize>,
-    /// Where the pointer was last. What is chosen follows it only when it moves,
-    /// not when something else is drawn under it.
+    /// Last position of the pointer. The selection follows the pointer only
+    /// when it moves, not when the content under it changes.
     pointer: gpui::Point<Pixels>,
-    /// Where the things to choose were drawn.
+    /// Where the items were drawn.
     places: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    /// Where the field is.
+    /// Where the field was drawn.
     field_at: Rc<RefCell<Bounds<Pixels>>>,
     scroll: ScrollHandle,
     turns: usize,
@@ -177,7 +177,7 @@ impl SearchPanel {
 
     // The field.
 
-    /// The field with what belongs to it.
+    /// Draws the field and handles its input for the panel.
     pub fn draw_field(
         this: &Entity<Self>,
         window: &Window,
@@ -236,7 +236,7 @@ impl SearchPanel {
                     });
                 }
             })
-            // A press elsewhere leaves the field, as it does everywhere.
+            // Clicking elsewhere takes the focus away, as in any other field.
             .on_mouse_down_out(move |event, window, cx| {
                 pressed.update(cx, |this, cx| {
                     let is_inside =
@@ -257,7 +257,7 @@ impl SearchPanel {
             .child(SearchField::new("search", &field).glass())
     }
 
-    /// Goes into the field, or shows what belongs to it once more.
+    /// Focuses the field, or opens the panel again if it already has the focus.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_in {
             return self.enter(window, cx);
@@ -271,7 +271,7 @@ impl SearchPanel {
         self.found = None;
         self.ask_for_hot(cx);
         self.open(window, cx);
-        // A press still puts the cursor somewhere.
+        // On the next frame, because a click still places the cursor.
         let field = self.field.clone();
         window.on_next_frame(move |window, cx| {
             field.update(cx, |field, cx| field.select_all(window, cx));
@@ -285,7 +285,7 @@ impl SearchPanel {
         }
         self.scroll.set_offset(point(px(0.), px(0.)));
         let mut at = *self.field_at.borrow();
-        // It may still be growing.
+        // The field may still be expanding.
         at.size.width = px(FIELD);
         let this = cx.entity();
         window.defer(cx, move |window, cx| {
@@ -304,7 +304,6 @@ impl SearchPanel {
         });
     }
 
-    /// Gives the focus up.
     pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.field.focus_handle(cx).is_focused(window) {
             window.blur(cx);
@@ -312,7 +311,7 @@ impl SearchPanel {
         self.left(window, cx);
     }
 
-    /// Without the focus the field says what the page is about.
+    /// Without the focus, the field shows the search of the current page.
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
         self.at = None;
@@ -336,7 +335,7 @@ impl SearchPanel {
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.field.read(cx);
-        // Letters are not words yet while an input method puts them together.
+        // Text that an input method is still composing isn't final.
         if field.is_composing() || !field.focus_handle(cx).is_focused(window) {
             return;
         }
@@ -353,7 +352,7 @@ impl SearchPanel {
         cx.notify();
     }
 
-    // Getting it.
+    // Loading.
 
     fn ask_for_hot(&mut self, cx: &mut Context<Self>) {
         let is_old = self.hot_since.is_none_or(|at| at.elapsed() > HOT_STAYS);
@@ -379,7 +378,7 @@ impl SearchPanel {
         cx.notify();
     }
 
-    /// Asks what the words could become. What is there stays meanwhile.
+    /// Requests suggestions. The previous ones stay visible in the meantime.
     fn ask(&mut self, waits: bool, cx: &mut Context<Self>) {
         let words: Arc<str> = self.typed.trim().into();
         if words.is_empty() {
@@ -417,7 +416,7 @@ impl SearchPanel {
         });
     }
 
-    /// Lists what there is to choose, in the order the arrows go through it.
+    /// Collects the items in the order of keyboard navigation.
     fn collect(&mut self, cx: &App) {
         self.items = match &self.found {
             None => {
@@ -445,15 +444,15 @@ impl SearchPanel {
             .resize(self.items.len(), Bounds::default());
     }
 
-    // Choosing.
+    // Selecting.
 
-    /// Takes the keys that are for the panel before the field does.
+    /// Handles the panel's keys before the field gets them.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        // An input method uses the same keys for itself, and takes most of them
-        // before they get here.
+        // Input methods use these keys too, and handle most of them before they
+        // get here.
         if self.field.read(cx).is_composing() {
             if matches!(&*event.keystroke.key, "up" | "down" | "enter" | "escape") {
                 cx.stop_propagation();
@@ -478,8 +477,8 @@ impl SearchPanel {
         cx.stop_propagation();
     }
 
-    /// The same for the keys the field has bound to something. Whether it was
-    /// taken.
+    /// Moves the selection left or right. The field has its own actions for
+    /// these keys, so this returns whether the key was handled.
     pub fn sideways(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.at.filter(|_| self.is_open(window, cx)) else {
             return false;
@@ -515,8 +514,8 @@ impl SearchPanel {
         true
     }
 
-    /// Down and up. The words from before stand in lines of their own, so
-    /// there it is the nearest one of the next line.
+    /// The item below or above the selected one. The search history is laid out
+    /// in lines, so there it is the nearest item in the next line.
     fn step(&self, down: bool) -> Option<usize> {
         let count = self.items.len();
         let past = self.items.iter().filter(|item| item.is_past()).count();
@@ -538,7 +537,7 @@ impl SearchPanel {
         let next = if down {
             at + 1
         } else {
-            // Up from the first after them it is the last line of the words.
+            // Up from the first item after the history leads to its last item.
             at.checked_sub(1)?
         };
         (next < count).then_some(next)
@@ -554,7 +553,7 @@ impl SearchPanel {
         cx.notify();
     }
 
-    /// The pointer went somewhere.
+    /// Selects the item under the pointer if the pointer has moved.
     fn point_at(
         &mut self,
         position: gpui::Point<Pixels>,
@@ -571,13 +570,13 @@ impl SearchPanel {
             .position(|place| place.contains(&position));
         if at != self.at {
             self.at = at;
-            // Pointing does not write.
+            // Hovering an item doesn't put its words into the field.
             self.write(self.typed.clone(), window, cx);
             cx.notify();
         }
     }
 
-    /// Scrolls to what is chosen.
+    /// Scrolls the selected item into view.
     fn reveal(&self) {
         let Some(at) = self.at else {
             return;
@@ -639,7 +638,7 @@ impl SearchPanel {
 
     // Drawing.
 
-    /// Makes an element something to choose.
+    /// Makes an element a selectable item.
     fn item(&self, at: usize, element: gpui::Div, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let places = self.places.clone();
         element
@@ -670,14 +669,14 @@ impl SearchPanel {
             }))
     }
 
-    /// What one of the lines to choose lies on.
+    /// The background of a row.
     fn row_ground(&self, at: usize, cx: &App) -> Ground {
         let theme = cx.theme();
         let is_at = self.at == Some(at);
         Ground::new(theme.radius_md).rest(is_at.then_some(theme.pressed))
     }
 
-    /// What is read out for one of the things to choose.
+    /// The name of an item for screen readers.
     fn name(&self, at: usize, cx: &App) -> Option<SharedString> {
         let item = self.items.get(at)?;
         if let Some(words) = item.words() {
@@ -691,8 +690,8 @@ impl SearchPanel {
         Some(text::search::suggestion(name.text(), details.text()).into())
     }
 
-    /// Tells a screen reader that the field has a list, and what is chosen in
-    /// that: the focus stays in the field, so only the field can say it.
+    /// Tells screen readers that the field has a list, and which item is
+    /// selected. Only the field can announce it, because it keeps the focus.
     fn announce(&self, window: &Window, cx: &mut App) {
         let chosen = self.at.and_then(|at| self.name(at, cx));
         let label = match chosen {
@@ -736,8 +735,8 @@ impl SearchPanel {
                 .justify_center()
                 .child(div().min_w_0().truncate().child(label));
             let label = if is_at {
-                // The cross lies over the end of the word, so nothing moves
-                // when it comes.
+                // The cross covers the end of the word, so nothing moves when it
+                // appears.
                 let end = width - px(2. * CHIP_SIDES);
                 let stop = |offset, alpha| MaskStop { offset, alpha };
                 let mask = LinearMask::new(
@@ -763,7 +762,7 @@ impl SearchPanel {
             let past = past.clone();
             self.item(at, chip, cx).when(is_at, |chip| {
                 let text = theme.text;
-                // Not a button of the interface: those take the focus.
+                // Not a regular button, because those take the focus.
                 chip.child(
                     div()
                         .id("forget")
@@ -953,7 +952,7 @@ impl SearchPanel {
             .child(again)
     }
 
-    /// A line to search for something, or to go somewhere.
+    /// A row that starts a search or opens a page.
     fn line(
         &self,
         at: usize,
@@ -1087,14 +1086,14 @@ impl Render for SearchPanel {
             .p(px(8.))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            // The field keeps the focus, whatever is pressed in here.
+            // Keeps the focus in the field when the panel is clicked.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_mouse_down(MouseButton::Right, |_, window, _| window.prevent_default())
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 this.point_at(event.position, window, cx);
             }))
             .on_hover(cx.listener(|this, is_over: &bool, window, cx| {
-                // While the keyboard is in use nothing counts as under the pointer.
+                // Nothing counts as hovered while the keyboard is in use.
                 if !is_over && this.at.is_some() && !window.last_input_was_keyboard() {
                     this.at = None;
                     this.write(this.typed.clone(), window, cx);
@@ -1124,7 +1123,7 @@ fn heading(title: &'static str, tool: Option<AnyElement>, cx: &App) -> impl Into
         .children(tool)
 }
 
-/// Of the places in lines, the nearest one in the next line.
+/// The nearest item in the line below or above.
 fn in_next_line(places: &[Bounds<Pixels>], at: usize, down: bool) -> Option<usize> {
     let now = places[at];
     let ahead = |place: &Bounds<Pixels>| {
@@ -1151,7 +1150,7 @@ fn in_next_line(places: &[Bounds<Pixels>], at: usize, down: bool) -> Option<usiz
         })
 }
 
-/// Long words are cut before the hit, so that it is in sight.
+/// Cuts off the beginning of long words so that the hit is visible.
 fn nearby(word: &Suggestion) -> (String, Vec<std::ops::Range<usize>>) {
     let words = &*word.words;
     let is_sound = |hit: &std::ops::Range<usize>| words.get(hit.clone()).is_some();
@@ -1186,11 +1185,11 @@ fn thing(found: &BestMatch) -> Thing {
     }
 }
 
-/// Its name, what else to know, and whether its picture is round.
+/// Returns its name, its details, and whether its picture is round.
 fn describe(found: &BestMatch, typed: &str, cx: &App) -> (Wording, Wording, bool) {
     match found {
         BestMatch::Artist(artist) => {
-            // Found by the other name it is shown with it.
+            // If only the alternative name matches, show both.
             let other = artist.subtitle.as_ref();
             let other = other
                 .filter(|it| hits(&artist.name, typed).is_empty() && !hits(it, typed).is_empty());
@@ -1253,7 +1252,7 @@ mod window_tests {
 
     use super::*;
 
-    /// Closes like the panel, and counts how often.
+    /// Closes like the panel and counts how often it did.
     struct Beside(usize);
 
     impl Beside {
@@ -1297,7 +1296,7 @@ mod window_tests {
             cx.update(|window, cx| has_suggestions(&ID.into(), window, cx))
         };
 
-        // Behind the window in use, which another one gives way to for a moment.
+        // Opened in a background window that becomes active only for a moment.
         cx.deactivate_window();
         open(cx);
         activate(cx);

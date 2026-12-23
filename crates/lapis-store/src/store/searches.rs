@@ -5,8 +5,8 @@ use rusqlite::{Connection, params};
 use super::Profile;
 use crate::Reply;
 
-/// As many as are shown. What the user cannot see is not kept behind their
-/// back.
+/// The number of searches that are shown. Searches that the user cannot see are
+/// not kept.
 const KEPT: u32 = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub struct PastSearch {
 }
 
 impl Profile {
-    /// The latest first.
+    /// Returns the searches, latest first.
     pub fn searches(&self) -> Reply<Vec<PastSearch>> {
         self.run(|file, owner| {
             let mut query = file.prepare_cached(
@@ -41,7 +41,7 @@ impl Profile {
         self.restore_searches(search)
     }
 
-    /// Puts back what was removed or cleared, where it was.
+    /// Restores removed or cleared searches at their old positions.
     pub fn restore_searches(&self, searches: impl IntoIterator<Item = PastSearch>) -> Reply<()> {
         let searches: Vec<_> = searches.into_iter().collect();
         self.run(move |file, owner| {

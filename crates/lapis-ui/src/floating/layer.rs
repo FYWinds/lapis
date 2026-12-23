@@ -1,4 +1,4 @@
-//! Draws what is open in a window, and what is on its way out.
+//! Draws the open float of a window, and the one that is closing.
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -22,21 +22,22 @@ use crate::{ActiveTheme, Glass, focus, motion};
 
 /// Above dialogs and the popups of gpui-base.
 const PRIORITY: usize = POPUP_PRIORITY + 1;
-/// How small a submenu is when it starts to grow. It comes out beside a menu
-/// that is there already.
+/// Initial scale of a submenu. It is larger than that of a menu, because the
+/// submenu opens next to a menu that is already visible.
 const SUBMENU_SEED: f32 = 0.9;
 const LEAVE: Duration = Duration::from_millis(200);
 
-/// Which presses close what is open. They reach what they land on all the same.
+/// Mouse presses outside the float close it. They still reach their target.
 struct Dismiss {
-    /// The trigger, and the button that is for it to answer.
+    /// The trigger and the button that toggles the float. The trigger handles
+    /// this press itself.
     except: Option<(MouseButton, Bounds<Pixels>)>,
-    /// Where the submenu is.
+    /// Bounds of the open submenu.
     submenu: Rc<Cell<Bounds<Pixels>>>,
 }
 
-/// Lays its child out on its own, puts it where it belongs and grows it from
-/// there. It takes no room itself.
+/// Lays out its child separately, places it at its anchor and draws it growing
+/// from there. It takes no space in the layout.
 pub(super) struct Growing {
     child: AnyElement,
     anchoring: Anchoring,
@@ -44,7 +45,7 @@ pub(super) struct Growing {
     effect: Effect,
     dismiss: Option<Dismiss>,
     room: Option<FloatRoom>,
-    /// Receives where it is.
+    /// Set to the bounds of the child once it is placed.
     placed: Rc<Cell<Bounds<Pixels>>>,
 }
 
@@ -161,8 +162,8 @@ impl Element for Growing {
     }
 }
 
-/// Draws the open menu, panel or tooltip of its window, above everything
-/// else. Mount one as the last child of the root of every window.
+/// Draws the open menu, panel or tooltip of its window above everything else.
+/// Add one as the last child of every window's root.
 #[derive(IntoElement, Default)]
 pub struct FloatLayer {
     room: Option<FloatRoom>,
@@ -173,15 +174,15 @@ impl FloatLayer {
         Self::default()
     }
 
-    /// For a window that is not all there.
+    /// For a window of which only a part is visible.
     pub fn within(mut self, room: &FloatRoom) -> Self {
         self.room = Some(room.clone());
         self
     }
 }
 
-/// What a float is made of: the effect that draws it, and `content` with what
-/// belongs to it.
+/// Wraps `content` and returns the effect that draws it: glass, or a solid
+/// panel if there is a [`FloatRoom`].
 fn made(
     content: impl IntoElement,
     glass: Glass,
@@ -201,7 +202,7 @@ fn made(
     (solid, Effect::new())
 }
 
-/// What a float shows, and what belongs around it.
+/// The rendered content of a float and what is needed to draw it.
 struct Content {
     root: AnyElement,
     submenu: Option<OpenSubmenu>,
@@ -210,15 +211,15 @@ struct Content {
     generation: usize,
 }
 
-/// The submenu that is open.
+/// The submenu that is currently open.
 pub(crate) struct OpenSubmenu {
-    /// Where the item is that it belongs to.
+    /// Bounds of the menu item it belongs to.
     pub item: Bounds<Pixels>,
     pub panel: AnyElement,
     pub opened: Instant,
 }
 
-/// Builds what `float` of this window shows.
+/// Renders the content of the open or closing float of this window.
 fn content(
     float: fn(&Floats) -> Option<&Float>,
     is_live: bool,
@@ -252,7 +253,7 @@ fn content(
     })
 }
 
-/// A panel of glass in the interface's type, to be grown by [`Growing`].
+/// A panel with the UI font and text color, to be drawn by [`Growing`].
 fn frame(content: AnyElement, cx: &App) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     div()
@@ -287,7 +288,6 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The open float.
 fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let content = content(Floats::open, true, room, window, cx)?;
     let open = open_in(window, cx)?;
@@ -308,7 +308,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
     let panel = frame(content.root, cx)
         .key_context(focus::MENU)
         .on_key_down(on_key)
-        // Keeps Tab from moving focus out of what is open.
+        // Keeps Tab from moving the focus out of the float.
         .focus_trap("float", &focus);
     let submenu = content.submenu.map(|submenu| {
         let size = grown(SUBMENU_SEED, submenu_age.unwrap_or(GROW));
@@ -327,7 +327,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
     Some(layered(content.generation, panel, submenu))
 }
 
-/// The float that was closed last, until it is gone.
+/// Draws the most recently closed float until its closing animation ends.
 fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let leaving = shown_in(window, cx)?.leaving.as_ref()?;
     let (since, size) = (leaving.since, leaving.size);
@@ -353,8 +353,8 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
     Some(layered(content.generation, panel, submenu))
 }
 
-/// Both under a name of their own, so that nothing of them is taken for that of
-/// the next one.
+/// Puts both under a unique id so that the next float does not reuse their
+/// element state.
 fn layered(generation: usize, panel: Growing, submenu: Option<Growing>) -> AnyElement {
     div()
         .id(("float", generation))
@@ -373,8 +373,8 @@ impl RenderOnce for FloatLayer {
         let leaving = draw_leaving(room, window, cx);
         let open = draw_open(room, window, cx);
         let tip = draw_tip(room, window, cx);
-        // A press or a scroll moves on from what a tooltip is about, also from
-        // one that is only on its way.
+        // A press or a scroll hides the tooltip, or cancels one that is still
+        // waiting to be shown.
         let watch = canvas(
             |_, _, _| {},
             |_, _, window, _| {
@@ -388,8 +388,8 @@ impl RenderOnce for FloatLayer {
                         hide_tip(window, cx);
                     }
                 });
-                // What it is about may have moved or gone since, and then
-                // nobody says that the pointer has left it.
+                // The control may have moved or disappeared, and then it does
+                // not report that the pointer has left it.
                 window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
                     let tip = shown_in(window, cx).and_then(|floats| floats.tip.as_ref());
                     let is_left = tip.is_some_and(|tip| tip.is_left(event.position));

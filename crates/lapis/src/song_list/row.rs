@@ -1,4 +1,4 @@
-//! One row: what it says about its song, and what a click on it does.
+//! A single row: its content, click handling and context menu.
 
 use std::sync::Arc;
 
@@ -21,8 +21,8 @@ use crate::things::song_marks;
 use crate::things::song_marks::marks;
 use crate::words;
 
-/// The id of a row, which stays with the song. Where rows come and go by
-/// themselves the number of the entry does not.
+/// The id of a row, which stays with the song. Lists with a `kind` can gain and
+/// lose rows on their own, which changes entry indices, so they use track ids.
 pub(super) fn id(list: &SongList, entry: u32) -> ElementId {
     if list.spec.kind.is_none() {
         return ("track", entry as usize).into();
@@ -42,7 +42,7 @@ pub(super) fn draw(
     cx: &mut App,
 ) -> TrackRow {
     let this = list.read(cx);
-    // The table may have been made before some rows went.
+    // The table may have been built before some rows were removed.
     let Some(&entry) = this.view.get(at) else {
         return TrackRow::loading(("row", at), at);
     };
@@ -233,7 +233,7 @@ fn guests(song: &Song, hosts: &[ArtistId]) -> LinkText {
     song_marks::credits(LinkText::new("guests"), &guests)
 }
 
-/// The menu of a row, or of everything that is picked if it is among that.
+/// The menu for a row, or for the whole selection if the row is part of it.
 pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     list.update(cx, |list, cx| {
         if !list.picked.contains(&entry) {
@@ -307,7 +307,7 @@ impl SongList {
         }
     }
 
-    /// Has everything that is picked leave the list.
+    /// Removes the selected rows from the list.
     pub(super) fn take_picks(&mut self, cx: &mut gpui::Context<Self>) {
         let entries = self.picked.clone();
         self.take_out(entries, cx);

@@ -1,4 +1,4 @@
-//! What a report says, in the service's words.
+//! Formats playback reports for the service.
 
 use std::time::Duration;
 
@@ -11,19 +11,20 @@ use serde::{Deserialize, Serialize};
 use super::{member_number, named, nominal_rate};
 use crate::{known::Terms, records::access::quality_name};
 
-/// What a report needs besides itself.
+/// Data that a report needs in addition to the [`PlayReport`].
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Context {
     /// Seconds since the epoch.
     pub at: i64,
     pub membership: Membership,
-    /// The playlist with the liked songs, if it is known.
+    /// The playlist of liked songs, if it is known.
     pub liked: Option<PlaylistId>,
     pub quality: Quality,
 }
 
-/// In the order the service's own client writes them. It leaves none out, only
-/// those for which this client has nothing to say are missing.
+/// The fields in the order in which the official client writes them. The
+/// official client writes all fields; here, those that this client has no value
+/// for are missing.
 #[derive(Serialize)]
 struct Line<'a> {
     mode: &'a str,
@@ -31,7 +32,7 @@ struct Line<'a> {
     alg: &'a str,
     status: &'a str,
     id: String,
-    /// In another place when something ends.
+    /// At a different position when playback ends.
     #[serde(rename = "bitrate", skip_serializing_if = "Option::is_none")]
     rate_at_start: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,7 +123,7 @@ pub fn line(report: &PlayReport, context: &Context, terms: Terms) -> Result<Stri
         resource_ratio: "",
         resource_time: report.duration.as_secs(),
         musiceffect_id: "",
-        // The two events count the windows the other way round.
+        // The two events number the window modes in opposite order.
         app_mode: if report.mini == end.is_none() { 1 } else { 2 },
         lyric_effect: end.map(|_| "default"),
         display_mode: end.map(|_| "classic"),
@@ -146,8 +147,8 @@ pub fn line(report: &PlayReport, context: &Context, terms: Terms) -> Result<Stri
     Ok(format!("{}\u{1}{action}\u{1}{json}", context.at))
 }
 
-/// Where it was played from: the kind of place, its number, and whether that
-/// was started as a whole.
+/// Returns where the track was played from: the type of source, its ID, and
+/// whether the whole list was started.
 fn source(
     report: &PlayReport,
     track: &str,
@@ -157,7 +158,8 @@ fn source(
     let none = String::new;
     match (report.scene, report.origin) {
         (Scene::Roam, _) | (_, Origin::Roam) => ("userfm", track.to_owned(), "track"),
-        // All but the song it was turned on with have been recommended.
+        // All songs except the one that heartbeat mode was started with were
+        // recommended.
         (Scene::Heartbeat, origin) if report.alg.is_some() => {
             let list = match origin {
                 Origin::Playlist(id) => liked.or(Some(id)),
@@ -187,7 +189,7 @@ fn source(
             let id = liked.map_or_else(none, |id| id.to_string());
             ("likeMusic", id, "track")
         }
-        // The service has names for these, too, but they are not known.
+        // The service has names for these too, but they are unknown.
         (
             Scene::Heartbeat | Scene::Elsewhere,
             Origin::Ranking(..)
@@ -258,7 +260,7 @@ mod tests {
         );
     }
 
-    /// The rest is written down with the reference.
+    /// The other cases are documented with the reference.
     #[test]
     fn lists_and_excerpts_are_told_apart() {
         let read = |scene, mode, alg: Option<&str>, trial| {

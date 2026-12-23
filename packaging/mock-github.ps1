@@ -1,24 +1,27 @@
 <#
 .SYNOPSIS
-Answers like GitHub does for the releases that pack.ps1 has made.
+Serves the output of pack.ps1 like the GitHub releases API.
 
 .DESCRIPTION
-Every folder in dist that is named after a version is a release. A development
-build asks here when LAPIS_DEV_RELEASES is set to the address that is printed.
-Ends with Ctrl+C.
+Every folder in dist named after a version is served as a release. Set
+LAPIS_DEV_RELEASES to the printed address to use it from a development build.
+Press Ctrl+C to stop.
 
 .PARAMETER Fault
-What goes wrong with the files that are named like Of:
-  cut      the connection ends half way
-  stall    nothing more comes half way
-  damage   one byte is another one
-  refuse   the server has an error
-or with everything:
-  missing  there is no such repository
-  limit    too much was asked for
+Simulates a failure. For downloads of files matching -Of:
+  cut      closes the connection halfway
+  stall    stops sending halfway
+  damage   changes one byte
+  refuse   responds with 503
+For all requests:
+  missing  responds with 404, as for an unknown repository
+  limit    responds with 403, as for an exceeded rate limit
+
+.PARAMETER Of
+Wildcard for the files affected by -Fault.
 
 .PARAMETER KilobytesPerSecond
-How fast files come. 0 for no limit.
+Limits the download speed. 0 means unlimited.
 #>
 #Requires -Version 7
 [CmdletBinding()]
@@ -103,7 +106,7 @@ function Answer($stream) {
     if ($Fault -eq 'missing') { return Send-Text $stream '404 Not Found' '{"message":"Not Found"}' }
     if ($Fault -eq 'limit') { return Send-Text $stream '403 Forbidden' '{"message":"API rate limit exceeded"}' }
     if ($path -match '^/repos/[^/]+/[^/]+/releases$') { return Send-Text $stream '200 OK' (Get-Releases) }
-    # The files are on another server than their addresses say.
+    # GitHub redirects downloads to another server.
     if ($path -match '^/[^/]+/[^/]+/releases/download/v([^/\\]+)/([^/\\]+)$') {
         return Send-Head $stream '302 Found' 0 @("Location: $address/files/$($Matches[1])/$($Matches[2])")
     }
@@ -119,7 +122,7 @@ $listener.Start()
 Write-Host "LAPIS_DEV_RELEASES=$address"
 try {
     while ($true) {
-        # Waiting for it at once could not be ended with Ctrl+C.
+        # Ctrl+C does not interrupt AcceptTcpClient.
         while (-not $listener.Pending()) { Start-Sleep -Milliseconds 20 }
         $client = $listener.AcceptTcpClient()
         try {

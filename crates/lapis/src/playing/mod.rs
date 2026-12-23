@@ -1,4 +1,4 @@
-//! What plays: following the player, working it, and what is shown of it.
+//! Playback: following the player, controlling it, and showing its state.
 
 pub mod controls;
 pub mod episode_view;

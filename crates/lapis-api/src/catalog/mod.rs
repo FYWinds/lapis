@@ -1,4 +1,4 @@
-//! What the service has, looked up by its number.
+//! Looks up songs, albums, artists and playlists by ID.
 
 mod identify;
 pub mod lyrics;
@@ -59,7 +59,7 @@ impl Catalog for Api {
     }
 }
 
-/// The service turns down much more than this at once.
+/// The service rejects requests for many more songs than this.
 const SONGS_PER_REQUEST: usize = 500;
 const SONG_REQUESTS_AT_ONCE: usize = 4;
 
@@ -78,7 +78,7 @@ pub struct SongsReply {
 
 const SONGS: &str = "/api/v3/song/detail";
 
-/// About songs that came without.
+/// Privileges of songs that were sent without them.
 #[derive(Default, Deserialize)]
 struct PrivilegesReply {
     #[serde(default)]
@@ -96,7 +96,7 @@ impl Client {
                 .map(|user| (user, state.epoch()))
         };
         let (kind, (label, reply)) = match mine {
-            // Made elsewhere after the account's lists were asked for.
+            // Created elsewhere after the account's playlists were loaded.
             Some((user, epoch)) if kind == PlaylistKind::Other => {
                 let kind = answer.1.playlist.kind_in_list_of(user);
                 self.note_list(epoch, id, Some(kind));
@@ -108,18 +108,18 @@ impl Client {
         let mut playlist = reply.playlist;
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         if own && !playlist.is_whole() {
-            let detail = "a playlist of the account cannot be read as a whole";
+            let detail = "a playlist of the account cannot be read completely";
             return Err(Error::new(ErrorKind::Protocol, detail));
         }
         let entries = playlist.track_ids.take().unwrap_or_default();
-        // A list that is shorter without a word would be taken for the whole.
+        // An incomplete list would be mistaken for the whole playlist.
         let entries = entries.complete(label)?;
         Ok(playlist.into_playlist(kind, entries))
     }
 
-    /// The endpoint it was asked at, for the log, and its answer. It has the
-    /// numbers of all songs but nothing about them: most are known already, and
-    /// that is by far the larger part.
+    /// Returns the label of the endpoint, for the log, and its answer. The
+    /// answer contains the IDs of all songs but no details: most songs are
+    /// already known, and the details would be by far the largest part.
     async fn playlist_as(
         self: &Arc<Self>,
         id: PlaylistId,
@@ -142,7 +142,7 @@ impl Client {
         Ok((request.label(), self.ask(&request).await?))
     }
 
-    /// The records of songs, and what the account may do with them.
+    /// Loads the records of songs, and what the account may do with them.
     pub async fn song_records(self: &Arc<Self>, ids: &[SongId]) -> Result<SongsReply> {
         let list: Vec<String> = ids
             .iter()
@@ -157,7 +157,7 @@ impl Client {
         self.ask(&request).await
     }
 
-    /// Only what the account may do with them.
+    /// Loads only what the account may do with songs.
     pub async fn privileges(
         self: &Arc<Self>,
         ids: impl IntoIterator<Item = u64>,
@@ -176,7 +176,7 @@ impl Client {
         batches::collect(&ids, requests, SONG_REQUESTS_AT_ONCE, SONGS, |song| song.id).await
     }
 
-    /// The songs, and how many could not be read.
+    /// Returns the songs, and how many could not be read.
     async fn song_batch(self: &Arc<Self>, ids: &[SongId]) -> Result<(Vec<Song>, usize)> {
         let reply = self.song_records(ids).await?;
         let (songs, skipped) = reply.songs.readable(SONGS);

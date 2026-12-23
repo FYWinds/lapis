@@ -1,5 +1,5 @@
-//! What stands in one place and changes with the track: the old leaves before
-//! the new comes, and a run of changes shows only the last one.
+//! Content that changes with the track. The old content leaves before the new
+//! content appears, and after several quick changes only the last one is shown.
 
 use std::time::{Duration, Instant};
 
@@ -10,12 +10,12 @@ use crate::{Cover, CoverArt, motion};
 
 const OUT: Duration = Duration::from_millis(120);
 const IN: Duration = Duration::from_millis(360);
-/// How far below its place the new one starts.
+/// How far below its position the new content starts.
 const RISE: f32 = 4.;
 
 struct Change<T> {
     shown: T,
-    /// What was there before, until it has faded.
+    /// The previous value, until it has faded out.
     leaving: Option<T>,
     since: Option<Instant>,
 }
@@ -27,7 +27,7 @@ pub struct Swapped<T> {
     pub below: Pixels,
 }
 
-/// What to show for `value` at this moment.
+/// Returns what to show for `value` at this moment.
 pub fn swap<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: &T,
@@ -87,8 +87,8 @@ pub fn swap<T: Clone + PartialEq + 'static>(
     }
 }
 
-/// What `draw` makes of `value`. When that changes, the old one fades and the
-/// new one rises a little into its place.
+/// Draws `value` with `draw`. When it changes, the old value fades out and the
+/// new one rises slightly into place.
 pub fn swapped<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: &T,
@@ -112,7 +112,7 @@ struct Exchange {
 impl Exchange {
     fn turn_to(&mut self, art: CoverArt) {
         if self.over.is(&art) {
-            // Maybe in a better size, which is nothing new to see.
+            // The same cover, maybe in a better size, needs no animation.
             self.over = art;
         } else if !matches!(art, CoverArt::Loading) {
             self.under = std::mem::replace(&mut self.over, art);
@@ -121,7 +121,7 @@ impl Exchange {
     }
 }
 
-/// A cover that fades into the next one once that is there.
+/// A cover that fades into the next one once that has loaded.
 #[derive(IntoElement)]
 pub struct CoverSwap {
     id: ElementId,

@@ -1,4 +1,4 @@
-//! Putting the user's own files into the cloud drive.
+//! Uploads the user's own files to the cloud drive.
 
 mod hub;
 #[cfg(test)]
@@ -38,36 +38,37 @@ pub const SCHEMA: Schema = Schema {
     }],
 };
 
-/// What the drive takes.
+/// File extensions that the drive supports.
 const ENDINGS: [&str; 8] = ["mp3", "aac", "wma", "wav", "ogg", "m4a", "ape", "flac"];
 
 pub struct UploadsConfig {
-    /// Has to be opened with [`SCHEMA`].
+    /// Must be opened with [`SCHEMA`].
     pub database: Database,
     pub cloud: Arc<dyn Cloud>,
-    /// Who is signed in at `cloud`. What another account began waits for it.
+    /// The account that is signed in to `cloud`. Uploads of other accounts are kept
+    /// until those are signed in again.
     pub account: UserId,
-    /// How many are sent at the same time, at least one. The service's work
-    /// with a file that has arrived does not count.
+    /// Maximum number of files sent at the same time, at least one. Files that the
+    /// service is already processing do not count.
     pub at_once: usize,
 }
 
-/// How the uploads are at a moment. Cheap to clone.
+/// A snapshot of all uploads. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct UploadsState {
-    /// The records of the last time are there. Until then everything is empty.
+    /// Whether the saved records have been loaded. Until then the rest is empty.
     pub loaded: bool,
-    /// Whether they were lost, or are not kept.
+    /// Whether the saved records were lost or cannot be saved.
     pub opened: Opened,
-    /// In the order they are sent in.
+    /// In the order in which they are sent.
     pub jobs: Arc<[Arc<UploadJob>]>,
-    /// Since the start, the last one at the end.
+    /// Files finished since the start, the latest at the end.
     pub finished: Arc<[Arc<Uploaded>]>,
-    /// Why nothing goes on although there is something waiting. It is over when
-    /// the user goes on with anything; for the network and a full drive, see
-    /// also [`Uploads::hold`] and [`Uploads::drive_changed`].
+    /// Why no upload starts although some are waiting. Cleared when the user
+    /// resumes any upload. For network failures and a full drive, see also
+    /// [`Uploads::hold`] and [`Uploads::drive_changed`].
     pub stopped: Option<Failure<UploadFailureKind>>,
-    /// By [`Uploads::hold`].
+    /// Set with [`Uploads::hold`].
     pub held: bool,
 }
 
@@ -75,53 +76,53 @@ pub struct UploadsState {
 #[serde(transparent)]
 pub struct UploadId(pub u64);
 
-/// An upload that is not done.
+/// An unfinished upload.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UploadJob {
     pub id: UploadId,
     pub path: Arc<Path>,
-    /// Bytes.
+    /// In bytes.
     pub size: u64,
     pub state: UploadState,
 }
 
 pub type UploadState = TransferState<UploadFailureKind>;
 
-/// A file that is in the drive now.
+/// A file that is now in the drive.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Uploaded {
     pub id: UploadId,
     pub path: Arc<Path>,
     pub file: CloudFile,
-    /// It was there before, so nothing was sent.
+    /// The file was already in the drive, so nothing was sent.
     pub already: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UploadFailureKind {
-    /// The connection is gone, or breaks again and again.
+    /// There is no connection, or it breaks repeatedly.
     Network,
-    /// The service does not do what it should.
+    /// The service did not respond as expected.
     Service,
     SignedOut,
-    /// The service wants to see a human first, or a phone number.
+    /// The service requires human verification or a phone number.
     Verification,
-    /// Not a kind of file that the drive takes.
+    /// The drive does not support this type of file.
     NotSupported,
-    /// Larger than any file may be.
+    /// Exceeds the size limit for a single file.
     TooLarge,
-    /// The drive has no room for the next file.
+    /// The drive has no space for the next file.
     DriveFull,
-    /// The service does not want this file.
+    /// The service rejected the file.
     Refused,
-    /// The file is gone.
+    /// The file does not exist.
     NoFile,
-    /// It cannot be read.
+    /// The file cannot be read.
     Disk,
 }
 
 impl UploadFailureKind {
-    /// Whether the same can end well another time.
+    /// Whether a retry can succeed.
     pub fn can_retry(self) -> bool {
         !matches!(self, Self::NotSupported | Self::TooLarge | Self::Refused)
     }
@@ -164,25 +165,25 @@ impl From<Error> for Failure<UploadFailureKind> {
     }
 }
 
-/// What became of a list to upload.
+/// The result of adding files to the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UploadsAdded {
     pub jobs: Vec<UploadId>,
-    /// How many are on their way already.
+    /// Number of files that are already queued.
     pub already: usize,
 }
 
-/// Sends files into the cloud drive of an account, a few at a time.
+/// Uploads files to the cloud drive of an account, a few at a time.
 ///
-/// All calls return at once, and what they ask for happens in the background,
-/// whether or not anybody waits for the answer. [`Uploads::watch`] tells when
-/// something came of it.
+/// All methods return immediately and their work happens in the background,
+/// whether or not the answer is awaited. [`Uploads::watch`] reports when the state
+/// changes.
 ///
-/// Files that are in the drive already, by their name and size, are not sent
-/// again. An upload that was paused goes on where it was, but from the
-/// beginning after a restart; until somebody goes on with it, it is paused then.
+/// Files that are already in the drive, judging by name and size, are not sent
+/// again. A paused upload continues where it stopped. After a restart, unfinished
+/// uploads are paused, and start from the beginning when they are resumed.
 ///
-/// When another account signs in, this has to be opened again.
+/// This must be reopened when another account signs in.
 pub struct Uploads {
     shown: Arc<Shown<UploadsState>>,
     progress: ProgressMap,
@@ -219,38 +220,39 @@ impl Uploads {
         self.shown.get()
     }
 
-    /// Tells about changes of the state from now on, though not about
+    /// Notifies about changes to the state from now on, but not to
     /// [`Uploads::progress`].
     pub fn watch(&self) -> Watch {
         self.shown.watch()
     }
 
-    /// How far all of them have come at this moment.
+    /// Returns the current progress of all uploads.
     pub fn progress(&self) -> HashMap<UploadId, Progress> {
         let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         progress.clone()
     }
 
-    /// See [`UploadsConfig::at_once`]. What is on its way goes on.
+    /// See [`UploadsConfig::at_once`]. Running uploads are not interrupted.
     pub fn set_at_once(&self, at_once: usize) {
         self.worker.tell(move |hub| hub.set_at_once(at_once));
     }
 
-    /// Nothing is sent while this is on, for as long as there is no network.
-    /// Turning it off goes on, also if it was not on.
+    /// Stops all uploads while `held` is true. Meant for times without a network
+    /// connection. Passing false continues them and clears
+    /// [`UploadsState::stopped`], even if they were not held.
     pub fn hold(&self, held: bool) {
         self.worker.tell(move |hub| hub.hold(held));
     }
 
-    /// Files were deleted from the drive, or put there by somebody else. If
-    /// there was no room, there may be now.
+    /// Call this after files were deleted from the drive or added to it elsewhere.
+    /// Uploads that were stopped by a full drive continue if there is space now.
     pub fn drive_changed(&self) {
         self.worker.tell(|hub| hub.drive_changed());
     }
 
-    /// Puts files at the end of the queue, and of directories everything in
-    /// them that the drive takes. A file that it does not take is there as a
-    /// failure if it was named itself.
+    /// Adds files to the end of the queue. For a directory, all supported files in
+    /// it are added. An unsupported file is added as a failed upload if it was
+    /// given directly.
     pub fn add(&self, paths: Vec<PathBuf>) -> Answer<UploadsAdded> {
         self.worker.ask_async(async move |hub| {
             let files = unblock(move || hub::find(paths)).await;
@@ -266,33 +268,33 @@ impl Uploads {
         self.worker.tell(|hub| hub.pause(None));
     }
 
-    /// Goes on with what is paused, and tries again what failed.
+    /// Resumes paused uploads and retries failed ones.
     pub fn resume(&self, jobs: Vec<UploadId>) {
         self.worker.tell(move |hub| hub.resume(Some(jobs)));
     }
 
-    /// Goes on with everything that is paused.
+    /// Resumes all paused uploads.
     pub fn resume_all(&self) {
         self.worker.tell(|hub| hub.resume(None));
     }
 
-    /// Tries everything again that failed and can end better.
+    /// Retries all failed uploads for which a retry can succeed.
     pub fn retry_all(&self) {
         self.worker.tell(|hub| hub.retry_failed());
     }
 
-    /// Sends this one now. If there is no room for one more, the last one that
-    /// began waits again.
+    /// Starts this upload now. If the maximum number is already running, the one
+    /// that is last in the queue goes back to waiting.
     pub fn upload_first(&self, job: UploadId) {
         self.worker.tell(move |hub| hub.first(job));
     }
 
-    /// Takes them off the list. The files on this machine stay.
+    /// Removes uploads from the list. The local files are kept.
     pub fn cancel(&self, jobs: Vec<UploadId>) {
         self.worker.tell(move |hub| hub.cancel(jobs));
     }
 
-    /// Takes back a cancellation. Works until the next start.
+    /// Undoes a cancellation. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<UploadId>) {
         self.worker.tell(move |hub| hub.restore_jobs(&jobs));
     }

@@ -1,5 +1,5 @@
-//! The step for the music that is on this computer already: which folders to
-//! look in, and the covers of what is there.
+//! The step for music that is already on this computer: which folders to scan,
+//! and the covers of the music found there.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,19 +28,19 @@ const COLUMNS: usize = 4;
 const GAP: f32 = 12.;
 const ROW: f32 = 44.;
 const ROW_GAP: f32 = 4.;
-/// How long a line takes to open its room and to close it again.
+/// How long a row takes to expand and to collapse.
 const OPENS: Duration = Duration::from_millis(360);
 const CLOSES: Duration = Duration::from_millis(300);
 
 struct Row {
     folder: Folder,
-    /// Those that were there from the start do not come.
+    /// `None` for rows that were there from the start: they don't animate in.
     came: Option<Instant>,
     left: Option<Instant>,
 }
 
 pub struct Folders {
-    /// Of the service's own client.
+    /// The download folder of the official client.
     official: Option<OfficialFolder>,
     rows: Vec<Row>,
     scan: Option<Scan>,
@@ -48,7 +48,7 @@ pub struct Folders {
     scroll: ScrollHandle,
 }
 
-/// How large a cover is.
+/// Side length of a cover.
 fn side(place: Place) -> f32 {
     let width = (0.82 * place.stage()).min(0.66 * place.height);
     (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32
@@ -83,7 +83,7 @@ impl Folders {
         self.official = folder;
     }
 
-    /// The library or the downloads are others than before.
+    /// Updates the rows and covers after the library or the downloads changed.
     pub fn follow(&mut self, cx: &mut App) {
         let state = services(cx).engine.local().state();
         self.scan = state.scan;
@@ -115,7 +115,7 @@ impl Folders {
 }
 
 impl Tour {
-    /// The folder of the service's own client, with a switch to go on in that.
+    /// The official client's download folder, with a switch to download there.
     fn official(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let folder = self.folders.official.as_ref()?;
         let path = folder.path.clone();
@@ -169,7 +169,7 @@ impl Tour {
 
     fn add_folders(folders: Vec<PathBuf>, cx: &mut Context<Self>) {
         for folder in folders {
-            // All of the path would leave no room for what is said about it.
+            // The full path would leave no room for the rest of the message.
             let name = folder.file_name().unwrap_or(folder.as_os_str());
             let name = name.to_string_lossy().into_owned();
             let added = services(cx).engine.local().add_folder(folder);
@@ -192,7 +192,7 @@ impl Tour {
         }
     }
 
-    /// Takes the folders among what was dropped.
+    /// Adds the folders among the dropped files.
     fn take_dropped(paths: &ExternalPaths, cx: &mut Context<Self>) {
         let paths = paths.paths().to_vec();
         let folders = cx.background_spawn(async move {
@@ -232,13 +232,13 @@ impl Tour {
             .iter()
             .map(|row| self::row(row, scan, window, cx))
             .collect();
-        // A new one is at the end, which may be out of sight.
+        // A new row is added at the end, which may be out of view.
         let newest = self.folders.rows.last().and_then(|row| row.came);
         if newest.is_some_and(|came| came.elapsed() < motion::paced(OPENS)) {
             self.folders.scroll.scroll_to_bottom();
         }
         let official = self.official(cx);
-        // Everything else has to have room as well.
+        // Leaves room for everything else.
         let others = if official.is_some() { 440. } else { 350. };
         let most = place.height - others;
         let list = div()
@@ -275,7 +275,7 @@ impl Tour {
         let side = side(place);
         let width = side * COLUMNS as f32 + GAP * (COLUMNS - 1) as f32;
         let radius = cx.theme().radius_lg;
-        // The window may still grow to that.
+        // The window may still grow to the size of the display.
         let largest = window.display(cx).map(|display| display.bounds().size);
         let largest = largest.map_or(side, |size| self::side(Place::new(size)).max(side));
         let pixels = (largest * window.scale_factor()).round() as u32;
@@ -294,8 +294,8 @@ impl Tour {
                         .rounded(radius)
                         .border(px(1.5))
                         .border_color(white().opacity(0.22))
-                        // Only something that looks for a drag itself is drawn
-                        // for one over its group.
+                        // `group_drag_over` only works on elements that also
+                        // have `drag_over`.
                         .drag_over::<ExternalPaths>(|style, _, _, _| style)
                         .group_drag_over::<ExternalPaths>(DROP, |style| style.border_color(white()))
                         .into_any_element(),
@@ -355,7 +355,7 @@ impl Tour {
     }
 }
 
-/// What the cells go by to know that something is held over them.
+/// Group that lets the cells react to a drag anywhere over the stage.
 const DROP: &str = "drop-folders";
 
 fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour>) -> AnyElement {
@@ -386,7 +386,7 @@ fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour
         .icon_size(px(14.))
         .tooltip(common::remove())
         .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-            // The button goes, and nobody would take its words away.
+            // The button disappears, so nothing else would hide its tooltip.
             lapis_ui::hide_tip(window, cx);
             services(cx).engine.local().remove_folder(id);
         }));
@@ -416,8 +416,8 @@ fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour
         )
         .child(status)
         .child(remove);
-    // A new line opens its room before it shows, and one that goes closes it
-    // after it is gone.
+    // A new row expands before its content fades in, and a removed one
+    // collapses after its content has faded out.
     let since = |since: Option<Instant>, length, window: &mut Window| {
         since.map(|since| motion::since(since, length, motion::EMPHASIZED_OUT, window, cx))
     };
@@ -444,7 +444,7 @@ fn said(words: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// How much of a folder was looked at.
+/// Progress bar for the scan of a folder.
 fn progress(id: FolderId, part: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let part = transition(
         gpui::ElementId::from(("folder-progress", id.0)),

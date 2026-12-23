@@ -1,5 +1,5 @@
-//! One podcast: what it is and who makes it, then its episodes with how far
-//! each was heard, and what people wrote about it.
+//! One podcast: its description and host, its episodes with their playback
+//! progress, and the comments.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,19 +44,20 @@ use crate::words;
 
 static META: ComponentMeta = component_meta!("PodcastPage");
 
-/// Everything is asked for right away as long as it is not more than this.
-/// The rest waits until somebody wants it.
+/// Up to this many episodes are loaded right away. The rest is loaded on
+/// demand.
 const AT_ONCE: usize = 1_000;
-/// From how many episodes on one can jump, and how far each jump leads.
+/// Podcasts with more than `JUMPS` episodes get a jump menu, with one entry for
+/// every `STRETCH` episodes.
 const JUMPS: usize = 100;
 const STRETCH: usize = 50;
-/// So few left over join the last stretch.
+/// Up to this many remaining episodes are added to the last entry.
 const LEFT_OVER: usize = 10;
-/// Rows drawn while nothing is known.
+/// Number of placeholder rows shown while loading.
 const PENDING: usize = 12;
-/// A narrower list goes without how often they were played.
+/// Minimum list width for the play count column.
 const PLAYS_FROM: f32 = 820.;
-/// How long nothing has to be typed before the service is asked.
+/// Delay between the last keystroke and the search request.
 const TYPED: Duration = Duration::from_millis(300);
 
 fn tabs() -> [(Tab, &'static str); 2] {
@@ -80,22 +81,22 @@ enum Filter {
     Free,
 }
 
-/// What was found for some words.
+/// The search results for `words`.
 struct Found {
     words: SharedString,
-    /// Until there is an answer, those found for the words before.
+    /// The results of the previous search until the new ones arrive.
     episodes: Load<Vec<Arc<Episode>>>,
     _asking: Task<()>,
 }
 
-/// What the page says that takes looking through all of its episodes, and
-/// through what was heard. It is drawn too often for that.
+/// Values computed from all episodes and their playback progress. They are
+/// cached because the page is redrawn too often to compute them each time.
 #[derive(Default)]
 struct Digest {
-    /// It is known what was heard.
+    /// Whether the playback progress is loaded.
     is_known: bool,
-    /// What the large button plays: the one that plays, else the one left in the
-    /// middle last, else the latest one that is new and can be heard.
+    /// The episode the play button starts: the current one, else the unfinished
+    /// one played last, else the latest playable one, finished ones last.
     target: Option<Arc<Episode>>,
     begun: usize,
     free: usize,
@@ -106,38 +107,38 @@ type Known = Rc<RefCell<HashMap<EpisodeId, Arc<Episode>>>>;
 pub struct PodcastPage {
     id: PodcastId,
     podcast: Load<Arc<Podcast>>,
-    /// How many came out since the user was here.
+    /// Number of episodes released since the user's last visit.
     fresh: u32,
     order: EpisodeOrder,
-    /// In that order, as far as they are there.
+    /// The episodes loaded so far, in `order`.
     episodes: Vec<Arc<Episode>>,
-    /// Asks for what comes after them.
+    /// Cursor for the next page of episodes.
     next: Option<Cursor>,
-    /// The first of them, or the ones after the last.
+    /// Load state of the first page, or of the page after the last episode.
     piece: Load<()>,
     fetching: Task<()>,
-    /// Every one that was seen, for the rows.
+    /// Every episode seen so far, for rendering the rows.
     known: Known,
     digest: Digest,
-    /// One that was left in the middle and is not among them yet.
+    /// An unfinished episode that is not in `known` yet and was requested.
     sought: Option<EpisodeId>,
     songs: Option<Entity<SongList>>,
     filter: Filter,
     find: Entity<InputState>,
     found: Option<Found>,
-    /// The row one wants to be led to once it is there.
+    /// The row to scroll to once it is loaded.
     jump: Option<usize>,
     shows_playing: bool,
     comments: Option<Entity<Comments>>,
     tab: Tab,
-    /// When another tab or filter was chosen.
+    /// When the tab or filter was last changed.
     turned: Option<Instant>,
     scroll: PageScroll,
     asking: Task<()>,
 }
 
 impl PodcastPage {
-    /// `free` begins with those that cost nothing, the first ones first.
+    /// With `free`, the page starts with the free episodes, earliest first.
     pub fn new(id: PodcastId, free: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let services = services(cx);
         let (playback, collection) = (services.playback.clone(), services.collection.clone());
@@ -189,9 +190,9 @@ impl PodcastPage {
         this
     }
 
-    // Getting it.
+    // Loading.
 
-    /// Shows what was kept from last time until the service has answered.
+    /// Shows the cached podcast until the service responds.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.podcast.begin();
         cx.notify();
@@ -222,7 +223,7 @@ impl PodcastPage {
             }
             Err(error) => {
                 if error.is_gone() {
-                    // What is kept of it is of no use either.
+                    // The cached podcast is not usable either.
                     self.podcast.clear();
                 } else if self.podcast.value().is_some() {
                     stale(&error, cx);
@@ -233,7 +234,7 @@ impl PodcastPage {
         cx.notify();
     }
 
-    /// Finds out what is new here, and notes that the user has seen it.
+    /// Looks up the number of new episodes and marks the podcast as seen.
     fn see(&mut self, podcast: &Podcast, cx: &mut Context<Self>) {
         let state = CollectedState::from(&podcast.summary);
         let profile = services(cx).engine.profile();
@@ -244,7 +245,7 @@ impl PodcastPage {
                 .ok()
                 .and_then(|updates| Some(updates.first()?.added));
             if let Err(error) = profile.see(state).await {
-                log::warn!("it was not noted what the user has seen: {error}");
+                log::warn!("failed to mark the podcast as seen: {error}");
             }
             let _ = this.update(cx, |this, cx| {
                 this.fresh = this.fresh.max(added.unwrap_or(0));
@@ -254,7 +255,7 @@ impl PodcastPage {
         .detach();
     }
 
-    /// The first piece, in the order the list is in.
+    /// Loads the first page in the current order.
     fn load_first(&mut self, cx: &mut Context<Self>) {
         self.piece.begin();
         let (id, order) = (self.id, self.order);
@@ -269,7 +270,7 @@ impl PodcastPage {
             let answer = or_kept(kept, answer, |kept| {
                 let _ = this.update(cx, |this, cx| {
                     this.take(kept.value.items, true, cx);
-                    // There is more, but how to ask for it is not known.
+                    // There is more, but a cached cursor cannot be used.
                     this.next = None;
                 });
             });
@@ -309,12 +310,12 @@ impl PodcastPage {
         self.renew(cx);
     }
 
-    /// Whether every episode is there.
+    /// Whether all episodes are loaded.
     fn is_whole(&self) -> bool {
         self.next.is_none() && *self.piece.phase() == Phase::Ready
     }
 
-    /// Asks for more if that is wanted by itself.
+    /// Loads the next page if more episodes are needed without a user request.
     fn go_on(&mut self, cx: &mut Context<Self>) {
         let wants_all = self.filter != Filter::All || self.shows_playing;
         let wants_row = self.jump.is_some_and(|row| row >= self.episodes.len());
@@ -349,7 +350,7 @@ impl PodcastPage {
         podcast.is_some_and(|podcast| podcast.summary.fee != PodcastFee::Free)
     }
 
-    // What is in the list.
+    // List contents.
 
     fn passes(&self, episode: &Episode, cx: &App) -> bool {
         let listened = services(cx).listened.read(cx);
@@ -363,7 +364,7 @@ impl PodcastPage {
         }
     }
 
-    /// Those to be shown, in the order of the list.
+    /// The episodes to show, in list order.
     fn shown(&self, cx: &App) -> Vec<Arc<Episode>> {
         let all = match &self.found {
             Some(found) => found.episodes.value().map_or(&[][..], Vec::as_slice),
@@ -372,7 +373,7 @@ impl PodcastPage {
         let passes = |episode: &&Arc<Episode>| self.passes(episode, cx);
         let mut shown: Vec<_> = all.iter().filter(passes).cloned().collect();
         if self.found.is_some() {
-            // The service puts what it finds in an order of its own.
+            // The service returns search results in its own order.
             shown.sort_by_key(|episode| episode.published_at);
             if self.order == EpisodeOrder::Latest {
                 shown.reverse();
@@ -381,12 +382,12 @@ impl PodcastPage {
         shown
     }
 
-    /// Has the list show what it should by now.
+    /// Updates the list to the current episodes and filter.
     fn renew(&mut self, cx: &mut Context<Self>) {
         self.look_through(cx);
         cx.notify();
         if self.podcast.value().is_none() {
-            // The player is told by the list what the podcast is called.
+            // The list passes the podcast title on to the player.
             return;
         }
         let entries: Arc<[_]> = (self.shown(cx).iter())
@@ -406,7 +407,7 @@ impl PodcastPage {
         self.lead(cx);
     }
 
-    /// Goes to the row one asked for, once it is there.
+    /// Scrolls to the requested row once it is loaded.
     fn lead(&mut self, cx: &mut Context<Self>) {
         if let Some(row) = self.jump.filter(|row| *row < self.episodes.len()) {
             self.jump = None;
@@ -428,9 +429,9 @@ impl PodcastPage {
         }
     }
 
-    /// Something was heard, here or elsewhere.
+    /// Called when the playback progress changes, here or elsewhere.
     fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
-        // What can be heard may have changed as well.
+        // The set of playable episodes may have changed as well.
         let is_other = match heard {
             Heard::Changed => self.has_price(),
             Heard::Further { podcast, .. } if *podcast == Some(self.id) => false,
@@ -451,7 +452,8 @@ impl PodcastPage {
         }
     }
 
-    /// To be called when the episodes, what plays or what was heard has changed.
+    /// Must be called when the episodes, the current track or the playback
+    /// progress have changed.
     fn look_through(&mut self, cx: &mut Context<Self>) {
         let listened = services(cx).listened.read(cx);
         let begun = listened.begun_of(self.id, cx);
@@ -470,7 +472,8 @@ impl PodcastPage {
         }
     }
 
-    /// The button names the episode it goes on with, which may be far down.
+    /// Loads the episode that the play button resumes, which may be far down the
+    /// list.
     fn seek(&mut self, id: EpisodeId, cx: &mut Context<Self>) {
         if self.known.borrow().contains_key(&id) || self.sought == Some(id) {
             return;
@@ -479,7 +482,7 @@ impl PodcastPage {
         let answer = services(cx).ask(|it| it.episodes(vec![id]));
         cx.spawn(async move |this, cx| {
             let found = answer.await.unwrap_or_else(|error| {
-                log::warn!("the episode one left was not found: {error}");
+                log::warn!("failed to load the last unfinished episode: {error}");
                 Vec::new()
             });
             let Some(episode) = found.into_iter().next() else {
@@ -494,7 +497,7 @@ impl PodcastPage {
         .detach();
     }
 
-    /// `last` was left in the middle last.
+    /// `last` is the unfinished episode that was played last.
     fn target(&self, last: Option<EpisodeId>, cx: &App) -> Option<Arc<Episode>> {
         let known = self.known.borrow();
         let playback = services(cx).playback.read(cx);
@@ -543,7 +546,7 @@ impl PodcastPage {
         spec.sortable = false;
         spec.near_end = Some(Rc::new(move |cx| {
             let _ = page.update(cx, |page, cx| {
-                // After one that could not be had there is a button to try again.
+                // After a failure, the page shows a retry button instead.
                 if page.found.is_none() && page.piece.error().is_none() {
                     page.load_more(cx);
                 }
@@ -588,7 +591,7 @@ impl PodcastPage {
         spec
     }
 
-    // Choosing.
+    // User actions.
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
@@ -619,10 +622,10 @@ impl PodcastPage {
         }
         self.order = order;
         self.jump = None;
-        // The rows have nothing in common with those before.
+        // The new rows have nothing in common with the old ones.
         self.songs = None;
         if self.is_whole() {
-            // The service would say the same.
+            // The service would return the same episodes.
             self.episodes.reverse();
             return self.renew(cx);
         }
@@ -654,7 +657,7 @@ impl PodcastPage {
                 cx.update(|cx| services(cx).ask(|it| it.find_episodes(id, asked.as_ref().into())));
             let mut answer = answer.await;
             if let Ok(found) = &mut answer {
-                // What is found comes without its number.
+                // Search results do not include the episode number.
                 let whole = this.update(cx, |this, cx| {
                     let known = this.known.borrow();
                     let bare = found.iter().filter(|it| it.number.is_none());
@@ -714,11 +717,11 @@ impl PodcastPage {
         }
     }
 
-    // The large button.
+    // Play button.
 
     fn play_label(&self, count: u32, cx: &App) -> (IconName, SharedString) {
         let listened = services(cx).listened.read(cx);
-        // Not before it is known what was heard: the words would change.
+        // Wait for the playback progress, otherwise the label would change.
         let target = self.digest.target.as_ref().filter(|_| self.digest.is_known);
         let label = match target {
             None => common::play().into(),
@@ -748,7 +751,7 @@ impl PodcastPage {
         }
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(
         &self,
@@ -780,7 +783,7 @@ impl PodcastPage {
         }
 
         let (icon, label) = self.play_label(summary.episode_count, cx);
-        // As wide as the longest it can say, so that nothing moves.
+        // As wide as the longest label, so that the layout does not shift.
         let longest = text::resume_number(summary.episode_count);
         let theme = cx.theme();
         let words = text_width(longest, theme.text_body, FontWeight::MEDIUM, window, cx);
@@ -820,7 +823,7 @@ impl PodcastPage {
             .on_change(move |tab, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
-        // Once they are there they know better.
+        // Once loaded, the comments have the more accurate count.
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .or(podcast.comment_count);
@@ -894,8 +897,8 @@ impl PodcastPage {
             .child(order)
     }
 
-    /// Stretches of the list in the order it is in, each with the month it
-    /// begins in as far as that is known.
+    /// Menu entries for sections of the list in its current order, each with the
+    /// month of its first episode if that is known.
     fn jumps(this: &Entity<Self>, cx: &App) -> Menu {
         let page = this.read(cx);
         let count = page
@@ -904,7 +907,7 @@ impl PodcastPage {
             .map_or(0, |it| it.summary.episode_count) as usize;
         let count = count.max(page.episodes.len());
         let calendar = Calendar::now();
-        // Where they are not known yet, they are taken to be numbered in order.
+        // Episodes that are not loaded yet are assumed to be numbered in order.
         let number = |row: usize| {
             let known = page.episodes.get(row).and_then(|episode| episode.number);
             known.unwrap_or(match page.order {
@@ -940,7 +943,8 @@ impl PodcastPage {
         menu
     }
 
-    /// Over a list that is not whole yet although it has to be.
+    /// Loading or error line above the list, shown when loading failed or while a
+    /// filter or jump needs more episodes.
     fn status(
         &self,
         podcast: &Podcast,
@@ -972,7 +976,7 @@ impl PodcastPage {
         })
     }
 
-    /// What stands in place of the list, if there is nothing in it.
+    /// The message shown instead of an empty list.
     fn nothing(&self, podcast: &Podcast, cx: &mut Context<Self>) -> Option<Message> {
         let again = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.retry(cx));
         let failed = |error: &Error| {
@@ -1048,7 +1052,7 @@ impl PodcastPage {
     }
 }
 
-/// Nobody has to pay for it, whether or not this account has.
+/// Whether the episode is free for everyone, regardless of this account.
 fn is_free(episode: &Episode) -> bool {
     matches!(episode.mark, None | Some(EpisodeMark::LimitedFree))
 }
@@ -1068,7 +1072,7 @@ fn badges(podcast: &Podcast) -> Vec<Badge> {
     price.into_iter().chain(finished).map(Badge::new).collect()
 }
 
-/// The rows of the list are episodes.
+/// Renders the rows of the list as episodes.
 struct Episodes {
     page: gpui::WeakEntity<PodcastPage>,
     known: Known,
@@ -1090,7 +1094,7 @@ impl Episodes {
             .collect()
     }
 
-    /// Whether it came out since the user was here and was not heard.
+    /// Whether it was released since the user's last visit and not played yet.
     fn is_new(&self, episode: &Episode, cx: &App) -> bool {
         let Some(page) = self.page.upgrade() else {
             return false;
@@ -1203,7 +1207,7 @@ impl Page for PodcastPage {
                 .is_some_and(|it| episodes::playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
                 let play: Action = Rc::new(move |_, cx| {
-                    // Not through `update`: the player reads the page.
+                    // Deferred because the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));
                 });

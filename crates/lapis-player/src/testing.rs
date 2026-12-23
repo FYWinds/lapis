@@ -1,4 +1,4 @@
-//! A service, a sound device and a clock that do what a test tells them.
+//! A fake service, sound device and clock that are controlled by the tests.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -24,19 +24,22 @@ use lapis_model::{
 
 use crate::{cache::digest, clock::Clock};
 
-/// Long enough for a busy machine. Only waited for when a test fails.
+/// Long enough for a busy machine. Only reached when a test fails.
 const PATIENCE: Duration = Duration::from_secs(20);
-/// Between two looks at something that nobody tells about.
+/// The polling interval for conditions without a notification.
 const LOOK: Duration = Duration::from_micros(200);
 
-/// Waits for what nobody tells about: what the engine and the disk do on threads
-/// of their own. Looks at it again and again; the time it takes is that of the
-/// work and not that of the waiting.
+/// Polls for a condition that has no notification, such as the work of the
+/// engine and the disk on their own threads.
 #[track_caller]
 pub fn until(mut is: impl FnMut() -> bool, what: impl FnOnce() -> String) {
     let start = Instant::now();
     while !is() {
-        assert!(start.elapsed() < PATIENCE, "never came: {}", what());
+        assert!(
+            start.elapsed() < PATIENCE,
+            "timed out waiting for: {}",
+            what()
+        );
         sleep(LOOK);
     }
 }
@@ -65,7 +68,7 @@ impl<T> Watched<T> {
         result
     }
 
-    /// As long as it takes.
+    /// Waits without a timeout.
     fn until_told(&self, is: impl Fn(&T) -> bool) {
         let value = self.get();
         drop(self.changed.wait_while(value, |value| !is(value)).unwrap());
@@ -78,9 +81,9 @@ impl<T> Watched<T> {
             .changed
             .wait_timeout_while(value, PATIENCE, |value| !is(value))
             .unwrap();
-        // Without the lock: others would only see that it is poisoned.
+        // Release the lock first: a panic would poison it for the other threads.
         drop(value);
-        assert!(!late.timed_out(), "never came: {what}");
+        assert!(!late.timed_out(), "timed out waiting for: {what}");
     }
 }
 
@@ -117,7 +120,7 @@ impl TestClock {
         })
     }
 
-    /// Makes time pass.
+    /// Advances the clock.
     pub fn pass(&self, time: Duration) {
         self.state.change(|state| {
             state.passed += time;
@@ -131,17 +134,17 @@ impl TestClock {
         });
     }
 
-    /// Waits until somebody sleeps for this long.
+    /// Waits until something sleeps for exactly this long.
     #[track_caller]
     pub fn until_asleep(&self, length: Duration) {
-        let what = format!("somebody who sleeps for {length:?}");
+        let what = format!("a timer of {length:?}");
         self.state.until(&what, |state| {
             let mut asleep = state.asleep.iter();
             asleep.any(|sleeper| sleeper.length == length && sleeper.until > state.passed)
         });
     }
 
-    /// The same, and makes that time pass.
+    /// Waits for such a sleeper, then advances the clock by that time.
     #[track_caller]
     pub fn sleep_over(&self, time: Duration) {
         self.until_asleep(time);
@@ -212,7 +215,7 @@ impl Clock for ClockHandle {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     Media(u64, Quality, Scene),
-    /// An answer was given up before it came.
+    /// A request was dropped before it was answered.
     Dropped(u64),
     Audio {
         song: u64,
@@ -233,47 +236,47 @@ pub enum Halt {
     Over,
 }
 
-/// What the service does; everything by the number of the song.
+/// The state and behavior of the fake service, by song ID.
 #[derive(Default)]
 pub struct Shop {
     pub calls: Vec<Call>,
     files: HashMap<(u64, Quality), Arc<[u8]>>,
-    /// The next answers to a question for the address; then it works.
+    /// Errors for the next address requests. Later requests succeed.
     pub refuse: HashMap<u64, VecDeque<ErrorKind>>,
-    /// Answers nothing about these.
+    /// Address requests for these songs are not answered.
     pub held: HashSet<u64>,
-    /// The transfer stops here until that is changed.
+    /// The byte at which transfers stall until this is changed.
     pub stop_at: HashMap<u64, u64>,
-    /// The transfer breaks here, once for each.
+    /// The bytes at which transfers fail, once each.
     pub break_at: HashMap<u64, VecDeque<u64>>,
-    /// Addresses handed out up to this number do not work (any more).
+    /// Addresses up to this number have expired.
     pub expired: u64,
     pub offline: bool,
-    /// Address and digest of another file from now on.
+    /// New addresses for these songs come with the digest of a different file.
     pub replaced: HashSet<u64>,
     pub trial: Option<Trial>,
     pub duration: Option<Duration>,
     pub gain: Option<f32>,
-    /// Said of all files, whatever is true.
+    /// Reported as the size of all files, regardless of the real one.
     pub size: Option<u64>,
     addresses: u64,
-    /// Bytes given out, in the order they were.
+    /// The transferred byte ranges in order.
     pub given: Vec<(u64, Range<u64>)>,
-    /// Answers to questions for songs to roam and for the heartbeat mode. As
-    /// long as there are none, those wait.
+    /// Responses to requests for roaming and heartbeat songs. Requests wait while
+    /// there are none.
     pub roams: VecDeque<Result<Picks>>,
     pub hearts: VecDeque<Result<Picks>>,
-    /// The next answer for roaming stops where nothing can call it back any
-    /// more, and goes on when it is told to.
+    /// Blocks the next roaming response at a point where it can no longer be
+    /// canceled, until the test releases it.
     pub halt: Option<Arc<Watched<Halt>>>,
     pub refuse_dislike: Option<ErrorKind>,
-    /// Dislikes are not answered.
+    /// Dislikes are not answered while this is set.
     pub hold_dislikes: bool,
     pub reports: Vec<PlayReport>,
     pub refuse_reports: Option<ErrorKind>,
-    /// Reports are not answered.
+    /// Reports are not answered while this is set.
     pub hold_reports: bool,
-    /// Playlists that were played once more.
+    /// The playlists whose play count was increased.
     pub counted: Vec<u64>,
     wakers: Vec<Waker>,
 }
@@ -310,12 +313,12 @@ impl Shop {
 #[derive(Clone)]
 pub struct TestBackend(pub Arc<Watched<Shop>>);
 
-/// Loud enough to tell from others and from silence.
+/// The sample value of a song. Distinguishable from other songs and silence.
 pub fn level(song: u64) -> f32 {
     song as f32 * 0.02
 }
 
-/// A song of one constant sample, as a WAV file.
+/// A WAV file in which every sample has the same value.
 pub fn wav(level: f32, rate: u32, seconds: f64) -> Vec<u8> {
     let frames = (f64::from(rate) * seconds) as usize;
     let data = frames as u32 * 8;
@@ -324,7 +327,7 @@ pub fn wav(level: f32, rate: u32, seconds: f64) -> Vec<u8> {
     file.extend((36 + data).to_le_bytes());
     file.extend(b"WAVEfmt ");
     file.extend(16u32.to_le_bytes());
-    // Floating point, two channels.
+    // Format 3 (floating point), two channels.
     file.extend([3, 0, 2, 0]);
     file.extend(rate.to_le_bytes());
     file.extend((rate * 8).to_le_bytes());
@@ -352,7 +355,7 @@ impl TestBackend {
         Self(Arc::new(Watched::new(Shop::default())))
     }
 
-    /// Puts a song into the catalogue.
+    /// Adds a song to the catalog.
     pub fn sell(&self, song: u64, quality: Quality, file: Vec<u8>) {
         self.change(|shop| {
             shop.files.insert((song, quality), file.into());
@@ -367,7 +370,7 @@ impl TestBackend {
         })
     }
 
-    /// Waits for the song to be there in the way `ready` says.
+    /// Waits until `ready` returns a value.
     fn when<T: Send + 'static>(
         &self,
         ready: impl Fn(&mut Shop) -> Option<T> + Send + 'static,
@@ -402,7 +405,7 @@ impl Drop for Unanswered {
 }
 
 fn error(kind: ErrorKind) -> Error {
-    Error::new(kind, "as the test wants it")
+    Error::new(kind, "test error")
 }
 
 fn media(shop: &mut Shop, request: MediaRequest) -> Result<Media> {
@@ -508,7 +511,7 @@ impl Sound for TestBackend {
         let answer =
             self.when(move |shop| (!shop.held.contains(&song)).then(|| media(shop, request)));
         Box::pin(async move {
-            // All of it, not only the field that is set.
+            // Move the whole struct into the future, not only the field that is set.
             let mut unanswered = unanswered;
             let answer = answer.await;
             unanswered.answered = true;
@@ -558,7 +561,7 @@ impl Recommendations for TestBackend {
             let (answer, halt) = answer.await;
             if let Some(halt) = halt {
                 halt.change(|halt| *halt = Halt::Reached);
-                halt.until("the end of the halt", |halt| *halt == Halt::Over);
+                halt.until("the halt to end", |halt| *halt == Halt::Over);
             }
             answer
         })
@@ -629,10 +632,10 @@ impl Reporting for TestBackend {
 }
 
 fn unused<T>() -> T {
-    unreachable!("the player has no use for this")
+    unreachable!("not used by the player")
 }
 
-/// The number of whatever it is.
+/// The ID of any kind of track.
 pub fn number(track: Track) -> u64 {
     match track {
         Track::Song(id) => id.0,
@@ -645,24 +648,24 @@ pub fn number(track: Track) -> u64 {
 
 pub const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
-/// Samples after which it has gone silent.
+/// Number of zero samples after which the output counts as silent.
 const SILENCE: usize = 2 * BLOCK;
 
-/// A sound device that plays only as much as it is told to, and never before
-/// the decoders are ready.
+/// A sound device that plays only as much as the test allows, and only when the
+/// decoders are ready.
 pub struct Desk {
     pub sound: Watched<Heard>,
     state: Mutex<DeskState>,
-    /// Called after everything that was played. The engine and its decoders
-    /// look at that by the clock, for which this plays much too fast.
+    /// Called after every block. The engine and its decoders normally check the
+    /// progress at intervals, which is too slow for this device.
     pub on_played: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
 pub struct Heard {
-    /// The left channel, with the silence in between but not all of it.
+    /// The left channel. Long silences are shortened.
     pub samples: Vec<f32>,
-    /// Frames that were not silent, and how many there may be.
+    /// The number of non-silent frames played, and the maximum allowed.
     pub count: u64,
     pub allowed: u64,
 }
@@ -684,32 +687,32 @@ impl Desk {
         desk
     }
 
-    /// Lets it play for this long, beyond what it was allowed before.
+    /// Allows this much more audio to be played.
     pub fn allow(&self, time: Duration) {
         let frames = (time.as_secs_f64() * f64::from(RATE)) as u64;
         self.sound.change(|sound| sound.allowed += frames);
     }
 
-    /// Takes back what it was allowed and has not played yet.
+    /// Revokes what was allowed but has not been played yet.
     pub fn forbid(&self) {
         self.sound.change(|sound| sound.allowed = sound.count);
     }
 
-    /// The same, and waits until it has.
+    /// Allows this much more audio and waits until it has been played.
     #[track_caller]
     pub fn hear(&self, time: Duration) {
         self.allow(time);
         self.sound
-            .until("enough sound", |sound| sound.count >= sound.allowed);
+            .until("enough audio", |sound| sound.count >= sound.allowed);
     }
 
-    /// Whether it has played as much as it was allowed to.
+    /// Whether everything that was allowed has been played.
     pub fn is_done(&self) -> bool {
         let sound = self.sound.get();
         sound.count >= sound.allowed
     }
 
-    /// Waits until the last sound has faded away.
+    /// Waits until the output is silent.
     #[track_caller]
     pub fn until_silent(&self) {
         self.sound.until("silence", |sound| {
@@ -718,7 +721,7 @@ impl Desk {
         });
     }
 
-    /// What was heard from the first sound to the last.
+    /// The samples from the first non-silent one to the last.
     pub fn heard(&self) -> Vec<f32> {
         let samples = &self.sound.get().samples;
         let first = samples.iter().position(|sample| *sample != 0.0);
@@ -726,8 +729,8 @@ impl Desk {
         first.map_or(Vec::new(), |first| samples[first..=last.unwrap()].to_vec())
     }
 
-    /// The one that was played on is gone. The engine finds the others when it
-    /// needs one.
+    /// Replaces the devices and reports the current one as lost. The engine looks
+    /// up the new ones when it needs a device.
     pub fn set_devices(&self, devices: &[&str]) {
         let mut state = self.state.lock().unwrap();
         state.devices = devices.iter().map(|name| device(name)).collect();
@@ -789,7 +792,7 @@ impl Host for DeskHost {
             let mut block = [0.0; 2 * BLOCK];
             let mut silence = 0;
             while !stopped.load(Ordering::Relaxed) {
-                // Also takes in what the engine wants.
+                // This also processes pending engine commands.
                 let ready = renderer.is_ready(BLOCK);
                 desk.sound.until_told(|sound| {
                     sound.count < sound.allowed || stopped.load(Ordering::Relaxed)

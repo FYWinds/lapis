@@ -1,6 +1,6 @@
-//! What the pointer does with a line that stands for the time of a track: near
-//! it, it is told the time there; it takes hold of it, and seeks once it lets
-//! go.
+//! Pointer handling for a line that represents the time of a track. Near the
+//! line, a tooltip shows the time at the pointer. The line can be dragged, and
+//! seeks when it is released.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,34 +15,34 @@ use crate::{floating, format};
 
 pub(crate) type SeekHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
-/// Where it is dragged to, from 0 to 1, by whatever shows the same progress.
+/// Drag position from 0 to 1, shared by everything that shows the same progress.
 pub(crate) type Dragged = Rc<Cell<Option<f32>>>;
 
-/// What a moment of the track is called, for the tip that says its time.
+/// Returns the name of a position in the track, for the tooltip with its time.
 pub(crate) type Naming = Rc<dyn Fn(Duration) -> Option<SharedString>>;
 
-/// Where a line is, and which part of it is where.
+/// The geometry of a line.
 pub(crate) trait Course: Clone + 'static {
-    /// The part of it that is closest, from 0 to 1.
+    /// The nearest position on the line, from 0 to 1.
     fn fraction(&self, position: Point<Pixels>) -> f32;
 
-    /// Where a tip points at it.
+    /// The point that the tooltip for a position points at.
     fn point(&self, fraction: f32) -> Point<Pixels>;
 
-    /// Whether a pointer over one of its areas is close enough.
+    /// Whether the pointer is close enough, given that it is over an area.
     fn is_near(&self, _position: Point<Pixels>) -> bool {
         true
     }
 
-    /// Whether it shows where along it the pointer is.
+    /// Whether the line shows the pointer position, and is redrawn as it moves.
     const LIT: bool = false;
 }
 
-/// A level one, from the left end of `bounds` to the right.
+/// A horizontal line from the left end of `bounds` to the right.
 #[derive(Clone)]
 pub(crate) struct Straight {
     pub bounds: Bounds<Pixels>,
-    /// How far below their upper edge tips point.
+    /// Distance from the top of `bounds` to the point tooltips point at.
     pub tip: Pixels,
 }
 
@@ -58,10 +58,10 @@ impl Course for Straight {
     }
 }
 
-/// What is going on with a line, kept from one frame to the next.
+/// Pointer state of a line, kept between frames.
 #[derive(Clone, Default)]
 pub(crate) struct Grip {
-    /// Where along it the pointer is, while it is at it.
+    /// Position of the pointer along the line, while it is near.
     pub near: Dragged,
     pub dragged: Dragged,
 }
@@ -74,11 +74,11 @@ impl Grip {
 
 pub(crate) struct Scrub {
     pub grip: Grip,
-    /// Drawn again whenever something changes.
+    /// The view to redraw when something changes.
     pub view: EntityId,
-    /// Says the time where the pointer is.
+    /// Shows the time at the pointer.
     pub tip: Option<TimeTip>,
-    /// Goes there with a press, for the keys to go on from it.
+    /// Gets the focus on a press, so that the keyboard can continue from there.
     pub focus: Option<FocusHandle>,
     pub on_seek: SeekHandler,
 }
@@ -102,8 +102,8 @@ impl TimeTip {
 }
 
 impl Scrub {
-    /// Follows the pointer until the next frame. It begins in `areas`, and goes
-    /// on anywhere. Only while painting.
+    /// Handles the pointer until the next frame. A drag begins in `areas` and
+    /// continues anywhere. Only call this while painting.
     pub fn listen<C: Course>(self, course: C, areas: Rc<[Hitbox]>, window: &mut Window) {
         for area in areas.iter() {
             window.set_cursor_style(CursorStyle::PointingHand, area);
@@ -141,7 +141,7 @@ impl Scrub {
                 }
                 let before = (near.get(), dragged.get());
                 let is_held = event.pressed_button == Some(MouseButton::Left);
-                // Without the button it was let go outside of the window.
+                // The button may have been released outside the window.
                 dragged
                     .set((before.1.filter(|_| is_held)).map(|_| course.fraction(event.position)));
                 near.set(near_at(event.position, window));

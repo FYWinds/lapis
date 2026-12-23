@@ -1,4 +1,4 @@
-//! Where else the account is signed in.
+//! The devices on which the account is signed in.
 
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use crate::{
 };
 
 const SIGNED_IN: &str = "1";
-/// Asks for a code from a text message.
+/// The service requires a code from a text message.
 const CODE_WANTED: i64 = 401;
 
 #[derive(Deserialize)]
@@ -65,7 +65,7 @@ struct DeviceRecord {
 }
 
 impl DeviceRecord {
-    /// The list also has devices that were signed out.
+    /// The list also contains devices that have been signed out.
     fn is_signed_in(&self) -> bool {
         self.if_login_device
             || self
@@ -122,7 +122,7 @@ impl Client {
 
     pub(super) async fn remove_device(self: Arc<Self>, device: DeviceKey) -> Result<()> {
         if *device.0 == *self.state().device.identity.device_id {
-            let detail = "this is the device itself; signing out is what it takes";
+            let detail = "this is the current device; sign out instead";
             return Err(Error::new(ErrorKind::Refused, detail));
         }
         let request = Request::new(
