@@ -30,13 +30,11 @@ mod words;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use async_channel::Receiver;
-use gpui::{
-    App, AppContext as _, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size,
-};
+use gpui::{App, AppContext as _, TitlebarOptions, WindowHandle, WindowOptions};
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{keys, logs, looks, scale};
+use app::{keys, logs, looks, place, scale};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance};
@@ -89,10 +87,9 @@ fn main() {
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
     let settings = ground.preferences().get();
     let is_hidden = desktop::starts_hidden(&settings);
-    let chosen_scale = settings.appearance.scale;
     looks::init(&settings.appearance, cx);
     seams::init(&source, cx);
-    keys::bind(settings, cx);
+    keys::bind(settings.clone(), cx);
 
     desktop::identify(cx);
     cx.on_window_closed(|cx, _| {
@@ -103,14 +100,13 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     .detach();
 
     let route = seams::saved_route(&source, cx).unwrap_or_default();
-    let bounds = seams::saved_bounds(cx);
-    let scale = scale::begin(chosen_scale, bounds.as_ref(), cx);
-    let bounds = bounds.unwrap_or_else(|| {
-        let size = scale.outside(size(px(1180.), px(760.)));
-        WindowBounds::centered(None, size, cx)
-    });
+    let saved = settings.remembered.main_window.as_ref();
+    let screen = place::screen(saved, cx);
+    let room = screen.as_ref().map(|it| it.visible_bounds().size);
+    let scale = scale::begin(settings.appearance.scale, room, cx);
     let options = WindowOptions {
-        window_bounds: Some(bounds),
+        window_bounds: Some(place::first(saved, screen.as_ref(), scale, cx)),
+        display_id: screen.map(|it| it.id()),
         window_min_size: Some(scale.outside(scale::LEAST)),
         show: !is_hidden,
         // The shell draws the title bar.

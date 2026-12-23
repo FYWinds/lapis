@@ -3,7 +3,7 @@
 //! the mini player and the menu of the icon follow. The lyrics on the desktop do
 //! not: they are no part of the interface, and have a size of their own.
 
-use gpui::{App, Bounds, Global, Pixels, Size, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, Global, Pixels, Size, Window, point, px, size};
 use lapis_ui::{ShownToast, Toast, show_toast};
 
 use crate::services::services;
@@ -78,16 +78,10 @@ pub fn now(cx: &App) -> Scale {
     *cx.global()
 }
 
-/// Call before there is any window. `saved` is where the main window will be, if
-/// that is known.
-pub fn begin(chosen: u8, saved: Option<&WindowBounds>, cx: &mut App) -> Scale {
-    let there = saved.and_then(|saved| {
-        let middle = saved.get_bounds().center();
-        let mut screens = cx.displays().into_iter();
-        screens.find(|screen| screen.bounds().contains(&middle))
-    });
-    let screen = there.or_else(|| cx.primary_display());
-    let scale = Scale::on(screen.map_or(LEAST, |it| it.visible_bounds().size), chosen);
+/// Call before there is any window. `room` is what the main window can have of
+/// its screen.
+pub fn begin(chosen: u8, room: Option<Size<Pixels>>, cx: &mut App) -> Scale {
+    let scale = Scale::on(room.unwrap_or(LEAST), chosen);
     cx.set_global(scale);
     scale
 }

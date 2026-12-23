@@ -145,6 +145,7 @@ fn unusual() -> Settings {
                 width: 1180.0,
                 height: 760.0,
                 maximized: true,
+                screen: "4f2c".into(),
             }),
             sidebar_width: 250.5,
             horizontal_lyrics: Some(LyricsPlace {

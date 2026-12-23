@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use async_channel::Receiver;
-use gpui::{App, Empty, Task, Window, WindowBounds, WindowOptions};
+use gpui::{App, Empty, Pixels, Task, Window, WindowOptions, px};
 use lapis_experiments::{Experiments, registry};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
@@ -26,10 +26,6 @@ pub fn saved_route(_: &Source, _: &App) -> Option<Route> {
     None
 }
 
-pub fn saved_bounds(_: &App) -> Option<WindowBounds> {
-    None
-}
-
 pub fn set_route(_: Route, _: &mut App) {}
 
 pub fn window_options(options: WindowOptions, _: &App) -> WindowOptions {
@@ -40,7 +36,10 @@ pub fn attach_main_window(_: &mut Window, _: &mut App) {}
 
 pub fn name_window(_: &'static str, _: &Window, _: &mut App) {}
 
-pub fn keep_frame(_: &Window, _: &mut App) {}
+/// How much wider the main window is than the user has made it.
+pub fn added_width(_: &Window, _: &App) -> Pixels {
+    px(0.)
+}
 
 pub fn begin_frame(_: &Window, _: &mut App) {}
 

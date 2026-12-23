@@ -41,7 +41,7 @@ use self::{
     toast::Press,
     window::Handle,
 };
-use crate::app::{looks, scale};
+use crate::app::{looks, place, scale};
 use crate::data::artwork;
 use crate::playing::{
     now::{self, Now},
@@ -158,7 +158,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
-        seams::keep_frame(window, cx);
+        place::keep(window, cx);
         let hides = hides_on_close(cx);
         if hides {
             hide(cx);

@@ -620,8 +620,9 @@ group! {
 }
 
 record! {
-    /// In the units of the window system. The screen it was on may be gone, or
-    /// smaller now: whoever opens the window has to see to that.
+    /// In the units of the window system, which are of another length on every
+    /// screen. That may be gone, or smaller now: whoever opens the window has to
+    /// see to that.
     MainWindow {
         x: f32,
         y: f32,
@@ -629,6 +630,8 @@ record! {
         height: f32,
         /// The numbers are what it goes back to then.
         maximized: bool,
+        /// The system's name for it.
+        screen: Arc<str>,
     }
 }
 

@@ -21,8 +21,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, BorderStyle, Bounds, Entity, Global, IntoElement, KeyBinding, Pixels,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, outline, point,
+    AnyWindowHandle, App, BorderStyle, Entity, Global, IntoElement, KeyBinding, Pixels,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, outline,
     prelude::*, px, rems, size,
 };
 use gpui_base::Root;
@@ -264,18 +264,6 @@ pub fn saved_route(cx: &App) -> Option<String> {
     cx.global::<DevTools>().state.route.clone()
 }
 
-/// The frame the main window had when the last run ended.
-pub fn saved_window_bounds(cx: &App) -> Option<WindowBounds> {
-    let state = &cx.global::<DevTools>().state;
-    let [x, y, width, height] = state.window?;
-    let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
-    Some(if state.maximized {
-        WindowBounds::Maximized(bounds)
-    } else {
-        WindowBounds::Windowed(bounds)
-    })
-}
-
 /// Remembers the page the app is showing.
 pub fn set_route(cx: &mut App, route: &str) {
     let dev = cx.global_mut::<DevTools>();
@@ -296,28 +284,13 @@ pub fn name_window(name: &'static str, window: &Window, cx: &mut App) {
     windows.push((name, window.window_handle()));
 }
 
-/// Remembers the frame of the main window. Call when that closes.
-pub fn keep_frame(window: &Window, cx: &mut App) {
-    let (bounds, maximized) = match window.window_bounds() {
-        WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
-        WindowBounds::Maximized(bounds) => (bounds, true),
-    };
-    let dev = cx.global_mut::<DevTools>();
-    // The window was widened to make room for the pick tool's panel.
-    let panel = if dev.picker_open && !maximized {
-        // The frame is measured in pixels of the system.
-        picker_width(window) * (window.scale_factor() / window.display_scale_factor())
-    } else {
-        px(0.)
-    };
-    dev.state.window = Some([
-        bounds.origin.x.as_f32(),
-        bounds.origin.y.as_f32(),
-        (bounds.size.width - panel).as_f32(),
-        bounds.size.height.as_f32(),
-    ]);
-    dev.state.maximized = maximized;
-    dev.save_state();
+/// How much of its width the main window has for the panel of the pick tool, in
+/// pixels of the system. It was widened by that, unless it is maximized.
+pub fn added_width(window: &Window, cx: &App) -> Pixels {
+    if !cx.global::<DevTools>().picker_open {
+        return px(0.);
+    }
+    picker_width(window) * (window.scale_factor() / window.display_scale_factor())
 }
 
 /// Whether nothing may come to the front: a tool looks at the windows while

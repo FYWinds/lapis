@@ -12,10 +12,6 @@ use serde::{Deserialize, Serialize};
 pub struct DevState {
     /// The page that was open.
     pub route: Option<String>,
-    /// Frame of the main window, `[x, y, width, height]` in logical pixels of
-    /// the system, whatever the scale of the interface.
-    pub window: Option<[f32; 4]>,
-    pub maximized: bool,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
     /// What was chosen of what the app offers.
@@ -56,8 +52,6 @@ mod tests {
             .join("state.json");
         let state = DevState {
             route: Some("playlist".into()),
-            window: Some([120., 80., 1180., 760.]),
-            maximized: true,
             flags: BTreeMap::from([("component-outlines".into(), true)]),
             choices: BTreeMap::from([("scene".into(), "empty".into())]),
         };
@@ -83,10 +77,14 @@ mod tests {
             DevState::default()
         );
 
-        // A file from a build that knew fewer fields.
-        std::fs::write(dir.join("old.json"), r#"{"route":"gallery"}"#).unwrap();
+        // A file from a build that knew other fields.
+        std::fs::write(
+            dir.join("old.json"),
+            r#"{"route":"gallery","maximized":true}"#,
+        )
+        .unwrap();
         let old = DevState::load(&dir.join("old.json"));
         assert_eq!(old.route.as_deref(), Some("gallery"));
-        assert_eq!(old.window, None);
+        assert_eq!(old.flags, BTreeMap::new());
     }
 }
