@@ -116,6 +116,7 @@ pub fn song(id: SongId) -> Option<Song> {
         number: 1 + number as u32,
         released_at: Some(1_700_000_000_000),
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     })
 }
