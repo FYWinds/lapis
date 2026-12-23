@@ -42,6 +42,7 @@ fn a_note_has_the_fields_of_the_service_in_its_order() {
         number: 3,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     };
     let vectors: Value = serde_json::from_str(include_str!("../../testdata/tags.json")).unwrap();

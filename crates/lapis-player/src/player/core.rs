@@ -621,21 +621,31 @@ impl Core {
     /// its quiet songs. `None` if it plays on its own, or not all of the others
     /// are known.
     fn album_loudness(&self, track: Track) -> Option<Loudness> {
-        let files = self.fetcher.files.as_ref()?;
         let songs = self.album_around(track).iter();
         let mut songs = songs.filter(|song| !self.queue.is_blocked(**song));
-        let first = files.loudness(*songs.next()?)?;
-        let second = files.loudness(*songs.next()?)?;
+        let first = self.known_loudness(*songs.next()?)?;
+        let second = self.known_loudness(*songs.next()?)?;
         let louder = |one: Loudness, other: Loudness| Loudness {
             integrated: one.integrated.max(other.integrated),
             peak: one.peak.zip(other.peak).map(|(one, other)| one.max(other)),
         };
         let loudest = songs.try_fold(louder(first, second), |loudest, song| {
-            Some(louder(loudest, files.loudness(*song)?))
+            Some(louder(loudest, self.known_loudness(*song)?))
         })?;
         Some(Loudness {
             integrated: loudest.integrated - LOUDEST,
             ..loudest
+        })
+    }
+
+    /// Of a track that need not have been played: as its file was measured, or
+    /// else as the catalogue says it.
+    fn known_loudness(&self, track: Track) -> Option<Loudness> {
+        let files = self.fetcher.files.as_ref();
+        files.and_then(|files| files.loudness(track)).or_else(|| {
+            let integrated = self.knowledge.detail(track)?.loudness?;
+            let peak = None;
+            Some(Loudness { integrated, peak })
         })
     }
 }

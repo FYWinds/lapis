@@ -352,6 +352,7 @@ pub fn song(id: SongId) -> Option<Song> {
         number: 1 + (dice >> 50) as u32 % 12,
         released_at: Some(1_700_000_000_000 - (album * 31) as i64 * DAY),
         in_cloud: dice % 23 == 5,
+        loudness: None,
         access: Access {
             best,
             hears,

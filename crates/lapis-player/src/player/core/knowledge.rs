@@ -10,6 +10,8 @@ pub(super) struct Knowledge {
 pub(super) struct Detail {
     pub album: AlbumRef,
     pub duration: Duration,
+    /// In LUFS, as the catalogue says it.
+    pub loudness: Option<f32>,
     play: Playability,
     stand_in: Option<SongId>,
     /// The best quality that the service gives this account.
@@ -28,6 +30,7 @@ impl Knowledge {
         let detail = Detail {
             album: song.album.clone(),
             duration: song.duration,
+            loudness: song.loudness.map(|loudness| f32::from(loudness) / 100.0),
             play: song.access.play,
             stand_in: song.access.stand_in,
             hears: song.access.hears,

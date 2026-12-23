@@ -120,6 +120,7 @@ impl From<&Episode> for Entry {
             number: 0,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         };
         Self {
@@ -542,6 +543,7 @@ mod tests {
             number: 1,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         })
     }

@@ -81,6 +81,10 @@ pub struct Song {
     /// The user keeps a file of it in the cloud drive.
     #[serde(default)]
     pub in_cloud: bool,
+    /// How loud the recording is as a whole, in hundredths of a LUFS. Known for
+    /// most songs of the catalogue.
+    #[serde(default)]
+    pub loudness: Option<i16>,
     pub access: Access,
 }
 

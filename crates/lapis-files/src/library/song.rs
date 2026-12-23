@@ -93,6 +93,7 @@ impl LocalSong {
             number: tags.number,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         }
     }

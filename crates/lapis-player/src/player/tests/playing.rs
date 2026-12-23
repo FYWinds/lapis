@@ -289,6 +289,37 @@ fn songs_fade_over_unless_they_are_of_one_album() {
     assert!(is_mixed(true, [0, 0]));
 }
 
+/// The catalogue tells before any of them is asked for.
+#[test]
+fn an_album_of_the_service_keeps_its_loud_and_quiet_songs() {
+    for (second, expected) in [(Some(-1800), [-4.0, -4.0]), (None, [-6.0, -6.0])] {
+        let rig = Setup {
+            settings: Settings::default(),
+            ..Setup::default()
+        }
+        .start();
+        rig.sell(1..=2, 2.0);
+        rig.backend.change(|shop| shop.gain = Some(-8.0));
+        let song = |id, loudness| Song {
+            loudness,
+            ..details(id, 7)
+        };
+        rig.player.learn(&[song(1, Some(-1000)), song(2, second)]);
+        rig.player.set_mode(PlayMode::Sequence);
+        rig.play(1..=2);
+        rig.until_next_is(2);
+        rig.desk.allow(Duration::from_secs(60));
+        rig.until_state(PlayState::Paused);
+        let heard = rig.desk.heard();
+        let turned = [1, 2].map(|song: u64| {
+            let sample = heard[(2 * song as usize - 1) * RATE as usize];
+            20.0 * (sample / level(song)).log10()
+        });
+        let is_near = |(one, other): (&f32, &f32)| (one - other).abs() < 0.05;
+        assert!(turned.iter().zip(&expected).all(is_near), "{turned:?}");
+    }
+}
+
 #[test]
 fn a_fade_when_skipping_lets_the_old_song_go_on_until_the_new_one_is_there() {
     let rig = Rig::with_songs(1..=2);

@@ -149,6 +149,7 @@ pub fn song(id: u64, title: &str) -> Song {
         number: 3,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     }
 }
