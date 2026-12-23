@@ -18,14 +18,6 @@ impl Core {
         self.next.as_ref().is_some_and(is_open)
     }
 
-    /// The engine has opened the current track and is at it.
-    pub fn is_open(&self) -> bool {
-        let Some(load) = self.load().filter(|load| is_open(load)) else {
-            return false;
-        };
-        self.engine.position().map(|position| position.track) == load.id()
-    }
-
     pub fn is_complete(&self) -> bool {
         self.load().is_some_and(Load::is_complete)
     }
@@ -66,18 +58,23 @@ impl Core {
         known.map(|loudness| loudness.integrated).collect()
     }
 
-    pub fn is_next_broken(&self) -> bool {
-        let next = self.next.as_ref();
-        next.is_some_and(|next| matches!(next.stage, load::Stage::Broken))
-    }
-
     /// A failure is shown and the next track about to start.
     pub fn is_skipping(&self) -> bool {
         self.jobs.contains_key(&Errand::Skip)
     }
 
+    /// Makes the engine take in at once what the output did, and its decoders how
+    /// much was played.
+    pub fn nudge_engine(&self) {
+        self.engine.set_speed(self.speed());
+    }
+
     pub fn engine_is_silent(&self) -> bool {
         self.engine_state == State::Stopped
+    }
+
+    pub fn engine_is_paused(&self) -> bool {
+        self.engine_state == State::Paused
     }
 }
 

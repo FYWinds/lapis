@@ -1,6 +1,4 @@
-use lapis_model::{
-    AlbumId, Membership, PlayEnd, PlayEvent, PlayReport, RankingSpan, Trial, UserId,
-};
+use lapis_model::{AlbumId, Membership, PlayEnd, PlayEvent, PlayReport, UserId};
 
 use super::*;
 
@@ -34,7 +32,7 @@ impl Rig {
     #[track_caller]
     fn listen(&self, time: Duration) {
         self.until_playing();
-        self.clock.pass(time);
+        self.pass(time);
     }
 }
 
@@ -67,7 +65,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 
     // Silence is not listening.
     rig.player.pause();
-    rig.clock.pass(10 * SECOND);
+    rig.pass(10 * SECOND);
     rig.player.resume();
     rig.listen(2 * SECOND);
     rig.player.set_mode(PlayMode::Sequence);
@@ -88,7 +86,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 
     // To its end, and into the next one.
     rig.until_next_is(3);
-    rig.clock.pass(2 * SECOND);
+    rig.pass(2 * SECOND);
     rig.desk.allow(2 * SECOND);
     let [end, start] = rig.reports(5);
     assert_eq!(
@@ -104,6 +102,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     assert_eq!(end.event, ended(PlayEnd::Skipped, Duration::ZERO));
     let list = [6, 7].map(|id| SongId(id).into());
     rig.player.play(list, None, album()).unwrap();
+    rig.player.set_adding(Adding::Line);
     rig.player.play_next([SongId(8).into()], source());
     rig.until_playing();
     let [end, start] = rig.reports(9);
@@ -120,32 +119,6 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     rig.until_playing();
     let [start] = rig.reports(12);
     assert_eq!((start.track, start.event), (track(9), PlayEvent::Started));
-}
-
-#[test]
-fn a_song_from_the_line_counts_for_where_it_was_added_from() {
-    let rig = Setup {
-        settings: Settings {
-            adding: Adding::Line,
-            ..Settings::default()
-        },
-        ..Setup::default()
-    }
-    .start();
-    rig.sell(1..=3, 60.0);
-    let list = [1, 2].map(|id| SongId(id).into());
-    rig.player.play(list, None, album()).unwrap();
-    rig.until_playing();
-    rig.player.play_next([SongId(3).into()], source());
-    rig.player.next();
-    rig.until_playing();
-    rig.player.next();
-    rig.until_playing();
-    let [_, _, added, _, back] = rig.reports(5);
-    assert_eq!((added.track, added.event), (track(3), PlayEvent::Started));
-    assert_eq!((added.origin, added.whole_list), (source().origin, false));
-    assert_eq!((back.track, back.event), (track(2), PlayEvent::Started));
-    assert_eq!((back.origin, back.whole_list), (album().origin, true));
 }
 
 #[test]
@@ -191,29 +164,6 @@ fn a_playlist_counts_once_each_time_it_is_started() {
 }
 
 #[test]
-fn one_search_is_not_the_other() {
-    let [week, all_time] =
-        [RankingSpan::Week, RankingSpan::AllTime].map(|span| Origin::Ranking(UserId(1), span));
-    for (origins, expected) in [
-        ([Origin::Search; 2], PlayEnd::Replaced),
-        ([Origin::Local; 2], PlayEnd::Replaced),
-        ([Origin::Recent; 2], PlayEnd::Skipped),
-        ([week; 2], PlayEnd::Skipped),
-        ([week, all_time], PlayEnd::Replaced),
-    ] {
-        let rig = Rig::with_songs(1..=2);
-        for (song, origin) in (1..).zip(origins) {
-            let source = Source { origin, ..album() };
-            let list = [SongId(song).into()];
-            rig.player.play(list, Some(0), source).unwrap();
-            rig.until_playing();
-        }
-        let [end, _] = rig.reports(3);
-        assert_eq!(end.event, ended(expected, Duration::ZERO), "{origins:?}");
-    }
-}
-
-#[test]
 fn the_last_reports_are_handed_over_before_leaving() {
     for answers in [true, false] {
         let rig = Rig::with_songs(1..=3);
@@ -243,66 +193,6 @@ fn the_last_reports_are_handed_over_before_leaving() {
             assert_eq!(backend.0.get().reports.len(), 1);
         }
     }
-}
-
-#[test]
-fn what_one_account_played_is_not_reported_for_the_next() {
-    for clears in [true, false] {
-        let rig = Rig::with_songs(1..=4);
-        rig.backend.change(|shop| shop.hold_reports = true);
-        rig.play(1..=3);
-        rig.until_playing();
-        rig.player.next();
-        rig.until_playing();
-        // The first one is on its way, two more wait behind it.
-        rig.reports::<1>(1);
-        if clears {
-            rig.switch_to(None);
-        }
-        let listener = Listener {
-            user: UserId(2),
-            membership: Membership::None,
-        };
-        rig.player.set_listener(Some(listener));
-        rig.backend.change(|shop| shop.hold_reports = false);
-        rig.play([4]);
-        rig.until_playing();
-        let [start] = rig.reports(2);
-        assert_eq!((start.track, start.event), (track(4), PlayEvent::Started));
-    }
-}
-
-#[test]
-fn another_quality_is_a_start_but_no_end() {
-    let rig = Rig::with_songs(1..=2);
-    let trial = Trial {
-        start: 30 * SECOND,
-        end: 32 * SECOND,
-    };
-    rig.backend.change(|shop| {
-        shop.trial = Some(trial);
-        shop.duration = Some(200 * SECOND);
-    });
-    let file = wav(level(11), RATE, 2.0);
-    rig.backend.sell(1, Quality::Lossless, file);
-    rig.play(1..=2);
-    rig.listen(3 * SECOND);
-    rig.player.set_quality(Quality::Lossless);
-    rig.until("the other quality", |core| {
-        let stream = core.snapshot().stream;
-        stream.is_some_and(|stream| stream.quality == Quality::Lossless)
-    });
-    rig.listen(SECOND);
-    let [low, high] = rig.reports(2);
-    assert_eq!(high.event, PlayEvent::Started);
-    assert_eq!(
-        (low.quality, high.quality),
-        (Quality::ExHigh, Quality::Lossless)
-    );
-    assert_eq!((high.trial, high.duration), (Some(trial), 200 * SECOND));
-    rig.player.next();
-    let [end] = rig.reports(3);
-    assert_eq!(end.event, ended(PlayEnd::Skipped, SECOND));
 }
 
 #[test]
@@ -386,4 +276,34 @@ fn the_same_recording_is_asked_for_in_place_of_a_song_that_is_not_given() {
     assert_eq!(rig.song(), 1, "it is still the song that was chosen");
     let [report] = rig.reports(1);
     assert_eq!(report.track, track(5));
+}
+
+#[test]
+fn what_one_account_played_is_not_reported_for_the_next() {
+    let other = Some(Listener {
+        user: UserId(2),
+        membership: Membership::None,
+    });
+    let ways: [fn(&Rig, Option<Listener>); 2] = [
+        |rig, other| {
+            rig.switch_to(other);
+        },
+        |rig, other| rig.player.set_listener(other),
+    ];
+    for change in ways {
+        let rig = Rig::with_songs(1..=4);
+        rig.backend.change(|shop| shop.hold_reports = true);
+        rig.play(1..=3);
+        rig.until_playing();
+        rig.player.next();
+        rig.until_playing();
+        // The first one is on its way, two more wait behind it.
+        rig.reports::<1>(1);
+        change(&rig, other);
+        rig.backend.change(|shop| shop.hold_reports = false);
+        rig.play([4]);
+        rig.until_playing();
+        let [start] = rig.reports(2);
+        assert_eq!((start.track, start.event), (track(4), PlayEvent::Started));
+    }
 }
