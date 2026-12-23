@@ -10,10 +10,12 @@ mod preview;
 mod quality;
 mod record;
 mod stone;
+mod wall;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_lite::FutureExt as _;
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, Effect, Entity, EventEmitter, FontWeight,
     IntoElement, Pixels, Render, RenderImage, SharedString, Size, Subscription, Task, Window,
@@ -273,7 +275,8 @@ impl Tour {
         };
         let stone = cx.background_spawn(async { stone::load() });
         let pictures = cx.background_spawn(async { Pictures::draw() });
-        let mut changed = services(cx).engine.local().watch();
+        let engine = &services(cx).engine;
+        let (mut own, mut downloads) = (engine.local().watch(), engine.downloads().watch());
         let official = services(cx).engine.official_folder();
         cx.on_release(|this, cx| this.let_go(cx)).detach();
         Self {
@@ -328,7 +331,9 @@ impl Tour {
                         this.folders.follow(cx);
                         cx.notify();
                     };
-                    while changed.changed().await && this.update(cx, follow).is_ok() {}
+                    while (own.changed().or(downloads.changed())).await
+                        && this.update(cx, follow).is_ok()
+                    {}
                 }),
             ],
             code,
@@ -342,6 +347,7 @@ impl Tour {
         for picture in stone.into_iter().chain(pictures.into_iter().flatten()) {
             cx.drop_image(picture, None);
         }
+        self.folders.wall.let_go(cx);
     }
 
     fn user(cx: &App) -> Option<&Account> {
