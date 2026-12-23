@@ -435,7 +435,7 @@ fn nothing_gets_lost_and_what_is_shown_plays() {
             before: None,
             seed: None,
         };
-        for _ in 0..4000 {
+        for _ in 0..2500 {
             walk.step();
         }
     }

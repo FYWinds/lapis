@@ -158,11 +158,10 @@ fn what_arrives_damaged_is_not_kept() {
     drop(rig);
     assert_eq!(files(&dir, "audio").len(), 0);
     // A decoder may have held on to it for a moment.
-    let start = std::time::Instant::now();
-    while !files(&dir, "part").is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(20));
-        thread::yield_now();
-    }
+    until(
+        || files(&dir, "part").is_empty(),
+        || "the end of the part".into(),
+    );
     assert_eq!(files(&dir, "audio").len(), 0);
 }
 

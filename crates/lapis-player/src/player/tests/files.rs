@@ -386,19 +386,19 @@ fn everything_heard_is_told_to_the_statistics() {
     let list = [file(1).into(), file(2).into(), track(3).into()];
     rig.player.play(list, Some(0), library()).unwrap();
     rig.until_playing();
-    rig.clock.pass(second);
+    rig.pass(second);
     rig.player.next();
     rig.until_playing();
-    rig.clock.pass(2 * second);
+    rig.pass(2 * second);
     rig.player.next();
     assert_eq!(heard(), [told(file(1), 1), told(track(55), 2)]);
 
     // In another quality it is still the same play.
     rig.until_playing();
-    rig.clock.pass(3 * second);
+    rig.pass(3 * second);
     rig.player.set_quality(Quality::HiRes);
     rig.until("the answer", |core| !core.is_switching());
-    rig.clock.pass(second);
+    rig.pass(second);
     // Whoever signs in takes over the rest.
     let listener = Listener {
         user: UserId(1),
@@ -406,7 +406,7 @@ fn everything_heard_is_told_to_the_statistics() {
     };
     rig.player.set_listener(Some(listener));
     assert_eq!(heard()[2..], [told(track(3), 4)]);
-    rig.clock.pass(5 * second);
+    rig.pass(5 * second);
     let backend = rig.backend.clone();
     let reports = backend.0.get().reports.len();
     drop(rig);

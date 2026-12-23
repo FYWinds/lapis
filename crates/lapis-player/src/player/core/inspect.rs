@@ -63,6 +63,12 @@ impl Core {
         self.jobs.contains_key(&Errand::Skip)
     }
 
+    /// Makes the engine take in at once what the output did, and its decoders how
+    /// much was played.
+    pub fn nudge_engine(&self) {
+        self.engine.set_speed(self.speed());
+    }
+
     pub fn engine_is_silent(&self) -> bool {
         self.engine_state == State::Stopped
     }

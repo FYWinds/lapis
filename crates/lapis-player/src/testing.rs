@@ -5,7 +5,7 @@ use std::{
     ops::Range,
     pin::Pin,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Waker},
@@ -26,6 +26,20 @@ use crate::{cache::digest, clock::Clock};
 
 /// Long enough for a busy machine. Only waited for when a test fails.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Between two looks at something that nobody tells about.
+const LOOK: Duration = Duration::from_micros(200);
+
+/// Waits for what nobody tells about: what the engine and the disk do on threads
+/// of their own. Looks at it again and again; the time it takes is that of the
+/// work and not that of the waiting.
+#[track_caller]
+pub fn until(mut is: impl FnMut() -> bool, what: impl FnOnce() -> String) {
+    let start = Instant::now();
+    while !is() {
+        assert!(start.elapsed() < PATIENCE, "never came: {}", what());
+        sleep(LOOK);
+    }
+}
 
 /// A value that can be waited for.
 pub struct Watched<T> {
@@ -49,6 +63,12 @@ impl<T> Watched<T> {
         let result = change(&mut self.get());
         self.changed.notify_all();
         result
+    }
+
+    /// As long as it takes.
+    fn until_told(&self, is: impl Fn(&T) -> bool) {
+        let value = self.get();
+        drop(self.changed.wait_while(value, |value| !is(value)).unwrap());
     }
 
     #[track_caller]
@@ -206,6 +226,13 @@ pub enum Call {
     Undone(u64, Arc<str>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Halt {
+    Awaited,
+    Reached,
+    Over,
+}
+
 /// What the service does; everything by the number of the song.
 #[derive(Default)]
 pub struct Shop {
@@ -236,6 +263,9 @@ pub struct Shop {
     /// long as there are none, those wait.
     pub roams: VecDeque<Result<Picks>>,
     pub hearts: VecDeque<Result<Picks>>,
+    /// The next answer for roaming stops where nothing can call it back any
+    /// more, and goes on when it is told to.
+    pub halt: Option<Arc<Watched<Halt>>>,
     pub refuse_dislike: Option<ErrorKind>,
     /// Dislikes are not answered.
     pub hold_dislikes: bool,
@@ -523,7 +553,15 @@ impl Recommendations for TestBackend {
     fn roam(&self, like: Vec<SongId>) -> Answer<Picks> {
         let like = like.into_iter().map(|song| song.0).collect();
         self.change(|shop| shop.calls.push(Call::Roam(like)));
-        Box::pin(self.when(|shop| shop.roams.pop_front()))
+        let answer = self.when(|shop| Some((shop.roams.pop_front()?, shop.halt.take())));
+        Box::pin(async {
+            let (answer, halt) = answer.await;
+            if let Some(halt) = halt {
+                halt.change(|halt| *halt = Halt::Reached);
+                halt.until("the end of the halt", |halt| *halt == Halt::Over);
+            }
+            answer
+        })
     }
 
     fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
@@ -607,17 +645,22 @@ pub fn number(track: Track) -> u64 {
 
 pub const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
+/// Samples after which it has gone silent.
+const SILENCE: usize = 2 * BLOCK;
 
 /// A sound device that plays only as much as it is told to, and never before
 /// the decoders are ready.
 pub struct Desk {
     pub sound: Watched<Heard>,
     state: Mutex<DeskState>,
+    /// Called after everything that was played. The engine and its decoders
+    /// look at that by the clock, for which this plays much too fast.
+    pub on_played: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
 pub struct Heard {
-    /// The left channel, silence included.
+    /// The left channel, with the silence in between but not all of it.
     pub samples: Vec<f32>,
     /// Frames that were not silent, and how many there may be.
     pub count: u64,
@@ -627,7 +670,6 @@ pub struct Heard {
 #[derive(Default)]
 struct DeskState {
     devices: Vec<Device>,
-    changed: Option<Box<dyn Fn() + Send + Sync>>,
     lost: Option<Box<dyn Fn() + Send>>,
 }
 
@@ -636,6 +678,7 @@ impl Desk {
         let desk = Arc::new(Self {
             sound: Watched::new(Heard::default()),
             state: Mutex::default(),
+            on_played: OnceLock::new(),
         });
         desk.state.lock().unwrap().devices = devices.iter().map(|name| device(name)).collect();
         desk
@@ -670,7 +713,7 @@ impl Desk {
     #[track_caller]
     pub fn until_silent(&self) {
         self.sound.until("silence", |sound| {
-            let last = sound.samples.last_chunk::<1000>();
+            let last = sound.samples.last_chunk::<SILENCE>();
             last.is_some_and(|last| last.iter().all(|sample| *sample == 0.0))
         });
     }
@@ -683,14 +726,13 @@ impl Desk {
         first.map_or(Vec::new(), |first| samples[first..=last.unwrap()].to_vec())
     }
 
+    /// The one that was played on is gone. The engine finds the others when it
+    /// needs one.
     pub fn set_devices(&self, devices: &[&str]) {
         let mut state = self.state.lock().unwrap();
         state.devices = devices.iter().map(|name| device(name)).collect();
         if let Some(lost) = state.lost.take() {
             lost();
-        }
-        if let Some(changed) = &state.changed {
-            changed();
         }
     }
 }
@@ -710,6 +752,7 @@ fn device(name: &str) -> Device {
 pub struct DeskHost(pub Arc<Desk>);
 
 struct DeskStream {
+    desk: Arc<Desk>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -718,7 +761,9 @@ impl audio::Stream for DeskStream {}
 
 impl Drop for DeskStream {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        let stop = &self.stop;
+        let sound = &self.desk.sound;
+        sound.change(|_| stop.store(true, Ordering::Relaxed));
         self.thread.take().unwrap().join().unwrap();
     }
 }
@@ -728,9 +773,7 @@ impl Host for DeskHost {
         Ok(self.0.state.lock().unwrap().devices.clone())
     }
 
-    fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
-        self.0.state.lock().unwrap().changed = Some(changed);
-    }
+    fn watch(&mut self, _: Box<dyn Fn() + Send + Sync>) {}
 
     fn open(
         &mut self,
@@ -744,30 +787,37 @@ impl Host for DeskHost {
         let (desk, stopped) = (self.0.clone(), stop.clone());
         let thread = thread::spawn(move || {
             let mut block = [0.0; 2 * BLOCK];
+            let mut silence = 0;
             while !stopped.load(Ordering::Relaxed) {
                 // Also takes in what the engine wants.
                 let ready = renderer.is_ready(BLOCK);
-                let may = {
-                    let sound = desk.sound.get();
-                    sound.count < sound.allowed
-                };
-                let mut silent = true;
-                if ready && may {
-                    renderer.render(&mut block, 2, Duration::ZERO);
-                    let left = block.iter().step_by(2).copied();
-                    let count = left.clone().filter(|sample| *sample != 0.0).count();
-                    silent = count == 0;
+                desk.sound.until_told(|sound| {
+                    sound.count < sound.allowed || stopped.load(Ordering::Relaxed)
+                });
+                if !ready || !renderer.is_ready(BLOCK) {
+                    silence = 0;
+                    sleep(LOOK);
+                    continue;
+                }
+                renderer.render(&mut block, 2, Duration::ZERO);
+                let left = block.iter().step_by(2).copied();
+                let count = left.clone().filter(|sample| *sample != 0.0).count();
+                silence = if count == 0 { silence + BLOCK } else { 0 };
+                if silence <= SILENCE {
                     desk.sound.change(|sound| {
                         sound.samples.extend(left);
                         sound.count += count as u64;
                     });
-                }
-                if silent {
-                    sleep(Duration::from_millis(1));
+                    if let Some(on_played) = desk.on_played.get() {
+                        on_played();
+                    }
+                } else {
+                    sleep(LOOK);
                 }
             }
         });
         Ok(Box::new(DeskStream {
+            desk: self.0.clone(),
             stop,
             thread: Some(thread),
         }))

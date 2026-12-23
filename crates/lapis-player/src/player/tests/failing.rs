@@ -15,7 +15,7 @@ fn failures_in_a_row_come_to_an_end() {
     rig.until_failed(ErrorKind::NotFound);
     rig.clock.sleep_over(SHOWN);
     rig.until("the end", |core| !core.is_skipping());
-    rig.clock.pass(10 * SHOWN);
+    rig.pass(10 * SHOWN);
     assert_eq!(rig.song(), 3);
     rig.until_failed(ErrorKind::NotFound);
     assert_eq!(rig.backend.0.get().media(), [1, 2, 3]);
@@ -27,7 +27,7 @@ fn skipping_by_hand_does_not_skip_twice() {
     rig.play(1..=3);
     rig.until_failed(ErrorKind::NotFound);
     rig.player.next();
-    rig.clock.pass(10 * SHOWN);
+    rig.pass(10 * SHOWN);
     rig.hear(0.1);
     assert_eq!(rig.song(), 2);
 }
@@ -41,7 +41,7 @@ fn the_queue_stays_where_it_is_while_nobody_is_signed_in_or_verified() {
             .change(|shop| shop.refuse.insert(1, refusals(kind, 1)));
         rig.play(1..=3);
         rig.until_failed(kind);
-        rig.clock.pass(100 * SHOWN);
+        rig.pass(100 * SHOWN);
         rig.until_failed(kind);
         assert_eq!(rig.backend.0.get().media(), [1]);
 
@@ -64,7 +64,7 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     rig.desk.allow(Duration::from_secs(60));
     rig.clock.sleep_over(Duration::from_millis(500));
     rig.until_failed(ErrorKind::Offline);
-    rig.clock.pass(100 * SHOWN);
+    rig.pass(100 * SHOWN);
     assert_eq!(rig.song(), 1);
     let heard = rig.desk.heard().len();
     assert!(heard > RATE as usize, "{heard}");

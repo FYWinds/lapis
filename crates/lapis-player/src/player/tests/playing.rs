@@ -40,7 +40,9 @@ fn nobody_is_told_when_nothing_is_new() {
 
 #[test]
 fn a_song_still_fades_in_when_another_quality_is_wanted_on_the_way() {
-    let rig = Rig::with_songs(1..=2);
+    let rig = Rig::with_songs(2..=2);
+    // It must not be over before the other one is there.
+    rig.sell([1], 20.0);
     rig.player.set_fade(Fade {
         duration: Duration::from_millis(500),
         on_skip: true,
@@ -277,14 +279,14 @@ fn without_a_device_the_song_waits() {
     rig.sell(1..=2, 2.0);
     rig.play(1..=2);
     rig.until_failed(ErrorKind::NoOutput);
-    rig.clock.pass(Duration::from_secs(60));
+    rig.pass(Duration::from_secs(60));
     rig.desk.set_devices(&["headphones"]);
+    let headphones = DeviceId("headphones".into());
+    rig.player.select_device(Some(headphones));
     rig.until_playing();
     assert_eq!(rig.song(), 1);
 
-    // The chosen device is unplugged: it does not go on aloud from another.
-    let headphones = DeviceId("headphones".into());
-    rig.player.select_device(Some(headphones));
+    // It is unplugged: the song does not go on aloud from another one.
     rig.desk.set_devices(&["speakers"]);
     rig.until_state(PlayState::Paused);
 }
@@ -303,6 +305,7 @@ fn episodes_play_from_where_they_were_left() {
     assert!(rig.player.position().at >= half);
     rig.desk.allow(Duration::from_secs(60));
     rig.until_state(PlayState::Paused);
+    rig.desk.until_silent();
     let heard = rig.desk.heard();
     assert_eq!(songs(&heard), [1, 2]);
     assert!(heard.len().abs_diff(3 * RATE as usize) < 10);
@@ -317,9 +320,9 @@ fn it_stops_after_some_time() {
     rig.player.stop_in(minute);
     // It counts from the last time it was set.
     rig.player.stop_in(2 * minute);
-    rig.clock.pass(minute);
+    rig.pass(minute);
     rig.until_playing();
-    rig.clock.pass(minute);
+    rig.pass(minute);
     rig.until_state(PlayState::Paused);
     assert_eq!(rig.player.snapshot().timer, None);
 
@@ -327,8 +330,7 @@ fn it_stops_after_some_time() {
     rig.player.resume();
     rig.player.stop_in(minute);
     rig.player.cancel_timer();
-    rig.clock.pass(minute);
-    rig.hear(0.5);
+    rig.pass(minute);
     rig.until_playing();
 }
 

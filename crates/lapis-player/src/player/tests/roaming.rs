@@ -3,7 +3,7 @@ use lapis_model::{
 };
 
 use super::*;
-use crate::testing::Shop;
+use crate::testing::{Halt, Shop, Watched};
 
 fn alg(song: u64) -> Option<Arc<str>> {
     Some(format!("alg {song}").into())
@@ -91,12 +91,12 @@ fn an_answer_that_comes_while_something_else_is_asked_counts_for_nothing() {
     rig.until_next_is(2);
     rig.player.next();
     rig.until_next_is(3);
-    let mut core = rig.player.shared.core();
+    let halt = Arc::new(Watched::new(Halt::Awaited));
+    rig.backend.change(|shop| shop.halt = Some(halt.clone()));
     rig.answer(picks(4..=6));
-    // Time for it to come as far as it can.
-    thread::sleep(Duration::from_millis(100));
-    core.start_roam(vec![SongId(8)]);
-    drop(core);
+    halt.until("the answer", |halt| *halt == Halt::Reached);
+    rig.player.start_roam(vec![SongId(8)]);
+    halt.change(|halt| *halt = Halt::Over);
     rig.backend.0.until("the question", |shop| {
         shop.calls.contains(&Call::Roam(vec![8]))
     });
@@ -113,14 +113,14 @@ fn the_last_song_goes_on_until_there_is_another() {
     rig.until_song(1);
     rig.until_playing();
     rig.answer(failure(ErrorKind::Server));
-    rig.clock.pass(Duration::from_secs(1));
+    rig.pass(Duration::from_secs(1));
     rig.player.next();
     rig.until_set_back(SetbackKind::Roam, ErrorKind::Server);
     assert_eq!(rig.song(), 1);
     assert_eq!(rig.player.snapshot().state, PlayState::Playing);
 
     rig.answer(picks(4..=6));
-    rig.clock.pass(Duration::from_secs(1));
+    rig.pass(Duration::from_secs(1));
     rig.player.next();
     rig.until_song(4);
     rig.until_playing();
@@ -147,7 +147,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
 
     rig.until_song(1);
     rig.until_playing();
-    rig.clock.pass(3 * second);
+    rig.pass(3 * second);
     rig.player.next();
     assert_eq!(told(&rig, 1), Call::Skipped(roamed(1), 3 * second));
     // Too soon after that.
@@ -156,11 +156,11 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     assert_eq!(rig.song(), 2);
 
     rig.until_playing();
-    rig.clock.pass(second);
+    rig.pass(second);
     rig.player.next();
     assert_eq!(told(&rig, 2), Call::Skipped(roamed(2), second));
     rig.until_playing();
-    rig.clock.pass(2 * second);
+    rig.pass(2 * second);
     rig.backend
         .change(|shop| shop.refuse_dislike = Some(ErrorKind::Refused));
     assert!(rig.player.dislike(reason(DislikeAbout::Artist)));
@@ -170,7 +170,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     let disliked = Call::Disliked(roamed(7), "a key".into());
     assert!(rig.calls().contains(&disliked));
     rig.until_set_back(SetbackKind::Dislike, ErrorKind::Refused);
-    rig.clock.pass(second);
+    rig.pass(second);
     rig.player.next();
     assert_eq!(rig.song(), 5, "there was another by that artist");
 
@@ -180,10 +180,10 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     rig.until("more songs", |core| {
         !core.snapshot().queue.roam().is_waiting()
     });
-    rig.clock.pass(second);
+    rig.pass(second);
     rig.player.next();
     told(&rig, 6);
-    rig.clock.pass(second);
+    rig.pass(second);
     assert!(!rig.player.dislike(reason(DislikeAbout::Song)));
     rig.player.next();
     assert_eq!(rig.song(), 6);
@@ -227,7 +227,7 @@ fn without_songs_to_roam_it_fails_until_told_to_go_on() {
     rig.answer(failure(ErrorKind::Offline));
     rig.desk.allow(Duration::from_secs(10));
     rig.until_failed(ErrorKind::Offline);
-    rig.clock.pass(Duration::from_secs(60));
+    rig.pass(Duration::from_secs(60));
     rig.until_failed(ErrorKind::Offline);
     assert_eq!(rig.roams(), 2);
     rig.desk.forbid();
@@ -251,7 +251,7 @@ fn a_dislike_is_taken_back_only_after_it_was_told() {
     for next in [2, 3] {
         assert!(rig.player.dislike(reason(DislikeAbout::Song)));
         assert_eq!(rig.song(), next);
-        rig.clock.pass(second);
+        rig.pass(second);
     }
     // The other one stays disliked, and does not come up again.
     assert!(rig.player.undo_dislike(SongId(1)));
@@ -259,6 +259,7 @@ fn a_dislike_is_taken_back_only_after_it_was_told() {
     rig.player.next();
     assert_eq!(rig.song(), 3);
     rig.until_playing();
+    rig.settle();
     let is_undone = |call: &Call| matches!(call, Call::Undone(..));
     assert!(!rig.calls().iter().any(is_undone));
     rig.backend.change(|shop| shop.hold_dislikes = false);
@@ -268,7 +269,7 @@ fn a_dislike_is_taken_back_only_after_it_was_told() {
     assert!(!rig.player.undo_dislike(SongId(1)), "only once");
 
     // Not every reason can be taken back.
-    rig.clock.pass(second);
+    rig.pass(second);
     assert!(rig.player.dislike(reason(DislikeAbout::Artist)));
     assert!(rig.player.undo_dislike(SongId(3)));
     rig.until_playing();

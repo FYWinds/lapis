@@ -32,7 +32,7 @@ impl Rig {
     #[track_caller]
     fn listen(&self, time: Duration) {
         self.until_playing();
-        self.clock.pass(time);
+        self.pass(time);
     }
 }
 
@@ -65,7 +65,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 
     // Silence is not listening.
     rig.player.pause();
-    rig.clock.pass(10 * SECOND);
+    rig.pass(10 * SECOND);
     rig.player.resume();
     rig.listen(2 * SECOND);
     rig.player.set_mode(PlayMode::Sequence);
@@ -86,7 +86,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 
     // To its end, and into the next one.
     rig.until_next_is(3);
-    rig.clock.pass(2 * SECOND);
+    rig.pass(2 * SECOND);
     rig.desk.allow(2 * SECOND);
     let [end, start] = rig.reports(5);
     assert_eq!(

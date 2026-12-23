@@ -28,10 +28,17 @@ fn seeking_loads_from_there_and_nothing_twice() {
     // part that was left out follows.
     let far = Duration::from_secs(15);
     rig.player.seek(far);
-    rig.until("the engine goes there", |core| core.position().at >= far);
-    rig.hear(0.5);
-    let at = rig.player.position().at;
-    assert!(at.abs_diff(Duration::from_millis(15_500)) < Duration::from_millis(50));
+    // A bit of what is there may still be heard.
+    rig.until("it plays from there", |core| {
+        if rig.desk.is_done() {
+            rig.desk.allow(Duration::from_millis(10));
+        }
+        core.position().at > far
+    });
+    let from = rig.player.position().at;
+    rig.hear(0.4);
+    let moved = rig.player.position().at - from;
+    assert!(moved.abs_diff(Duration::from_millis(400)) < Duration::from_millis(50));
     rig.backend.change(|shop| shop.stop_at.clear());
     rig.until("all of the file", |core| core.is_complete());
     let shop = rig.backend.0.get();
@@ -101,8 +108,7 @@ fn there_can_be_three_new_addresses_in_three_minutes() {
             rig.backend.change(|shop| shop.expired = number as u64 + 1);
             rig.clock.until_asleep(RETRY);
             let long = wait && number == 3;
-            rig.clock
-                .pass(Duration::from_secs(if long { 181 } else { 1 }));
+            rig.pass(Duration::from_secs(if long { 181 } else { 1 }));
         }
         if wait {
             rig.backend

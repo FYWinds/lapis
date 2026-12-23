@@ -6,7 +6,7 @@ mod playing;
 mod reporting;
 mod roaming;
 
-use std::collections::VecDeque;
+use std::{cell::Cell, collections::VecDeque};
 
 use lapis_audio::Engine;
 use lapis_model::{
@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::testing::{
     Call, ClockHandle, Desk, DeskHost, RATE, TestBackend, TestClock, is_level, level, md5, number,
-    wav,
+    until, wav,
 };
 
 /// Bytes of a second of the songs that `Rig` sells.
@@ -92,8 +92,20 @@ impl Setup {
         let player = Player::build(config, handle, |on_event| {
             Engine::with_host(move || Ok(host), on_event)
         });
+        let player = player.unwrap();
+        let (executor, shared) = (player.executor.clone(), Arc::downgrade(&player.shared));
+        let nudge = move || {
+            let shared = shared.clone();
+            let work = async move {
+                if let Some(shared) = shared.upgrade() {
+                    shared.core().nudge_engine();
+                }
+            };
+            executor.spawn(work).detach();
+        };
+        let _ = desk.on_played.set(Box::new(nudge));
         Rig {
-            player: player.unwrap(),
+            player,
             desk,
             backend: self.backend,
             clock,
@@ -127,24 +139,32 @@ impl Rig {
         self.player.switch_account(listener, Queue::new(1).into())
     }
 
+    /// Makes time pass, and lets everything happen that was waiting for it.
+    fn pass(&self, time: Duration) {
+        self.clock.pass(time);
+        self.settle();
+    }
+
+    /// Lets the player do all there is to do for it now. Its thread takes one
+    /// after the other, and what that leads to comes in the next round.
+    fn settle(&self) {
+        for _ in 0..3 {
+            block_on(self.player.executor.spawn(async {}));
+        }
+    }
+
     /// Waits until something is true of the player. Everything it can be true
     /// of comes with a change of the snapshot, or shortly after a call.
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&Core) -> bool) {
-        let start = std::time::Instant::now();
-        loop {
-            let core = self.player.shared.core();
-            if is(&core) {
-                return;
-            }
-            let snapshot = core.snapshot();
-            drop(core);
-            if start.elapsed() > Duration::from_secs(20) {
-                let calls = self.backend.0.get().calls.clone();
-                panic!("never came: {what}. Now {:?}, {calls:?}", snapshot.state);
-            }
-            thread::yield_now();
-        }
+        let core = || self.player.shared.core();
+        until(
+            || is(&core()),
+            || {
+                let state = core().snapshot().state;
+                format!("{what}. Now {state:?}, {:?}", self.calls())
+            },
+        );
     }
 
     #[track_caller]
@@ -166,8 +186,11 @@ impl Rig {
     /// play. At first that may still be the end of the one before.
     #[track_caller]
     fn until_playing(&self) {
+        let looks = Cell::new(0);
         self.until("the song plays", |core| {
-            if self.desk.is_done() {
+            // Word of what was heard takes a moment to come here.
+            looks.set(looks.get() + 1);
+            if self.desk.is_done() && looks.get() % 5 == 1 {
                 self.desk.allow(Duration::from_millis(10));
             }
             core.has_started() && core.snapshot().state == PlayState::Playing
