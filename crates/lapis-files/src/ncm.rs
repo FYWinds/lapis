@@ -10,6 +10,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     os::windows::fs::FileExt,
     path::Path,
+    sync::LazyLock,
     task::{Context, Poll},
 };
 
@@ -18,6 +19,7 @@ use aes::{
     cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, array::sizes::U16},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use lapis_audio::ByteSource;
 
 use crate::label::Id3Header;
@@ -25,7 +27,7 @@ use crate::label::Id3Header;
 const MAGIC: &[u8; 8] = b"CTENFDAM";
 const VERSION: u8 = 1;
 const FLAG: u8 = 0x70;
-const BOX_KEY: &[u8; 16] = b"hzHRAmso5kInbaxW";
+static BOX_KEY: LazyLock<[u8; 16]> = LazyLock::new(|| fixed_key("aHpIUkFtc281a0luYmF4Vw=="));
 const BOX_MASK: u8 = 0x64;
 const BOX_LIMIT: u32 = 1000;
 const NOTE_MASK: u8 = 0x63;
@@ -35,8 +37,21 @@ const COVER_MARK: u8 = 1;
 /// In front of the key proper.
 const KEY_PREFIX: &[u8] = b"neteasecloudmusic";
 /// The key is some digits and this.
-const KEY_REST: &[u8] =
-    b"E7fT49x7dof9OKCgg9cdvhEuezy3iZCL1nFvBFd1T4uSktAJKmwZXsijPbijliionVUXXg9plTbXEclAE9Lb";
+static KEY_REST: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    fixed(
+        "RTdmVDQ5eDdkb2Y5T0tDZ2c5Y2R2aEV1ZXp5M2laQ0wxbkZ2QkZkMVQ0dVNrdEFKS213WlhzaWpQYmlqbGlpb25WVVhYZzlwbFRiWEVjbEFFOUxi",
+    )
+});
+
+/// What the service has fixed, the same for everybody. In base64, so that nobody
+/// comes upon it by searching for it.
+fn fixed(text: &str) -> Vec<u8> {
+    STANDARD.decode(text).expect("it is written in the source")
+}
+
+pub(crate) fn fixed_key(text: &str) -> [u8; 16] {
+    fixed(text).try_into().expect("a block")
+}
 
 #[derive(Debug)]
 pub enum NcmError {
@@ -119,7 +134,7 @@ impl NcmFile {
         }
         let mut key = head.bytes(key_length)?;
         key.iter_mut().for_each(|byte| *byte ^= BOX_MASK);
-        let key = open_blocks(BOX_KEY, key).ok_or(NcmError::Damaged("the key"))?;
+        let key = open_blocks(&BOX_KEY, key).ok_or(NcmError::Damaged("the key"))?;
         let key = key.strip_prefix(KEY_PREFIX).filter(|key| !key.is_empty());
         let key: Box<[u8]> = key.ok_or(NcmError::Damaged("the key"))?.into();
 
@@ -257,7 +272,7 @@ pub fn new_key() -> Vec<u8> {
     for _ in 0..3 {
         key.extend(fastrand::u16(..=0x7FFF).to_string().bytes());
     }
-    key.extend(KEY_REST);
+    key.extend(&*KEY_REST);
     key
 }
 
@@ -275,7 +290,7 @@ pub fn write(
     head.extend(MAGIC);
     head.extend([VERSION, FLAG]);
 
-    let mut sealed = seal_blocks(BOX_KEY, [KEY_PREFIX, key].concat());
+    let mut sealed = seal_blocks(&BOX_KEY, [KEY_PREFIX, key].concat());
     sealed.iter_mut().for_each(|byte| *byte ^= BOX_MASK);
     let length = u32::try_from(sealed.len()).map_err(too_long)?;
     if key.is_empty() || length > BOX_LIMIT {

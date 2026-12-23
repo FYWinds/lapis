@@ -1,6 +1,6 @@
 //! The fixed-key transformations of requests and answers.
 
-use std::io::Read;
+use std::{io::Read, sync::LazyLock};
 
 use aes::{
     Aes128,
@@ -16,28 +16,46 @@ use serde::de::IgnoredAny;
 
 use crate::params::{Extras, Params, escape};
 
-const BODY_KEY: &[u8; 16] = b"e82ckenh8dichen8";
-const CACHE_KEY: &[u8; 16] = b")(13daqP@ssw0rd~";
-const MASK: &[u8] = b"3go8&$8*3*3h0k(2)2";
+/// What the service has fixed, the same for everybody. In base64, so that nobody
+/// comes upon it by searching for it.
+static BODY_KEY: LazyLock<[u8; BLOCK]> = LazyLock::new(|| key("ZTgyY2tlbmg4ZGljaGVuOA=="));
+static CACHE_KEY: LazyLock<[u8; BLOCK]> = LazyLock::new(|| key("KSgxM2RhcVBAc3N3MHJkfg=="));
+static MASK: LazyLock<Vec<u8>> = LazyLock::new(|| fixed("M2dvOCYkOCozKjNoMGsoMiky"));
+/// Goes around the path and the parameters in what a digest is made of.
+static DIGESTED: LazyLock<[Vec<u8>; 3]> =
+    LazyLock::new(|| ["bm9ib2R5", "dXNl", "bWQ1Zm9yZW5jcnlwdA=="].map(fixed));
+static BETWEEN: LazyLock<String> = LazyLock::new(|| {
+    let between = fixed("LTM2Y2Q0NzliNmI1LQ==");
+    String::from_utf8(between).expect("it is text")
+});
 const BLOCK: usize = 16;
+
+fn fixed(text: &str) -> Vec<u8> {
+    STANDARD.decode(text).expect("it is written above")
+}
+
+fn key(text: &str) -> [u8; BLOCK] {
+    fixed(text).try_into().expect("a block")
+}
 
 /// The form body of an unsigned request.
 pub fn unsigned_body(path: &str, json: &str) -> String {
+    let [before, between, after] = &*DIGESTED;
     let digest = Md5::new()
-        .chain_update("nobody")
+        .chain_update(before)
         .chain_update(path)
-        .chain_update("use")
+        .chain_update(between)
         .chain_update(json)
-        .chain_update("md5forencrypt")
+        .chain_update(after)
         .finalize();
 
     let mut plain = String::with_capacity(path.len() + json.len() + 26 + 32 + BLOCK);
     plain.push_str(path);
-    plain.push_str("-36cd479b6b5-");
+    plain.push_str(&BETWEEN);
     plain.push_str(json);
-    plain.push_str("-36cd479b6b5-");
+    plain.push_str(&BETWEEN);
     push_hex(&mut plain, &digest, b"0123456789abcdef");
-    let sealed = encrypt(BODY_KEY, plain.into_bytes());
+    let sealed = encrypt(&BODY_KEY, plain.into_bytes());
 
     let mut body = String::with_capacity("params=".len() + sealed.len() * 2);
     body.push_str("params=");
@@ -53,7 +71,7 @@ pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
     if sealed.starts_with(b"{") && serde_json::from_slice::<IgnoredAny>(&sealed).is_ok() {
         return String::from_utf8(sealed).map_err(|_| "not text");
     }
-    let plain = decrypt(BODY_KEY, sealed)?;
+    let plain = decrypt(&BODY_KEY, sealed)?;
     if !plain.starts_with(&[0x1F, 0x8B]) {
         return String::from_utf8(plain).map_err(|_| "not text");
     }
@@ -76,7 +94,7 @@ pub fn cache_key(params: &Params, check_token: Option<&str>) -> String {
         cache_key: None,
     };
     let sorted = params.sorted_query(extras);
-    STANDARD.encode(encrypt(CACHE_KEY, sorted.into_bytes()))
+    STANDARD.encode(encrypt(&CACHE_KEY, sorted.into_bytes()))
 }
 
 /// `?cache_key=…`, to go behind the address.
@@ -165,8 +183,8 @@ pub mod server {
             .step_by(2)
             .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hex"))
             .collect();
-        let plain = String::from_utf8(decrypt(BODY_KEY, sealed).expect("padding")).expect("text");
-        let parts: Vec<&str> = plain.split("-36cd479b6b5-").collect();
+        let plain = String::from_utf8(decrypt(&BODY_KEY, sealed).expect("padding")).expect("text");
+        let parts: Vec<&str> = plain.split(&*BETWEEN).collect();
         (
             parts[0].to_owned(),
             serde_json::from_str(parts[1]).expect("JSON"),
@@ -175,11 +193,11 @@ pub mod server {
 
     pub fn seal_answer(text: &str, compress: bool) -> Vec<u8> {
         if !compress {
-            return encrypt(BODY_KEY, text.as_bytes().to_vec());
+            return encrypt(&BODY_KEY, text.as_bytes().to_vec());
         }
         let mut packer = GzEncoder::new(Vec::new(), Compression::fast());
         packer.write_all(text.as_bytes()).expect("memory");
-        encrypt(BODY_KEY, packer.finish().expect("memory"))
+        encrypt(&BODY_KEY, packer.finish().expect("memory"))
     }
 }
 

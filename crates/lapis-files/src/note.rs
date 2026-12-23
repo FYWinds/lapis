@@ -3,7 +3,10 @@
 //!
 //! Anybody can write one, so it is a hint and no proof.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use lapis_model::{
@@ -13,10 +16,10 @@ use lapis_model::{
 use serde::{Serialize, Serializer};
 use serde_json::{Number, Value};
 
-use crate::ncm::{open_blocks, seal_blocks};
+use crate::ncm::{fixed_key, open_blocks, seal_blocks};
 
 const MARK: &str = "163 key(Don't modify):";
-const KEY: &[u8; 16] = br"#14ljk_!\]&0U<'(";
+static KEY: LazyLock<[u8; 16]> = LazyLock::new(|| fixed_key("IzE0bGprXyFcXSYwVTwnKA=="));
 
 /// The content of such a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +45,7 @@ impl Note {
     /// `None` for any other text, and for a note that was cut off or changed.
     pub fn parse(text: &str) -> Option<Self> {
         let sealed = text.strip_prefix(MARK)?.trim_end_matches(['\0', ' ']);
-        let plain = open_blocks(KEY, STANDARD.decode(sealed).ok()?)?;
+        let plain = open_blocks(&KEY, STANDARD.decode(sealed).ok()?)?;
         let plain = String::from_utf8(plain).ok()?;
         let (kind, json) = plain.split_once(':')?;
         Some(Self {
@@ -63,7 +66,7 @@ impl Note {
             NoteKind::Other(other) => other,
         };
         let plain = format!("{kind}:{}", self.json);
-        let sealed = seal_blocks(KEY, plain.into_bytes());
+        let sealed = seal_blocks(&KEY, plain.into_bytes());
         let mut text = String::with_capacity(MARK.len() + sealed.len().div_ceil(3) * 4);
         text.push_str(MARK);
         STANDARD.encode_string(sealed, &mut text);

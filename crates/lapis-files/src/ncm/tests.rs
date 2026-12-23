@@ -15,6 +15,11 @@ fn vectors() -> Value {
     serde_json::from_str(include_str!("../../testdata/ncm.json")).unwrap()
 }
 
+/// In base64 there, like in the source.
+fn key(vectors: &Value) -> Vec<u8> {
+    STANDARD.decode(text(&vectors["box_key"])).unwrap()
+}
+
 fn text(value: &Value) -> &str {
     value.as_str().unwrap()
 }
@@ -33,7 +38,7 @@ fn a_file_is_read_as_it_was_made() {
     let path = put(&dir, "a", &STANDARD.decode(text(&made["file"])).unwrap());
 
     let file = NcmFile::open(&path).unwrap();
-    assert_eq!(file.key(), text(&made["box_key"]).as_bytes());
+    assert_eq!(file.key(), key(made));
     assert_eq!(file.note(), Some(text(&made["comment"])));
     assert_eq!(hex(&file.cover().unwrap().unwrap()), text(&made["cover"]));
     let note = Note::parse(file.note().unwrap()).unwrap();
@@ -59,7 +64,7 @@ fn a_file_is_written_as_the_service_writes_it() {
     let mut written = Vec::new();
     write(
         &mut written,
-        text(&made["box_key"]).as_bytes(),
+        &key(made),
         text(&made["comment"]),
         &cover,
         &*sound,
@@ -81,9 +86,9 @@ fn a_file_is_written_as_the_service_writes_it() {
 fn the_key_scrambles_as_specified() {
     let vectors = vectors();
     let stream = &vectors["keystream"];
-    let key = text(&stream["box_key"]).as_bytes();
-    assert_eq!(hex(&state(key)), text(&stream["box"]));
-    assert_eq!(hex(&mask(key)), text(&stream["table"]));
+    let key = key(stream);
+    assert_eq!(hex(&state(&key)), text(&stream["box"]));
+    assert_eq!(hex(&mask(&key)), text(&stream["table"]));
 }
 
 #[test]
