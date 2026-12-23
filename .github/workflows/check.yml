@@ -33,9 +33,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
       - run: cargo clippy --workspace --all-targets --features lapis/devtools -- -D warnings
-      - name: Room that is left
-        if: always()
-        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{ n = 'Free GB'; e = { [int]($_.Free / 1GB) } }
 
   test:
     runs-on: windows-2025
@@ -55,6 +52,3 @@ jobs:
           cargo test --workspace --all-targets --features lapis/devtools --no-fail-fast
           --config "target.x86_64-pc-windows-msvc.runner=['C:/Program Files/Git/usr/bin/env.exe', 'RUSTC_BOOTSTRAP=1']"
           -- -Zunstable-options --shuffle
-      - name: Room that is left
-        if: always()
-        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{ n = 'Free GB'; e = { [int]($_.Free / 1GB) } }
