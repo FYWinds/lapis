@@ -1,78 +1,89 @@
 <div align="center">
 
-<img src="crates/lapis/assets/lapis.png" width="96" alt="">
+<img src="crates/lapis/assets/lapis.png" width="96" alt="lapis">
 
 # lapis
 
-**A third-party NetEase Cloud Music client for Windows**
+A third-party NetEase Cloud Music client for Windows, written in Rust with [gpui](https://gpui.rs).
 
-Native, light, and only about listening.
-
-[![Download](https://img.shields.io/github/v/release/FYWinds/lapis?include_prereleases&label=download&color=ef5468)](https://github.com/FYWinds/lapis/releases)
+[![Release](https://img.shields.io/github/v/release/FYWinds/lapis?include_prereleases&label=release)](https://github.com/FYWinds/lapis/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/canary.yml?branch=main&label=build)](https://github.com/FYWinds/lapis/actions/workflows/canary.yml)
-[![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![License](https://img.shields.io/github/license/FYWinds/lapis?label=license)](LICENSE)
 
-[Download](#download) · [Features](#features) · [Sign backend](#sign-backend) · [简体中文](README.md)
+[简体中文](README.md) | English
+
+</div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp">
-  <img src="docs/images/home-light.webp" alt="Home page">
+  <img src="docs/images/home-light.webp" alt="Home">
 </picture>
 
-</div>
-
-## Why lapis
-
-- **Native**: written in Rust and drawn by the graphics card, with no browser inside. The installer is about 30 MB.
-- **Clean**: no ads, live streams or shop.
-- **Good looking**: glass, and colours that follow the cover; light and dark themes, three home pages, three player pages.
-- **Good sounding**: gapless playback, crossfades, even loudness, a ten-band equalizer.
-- **Private**: no usage data or logs are collected, and you decide whether plays are reported to your account.
-
-<div align="center">
-<img src="docs/images/playing.webp" width="71%" alt="The player page with lyrics word by word"> <img src="docs/images/mini.webp" width="27.3%" alt="The mini player">
-</div>
+> [!NOTE]
+> lapis is in early development. Only Canary builds are available, and the interface is in Chinese only.
 
 ## Features
 
-| Area | What is there |
+- **Interface**: rendered by gpui, without Electron or WebView; dark and light themes, three home layouts, three player layouts
+- **Playback**: gapless playback, crossfade, loudness normalization based on EBU R 128, 10-band equalizer, sleep timer; streaming quality depends on your membership
+- **Lyrics**: word-by-word lyrics, translation, romanization, desktop lyrics, mini player
+- **Discovery**: daily recommendations, private roaming, heartbeat mode, charts, search, comments
+- **Library**: create, edit and sort playlists; saved albums and artists; recent plays; cloud drive
+- **Podcasts**: subscriptions, variable speed, resume position
+- **Local music**: scans your folders; MP3, FLAC, WAV, AAC, ALAC and Ogg Vorbis
+- **Downloads**: embeds cover, lyrics and tags; upgrades existing files to a better quality; can share the official client's download folder
+- **System integration**: system media controls, global shortcuts, taskbar controls, tray, Discord Rich Presence
+- **Network**: HTTP and SOCKS5 proxies; cached playlists and downloaded songs work offline
+
+## Screenshots
+
+| Player | Mini player |
+|:---:|:---:|
+| <img src="docs/images/playing.webp" width="620" alt="Player"> | <img src="docs/images/mini.webp" width="238" alt="Mini player"> |
+
+| Playlist | Podcasts |
+|:---:|:---:|
+| <img src="docs/images/playlist.webp" width="430" alt="Playlist"> | <img src="docs/images/podcasts.webp" width="430" alt="Podcasts"> |
+
+<sub>Songs, artists and covers in the screenshots are fictional.</sub>
+
+## Installation
+
+Download from [Releases](https://github.com/FYWinds/lapis/releases). 64-bit Windows is required.
+
+| File | Description |
 |---|---|
-| **Discover** | Home page, daily songs, private roaming, heartbeat mode, charts, search |
-| **Library** | Liked songs, saved albums and artists, recent plays, cloud drive; create, edit and sort playlists; comments |
-| **Podcasts** | Subscriptions and updates, playback speed, resume where you left off |
-| **Playback** | Every quality your membership allows, queue, sleep timer, output devices |
-| **Lyrics** | Word by word, translation, romanization, desktop lyrics, mini player |
-| **Local** | Your own music folders; downloads with cover, lyrics and tags; better files for old downloads; shares the download folder of the official client |
-| **Desktop** | Media keys, global shortcuts, taskbar progress and buttons, tray, Discord status |
-| **More** | Offline browsing, proxy, interface scale, updates from within |
+| `lapis-<version>-x64-setup.exe` | Installs for the current user, no administrator rights needed |
+| `lapis-<version>-x64-portable.zip` | Portable, keeps its data in the program folder |
 
-The interface is in Chinese only.
+Both update from within the app. The installer is not code signed, so SmartScreen may warn on first run.
 
-<div align="center">
-<img src="docs/images/playlist.webp" width="49.4%" alt="A playlist in the light theme"> <img src="docs/images/podcasts.webp" width="49.4%" alt="Podcasts in the dark theme">
-</div>
+## Request signing
 
-## Download
+The newer NetEase Cloud Music API requires signed requests. This repository does not include an implementation. Without a signing service, lapis uses the older API; sign-in and playback are not affected.
 
-Get it from [Releases](https://github.com/FYWinds/lapis/releases). It needs 64-bit Windows.
+To use the newer API, deploy a signing service compatible with [`lapis-signer-api`](crates/lapis-signer-api), then enter its address or select a local extension in Settings → 签名服务.
 
-- **Installer** `…-setup.exe`: for most people.
-- **Portable** `…-portable.zip`: unpack and run; the data stays beside the program.
+## Building from source
 
-A Canary version is released after every change, for those who want what is new at once. It may be unstable. Switch between the two in Settings → 关于.
+Requires [rustup](https://rustup.rs), the Visual Studio C++ build tools and the Windows SDK.
 
-The installer is not code signed. If Windows warns about it, choose "More info", then "Run anyway".
+```shell
+git clone https://github.com/FYWinds/lapis.git
+cd lapis
+cargo run --release
+```
 
-## Sign backend
+See the [development guide](docs/development.md) for project structure, development mode and packaging.
 
-The newer interface of NetEase Cloud Music wants requests to be signed. **This repository does not contain an implementation of that.**
+## Privacy
 
-Signing in and playing work without one, through the older interface. If you have a sign backend of your own, enter its address in Settings → 签名服务, or choose a library on your computer. The contract is in [`lapis-signer-api`](crates/lapis-signer-api).
+lapis collects no telemetry, and play reporting can be turned off. See [Privacy](docs/privacy.md) for the services it connects to and the data it stores.
 
-## More
+## Disclaimer
 
-[Build from source](docs/development.md) · [Changes](CHANGELOG.md) · [Privacy](docs/privacy.md) · [Report a security problem](SECURITY.md)
+This project is not affiliated with NetEase. Music is provided by NetEase Cloud Music and belongs to its respective rights holders. What you can play depends on your account.
 
-lapis is not affiliated with NetEase. The music comes from NetEase Cloud Music, and what you can play depends on your account. The songs, artists and covers in the pictures are made up.
+## License
 
-Released under [GPL-3.0-or-later](LICENSE).
+[GPL-3.0-or-later](LICENSE)
