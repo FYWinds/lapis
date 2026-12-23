@@ -8,12 +8,13 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Effect, Entity, FontWeight, Hitbox,
+    AnyElement, App, Bounds, Context, CursorStyle, Effect, Entity, Font, FontWeight, Hitbox,
     HitboxBehavior, IntoElement, MouseMoveEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
     Size, Subscription, Task, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use lapis_model::{LyricLine, Phase};
 use lapis_store::settings::{LyricAlignment, LyricFont, LyricSize};
+use lapis_text::Script;
 use lapis_ui::{
     ActiveTheme, GlassButton, Icon, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, format,
     motion::{self, mix, smoothstep},
@@ -311,15 +312,6 @@ impl LyricsView {
         cx.notify();
     }
 
-    fn font(&self, cx: &App) -> gpui::Font {
-        let mut font = cx.theme().font();
-        // The rest of the fallbacks stay for the scripts these do not have.
-        if let Some(family) = family(choices(cx).font) {
-            font.family = family.into();
-        }
-        font
-    }
-
     /// Lays the lines out, if anything they depend on has changed.
     fn lay_out(&mut self, room: Size<Pixels>, window: &Window, cx: &App) {
         let choices = choices(cx);
@@ -367,10 +359,20 @@ impl LyricsView {
         self.em = em;
         self.column = left..left + width;
         let edge = (em * 0.3).max(6.);
-        let base = self.font(cx);
+        let own = |mut font: Font| {
+            // The fallbacks stay for the scripts these do not have.
+            if let Some(family) = family(layout.font) {
+                font.family = family.into();
+            }
+            font
+        };
+        let theme = cx.theme();
+        let usual = own(theme.font());
+        let japanese = own(theme.lyric_font(Script::Japanese));
+        let japanese_names = own(theme.font_for(Script::Japanese));
         let wrap = px(self.inner(share).1);
-        let style = |size: f32, weight: f32, line_height: f32| {
-            let mut font = base.clone();
+        let style = |font: &Font, size: f32, weight: f32, line_height: f32| {
+            let mut font = font.clone();
             font.weight = FontWeight(weight);
             LyricStyle {
                 font,
@@ -389,7 +391,11 @@ impl LyricsView {
             return;
         };
         let line = |number: usize, line: &LyricLine| {
-            let main = style(em, 700., 1.28);
+            let main = match sheet.script_of(&line.text) {
+                Script::Usual => &usual,
+                Script::Japanese => &japanese,
+            };
+            let main = style(main, em, 700., 1.28);
             let words = if layout.word_by_word {
                 timed(&line.words)
             } else {
@@ -402,12 +408,13 @@ impl LyricsView {
             let romanization = below(
                 line.romanization.as_ref(),
                 layout.romanization,
-                style((em * 0.44).max(12.), 400., 1.38),
+                style(&usual, (em * 0.44).max(12.), 400., 1.38),
             );
             let translation = below(
                 line.translation.as_ref(),
                 layout.translation,
-                style((em * 0.5).max(13.), 500., 1.38),
+                // The other language, whatever is sung.
+                style(&usual, (em * 0.5).max(13.), 500., 1.38),
             );
             let extra: f32 = [&romanization, &translation]
                 .into_iter()
@@ -425,11 +432,17 @@ impl LyricsView {
         };
         let mut items = Vec::with_capacity(sheet.lines.len() + 4);
         if !sheet.credits.is_empty() {
-            let names = style(small, 400., 1.75);
+            let part = |text: &str, font| plain(text, &style(font, small, 400., 1.75));
             let credits: Vec<_> = sheet
                 .credits
                 .iter()
-                .map(|credit| (plain(&credit.role, &names), plain(&credit.names, &names)))
+                .map(|credit| {
+                    let names = match sheet.script_of(&credit.names) {
+                        Script::Usual => &usual,
+                        Script::Japanese => &japanese_names,
+                    };
+                    (part(&credit.role, &usual), part(&credit.names, names))
+                })
                 .collect();
             let rows: f32 = (credits.iter())
                 .map(|(_, names)| names.size().height.as_f32())
@@ -444,7 +457,7 @@ impl LyricsView {
         .into_iter()
         .peekable();
         let gap = |gap: Gap| {
-            let name = plain(gap.name(), &style(small, 500., 1.28));
+            let name = plain(gap.name(), &style(&usual, small, 500., 1.28));
             Item::new(Kind::Gap(gap, name), 0.)
         };
         for (number, words) in sheet.lines.iter().enumerate() {

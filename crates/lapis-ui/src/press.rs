@@ -121,7 +121,8 @@ impl Manner {
                     on_hover(*hovered, window, cx);
                 }
                 if let Some(text) = &tip {
-                    floating::hover_tip(&id, at.bounds(), text, *hovered, window, cx);
+                    let text = text.clone().into();
+                    floating::hover_tip(&id, at.bounds(), &text, *hovered, window, cx);
                 }
             });
         }

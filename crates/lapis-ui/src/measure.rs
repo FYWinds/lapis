@@ -2,22 +2,29 @@
 //! who gives way.
 
 use gpui::{App, Font, FontWeight, Hsla, Pixels, SharedString, Styled, TextRun, Window, px};
+use lapis_text::Script;
+
+use crate::{Theme, Wording};
 
 /// On one line, in the font of the window. Lines are remembered from one frame
 /// to the next, so asking again costs next to nothing.
 pub fn text_width(
-    text: impl Into<SharedString>,
+    text: impl Into<Wording>,
     size: Pixels,
     weight: FontWeight,
     window: &Window,
     _cx: &App,
 ) -> Pixels {
+    let text = text.into();
     let mut font = window.text_style().font();
     font.weight = weight;
-    line_width(text, font, size, window)
+    if text.script() != Script::Usual {
+        font.fallbacks = Some(Theme::fallbacks(text.script()));
+    }
+    line_width(text.text().clone(), font, size, window)
 }
 
-/// The same in any font.
+/// The same in any font, which has to be [one for its script](Theme::font_for).
 pub fn line_width(
     text: impl Into<SharedString>,
     font: Font,

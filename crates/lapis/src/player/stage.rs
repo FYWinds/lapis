@@ -8,16 +8,15 @@ use std::{
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Font, FontWeight, Hsla, IntoElement, Pixels, Render,
-    RenderImage, SharedString, Subscription, WeakEntity, Window, black, div, prelude::*, px,
-    relative, white,
+    RenderImage, Subscription, WeakEntity, Window, black, div, prelude::*, px, relative, white,
 };
 use gpui_base::{Easing, Transition};
 use lapis_model::PlayState;
 use lapis_store::settings::PageStyle;
 use lapis_ui::{
     ActiveTheme, BarState, CoverArt, CoverSwap, DropdownMenu, FloatRegion, Glass, Icon, IconName,
-    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, at_most, format, line_width, motion,
-    swap, tipped,
+    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, Wording, at_most, format, line_width,
+    motion, swap, tipped,
 };
 
 use super::{
@@ -85,7 +84,7 @@ pub struct Stage {
 /// The words about the track, which leave before others come.
 #[derive(Clone, PartialEq)]
 struct Words {
-    title: SharedString,
+    title: Wording,
     by: std::rc::Rc<[lapis_ui::Link]>,
     from: Option<lapis_ui::Link>,
 }
@@ -772,22 +771,25 @@ impl Stage {
         let beside = if bare { 64. } else { 0. };
         let room = geometry.free(f32::from(!bare)) - left - 36. - beside;
         let size = geometry.picture.title;
-        let mut font = cx.theme().font();
-        font.weight = FontWeight::MEDIUM;
+        let by = now.by_text();
+        let font = Font {
+            weight: FontWeight::MEDIUM,
+            ..cx.theme().font_for(by.script())
+        };
         let title = Font {
             family: Theme::DISPLAY.into(),
             weight: FontWeight::BOLD,
-            ..font.clone()
+            ..cx.theme().font_for(now.title.script())
         };
-        let width = line_width(now.title.clone(), title, px(size), window).as_f32();
+        let width = line_width(now.title.text().clone(), title, px(size), window).as_f32();
         let (size, lines) = if width > room {
             (size * 0.76, 2.)
         } else {
             (size, 1.)
         };
         let small = (geometry.picture.title * 0.34).max(15.);
-        let from = (self.from(now, cx)).map_or_else(SharedString::default, |from| from.name);
-        let by: SharedString = format!("{} · {from}", now.by_text()).into();
+        let from = (self.from(now, cx)).map_or_else(Wording::default, |from| from.name);
+        let by = format!("{} · {}", by.text(), from.text());
         let by = line_width(by, font, px(small), window).as_f32() + 50.;
         let height = lines * size * 1.16 + 10. + small * 1.5;
         let bottom = geometry.dock(1.).y - 26.;

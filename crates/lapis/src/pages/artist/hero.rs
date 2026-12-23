@@ -5,13 +5,14 @@ use gpui::{
 };
 use lapis_model::{Artist, ArtistSummary, Artwork};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, DropdownMenu, IconButton, IconName, PageRoom, metrics,
-    page_width, tipped,
+    ActiveTheme, Button, ButtonVariant, DropdownMenu, IconButton, IconName, PageRoom, Wording,
+    metrics, page_width, tipped,
 };
 
 use super::photo::Shape;
 use super::{ArtistPage, TWO_COLUMNS, Tab, is_empty, photo};
 use crate::data::collection;
+use crate::data::scripts;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::account::Act;
@@ -36,6 +37,7 @@ impl ArtistPage {
     ) -> impl IntoElement + use<> {
         let page = page_width(window, cx);
         let summary = &artist.summary;
+        let script = scripts::name(&summary.name, cx);
         let letters: usize = (summary.name.chars())
             .map(|letter| if letter > '\u{ff}' { 2 } else { 1 })
             .sum();
@@ -144,7 +146,7 @@ impl ArtistPage {
                     title.text_size(px(46.))
                 }
             })
-            .child(SharedString::from(summary.name.clone()));
+            .child(Wording::new(summary.name.clone(), script));
         div()
             .relative()
             .min_h(height)

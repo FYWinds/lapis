@@ -7,7 +7,8 @@ use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
 use lapis_model::{Answer, Backend, PlaylistId};
 use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
-use lapis_ui::{IconName, MenuItem, Toast, toast};
+use lapis_text::{Company, Script};
+use lapis_ui::{IconName, MenuItem, Toast, Wording, toast};
 
 use crate::services::services;
 use crate::text::{common, data as text};
@@ -18,7 +19,7 @@ pub struct Arrangement {
     is_reading: bool,
     reading: Task<()>,
     /// What the pinned things are called that nothing else here knows.
-    names: HashMap<Pin, SharedString>,
+    names: HashMap<Pin, Wording>,
     /// Finding that out. Each is asked about once.
     looking: HashMap<Pin, Task<()>>,
 }
@@ -63,7 +64,7 @@ impl Arrangement {
     }
 
     /// What something is called that is pinned, once that is known.
-    pub fn name(&self, pin: Pin) -> Option<&SharedString> {
+    pub fn name(&self, pin: Pin) -> Option<&Wording> {
         self.names.get(&pin)
     }
 
@@ -72,7 +73,12 @@ impl Arrangement {
         if let Some(key) = CacheKey::pin_name(pin) {
             let profile = services(cx).engine.profile();
             drop(profile.cache(key, name.to_string()));
-            self.names.insert(pin, name);
+            let script = match pin {
+                Pin::Album(_) => Script::of_title(&name, [], Company::default()),
+                Pin::Artist(_) => Script::of_name(&name),
+                _ => Script::of_sentence(&name),
+            };
+            self.names.insert(pin, Wording::new(name, script));
             cx.notify();
         }
     }

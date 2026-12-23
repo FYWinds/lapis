@@ -122,9 +122,9 @@ impl Group {
         );
         let playing = services(cx).playback.read(cx).plays(*track);
         let blocked = blocked(*track, song, cx).map(|why| words::blocked(why).into());
-        let mut row = SongRow::new(id, song.title.clone())
+        let mut row = SongRow::new(id, song_marks::title(song, cx))
             .cover(cover)
-            .artists(song_marks::artists(&song.artists))
+            .artists(song_marks::artists(song, cx))
             .in_cloud(song.in_cloud)
             .on_disk(on_disk(*track, cx))
             .blocked(blocked)

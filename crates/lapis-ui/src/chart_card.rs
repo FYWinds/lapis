@@ -10,7 +10,7 @@ use crate::floating;
 use crate::focus::{PRESSED, focus_of};
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Menu, PlayButton,
-    Skeleton, component_meta, focus_ring, format,
+    Skeleton, Wording, component_meta, focus_ring, format,
 };
 
 static META: ComponentMeta = component_meta!("ChartCard");
@@ -25,9 +25,9 @@ pub struct ChartCard {
     id: ElementId,
     is_loading: bool,
     cover: CoverArt,
-    title: SharedString,
+    title: Wording,
     note: SharedString,
-    songs: Vec<(SharedString, SharedString)>,
+    songs: Vec<(Wording, Wording)>,
     waits: bool,
     playing: Option<bool>,
     on_open: Option<ClickHandler>,
@@ -41,7 +41,7 @@ impl ChartCard {
     const SONGS: usize = 3;
 
     #[track_caller]
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<Wording>) -> Self {
         Self {
             id: id.into(),
             is_loading: false,
@@ -78,7 +78,7 @@ impl ChartCard {
     }
 
     /// One of its songs and who it is by. More than three have no room.
-    pub fn song(mut self, title: impl Into<SharedString>, by: impl Into<SharedString>) -> Self {
+    pub fn song(mut self, title: impl Into<Wording>, by: impl Into<Wording>) -> Self {
         if self.songs.len() < Self::SONGS {
             self.songs.push((title.into(), by.into()));
         }
@@ -264,6 +264,6 @@ impl RenderOnce for ChartCard {
             None => card.into_any_element(),
         };
         let title = self.title;
-        self.usage.text(|| title).tag(card)
+        self.usage.text(|| title.text().clone()).tag(card)
     }
 }

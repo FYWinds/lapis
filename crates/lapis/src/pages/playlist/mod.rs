@@ -20,8 +20,8 @@ use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu,
     IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageHeader, PageScroll, Popover,
-    ShownToast, Tabs, Toast, TrackRow, TrackTable, component_meta, metrics, page_width, show_toast,
-    toast,
+    ShownToast, Tabs, Toast, TrackRow, TrackTable, Wording, component_meta, metrics, page_width,
+    show_toast, toast,
 };
 
 use self::often::Often;
@@ -30,6 +30,7 @@ use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::{Answered, Asked};
 use crate::data::library::{LibraryEvent, SongsChange};
+use crate::data::scripts;
 use crate::data::{ahead, arrangement, artwork};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
@@ -477,7 +478,8 @@ impl PlaylistPage {
         let is_empty = count == 0;
         let size = PageHeader::cover_size(window, cx);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
-        let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
+        let title = Wording::new(summary.title.clone(), scripts::sentence(&summary.title, cx));
+        let mut header = PageHeader::new("header", &self.scroll, title)
             .cover(cover)
             .kind(if summary.private {
                 text::playlist::private()
@@ -852,7 +854,9 @@ impl Page for PlaylistPage {
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
-        Some(listing::headline(summary.title, cover, songs, cx))
+        let script = scripts::sentence(&summary.title, cx);
+        let title = Wording::new(summary.title, script);
+        Some(listing::headline(title, cover, songs, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {

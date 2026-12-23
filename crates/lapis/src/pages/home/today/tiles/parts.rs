@@ -7,7 +7,7 @@ use gpui::{
 use lapis_model::{Artwork, Song};
 use lapis_ui::{
     ActiveTheme, Button, Cover, DropdownMenu, Icon, IconButton, IconName, Levels, PlayButton,
-    Skeleton, SongRow, menu_is_open, tipped,
+    Skeleton, SongRow, Wording, menu_is_open, tipped,
 };
 
 use super::super::Today;
@@ -23,7 +23,7 @@ use crate::things::song_marks;
 use crate::things::song_rows::Group;
 
 pub(super) struct Head {
-    title: SharedString,
+    title: Wording,
     to: Option<Route>,
     count: Option<String>,
     playing: Option<bool>,
@@ -33,7 +33,7 @@ pub(super) struct Head {
 }
 
 impl Head {
-    pub(super) fn new(title: impl Into<SharedString>, to: Option<Route>) -> Self {
+    pub(super) fn new(title: impl Into<Wording>, to: Option<Route>) -> Self {
         Self {
             title: title.into(),
             to,
@@ -229,13 +229,13 @@ pub(super) fn about(song: &Song, cx: &App) -> Div {
             div()
                 .min_w_0()
                 .truncate()
-                .child(song_marks::artists(&song.artists)),
+                .child(song_marks::artists(song, cx)),
         )
 }
 
 /// The name of what is in it. It takes a second line where that helps.
 pub(super) fn name(
-    text: impl Into<SharedString>,
+    text: impl Into<Wording>,
     to: Option<Route>,
     lit: bool,
     cx: &App,
@@ -310,7 +310,7 @@ pub(super) struct Wide {
     pub artwork: (Artwork, u64),
     pub open: Option<Route>,
     pub head: Head,
-    pub name: SharedString,
+    pub name: Wording,
     pub to: Option<Route>,
     pub about: AnyElement,
     pub foot: Option<AnyElement>,
@@ -320,7 +320,7 @@ pub(super) struct Wide {
 }
 
 impl Wide {
-    pub(super) fn new(artwork: (Artwork, u64), head: Head, name: impl Into<SharedString>) -> Self {
+    pub(super) fn new(artwork: (Artwork, u64), head: Head, name: impl Into<Wording>) -> Self {
         Self {
             artwork,
             open: None,
@@ -431,9 +431,9 @@ impl Wide {
 pub(super) struct Small {
     pub artwork: (Artwork, u64),
     pub open: Option<Route>,
-    pub name: SharedString,
+    pub name: Wording,
     pub to: Option<Route>,
-    pub about: SharedString,
+    pub about: Wording,
     pub lit: bool,
     /// Beside the picture, the last one at the edge.
     pub buttons: Vec<AnyElement>,
@@ -486,8 +486,8 @@ impl Small {
 pub(super) fn small(
     artwork: (Artwork, u64),
     to: Route,
-    name: impl Into<SharedString>,
-    about: impl Into<SharedString>,
+    name: impl Into<Wording>,
+    about: impl Into<Wording>,
     play: Option<&Play>,
     cx: &App,
 ) -> Small {

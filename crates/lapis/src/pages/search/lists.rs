@@ -5,7 +5,8 @@ use std::{rc::Rc, sync::Arc};
 use gpui::Context;
 use lapis_model::Song;
 use lapis_player::queue::Candidate;
-use lapis_ui::TrackColumn;
+use lapis_text::Script;
+use lapis_ui::{TrackColumn, Wording};
 
 use super::{SONGS, SearchPage, source};
 use crate::search::Term;
@@ -55,9 +56,12 @@ impl SearchPage {
         let songs: Vec<_> = (lyrics.iter())
             .map(|found| Arc::new(found.song.clone()))
             .collect();
-        let entries = lyrics.iter().zip(&songs).map(|(found, song)| Entry {
-            line: Some((found.line.clone().into(), hits(&found.line, &words))),
-            ..Entry::from(song.clone())
+        let entries = lyrics.iter().zip(&songs).map(|(found, song)| {
+            let line = Wording::new(found.line.clone(), Script::of_name(&found.line));
+            Entry {
+                line: Some((line, hits(&found.line, &words))),
+                ..Entry::from(song.clone())
+            }
         });
         let entries = entries.collect();
         let shared = services(cx).songs.clone();

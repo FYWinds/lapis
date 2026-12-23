@@ -9,9 +9,9 @@ use lapis_model::{
     PlaylistSummary, PodcastSummary,
 };
 use lapis_ui::format::count;
-use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
+use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName, Wording};
 
-use crate::data::artwork;
+use crate::data::{artwork, scripts};
 use crate::services::services;
 use crate::shell::navigator;
 use crate::text::{common, things as text};
@@ -31,7 +31,7 @@ pub fn of(
     let (name, seed) = key(kind);
     let id = ElementId::NamedInteger(name.into(), seed);
     let cover = art(&thing, Card::cover_size(shape, width), window, cx);
-    let card = Card::new(id, shape, width, thing.title.clone())
+    let card = Card::new(id, shape, width, thing.name(cx))
         .cover(cover)
         .playing(kind.playing(cx))
         .on_open(move |_, _, cx| navigator::go(kind.route(), cx));
@@ -105,7 +105,7 @@ pub fn album(
     window: &mut Window,
     cx: &mut App,
 ) -> Card {
-    of(Thing::from(album), shape, width, window, cx).links(song_marks::artists(&album.artists))
+    of(Thing::from(album), shape, width, window, cx).links(song_marks::album_artists(album, cx))
 }
 
 pub fn artist(artist: &ArtistSummary, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
@@ -196,7 +196,12 @@ pub fn chart_with_songs(
     cx: &mut App,
 ) -> ChartCard {
     let songs = top.iter();
-    let songs = songs.map(|entry| (entry.title.clone(), entry.artists.clone().into()));
+    let songs = songs.map(|entry| {
+        let names = scripts::pair(&entry.title, &entry.artists, cx);
+        let title = Wording::new(entry.title.clone(), names.title);
+        (title, Wording::new(entry.artists.clone(), names.artists))
+    });
+    let songs: Vec<_> = songs.collect();
     with_songs(
         Thing::from(chart),
         chart.schedule.clone(),
@@ -210,7 +215,7 @@ pub fn chart_with_songs(
 pub fn with_songs(
     thing: Thing,
     note: impl Into<SharedString>,
-    songs: impl IntoIterator<Item = (Arc<str>, SharedString)>,
+    songs: impl IntoIterator<Item = (Wording, Wording)>,
     window: &mut Window,
     cx: &mut App,
 ) -> ChartCard {
@@ -220,7 +225,7 @@ pub fn with_songs(
     let cover = artwork::cover(&thing.artwork, seed, side, window, cx);
     let id = ElementId::NamedInteger(name.into(), seed);
     let played = thing.clone();
-    let card = ChartCard::new(id, thing.title.clone())
+    let card = ChartCard::new(id, thing.name(cx))
         .cover(cover)
         .note(note)
         .playing(kind.playing(cx))

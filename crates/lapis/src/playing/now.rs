@@ -11,13 +11,15 @@ use lapis_model::{
     Quality, SongId, Track,
 };
 use lapis_player::queue::Queue;
+use lapis_text::Script;
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Link, Menu, MenuItem, Palette,
-    Progress, QualityMark, Trouble, format,
+    Progress, QualityMark, Trouble, Wording, format,
 };
 
 use crate::data::artwork;
 use crate::data::charts;
+use crate::data::scripts;
 use crate::playing::playback::{QUALITIES, no_heartbeat};
 use crate::search::Term;
 use crate::services::services;
@@ -30,7 +32,7 @@ use crate::{player, words};
 /// A track as the interface tells of it.
 pub struct Now {
     pub track: Track,
-    pub title: SharedString,
+    pub title: Wording,
     pub by: Rc<[Link]>,
     /// Where it is from: the album, or the podcast.
     pub from: Option<Link>,
@@ -43,15 +45,12 @@ pub struct Now {
 }
 
 /// A name that leads to its page. What only a file says has none.
-fn link(name: &Arc<str>, page: Option<Route>) -> Link {
+fn link(name: &Arc<str>, script: Script, page: Option<Route>) -> Link {
+    let name = Wording::new(name.clone(), script);
     match page {
-        Some(page) => Link::new(name.clone(), move |_, cx| navigator::go(page, cx)),
-        None => Link::plain(name.clone()),
+        Some(page) => Link::new(name, move |_, cx| navigator::go(page, cx)),
+        None => Link::plain(name),
     }
-}
-
-fn artist(artist: &ArtistRef) -> Link {
-    link(&artist.name, artist.id.map(Route::Artist))
 }
 
 /// Which one of its podcast an episode is, and from when.
@@ -71,13 +70,16 @@ impl Now {
             return Some(Self::episode(track, episode));
         }
         let song = playback.song()?;
+        let names = scripts::song(song, cx);
+        let artist =
+            |artist: &ArtistRef| link(&artist.name, names.artists, artist.id.map(Route::Artist));
         Some(Self {
             track,
-            title: song.title.clone().into(),
+            title: Wording::new(song.title.clone(), names.title),
             by: song.artists.iter().map(artist).collect(),
             from: (!song.album.name.is_empty()).then(|| {
                 let album = &song.album;
-                link(&album.name, album.id.map(Route::Album))
+                link(&album.name, names.album, album.id.map(Route::Album))
             }),
             artwork: song.album.artwork.clone(),
             seed: artwork::seed(&song.album),
@@ -89,7 +91,7 @@ impl Now {
     fn episode(track: Track, episode: &Episode) -> Self {
         let podcast = &episode.podcast;
         let page = episodes::podcast_of(episode).map(Route::Podcast);
-        let name = link(&podcast.title, page);
+        let name = link(&podcast.title, Script::Usual, page);
         Self {
             track,
             title: episode.title.clone().into(),
@@ -103,12 +105,13 @@ impl Now {
     }
 
     /// Everybody it is by, in one line.
-    pub fn by_text(&self) -> SharedString {
+    pub fn by_text(&self) -> Wording {
         match &*self.by {
+            [] => Wording::default(),
             [one] => one.name.clone(),
-            many => {
-                let names: Vec<&str> = many.iter().map(|link| link.name.as_ref()).collect();
-                names.join(" / ").into()
+            [first, ..] => {
+                let names: Vec<&str> = self.by.iter().map(|link| &**link.name.text()).collect();
+                Wording::new(names.join(" / "), first.name.script())
             }
         }
     }
@@ -117,7 +120,7 @@ impl Now {
     pub fn origin(&self) -> SharedString {
         self.from
             .as_ref()
-            .map(|from| from.name.clone())
+            .map(|from| from.name.text().clone())
             .unwrap_or_default()
     }
 
@@ -211,7 +214,7 @@ impl Now {
 
 /// What the current track was started from: what kind of thing that is, and
 /// what it is called. Not for what the user put into the queue.
-pub fn source(queue: &Queue) -> Option<(&'static str, SharedString)> {
+pub fn source(queue: &Queue, cx: &App) -> Option<(&'static str, Wording)> {
     if queue.is_from_line() {
         return None;
     }
@@ -219,15 +222,16 @@ pub fn source(queue: &Queue) -> Option<(&'static str, SharedString)> {
         return Some(("", common::roaming().into()));
     }
     let source = queue.current()?.source?;
-    let kind = match source.origin {
-        Origin::Playlist(_) => common::playlist(),
-        Origin::Album(_) => common::album(),
-        Origin::Artist(_) => common::artist(),
-        Origin::Podcast(_) => common::podcast(),
-        Origin::Search => return Some((common::search(), common::quoted(&source.name).into())),
-        _ => "",
+    let name = &source.name;
+    let (kind, script) = match source.origin {
+        Origin::Playlist(_) => (common::playlist(), scripts::sentence(name, cx)),
+        Origin::Album(_) => (common::album(), scripts::titled(name, &[], cx).title),
+        Origin::Artist(_) => (common::artist(), scripts::name(name, cx)),
+        Origin::Podcast(_) => (common::podcast(), Script::Usual),
+        Origin::Search => return Some((common::search(), common::quoted(name).into())),
+        _ => ("", Script::Usual),
     };
-    Some((kind, source.name.clone().into()))
+    Some((kind, Wording::new(name.clone(), script)))
 }
 
 /// The page of what the current track was started from.
@@ -471,7 +475,7 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     if queue.is_from_line() {
         return Some(line.child(common::from_queue()));
     }
-    let (kind, name) = source(queue)?;
+    let (kind, name) = source(queue, cx)?;
     let leads = queue.is_roaming()
         || (queue.current().and_then(|entry| entry.source))
             .is_some_and(|source| source.origin != Origin::Other);

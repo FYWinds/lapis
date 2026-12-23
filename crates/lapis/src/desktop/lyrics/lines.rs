@@ -138,7 +138,7 @@ impl Line {
             _ => &[],
         };
         let set = |em: f32| {
-            let mut font = cx.theme().font();
+            let mut font = cx.theme().lyric_font(row.text.script());
             font.family = Theme::DISPLAY.into();
             font.weight = FontWeight(weight);
             let style = LyricStyle {
@@ -148,7 +148,7 @@ impl Line {
                 wrap: None,
                 vertical: frame.is_vertical,
             };
-            LyricText::new(&row.text, words, &style, window)
+            LyricText::new(row.text.text(), words, &style, window)
         };
         let mut text = (!row.text.is_empty()).then(|| set(em));
         let length =

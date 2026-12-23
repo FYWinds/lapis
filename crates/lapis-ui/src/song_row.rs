@@ -14,7 +14,7 @@ use crate::play_cover::PlayCover;
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Icon, IconName,
-    LinkText, Menu, Skeleton, component_meta, format,
+    LinkText, Menu, Skeleton, Wording, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("SongRow");
@@ -79,7 +79,7 @@ pub struct SongRow {
     loading: Option<usize>,
     rank: Option<u32>,
     cover: CoverArt,
-    title: SharedString,
+    title: Wording,
     artists: LinkText,
     marks: Marks,
     kept: Kept,
@@ -96,7 +96,7 @@ impl SongRow {
     pub const HEIGHT: f32 = 56.;
 
     #[track_caller]
-    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<Wording>) -> Self {
         Self {
             id: id.into(),
             height: Self::HEIGHT,
@@ -342,6 +342,6 @@ impl RenderOnce for SongRow {
                 .into_any_element(),
             None => row.into_any_element(),
         };
-        self.usage.text(|| title).tag(row)
+        self.usage.text(|| title.text().clone()).tag(row)
     }
 }

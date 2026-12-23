@@ -9,7 +9,7 @@ use gpui::{
 use lapis_model::{Artwork, Chart, ChartEntry, Episode, PlaylistSummary, Song, Track};
 use lapis_ui::{
     ActiveTheme, Card, CardShape, ContextMenu, Cover, Moved, PlayButton, ProgressBar, Skeleton,
-    format::Calendar, format::length, tipped,
+    Wording, format::Calendar, format::length, tipped,
 };
 
 use super::super::below::set_source;
@@ -17,6 +17,7 @@ use super::super::data::{HomeData, chart_entry, ranked};
 use super::super::going::{Left, What};
 use super::rows::SEED;
 use crate::data::artwork;
+use crate::data::scripts;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -168,6 +169,7 @@ pub(super) fn chart_column(
         .into_iter()
         .map(|entry| {
             let (id, rank) = (entry.song, entry.rank);
+            let names = scripts::pair(&entry.title, &entry.artists, cx);
             let lit = current == Some(Track::Song(id));
             let (from, of) = (thing.clone(), thing.clone());
             let row = div()
@@ -206,7 +208,7 @@ pub(super) fn chart_column(
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(lit, |it| it.text_color(theme.accent))
-                                .child(SharedString::from(entry.title)),
+                                .child(Wording::new(entry.title, names.title)),
                         )
                         .child(
                             div()
@@ -216,7 +218,7 @@ pub(super) fn chart_column(
                                 .truncate()
                                 .text_size(theme.text_small)
                                 .text_color(theme.text_tertiary)
-                                .child(SharedString::from(entry.artists)),
+                                .child(Wording::new(entry.artists, names.artists)),
                         ),
                 )
                 .children(moved(rank, entry.last_rank).map(Moved));
@@ -256,7 +258,7 @@ pub(super) fn preview(
     let whole = whole.read(cx).value().cloned();
     let songs = whole.iter().flat_map(|whole| whole.songs.iter().take(3));
     let songs: Vec<_> = songs
-        .map(|song| (song.title.clone(), song_marks::names(&song.artists)))
+        .map(|song| (song_marks::title(song, cx), song_marks::by(song, cx)))
         .collect();
     let count = match (&whole, playlist.song_count) {
         (Some(whole), _) => Some(whole.entries.len()),
@@ -421,7 +423,7 @@ pub(super) fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> 
         })
         .child(Cover::new(cover, side).radius(cx.theme().radius_lg))
         .child(play);
-    let card = tipped("seed-tip", song_marks::names(&song.artists), card);
+    let card = tipped("seed-tip", song_marks::by(song, cx), card);
     ContextMenu::new("seed-menu", card, move |_, cx| menu.menu(0, cx)).into_any_element()
 }
 

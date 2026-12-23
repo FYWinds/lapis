@@ -13,8 +13,8 @@ use crate::play_cover::PlayCover;
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu,
-    IconButton, IconName, LikeButton, LinkText, Menu, Move, Moved, Skeleton, component_meta,
-    format,
+    IconButton, IconName, LikeButton, LinkText, Menu, Move, Moved, Skeleton, Wording,
+    component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("PlaceCard");
@@ -62,7 +62,7 @@ pub struct PlaceCard {
     size: PlaceSize,
     loading: bool,
     cover: CoverArt,
-    title: SharedString,
+    title: Wording,
     artists: LinkText,
     marks: Marks,
     blocked: Option<SharedString>,
@@ -81,7 +81,7 @@ impl PlaceCard {
         id: impl Into<ElementId>,
         rank: u32,
         size: PlaceSize,
-        title: impl Into<SharedString>,
+        title: impl Into<Wording>,
     ) -> Self {
         Self {
             id: id.into(),
@@ -329,6 +329,6 @@ impl RenderOnce for PlaceCard {
                 .into_any_element(),
             None => card.into_any_element(),
         };
-        self.usage.text(|| title).tag(card)
+        self.usage.text(|| title.text().clone()).tag(card)
     }
 }

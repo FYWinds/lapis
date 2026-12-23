@@ -8,7 +8,7 @@ use gpui::{
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton, IconName,
-    Levels, Skeleton, component_meta, format,
+    Levels, Skeleton, Wording, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("QueueRow");
@@ -20,8 +20,8 @@ type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 #[derive(Clone, Default)]
 pub struct QueueEntry {
     pub cover: CoverArt,
-    pub title: SharedString,
-    pub by: SharedString,
+    pub title: Wording,
+    pub by: Wording,
     pub length: std::time::Duration,
     /// A word about it before who made it.
     pub mark: Option<Badge>,
@@ -254,7 +254,7 @@ impl RenderOnce for QueueRow {
                 .child(button)
         });
         let row = row.child(cover).child(text).child(length).children(remove);
-        self.usage.text(|| title).tag(row)
+        self.usage.text(|| title.text().clone()).tag(row)
     }
 }
 

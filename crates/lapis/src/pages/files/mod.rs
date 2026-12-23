@@ -25,7 +25,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, ListHeader, MenuTrigger};
+use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, ListHeader, MenuTrigger, Wording};
 
 pub use self::cloud::CloudPage;
 pub use self::groups::{downloads_source, local_source};
@@ -149,7 +149,7 @@ fn more_line(
 
 /// Two lines: what it is called, and a quiet one about it.
 fn two_lines(
-    title: impl Into<SharedString>,
+    title: impl Into<Wording>,
     under: impl IntoElement,
     title_size: Pixels,
     cx: &App,

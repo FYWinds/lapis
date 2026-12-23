@@ -705,7 +705,7 @@ impl Page for PersonPage {
             _ => CoverArt::Sign(IconName::User),
         };
         Some(Headline {
-            title: SharedString::from(user.name),
+            title: SharedString::from(user.name).into(),
             cover,
             playing: false,
             play: None,

@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{LyricCredit, LyricLine, LyricWord, Lyrics};
+use lapis_text::Script;
 use lapis_ui::TimedWord;
 
 use crate::text::lyrics as text;
@@ -24,11 +25,11 @@ impl From<Lyrics> for Words {
             Lyrics::Missing => Self::Missing,
             Lyrics::Instrumental => Self::Instrumental,
             Lyrics::Written(sheet) if sheet.lines.is_empty() => Self::Missing,
-            Lyrics::Written(sheet) => Self::Written(Arc::new(Sheet {
-                credits: sheet.credits,
-                timed: sheet.timed,
-                lines: sheet.lines,
-            })),
+            Lyrics::Written(sheet) => Self::Written(Arc::new(Sheet::new(
+                sheet.credits,
+                sheet.timed,
+                sheet.lines,
+            ))),
         }
     }
 }
@@ -40,6 +41,7 @@ pub struct Sheet {
     pub timed: bool,
     /// Never empty.
     pub lines: Arc<[LyricLine]>,
+    script: Option<Script>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +112,29 @@ pub fn seconds(time: Duration) -> f32 {
 }
 
 impl Sheet {
+    pub fn new(credits: Arc<[LyricCredit]>, timed: bool, lines: Arc<[LyricLine]>) -> Self {
+        Self {
+            script: Script::of_lines(lines.iter().map(|line| &*line.text)),
+            credits,
+            timed,
+            lines,
+        }
+    }
+
+    /// Of all that is sung; not of the translation. `None` where nothing tells
+    /// it.
+    pub fn script(&self) -> Option<Script> {
+        self.script
+    }
+
+    /// Of a single line, or of the names of who made it.
+    pub fn script_of(&self, line: &str) -> Script {
+        match self.script {
+            Some(Script::Japanese) => Script::Japanese.of_beside([line]),
+            _ => Script::Usual,
+        }
+    }
+
     pub fn has_translation(&self) -> bool {
         self.lines.iter().any(|line| line.translation.is_some())
     }
@@ -194,11 +219,7 @@ mod tests {
             translation: None,
             romanization: None,
         };
-        Sheet {
-            credits: Arc::new([]),
-            timed: true,
-            lines: lines.iter().map(line).collect(),
-        }
+        Sheet::new(Arc::new([]), true, lines.iter().map(line).collect())
     }
 
     #[test]

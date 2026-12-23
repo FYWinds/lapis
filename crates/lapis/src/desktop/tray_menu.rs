@@ -301,7 +301,7 @@ impl TrayMenu {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(trouble.map_or(by, |trouble| trouble.text)),
+                                    .child(trouble.map_or(by, |trouble| trouble.text.into())),
                             ),
                     ),
             )

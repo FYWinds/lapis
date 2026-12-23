@@ -44,8 +44,8 @@ pub struct Drawn<'a> {
 
 impl Drawn<'_> {
     /// The artists, each leading to their page if they have one.
-    pub fn artists(&self, row: TrackRow) -> TrackRow {
-        row.artists(song_marks::artists(&self.song.artists))
+    pub fn artists(&self, row: TrackRow, cx: &App) -> TrackRow {
+        row.artists(song_marks::artists(self.song, cx))
     }
 
     /// The heart of the song this is in the catalogue.
