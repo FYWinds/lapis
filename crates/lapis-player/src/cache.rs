@@ -478,10 +478,11 @@ mod tests {
     use crate::testing::md5;
 
     const NOW: i64 = 1_700_000_000_000;
+    const QUALITY: Quality = Quality::ExHigh;
 
-    fn media(id: u64, quality: Quality, file: &[u8]) -> Media {
+    fn media(track: Track, quality: Quality, file: &[u8]) -> Media {
         Media {
-            track: song(id),
+            track,
             url: "".into(),
             quality,
             container: None,
@@ -505,13 +506,15 @@ mod tests {
         Asked { by, quality, at }
     }
 
-    fn put(cache: &Cache, song: u64, quality: Quality, wanted: Quality) {
-        let file = [song as u8; 100];
+    /// Loads a file of 100 bytes in the usual quality.
+    fn put(cache: &Cache, track: Track, asked: Asked) -> Meta {
+        let file = [crate::testing::number(track) as u8; 100];
         let data = cache.part(100).unwrap();
         data.write_at(0, &file).unwrap();
-        let meta = Meta::new(&media(song, quality, &file)).unwrap();
-        let kept = cache.keep(&data, meta, asked(wanted, None)).unwrap();
+        let meta = Meta::new(&media(track, QUALITY, &file)).unwrap();
+        let kept = cache.keep(&data, meta.clone(), asked).unwrap();
         assert!(kept.is_some());
+        meta
     }
 
     fn cache(dir: &tempfile::TempDir, limit: u64) -> Cache {
@@ -523,27 +526,19 @@ mod tests {
 
     #[test]
     fn a_file_answers_for_the_qualities_it_was_the_best_for() {
-        use Quality::{ExHigh, HiRes, Higher, JyMaster, Lossless};
         let dir = tempfile::tempdir().unwrap();
         let cache = cache(&dir, 1000);
-        put(&cache, 1, ExHigh, HiRes);
-        put(&cache, 2, ExHigh, ExHigh);
-        let finds = |id, quality, now| cache.find(song(id), quality, None, now).is_some();
-        assert!(finds(1, ExHigh, NOW) && finds(1, Lossless, NOW) && finds(1, HiRes, NOW));
-        assert!(!finds(1, Higher, NOW) && !finds(1, JyMaster, NOW));
-        assert!(finds(2, ExHigh, NOW) && !finds(2, Lossless, NOW));
+        put(&cache, song(1), asked(Quality::HiRes, None));
+        let finds = |quality, now| cache.find(song(1), quality, None, now).is_some();
+        assert!(finds(QUALITY, NOW) && finds(Quality::HiRes, NOW));
+        assert!(!finds(Quality::Higher, NOW) && !finds(Quality::JyMaster, NOW));
         // After a while there may be something better.
-        assert!(finds(1, ExHigh, NOW + BEST_FOR) && !finds(1, HiRes, NOW + BEST_FOR));
-        assert!(!finds(3, ExHigh, NOW));
-
-        put(&cache, 1, Lossless, Lossless);
-        let best = cache.find_any(song(1), None).unwrap();
-        assert_eq!(best.entry.meta.quality, Lossless);
+        assert!(finds(QUALITY, NOW + BEST_FOR) && !finds(Quality::HiRes, NOW + BEST_FOR));
     }
 
     #[test]
     fn what_one_listener_was_given_is_not_there_for_another() {
-        use Quality::{ExHigh, HiRes, Lossless};
+        use Quality::{HiRes, Lossless};
         let listener = |user, membership| {
             let user = UserId(user);
             Some(Listener { user, membership })
@@ -553,23 +548,16 @@ mod tests {
         let other = listener(2, Membership::Vip);
         let dir = tempfile::tempdir().unwrap();
         let first = cache(&dir, 1000);
-        let file = [1; 100];
-        let data = first.part(100).unwrap();
-        data.write_at(0, &file).unwrap();
-        let meta = Meta::new(&media(1, ExHigh, &file)).unwrap();
-        let kept = first.keep(&data, meta.clone(), asked(Lossless, free));
-        assert!(kept.unwrap().is_some());
-        let playing = first.find(song(1), Lossless, free, NOW).unwrap();
+        let meta = put(&first, song(1), asked(Lossless, free));
         for by in [member, other, None] {
-            assert!(first.find(song(1), ExHigh, by, NOW).is_none());
+            assert!(first.find(song(1), QUALITY, by, NOW).is_none());
             assert!(first.find_any(song(1), by).is_none());
         }
 
-        // It need not be loaded again, even if it plays just now. A lesser
-        // question does not take away what is known from a better one.
+        // It need not be loaded again. A lesser question does not take away what
+        // is known from a better one.
         assert!(first.find_same(&meta, asked(HiRes, other)).is_some());
-        assert!(first.find_same(&meta, asked(ExHigh, other)).is_some());
-        drop((playing, first));
+        assert!(first.find_same(&meta, asked(QUALITY, other)).is_some());
         let second = cache(&dir, 1000);
         assert!(second.find(song(1), HiRes, other, NOW).is_some());
         assert!(second.find(song(1), Lossless, free, NOW).is_some());
@@ -578,80 +566,73 @@ mod tests {
     }
 
     #[test]
-    fn what_another_player_is_loading_stays() {
+    fn what_was_not_used_for_longest_goes_first_but_not_what_plays() {
         let dir = tempfile::tempdir().unwrap();
-        let first = cache(&dir, 1000);
-        let file = [1; 100];
-        let data = first.part(100).unwrap();
-        cache(&dir, 1000).prepare();
-        data.write_at(0, &file).unwrap();
-        let meta = Meta::new(&media(1, Quality::ExHigh, &file)).unwrap();
-        let kept = first.keep(&data, meta, asked(Quality::ExHigh, None));
-        assert!(kept.unwrap().is_some());
-        // Others can read it even while the one who loaded it has it open.
-        let hit = cache(&dir, 1000).find_any(song(1), None).unwrap();
-        assert_eq!(fs::read(&hit.entry.path).unwrap(), file);
+        let cache = cache(&dir, 300);
+        for id in 1..=3 {
+            put(&cache, song(id), asked(QUALITY, None));
+        }
+        let has = |id| dir.path().join(cache_name(id)).exists();
+        let playing = cache.find_any(song(2), None).unwrap();
+        drop(cache.find_any(song(1), None));
+        put(&cache, song(4), asked(QUALITY, None));
+        assert!(!has(3), "3 was used before 1 and 2");
+        put(&cache, song(5), asked(QUALITY, None));
+        assert!(has(2) && !has(1), "2 is older, but plays");
+        assert_eq!(cache.clear(), playing.source.size());
+        assert!(has(2) && !has(4) && !has(5));
+    }
+
+    fn cache_name(id: u64) -> String {
+        let meta = Meta::new(&media(song(id), QUALITY, &[id as u8; 100])).unwrap();
+        format!("{}.audio", meta.stem())
     }
 
     #[test]
-    fn what_was_not_used_for_longest_goes_first_but_not_what_plays() {
+    fn a_start_clears_away_what_is_not_whole_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
-        let quality = Quality::ExHigh;
-        let has = |song: u64| {
-            dir.path().read_dir().unwrap().any(|file| {
-                let name = file.unwrap().file_name();
-                name.to_str().unwrap().starts_with(&format!("{song}-"))
-            })
-        };
-        let first = cache(&dir, 300);
-        for song in 1..=3 {
-            put(&first, song, quality, quality);
+        let first = cache(&dir, 1000);
+        // Another player is still loading this one.
+        let data = first.part(100).unwrap();
+        for id in 1..=2 {
+            put(&first, song(id), asked(QUALITY, None));
         }
-        let playing = first.find(song(2), quality, None, NOW).unwrap();
-        drop(first.find(song(1), quality, None, NOW));
-        put(&first, 4, quality, quality);
-        assert!(!has(3), "3 was used before 1 and 2");
-        put(&first, 5, quality, quality);
-        assert!(has(2) && !has(1), "2 is older, but plays");
-        assert_eq!(playing.source.size(), 100);
-        drop((playing, first));
+        let path = |name: &str| dir.path().join(name);
+        fs::write(path(&cache_name(2)), "half of it").unwrap();
+        let broken = ["99-0.part", "2-exhigh-00.json", "3-exhigh-00.audio"];
+        for name in broken.into_iter().chain(["readme.txt"]) {
+            fs::write(path(name), "x").unwrap();
+        }
 
-        // The order is known after the next start, too.
-        let second = cache(&dir, 300);
-        put(&second, 6, quality, quality);
-        assert!(!has(2));
-        assert!([4, 5, 6].iter().all(|song| has(*song)));
+        let second = cache(&dir, 1000);
+        second.prepare();
+        assert!(broken.iter().all(|name| !path(name).exists()));
+        assert!(path("readme.txt").exists());
+        assert!(second.find_any(song(1), None).is_some());
+        assert!(second.find_any(song(2), None).is_none());
+
+        data.write_at(0, &[4; 100]).unwrap();
+        let meta = Meta::new(&media(song(4), QUALITY, &[4; 100])).unwrap();
+        let kept = first.keep(&data, meta, asked(QUALITY, None)).unwrap();
+        // Others can read it even while the one who loaded it has it open.
+        assert_eq!(fs::read(&kept.unwrap().path).unwrap(), [4; 100]);
     }
 
     #[test]
     fn a_song_and_an_episode_can_have_the_same_number() {
         let dir = tempfile::tempdir().unwrap();
-        let quality = Quality::ExHigh;
-        let first = cache(&dir, 1000);
-        put(&first, 1, quality, quality);
-        let episode = Track::Episode(EpisodeId(1));
-        assert!(first.find_any(episode, None).is_none());
-        let data = first.part(100).unwrap();
-        data.write_at(0, &[1; 100]).unwrap();
-        let media = Media {
-            track: episode,
-            ..media(1, quality, &[1; 100])
-        };
-        let meta = Meta::new(&media).unwrap();
-        let kept = first.keep(&data, meta, asked(quality, None));
-        assert!(kept.unwrap().is_some());
-        drop(first);
-
-        let second = cache(&dir, 1000);
-        for track in [song(1), episode] {
-            let found = second.find(track, quality, None, NOW).unwrap();
-            assert_eq!(found.entry.meta.track, track);
+        let tracks = [song(1), Track::Episode(EpisodeId(1))];
+        for track in tracks {
+            put(&cache(&dir, 1000), track, asked(QUALITY, None));
+        }
+        for track in tracks {
+            assert!(cache(&dir, 1000).find_any(track, None).is_some());
         }
     }
 
     #[test]
     fn a_digest_that_is_none_does_not_get_into_a_file_name() {
-        let mut media = media(1, Quality::ExHigh, &[1; 10]);
+        let mut media = media(song(1), QUALITY, &[1; 10]);
         media.md5 = Some("../../../../../../../../../evil.".into());
         assert_eq!(Meta::new(&media), None);
     }

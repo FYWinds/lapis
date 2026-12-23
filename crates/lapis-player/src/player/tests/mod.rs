@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 use lapis_audio::Engine;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artwork, ErrorKind, Origin, PlaylistId, Purpose, Scene, SongId,
+    Access, AlbumId, AlbumRef, Artwork, ErrorKind, Origin, PlaylistId, Scene, SongId,
 };
 use tempfile::TempDir;
 
@@ -182,13 +182,6 @@ impl Rig {
             let next = core.next_in_engine().map(|(next, _)| number(next));
             next == Some(song) && core.is_next_open()
         });
-    }
-
-    /// Waits until the engine has the current song. Before that, one that was
-    /// just left may still be heard.
-    #[track_caller]
-    fn until_open(&self) {
-        self.until("the engine opens the song", Core::is_open);
     }
 
     fn song(&self) -> u64 {

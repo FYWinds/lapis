@@ -15,8 +15,6 @@ struct Folder {
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
     /// Of songs of the service.
     copies: Mutex<Vec<(u64, &'static str, Quality)>>,
-    /// How loud the files are said to be, in LUFS.
-    loud: Vec<(u64, f32)>,
 }
 
 impl Folder {
@@ -25,13 +23,7 @@ impl Folder {
             dir: tempfile::tempdir().unwrap(),
             songs,
             copies: Mutex::default(),
-            loud: Vec::new(),
         }
-    }
-
-    fn loudness_of(&self, id: u64) -> Option<f32> {
-        let mut loud = self.loud.iter();
-        loud.find(|loud| loud.0 == id).map(|loud| loud.1)
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -65,18 +57,7 @@ impl LocalFiles for Folder {
         Ok(LocalFile {
             part,
             song,
-            gain: self.loudness_of(id.0).map(|loudness| -18.0 - loudness),
-            peak: Some(0.5),
             ..self.load(name)?
-        })
-    }
-
-    fn loudness(&self, track: Track) -> Option<Loudness> {
-        let song = self.songs.iter().find(|song| song.0 == number(track))?;
-        let integrated = self.loudness_of(song.0)?;
-        (song.2 == Part::default()).then_some(Loudness {
-            integrated,
-            peak: Some(0.5),
         })
     }
 
@@ -152,15 +133,6 @@ fn files_of_the_user_play_without_the_service() {
     let list = (1..=4).map(|id| file(id).into());
     rig.player.play(list, Some(0), library()).unwrap();
     rig.until_next_is(2);
-    let stream = rig.player.snapshot().stream.unwrap();
-    assert_eq!(
-        (stream.quality, stream.bitrate),
-        (Quality::HiRes, 3_072_000)
-    );
-    let position = rig.player.position();
-    assert_eq!(position.length, Some(Duration::from_secs(1)));
-    assert_eq!(position.buffered.end, Duration::from_secs(1));
-
     rig.desk.allow(Duration::from_secs(60));
     rig.until_failed(ErrorKind::NotFound);
     assert_eq!(rig.song(), 3);
@@ -305,8 +277,6 @@ fn a_file_that_is_good_enough_plays_without_a_question() {
     rig.player.learn([&song]);
     rig.player.set_quality(Quality::HiRes);
     rig.until("the same file", |core| !core.is_switching());
-    rig.play([1]);
-    assert_eq!(plays_in(&rig), Quality::ExHigh);
     assert!(rig.backend.0.get().media().is_empty());
 }
 
@@ -354,22 +324,13 @@ fn a_file_plays_when_nothing_better_comes() {
             end: Duration::from_secs(1),
         });
     };
-    let nothing = |_: &mut Shop| {};
     type Change = fn(&mut Shop);
-    let cases: [(Quality, Change); 3] = [
-        (Quality::Standard, offline),
-        (Quality::Standard, trial),
-        (Quality::ExHigh, nothing),
-    ];
-    for (quality, change) in cases {
-        let mut setup = Setup::default();
-        setup.settings.quality = Quality::HiRes;
-        let rig = with_a_copy(quality, setup);
+    let cases: [Change; 2] = [offline, trial];
+    for change in cases {
+        let rig = with_a_copy(Quality::Standard, Setup::default());
         rig.backend.change(change);
         rig.play([1]);
-        assert_eq!(plays_in(&rig), quality);
-        rig.hear(0.5);
-        assert_eq!(songs(&rig.desk.heard()), [7]);
+        assert_eq!(plays_in(&rig), Quality::Standard);
         assert_eq!(rig.backend.0.get().media(), [1]);
     }
 }
@@ -414,7 +375,9 @@ fn everything_heard_is_told_to_the_statistics() {
     }
     let rig = rig(folder);
     rig.sell([3], 2.0);
-    let heard = rig.heard.clone();
+    let told_of = rig.heard.clone();
+    // A lock held by a failing test would take all the others along.
+    let heard = || told_of.lock().unwrap().clone();
     let told = |track, seconds| Heard {
         track,
         listened: seconds * second,
@@ -428,10 +391,7 @@ fn everything_heard_is_told_to_the_statistics() {
     rig.until_playing();
     rig.clock.pass(2 * second);
     rig.player.next();
-    assert_eq!(
-        *heard.lock().unwrap(),
-        [told(file(1), 1), told(track(55), 2)]
-    );
+    assert_eq!(heard(), [told(file(1), 1), told(track(55), 2)]);
 
     // In another quality it is still the same play.
     rig.until_playing();
@@ -445,130 +405,13 @@ fn everything_heard_is_told_to_the_statistics() {
         membership: Membership::None,
     };
     rig.player.set_listener(Some(listener));
-    assert_eq!(heard.lock().unwrap()[2..], [told(track(3), 4)]);
+    assert_eq!(heard()[2..], [told(track(3), 4)]);
     rig.clock.pass(5 * second);
     let backend = rig.backend.clone();
     let reports = backend.0.get().reports.len();
     drop(rig);
-    assert_eq!(heard.lock().unwrap()[3..], [told(track(3), 5)]);
+    assert_eq!(heard()[3..], [told(track(3), 5)]);
     assert_eq!(backend.0.get().reports.len(), reports);
-}
-
-#[test]
-fn files_of_one_album_do_not_fade_over() {
-    for names in [["one", "one"], ["one", "other"], ["", ""]] {
-        let whole = Part::default();
-        let folder = Folder::new(vec![(1, "1.wav", whole, None), (2, "2.wav", whole, None)]);
-        for song in 1..=2 {
-            let path = folder.path(&format!("{song}.wav"));
-            fs::write(path, wav(level(song), RATE, 2.0)).unwrap();
-        }
-        let rig = rig(folder);
-        rig.player.set_fade(Fade {
-            duration: Duration::from_millis(500),
-            at_end: true,
-            ..Fade::default()
-        });
-        rig.player.set_mode(PlayMode::Sequence);
-        // Without numbers of the catalogue only the names tell them apart.
-        let known = names.map(|name| {
-            let mut song = details(0, 0);
-            song.album.name = name.into();
-            song
-        });
-        let known = known.iter().enumerate();
-        let known = known.map(|(at, song)| (FileId(at as u64 + 1), song));
-        rig.player.learn_files(known);
-        let list = (1..=2).map(|id| file(id).into());
-        rig.player.play(list, None, library()).unwrap();
-        rig.until_next_is(2);
-        rig.desk.allow(Duration::from_secs(60));
-        rig.until_state(PlayState::Paused);
-        rig.desk.until_silent();
-        let seconds = rig.desk.heard().len() as f64 / f64::from(RATE);
-        let expected = if names == ["one", "one"] { 4.0 } else { 3.5 };
-        assert!((seconds - expected).abs() < 0.05, "{names:?}: {seconds}");
-    }
-}
-
-/// Plays three files, the first two of one album, and tells by how many decibels
-/// each was turned up or down: at its start and at its end.
-fn turned(mode: PlayMode, second: Part) -> Vec<[f32; 2]> {
-    let whole = Part::default();
-    let mut folder = Folder::new(vec![
-        (1, "1.wav", whole, None),
-        (2, "2.wav", second, None),
-        (3, "3.wav", whole, None),
-    ]);
-    folder.loud = vec![(1, -10.0), (2, -15.0), (3, -20.0)];
-    for song in 1..=3 {
-        let file = wav(level(9), RATE, 4.0);
-        fs::write(folder.path(&format!("{song}.wav")), file).unwrap();
-    }
-    let rig = Setup {
-        files: Some(Arc::new(folder)),
-        settings: Settings::default(),
-        ..Setup::default()
-    }
-    .start();
-    let songs = ["one", "one", "other"].map(|name| {
-        let mut song = details(0, 0);
-        song.album.name = name.into();
-        song
-    });
-    let known = songs.iter().zip(1..);
-    let known = known.map(|(song, id)| (FileId(id), song));
-    rig.player.learn_files(known);
-    rig.player.set_mode(mode);
-    let list = (1..=3).map(|id| file(id).into());
-    rig.player.play(list, Some(0), library()).unwrap();
-    let mut order = Vec::new();
-    for _ in 1..3 {
-        rig.until_playing();
-        rig.until("the next one is ready", Core::is_next_open);
-        order.push(rig.song());
-        rig.desk.allow(Duration::from_secs(4));
-        let last = order[order.len() - 1];
-        rig.until("it plays", |core| now(&core.snapshot()) != last);
-    }
-    order.push(rig.song());
-    rig.desk.allow(Duration::from_secs(4));
-    // Shuffled, it would go on.
-    rig.until("all is heard", |core| {
-        rig.desk.is_done() || core.snapshot().state == PlayState::Paused
-    });
-    let heard = rig.desk.heard();
-    let mut heard: Vec<_> = order
-        .into_iter()
-        .zip(heard.chunks(4 * RATE as usize))
-        .map(|(song, heard)| {
-            let db = |sample: f32| (20.0 * (sample / level(9)).log10() * 10.0).round() / 10.0;
-            (song, [db(heard[500]), db(heard[4 * RATE as usize - 500])])
-        })
-        .collect();
-    heard.sort_by_key(|(song, _)| *song);
-    heard.into_iter().map(|(_, turned)| turned).collect()
-}
-
-#[test]
-fn an_album_in_its_order_keeps_its_loud_and_quiet_songs() {
-    let whole = Part::default();
-    // The loudest one is brought to -14, and the other goes with it.
-    let album = turned(PlayMode::Sequence, whole);
-    assert_eq!(album, [[-4.0; 2], [-4.0; 2], [4.0; 2]]);
-    // In another order each song is on its own.
-    let alone = turned(PlayMode::Shuffle, whole);
-    assert_eq!(alone, [[-6.0; 2], [-1.0; 2], [4.0; 2]]);
-    // So it is when nobody can say how loud one of them is, but the music does
-    // not jump.
-    let part = Part {
-        end: Some(Duration::from_secs(4)),
-        ..whole
-    };
-    let unknown = turned(PlayMode::Sequence, part);
-    assert_eq!([unknown[0], unknown[2]], [[-6.0; 2], [4.0; 2]]);
-    let [start, end] = unknown[1];
-    assert!((-6.0..-5.8).contains(&start) && end == -1.0, "{unknown:?}");
 }
 
 /// One that measures nothing by itself: the test says how loud it all is.

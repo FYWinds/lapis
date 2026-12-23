@@ -1,0 +1,198 @@
+//! What the walk takes the queue's word for.
+
+use super::*;
+
+fn line(queue: &Queue) -> Vec<u64> {
+    queue.line().map(|entry| id(entry.track)).collect()
+}
+
+fn line_up(queue: &mut Queue, ids: impl IntoIterator<Item = u64>) {
+    assert_eq!(queue.line_up(candidates(ids), playlist(2)), Step::Stay);
+}
+
+#[test]
+fn every_mode_ends_in_its_own_way() {
+    let mut queue = playing(PlayMode::Sequence, 1..=3, 1);
+    assert_eq!(queue.finished(), play(3));
+    // The button does not stop the music, the end of the song does.
+    assert_eq!(queue.next(0), Step::Stay);
+    assert_eq!(queue.finished(), Step::Stop);
+    assert_eq!(queue.previous(), play(2));
+    assert_eq!(queue.previous(), play(1));
+    assert_eq!(queue.previous(), Step::Stay);
+
+    let mut queue = playing(PlayMode::LoopAll, 1..=3, 2);
+    assert_eq!(queue.finished(), play(1));
+    assert_eq!(queue.previous(), play(3));
+
+    let mut queue = playing(PlayMode::LoopOne, 1..=3, 1);
+    line_up(&mut queue, [11]);
+    assert_eq!(queue.finished(), play(2));
+    assert_eq!(queue.next(0), play(11));
+    assert_eq!(queue.finished(), play(11));
+    assert_eq!(queue.next(0), play(3));
+    // One that does not play is not tried over and over.
+    assert_eq!(queue.failed(), play(1));
+}
+
+#[test]
+fn episodes_play_in_order_to_the_end_whatever_the_mode() {
+    for mode in [PlayMode::LoopAll, PlayMode::LoopOne, PlayMode::Shuffle] {
+        let mut queue = Queue::new(3);
+        queue.set_mode(mode);
+        let list = [3, 2, 1].map(|id| episode(id).into());
+        let _ = queue.play(list, None, playlist(1));
+        for id in [2, 1] {
+            assert_eq!(queue.finished(), Step::Play(episode(id)));
+        }
+        assert_eq!(queue.finished(), Step::Stop);
+    }
+    // There is no button to stop it with among songs either.
+    let mut queue = playing(PlayMode::LoopOne, 1..=2, 0);
+    let _ = queue.play_next([episode(1).into()], playlist(2));
+    assert_eq!(queue.next(0), Step::Play(episode(1)));
+    assert_eq!(queue.finished(), play(2));
+}
+
+#[test]
+fn shuffled_everything_plays_once_and_previous_leads_back_through_it() {
+    let mut firsts = HashSet::new();
+    for seed in 0..20 {
+        let mut queue = Queue::new(seed);
+        queue.set_mode(PlayMode::Shuffle);
+        let _ = queue.play(candidates(1..=5), None, playlist(1));
+        firsts.insert(now(&queue));
+        let mut played = vec![now(&queue)];
+        // The last song of a round is the first of the next.
+        for _ in 0..2 {
+            let from = played.len() - 1;
+            for _ in 0..4 {
+                let _ = queue.finished();
+                played.push(now(&queue));
+            }
+            let round: HashSet<_> = played[from..].iter().collect();
+            assert_eq!(round.len(), 5);
+        }
+        played.pop();
+        for id in played.into_iter().rev() {
+            assert_eq!(queue.previous(), play(id));
+        }
+        assert_eq!(queue.previous(), Step::Stay);
+    }
+    assert_eq!(firsts.len(), 5, "it starts anywhere");
+}
+
+#[test]
+fn previous_leads_back_through_the_line_and_next_again() {
+    for mode in [PlayMode::Sequence, PlayMode::Shuffle] {
+        let mut queue = playing(mode, 1..=5, 1);
+        let ahead = upcoming(&queue);
+        line_up(&mut queue, [11, 12]);
+        let there = [11, 12, ahead[0], ahead[1]];
+        for song in there {
+            assert_eq!(queue.finished(), play(song));
+        }
+        for song in [ahead[0], 12, 11, 2] {
+            assert_eq!(queue.previous(), play(song), "{mode:?}");
+        }
+        assert_eq!((line(&queue), upcoming(&queue)), (vec![11, 12], ahead));
+        for song in there {
+            assert_eq!(queue.next(0), play(song), "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn failures_in_a_row_come_to_an_end() {
+    type Act = fn(&mut Queue) -> Step;
+    // Every one of these counts as a song that played.
+    let acts: [Act; 2] = [|queue| queue.finished(), |queue| queue.next(0)];
+    for act in acts {
+        let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
+        let _ = queue.failed();
+        let _ = queue.failed();
+        let _ = act(&mut queue);
+        assert!(matches!(queue.failed(), Step::Play(_)));
+        assert!(matches!(queue.failed(), Step::Play(_)));
+        assert_eq!(queue.failed(), Step::Stop);
+    }
+
+    // However many of the line fail, the list was not tried yet.
+    let mut queue = playing(PlayMode::LoopAll, 1..=2, 0);
+    line_up(&mut queue, [11, 12, 13]);
+    let steps: Vec<_> = (0..5).map(|_| queue.failed()).collect();
+    assert_eq!(steps[..4], [11, 12, 13, 2].map(play));
+    assert_eq!(steps[4], Step::Stop);
+}
+
+#[test]
+fn leaving_the_heartbeat_mode_returns_to_the_place_in_the_old_list() {
+    let heartbeat = || {
+        let mut queue = playing(PlayMode::Sequence, 1..=6, 2);
+        let seed = queue.start_heartbeat(candidates([50])).unwrap();
+        let _ = queue.finish_heartbeat(seed, picks([101, 5, 102]));
+        queue
+    };
+    let left_at = |song: u64| {
+        let mut queue = heartbeat();
+        while now(&queue) != song {
+            let _ = queue.next(0);
+        }
+        queue.leave_heartbeat();
+        assert_eq!((now(&queue), queue.mode()), (song, PlayMode::Sequence));
+        upcoming(&queue)
+    };
+    assert_eq!(left_at(3), [4, 5, 6]);
+    // A recommended song goes in where the old list stood, and one that this
+    // has too is where it goes on.
+    assert_eq!(left_at(101), [4, 5, 6]);
+    assert_eq!(left_at(5), [6]);
+
+    // What the user put in is still to come, also as another song.
+    let mut queue = heartbeat();
+    let _ = queue.play_next(candidates([70, 71]), playlist(2));
+    let _ = queue.replace(song(71), SongId(72));
+    queue.leave_heartbeat();
+    assert_eq!(upcoming(&queue), [70, 72, 4, 5, 6]);
+}
+
+#[test]
+fn the_place_is_that_in_the_list_as_it_was_given() {
+    let mut queue = Queue::new(1);
+    let mut list = candidates(1..=6);
+    list[1] = judged(2, BLOCKED);
+    let _ = queue.play(list, Some(2), playlist(1));
+    assert_eq!(queue.place(), Some((2, 6)));
+    queue.remove(Section::List, [song(1), song(4)]);
+    let _ = queue.play_next(candidates([6]), playlist(1));
+    let _ = queue.line_up(candidates([5]), playlist(1));
+    // The user added both, although they are from the same list.
+    for id in [5, 6] {
+        assert_eq!(queue.next(0), play(id));
+        assert_eq!(queue.place(), None);
+    }
+    assert_eq!(queue.next(0), play(5));
+    assert_eq!(queue.place(), Some((4, 6)));
+}
+
+/// The service is told of it.
+#[test]
+fn the_scene_is_that_of_where_a_song_was_added_from() {
+    let mut queue = playing(PlayMode::LoopAll, 1..=2, 0);
+    let source = Source {
+        scene: Scene::Search,
+        ..playlist(2)
+    };
+    let _ = queue.line_up(candidates([1, 11]), source.clone());
+    assert_eq!(queue.scene(song(1)), Scene::Liked, "the one that plays");
+    assert_eq!(queue.scene(song(11)), Scene::Search);
+    let _ = queue.finished();
+    assert_eq!(queue.scene(song(1)), Scene::Search);
+
+    let mut queue = playing(PlayMode::LoopAll, 1..=2, 0);
+    let seed = queue.start_heartbeat(candidates([1])).unwrap();
+    let _ = queue.finish_heartbeat(seed, picks([101]));
+    let _ = queue.play_next(candidates([12]), source);
+    assert_eq!(queue.scene(song(101)), Scene::Heartbeat);
+    assert_eq!(queue.scene(song(12)), Scene::Search);
+}

@@ -1,9 +1,7 @@
-mod line;
-mod list;
-mod modes;
-mod random;
 mod roaming;
+mod rules;
 mod saving;
+mod walk;
 
 use lapis_model::{EpisodeId, Origin, PlaylistId, PodcastId};
 

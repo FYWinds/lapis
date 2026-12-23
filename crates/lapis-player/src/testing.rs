@@ -222,8 +222,6 @@ pub struct Shop {
     /// Addresses handed out up to this number do not work (any more).
     pub expired: u64,
     pub offline: bool,
-    /// Held ones that are answered all the same, once for each.
-    pub answer_once: Vec<u64>,
     /// Address and digest of another file from now on.
     pub replaced: HashSet<u64>,
     pub trial: Option<Trial>,
@@ -239,6 +237,8 @@ pub struct Shop {
     pub roams: VecDeque<Result<Picks>>,
     pub hearts: VecDeque<Result<Picks>>,
     pub refuse_dislike: Option<ErrorKind>,
+    /// Dislikes are not answered.
+    pub hold_dislikes: bool,
     pub reports: Vec<PlayReport>,
     pub refuse_reports: Option<ErrorKind>,
     /// Reports are not answered.
@@ -475,13 +475,8 @@ impl Sound for TestBackend {
             song,
             answered: false,
         };
-        let answer = self.when(move |shop| {
-            if shop.held.contains(&song) {
-                let once = shop.answer_once.iter().position(|of| *of == song)?;
-                shop.answer_once.remove(once);
-            }
-            Some(media(shop, request))
-        });
+        let answer =
+            self.when(move |shop| (!shop.held.contains(&song)).then(|| media(shop, request)));
         Box::pin(async move {
             // All of it, not only the field that is set.
             let mut unanswered = unanswered;
@@ -546,7 +541,11 @@ impl Recommendations for TestBackend {
             shop.calls.push(Call::Disliked(song, reason.key));
             shop.refuse_dislike.map_or(Ok(()), |kind| Err(error(kind)))
         });
-        Box::pin(async { answer })
+        let taken = self.when(|shop| (!shop.hold_dislikes).then_some(()));
+        Box::pin(async {
+            taken.await;
+            answer
+        })
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
@@ -684,21 +683,10 @@ impl Desk {
         first.map_or(Vec::new(), |first| samples[first..=last.unwrap()].to_vec())
     }
 
-    /// Whether anything of a song was heard at its full level.
-    pub fn has_heard(&self, song: u64) -> bool {
-        self.sound
-            .get()
-            .samples
-            .iter()
-            .any(|sample| is_level(*sample, song))
-    }
-
     pub fn set_devices(&self, devices: &[&str]) {
         let mut state = self.state.lock().unwrap();
         state.devices = devices.iter().map(|name| device(name)).collect();
-        if devices.is_empty()
-            && let Some(lost) = state.lost.take()
-        {
+        if let Some(lost) = state.lost.take() {
             lost();
         }
         if let Some(changed) = &state.changed {
