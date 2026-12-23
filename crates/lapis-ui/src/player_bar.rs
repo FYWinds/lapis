@@ -19,8 +19,8 @@ use crate::swap::{CoverSwap, swap};
 use crate::text::{parts, player_bar as text};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
-    Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, component_meta,
-    floating, format, motion, tipped,
+    Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, Wording,
+    component_meta, floating, format, motion, tipped,
 };
 
 static META: ComponentMeta = component_meta!("PlayerBar");
@@ -79,23 +79,20 @@ pub struct Trouble {
 /// A name that leads somewhere.
 #[derive(Clone)]
 pub struct Link {
-    pub name: SharedString,
+    pub name: Wording,
     pub open: Option<Act>,
 }
 
 impl Link {
     /// A name that leads nowhere.
-    pub fn plain(name: impl Into<SharedString>) -> Self {
+    pub fn plain(name: impl Into<Wording>) -> Self {
         Self {
             name: name.into(),
             open: None,
         }
     }
 
-    pub fn new(
-        name: impl Into<SharedString>,
-        open: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub fn new(name: impl Into<Wording>, open: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
             name: name.into(),
             open: Some(Rc::new(open)),
@@ -109,7 +106,8 @@ impl PartialEq for Link {
     }
 }
 
-/// Several names in one line, each with a link of its own.
+/// Several names in one line, each with a link of its own. All are in the
+/// script of the first.
 #[derive(IntoElement)]
 pub struct Links {
     id: ElementId,
@@ -127,14 +125,17 @@ impl Links {
 
 impl RenderOnce for Links {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let mut line = LinkText::new(self.id);
+        let script = self.links.first().map(|link| link.name.script());
+        let mut line = LinkText::new(self.id).script(script.unwrap_or_default());
         for (index, link) in self.links.iter().enumerate() {
             if index > 0 {
                 line = line.text(" / ");
             }
             line = match link.open.clone() {
-                Some(open) => line.link(link.name.clone(), move |window, cx| open(window, cx)),
-                None => line.text(link.name.clone()),
+                Some(open) => {
+                    line.link(link.name.text().clone(), move |window, cx| open(window, cx))
+                }
+                None => line.text(link.name.text().clone()),
             };
         }
         line
@@ -586,7 +587,7 @@ impl RenderOnce for PlayerBar {
             .clone();
         let state = (self.now.as_ref()).map_or(BarState::Loading, |now| now.state.clone());
         let is_sounding = matches!(state, BarState::Sounding);
-        let title = (self.now.as_ref()).map(|now| now.title.name.clone());
+        let title = (self.now.as_ref()).map(|now| now.title.name.text().clone());
         let progress = self.now.as_ref().map(|now| now.progress);
 
         let play = play_button(

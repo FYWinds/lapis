@@ -16,7 +16,7 @@ use crate::data::artwork;
 use crate::login;
 use crate::services::services;
 use crate::text::{common, files_transfers as text};
-use crate::things::song_marks::names;
+use crate::things::song_marks;
 
 const SONGS: Words = Words {
     running: text::running_songs,
@@ -156,10 +156,18 @@ impl Carrier for DownloadCarrier {
         let state = services(cx).engine.downloads().state();
         let is_stuck = downloads_stuck(&state, cx).is_some();
         let line = |job: &Arc<lapis_files::Job>| {
-            let (about, picture) = match &*job.item {
-                Item::Song(song) => (names(&song.artists), picture(song)),
-                Item::Cloud(file) => (names(&file.song.artists), picture(&file.song)),
+            let of_song = |song| {
+                (
+                    song_marks::title(song, cx),
+                    song_marks::by(song, cx),
+                    picture(song),
+                )
+            };
+            let (title, about, picture) = match &*job.item {
+                Item::Song(song) => of_song(song),
+                Item::Cloud(file) => of_song(&file.song),
                 Item::Episode(episode) => (
+                    episode.title.clone().into(),
                     episode.podcast.title.clone().into(),
                     (
                         crate::things::episodes::picture(episode).clone(),
@@ -173,7 +181,7 @@ impl Carrier for DownloadCarrier {
             };
             Line {
                 id: job.id.0,
-                title: job.item.title().clone().into(),
+                title,
                 about,
                 picture: Some(picture),
                 size,

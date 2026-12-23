@@ -188,7 +188,7 @@ impl Kind for DownloadKind {
                 None => row,
             },
             _ if drawn.song.artists.is_empty() => row.note(text::no_artist()),
-            _ => drawn.artists(row),
+            _ => drawn.artists(row, cx),
         };
         if file.missing {
             row = row

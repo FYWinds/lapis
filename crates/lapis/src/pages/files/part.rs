@@ -5,15 +5,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, div,
-    prelude::*, px,
+    App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*, px,
 };
 use lapis_model::{Album, LocalPart, Origin};
 use lapis_store::CacheKey;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     Button, ComponentMeta, ComponentUse, CoverArt, IconName, Message, PageFrame, PageHeader,
-    PageScroll, TrackColumn, component_meta,
+    PageScroll, TrackColumn, Wording, component_meta,
 };
 
 use super::groups::{self, Opened, opened, page_of};
@@ -92,7 +91,7 @@ impl PartPage {
         if let Some(list) = &self.list {
             return list.update(cx, |list, cx| list.renew(entries, moves, cx));
         }
-        let mut spec = library(groups::part_source(self.part, &self.title()));
+        let mut spec = library(groups::part_source(self.part, self.title().text()));
         if matches!(self.part, LocalPart::Album(_)) {
             spec.dense = true;
             spec.columns = Rc::new(|width, _| {
@@ -128,7 +127,7 @@ impl PartPage {
         self.whole = Some(whole);
     }
 
-    fn title(&self) -> SharedString {
+    fn title(&self) -> Wording {
         let title = self.opened.as_ref().map(|opened| opened.title.clone());
         title.unwrap_or_else(|| files_local::lost_title().into())
     }

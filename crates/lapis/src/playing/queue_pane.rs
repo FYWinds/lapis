@@ -31,7 +31,7 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, playing, playing_queue as text};
 use crate::things::episodes;
-use crate::things::song_marks::names;
+use crate::things::song_marks;
 
 /// Beside the rows.
 const SIDE: f32 = 12.;
@@ -306,7 +306,7 @@ impl QueuePane {
                         cx,
                     ),
                     title: episode.title.clone().into(),
-                    by: now::issue(&episode, &self.calendar),
+                    by: now::issue(&episode, &self.calendar).into(),
                     length: episode.duration,
                     mark: None,
                 });
@@ -320,8 +320,8 @@ impl QueuePane {
                 window,
                 cx,
             ),
-            title: song.title.clone().into(),
-            by: names(&song.artists),
+            title: song_marks::title(&song, cx),
+            by: song_marks::by(&song, cx),
             length: song.duration,
             mark: None,
         })

@@ -424,8 +424,8 @@ fn look(cx: &App) -> Shown {
     Shown {
         now: now.map(|now| Track {
             track: now.track,
-            title: now.title.clone(),
-            by: now.by_text(),
+            title: now.title.text().clone(),
+            by: now.by_text().text().clone(),
             album: now.origin(),
             artwork: now.artwork.clone(),
         }),

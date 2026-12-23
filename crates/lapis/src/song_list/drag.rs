@@ -4,13 +4,14 @@ use std::collections::HashSet;
 
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, IntoElement, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Window, canvas, deferred, div, prelude::*, px,
+    MouseUpEvent, Pixels, Point, Window, canvas, deferred, div, prelude::*, px,
 };
-use lapis_ui::{ActiveTheme, Cover, CoverArt};
+use lapis_ui::{ActiveTheme, Cover, CoverArt, Wording};
 
 use super::SongList;
 use crate::data::artwork;
 use crate::text::song_list as text;
+use crate::things::song_marks;
 
 /// How far the pointer goes before a press becomes a drag.
 const START: f32 = 6.;
@@ -135,9 +136,9 @@ pub(super) fn layer(
             });
         });
     }
-    let title: SharedString = match &song {
+    let title: Wording = match &song {
         _ if count > 1 => text::dragged_songs(count).into(),
-        Some(song) => song.title.clone().into(),
+        Some(song) => song_marks::title(song, cx),
         None => text::dragged_songs(1).into(),
     };
     let cover = song.map_or(CoverArt::default(), |song| {

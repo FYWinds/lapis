@@ -20,11 +20,12 @@ use lapis_model::{
 use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, close_menu,
-    has_suggestions, on_suggestions_left, open_suggestions, text_width,
+    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, Wording,
+    close_menu, has_suggestions, on_suggestions_left, open_suggestions, text_width,
 };
 
 use super::{History, hits};
+use crate::data::scripts;
 use crate::services::services;
 use crate::shell::navigator::{self, Navigator};
 use crate::shell::route::Route;
@@ -645,7 +646,7 @@ impl SearchPanel {
             .cursor_pointer()
             .id(at)
             .role(Role::ListBoxOption)
-            .aria_label(self.name(at).unwrap_or_default())
+            .aria_label(self.name(at, cx).unwrap_or_default())
             .aria_position_in_set(at + 1)
             .aria_size_of_set(self.items.len())
             .aria_selected(self.at == Some(at))
@@ -669,7 +670,7 @@ impl SearchPanel {
     }
 
     /// What is read out for one of the things to choose.
-    fn name(&self, at: usize) -> Option<SharedString> {
+    fn name(&self, at: usize, cx: &App) -> Option<SharedString> {
         let item = self.items.get(at)?;
         if let Some(words) = item.words() {
             return Some(words.clone().into());
@@ -678,14 +679,14 @@ impl SearchPanel {
             return Some(text::search::in_local().into());
         };
         let words = found.words.len().min(WORDS);
-        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed);
-        Some(text::search::suggestion(name, details).into())
+        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed, cx);
+        Some(text::search::suggestion(name.text(), details.text()).into())
     }
 
     /// Tells a screen reader that the field has a list, and what is chosen in
     /// that: the focus stays in the field, so only the field can say it.
     fn announce(&self, window: &Window, cx: &mut App) {
-        let chosen = self.at.and_then(|at| self.name(at));
+        let chosen = self.at.and_then(|at| self.name(at, cx));
         let label = match chosen {
             Some(name) => {
                 let (at, count) = (self.at.unwrap_or(0) + 1, self.items.len());
@@ -977,10 +978,10 @@ impl SearchPanel {
     ) -> impl IntoElement + use<> {
         let of = thing(found);
         let art = cards::art(&of, px(40.), window, cx);
-        let (name, details, is_round) = describe(found, typed);
+        let (name, details, is_round) = describe(found, typed, cx);
         let theme = cx.theme();
         let radius = if is_round { px(20.) } else { theme.radius_sm };
-        let name_hits = hits(&name, typed);
+        let name_hits = hits(name.text(), typed);
         let row = div()
             .h(px(54.))
             .px(px(10.))
@@ -1036,7 +1037,8 @@ impl SearchPanel {
             .into_iter()
             .map(|(at, word)| {
                 let (words, hits) = nearby(word);
-                let words = marked(words, hits, cx).into_any_element();
+                let script = scripts::name(&word.words, cx);
+                let words = marked(Wording::new(words, script), hits, cx).into_any_element();
                 self.line(at, IconName::Search, words, cx)
             })
             .collect();
@@ -1180,7 +1182,7 @@ fn thing(found: &BestMatch) -> Thing {
 }
 
 /// Its name, what else to know, and whether its picture is round.
-fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool) {
+fn describe(found: &BestMatch, typed: &str, cx: &App) -> (Wording, Wording, bool) {
     match found {
         BestMatch::Artist(artist) => {
             // Found by the other name it is shown with it.
@@ -1189,7 +1191,7 @@ fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool
                 .filter(|it| hits(&artist.name, typed).is_empty() && !hits(it, typed).is_empty());
             let name = match other {
                 Some(other) => text::search::other_name(&artist.name, other).into(),
-                None => artist.name.clone().into(),
+                None => thing(found).name(cx),
             };
             let details = match artist.album_count {
                 0 => text::common::artist().into(),
@@ -1202,7 +1204,7 @@ fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool
         }
         BestMatch::Album(album) => {
             let details = format!("{} · {}", text::common::album(), names(&album.artists));
-            (album.title.clone().into(), details.into(), false)
+            (thing(found).name(cx), details.into(), false)
         }
         BestMatch::Playlist(playlist) => {
             let details = match playlist.song_count {
@@ -1212,7 +1214,7 @@ fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool
                 }
                 None => text::common::playlist().into(),
             };
-            (playlist.title.clone().into(), details, false)
+            (thing(found).name(cx), details, false)
         }
         BestMatch::Podcast(podcast) => {
             let episodes = text::common::episodes(podcast.episode_count);

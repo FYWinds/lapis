@@ -8,7 +8,9 @@ use lapis_model::{
     SongId, Track,
 };
 use lapis_player::queue::Source;
-use lapis_ui::{ActiveTheme, Cover, IconButton, IconName, Moved, SongRow, format::Calendar};
+use lapis_ui::{
+    ActiveTheme, Cover, IconButton, IconName, LinkText, Moved, SongRow, Wording, format::Calendar,
+};
 
 use super::super::places::Size;
 use super::parts::{
@@ -18,6 +20,7 @@ use super::parts::{
 use super::{Drawn, Frame, drawn, playlist_title};
 use crate::data::artwork;
 use crate::data::days;
+use crate::data::scripts;
 use crate::pages::home::data::chart_entry;
 use crate::pages::home::data::ranked;
 use crate::pages::home::item::Play;
@@ -70,7 +73,7 @@ impl Set {
                     about: about(&first.song, cx).into_any_element(),
                     foot: Some(dim(foot, cx).into_any_element()),
                     play: Some(play),
-                    ..Wide::new(artwork, head, first.song.title.clone())
+                    ..Wide::new(artwork, head, song_marks::title(&first.song, cx))
                 }
                 .draw(frame, window, cx)
             }
@@ -193,7 +196,10 @@ fn album(
         let kind = words::album_kind(album.summary.kind.as_ref());
         format!("{kind} · {}", common::songs(album.songs.len()))
     });
-    let by = song_marks::artists(artists);
+    let names = scripts::titled(&thing.title, artists, cx);
+    let line = LinkText::new("artists").script(names.artists);
+    let by = song_marks::credits(line, artists);
+    let title_of = Wording::new(thing.title.clone(), names.title);
     let body = match frame.size {
         Size::Large => {
             let mut head = Head::new(title, None).playing(playing);
@@ -212,12 +218,7 @@ fn album(
             let words = div()
                 .flex_1()
                 .min_w_0()
-                .child(name(
-                    thing.title.clone(),
-                    Some(route),
-                    playing.is_some(),
-                    cx,
-                ))
+                .child(name(title_of, Some(route), playing.is_some(), cx))
                 .child(sub(cx).truncate().child(by))
                 .children(facts.map(|facts| dim(facts, cx).mt(px(1.))));
             let feature = div()
@@ -258,14 +259,13 @@ fn album(
                 about: sub(cx).truncate().child(by).into_any_element(),
                 foot: Some(foot.into_any_element()),
                 play: Some(play),
-                ..Wide::new(artwork, Head::new(title, None), thing.title.clone())
+                ..Wide::new(artwork, Head::new(title, None), title_of)
             }
             .draw(frame, window, cx)
         }
         Size::Small => {
             let about = format!("{title} · {}", song_marks::names(artists));
-            small(artwork, route, thing.title.clone(), about, Some(&play), cx)
-                .draw(frame, window, cx)
+            small(artwork, route, title_of, about, Some(&play), cx).draw(frame, window, cx)
         }
     };
     drawn(body, playing)
@@ -427,7 +427,7 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
             }
             let group = songs_of(&thing, whole.songs.clone());
             let edit = |at: usize, row: SongRow| plays_from(&thing, group.picks[at].song.id, row);
-            let head = Head::new(thing.title.clone(), to).count(count);
+            let head = Head::new(thing.name(cx), to).count(count);
             song_tile(head, &play, &group, edit, frame, window, cx)
         }
         Size::Wide => {
@@ -441,17 +441,13 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
                 about: sub(cx).child(about).into_any_element(),
                 foot,
                 play: (!is_empty).then_some(play),
-                ..Wide::new(
-                    artwork,
-                    Head::new(common::playlist(), None),
-                    thing.title.clone(),
-                )
+                ..Wide::new(artwork, Head::new(common::playlist(), None), thing.name(cx))
             }
             .draw(frame, window, cx)
         }
         Size::Small => {
             let play = (!is_empty).then_some(&play);
-            small(artwork, route, thing.title.clone(), about, play, cx).draw(frame, window, cx)
+            small(artwork, route, thing.name(cx), about, play, cx).draw(frame, window, cx)
         }
     };
     drawn(body, playing)
@@ -502,13 +498,15 @@ pub(super) fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App
         return downloads(frame, window, cx);
     };
     let (title, artwork) = (first.album.name.clone(), first.album.artwork.clone());
-    let artists = first.artists.clone();
+    let artists = song_marks::artists(first, cx);
     // Only what is here plays from it.
     let source = Source {
         origin: Origin::Album(id),
         name: title.clone(),
         scene: Scene::Elsewhere,
     };
+    let script = scripts::titled(&title, &first.artists, cx).title;
+    let title = Wording::new(title, script);
     let route = Route::Album(id);
     let to = Some(route);
     let count = format!("{} · {}", text::downloaded(), common::songs(all.len()));
@@ -524,10 +522,7 @@ pub(super) fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App
         Size::Wide => Wide {
             open: to,
             to,
-            about: sub(cx)
-                .truncate()
-                .child(song_marks::artists(&artists))
-                .into_any_element(),
+            about: sub(cx).truncate().child(artists).into_any_element(),
             foot: Some(dim(count, cx).into_any_element()),
             play: Some(play),
             ..Wide::new(artwork, Head::new(common::album(), None), title)

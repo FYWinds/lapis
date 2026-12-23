@@ -499,6 +499,14 @@ impl Playback {
         }
     }
 
+    /// The same, but not while the details are still those of the song before.
+    pub fn own_song(&self) -> Option<&Arc<Song>> {
+        self.song().filter(|song| match self.track() {
+            Some(Track::Song(id)) => song.id == id,
+            _ => true,
+        })
+    }
+
     /// The current episode of a podcast.
     pub fn episode(&self) -> Option<&Arc<Episode>> {
         match &self.details {

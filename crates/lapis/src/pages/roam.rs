@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, SharedString,
-    Window, black, div, point, prelude::*, px, radians, relative, with_effect,
+    AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, Window, black, div,
+    point, prelude::*, px, radians, relative, with_effect,
 };
 use lapis_model::{Artwork, MetIn, PlayState, Song, SongId, Track};
 use lapis_ui::{
@@ -18,6 +18,7 @@ use lapis_ui::{
 
 use crate::app::network::Back;
 use crate::data::artwork;
+use crate::data::scripts;
 use crate::dialogs;
 use crate::pages::common;
 use crate::playing::playback::Turned;
@@ -407,7 +408,8 @@ impl RoamPage {
             Some(tip) => tipped(("mark", at), tip, mark).into_any_element(),
             None => mark.into_any_element(),
         });
-        let from = song_marks::album(lapis_ui::LinkText::new("album"), &song.album);
+        let album = lapis_ui::LinkText::new("album").script(scripts::song(song, cx).album);
+        let from = song_marks::album(album, &song.album);
         div()
             .relative()
             .top(px(6. * (1. - come)))
@@ -420,7 +422,7 @@ impl RoamPage {
                     .font_weight(FontWeight::BOLD)
                     .line_clamp(if small { 2 } else { 3 })
                     .text_ellipsis()
-                    .child(SharedString::from(song.title.clone())),
+                    .child(song_marks::title(song, cx)),
             )
             .child(
                 div()
@@ -428,7 +430,7 @@ impl RoamPage {
                     .text_size(theme.text_emphasis)
                     .line_height(relative(1.4))
                     .text_color(theme.text_secondary)
-                    .child(song_marks::artists(&song.artists)),
+                    .child(song_marks::artists(song, cx)),
             )
             .child(
                 div()

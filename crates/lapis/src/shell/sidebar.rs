@@ -1,18 +1,19 @@
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, Render, ScrollHandle,
-    SharedString, Subscription, Window, WindowControlArea, deferred, div, prelude::*, px,
+    Subscription, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use gpui_base::{MotionReveal, spring, transition};
 use lapis_model::{PlaylistKind, PlaylistSummary};
 use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
-    FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Skeleton, Slides,
+    FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Skeleton, Slides, Wording,
     component_meta, metrics, motion,
 };
 
 use crate::data::arrangement::{self, Arrangement};
 use crate::data::charts;
+use crate::data::scripts;
 use crate::playing::now::text_button;
 use crate::services::services;
 use crate::shell::installed;
@@ -58,7 +59,7 @@ struct Entry {
     pin: Pin,
     route: Route,
     icon: IconName,
-    name: SharedString,
+    name: Wording,
     /// The playlist it is, if it is one.
     playlist: Option<PlaylistSummary>,
 }
@@ -69,7 +70,10 @@ impl Entry {
             pin: Pin::Playlist(playlist.id),
             route: charts::playlist_route(playlist.id, cx),
             icon: IconName::ListMusic,
-            name: playlist.title.clone().into(),
+            name: Wording::new(
+                playlist.title.clone(),
+                scripts::sentence(&playlist.title, cx),
+            ),
             playlist: Some(playlist.clone()),
         }
     }
@@ -394,7 +398,7 @@ impl Sidebar {
                     navigator::go(route, cx);
                 }
             });
-        let name = entry.name.clone();
+        let name = entry.name.text().clone();
         let item = match (self.editing, is_pin) {
             // Without the way home one could get lost.
             (true, true) if pin != Pin::Home => {
@@ -428,7 +432,7 @@ impl Sidebar {
     /// Something that could be pinned.
     fn offer(&self, pin: Pin, low: bool, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let entry = entry(pin, cx)?;
-        let (route, name) = (entry.route, entry.name.clone());
+        let (route, name) = (entry.route, entry.name.text().clone());
         let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
             .low(low)
             .within(&self.scroll)
@@ -717,7 +721,11 @@ impl Sidebar {
 /// The way to pin something to the sidebar or take it off, for a menu. `None`
 /// for what has no name here.
 pub fn pin_item(pin: Pin, cx: &App) -> Option<MenuItem> {
-    Some(arrangement::pin_item(pin, entry(pin, cx)?.name, cx))
+    Some(arrangement::pin_item(
+        pin,
+        entry(pin, cx)?.name.text().clone(),
+        cx,
+    ))
 }
 
 /// What can be done with a row.

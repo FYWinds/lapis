@@ -3,11 +3,12 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{App, FontWeight, HighlightStyle, SharedString, StyledText};
-use lapis_model::{AlbumRef, ArtistRef, Block, Quality, Song, Tag, Track};
-use lapis_ui::{ActiveTheme, Badge, BadgeTone, LinkText};
+use gpui::{App, Div, FontWeight, HighlightStyle, SharedString, StyledText, div, prelude::*};
+use lapis_model::{AlbumRef, AlbumSummary, ArtistRef, Block, Quality, Song, Tag, Track};
+use lapis_ui::{ActiveTheme, Badge, BadgeTone, LinkText, Scripted as _, Wording};
 
 use crate::data::own_files::blocked;
+use crate::data::scripts;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::song_marks as text;
@@ -26,8 +27,24 @@ pub fn album(line: LinkText, album: &AlbumRef) -> LinkText {
     name(line, &album.name, album.id.map(Route::Album))
 }
 
-pub fn artists(artists: &[ArtistRef]) -> LinkText {
-    credits(LinkText::new("artists"), artists)
+pub fn title(song: &Song, cx: &App) -> Wording {
+    Wording::new(song.title.clone(), scripts::song(song, cx).title)
+}
+
+/// Those of a song, each leading to their page.
+pub fn artists(song: &Song, cx: &App) -> LinkText {
+    let script = scripts::song(song, cx).artists;
+    credits(LinkText::new("artists").script(script), &song.artists)
+}
+
+pub fn album_artists(album: &AlbumSummary, cx: &App) -> LinkText {
+    let script = scripts::album(album, cx).artists;
+    credits(LinkText::new("artists").script(script), &album.artists)
+}
+
+/// Those of a song in plain words.
+pub fn by(song: &Song, cx: &App) -> Wording {
+    Wording::new(names(&song.artists), scripts::song(song, cx).artists)
 }
 
 /// The artists, on a line of its own kind.
@@ -38,7 +55,7 @@ pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
     })
 }
 
-/// The same in plain words.
+/// Artists in plain words.
 pub fn names(artists: &[ArtistRef]) -> SharedString {
     if let [one] = artists {
         return one.name.clone().into();
@@ -48,13 +65,16 @@ pub fn names(artists: &[ArtistRef]) -> SharedString {
 }
 
 /// A line in which what was looked for stands out.
-pub fn marked(line: impl Into<SharedString>, hits: Vec<Range<usize>>, cx: &App) -> StyledText {
+pub fn marked(line: impl Into<Wording>, hits: Vec<Range<usize>>, cx: &App) -> Div {
+    let line = line.into();
     let hit = HighlightStyle {
         color: Some(cx.theme().text),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..HighlightStyle::default()
     };
-    StyledText::new(line).with_highlights(hits.into_iter().map(|at| (at, hit)))
+    let text = StyledText::new(line.text().clone());
+    let text = text.with_highlights(hits.into_iter().map(|at| (at, hit)));
+    div().min_w_0().truncate().script(line.script()).child(text)
 }
 
 /// What keeps a song from playing, in a word.

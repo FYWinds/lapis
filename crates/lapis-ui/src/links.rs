@@ -5,7 +5,10 @@ use gpui::{
     SharedString, StyledText, UnderlineStyle, Window, div, prelude::*, px,
 };
 
+use lapis_text::Script;
+
 use crate::measure::text_width;
+use crate::{Scripted as _, Wording};
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -16,6 +19,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct LinkText {
     id: ElementId,
     parts: Vec<(SharedString, Option<Handler>)>,
+    script: Script,
 }
 
 impl LinkText {
@@ -23,7 +27,14 @@ impl LinkText {
         Self {
             id: id.into(),
             parts: Vec::new(),
+            script: Script::default(),
         }
+    }
+
+    /// Of all of it: a line is in one font.
+    pub fn script(mut self, script: Script) -> Self {
+        self.script = script;
+        self
     }
 
     pub fn text(mut self, text: impl Into<SharedString>) -> Self {
@@ -47,13 +58,14 @@ impl LinkText {
     /// Of all of it on one line.
     pub fn width(&self, size: Pixels, window: &Window, cx: &App) -> Pixels {
         let text: String = self.parts.iter().map(|(text, _)| &**text).collect();
+        let text = Wording::new(text, self.script);
         text_width(text, size, FontWeight::NORMAL, window, cx)
     }
 }
 
 impl RenderOnce for LinkText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = div().min_w_0().truncate();
+        let line = div().min_w_0().truncate().script(self.script);
         let has_links = self.parts.iter().any(|(_, open)| open.is_some());
         let mut text = String::new();
         let (mut ranges, mut handlers) = (Vec::new(), Vec::new());

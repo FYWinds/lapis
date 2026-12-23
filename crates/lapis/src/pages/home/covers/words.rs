@@ -16,6 +16,7 @@ use super::super::item::{Body, End, Item, Line, Play, Slot};
 use super::Covers;
 use super::sizes::Sizes;
 use crate::data::arrangement;
+use crate::data::scripts;
 use crate::playing::roaming;
 use crate::services::services;
 use crate::shell::account;
@@ -39,7 +40,7 @@ impl Covers {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let item = &self.items[at];
-        let letters: usize = (item.title.chars())
+        let letters: usize = (item.title.text().chars())
             .map(|c| if c > '\u{ff}' { 2 } else { 1 })
             .sum();
         let (part, line) = match letters {
@@ -207,7 +208,10 @@ impl Covers {
         let come = (self.swapped.as_ref()).map_or(1., |swapped| {
             motion::since(swapped.since, SWAP, motion::EMPHASIZED_OUT, window, cx)
         });
-        let by = song_marks::artists(&song.artists).text(" · ");
+        let names = scripts::song(song, cx);
+        // Both on one line, which is in one script.
+        let script = names.artists.of_beside([&*song.album.name]);
+        let by = song_marks::artists(song, cx).script(script).text(" · ");
         let by = song_marks::album(by, &song.album);
         let is_on = item.playing(cx).is_some();
         let buttons = self.reasons.as_ref().filter(|_| is_on).map(|(_, reasons)| {
@@ -253,7 +257,7 @@ impl Covers {
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_clamp(2)
                     .text_ellipsis()
-                    .child(SharedString::from(song.title.clone())),
+                    .child(song_marks::title(song, cx)),
             )
             .child(div().truncate().text_color(secondary(cx)).child(by))
             .children(buttons)

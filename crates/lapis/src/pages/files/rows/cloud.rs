@@ -75,7 +75,7 @@ impl Kind for CloudKind {
         );
         if file.matched {
             let id = file.song.id;
-            return drawn.keep(drawn.heart(drawn.artists(row), id, cx), id, cx);
+            return drawn.keep(drawn.heart(drawn.artists(row, cx), id, cx), id, cx);
         }
         let row = if self.unmatched {
             row

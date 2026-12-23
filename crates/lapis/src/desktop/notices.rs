@@ -157,7 +157,7 @@ impl Said {
                 buttons.push((label, Press::Like));
             }
             buttons.push((common::next(), Press::On));
-            let parts = [now.by_text(), now.origin()];
+            let parts = [now.by_text().text().clone(), now.origin()];
             let parts: Vec<_> = parts.iter().filter(|part| !part.is_empty()).collect();
             let parts: Vec<&str> = parts.into_iter().map(AsRef::as_ref).collect();
             parts.join(" · ")
@@ -170,7 +170,7 @@ impl Said {
         });
         notices(cx)?.like = like;
         Some(Self {
-            title: now.title.to_string(),
+            title: now.title.text().to_string(),
             body,
             buttons,
         })
