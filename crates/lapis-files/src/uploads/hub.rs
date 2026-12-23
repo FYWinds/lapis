@@ -10,7 +10,6 @@ use std::{
 };
 
 use async_executor::{LocalExecutor, Task};
-use async_io::Timer;
 use blocking::unblock;
 use futures_lite::StreamExt;
 use lapis_model::{Cloud, CloudFile, CloudSpace, ErrorKind, FileTags, Upload, UploadStep, UserId};
@@ -23,13 +22,14 @@ use super::{
 };
 use crate::{
     Failure, Progress,
+    clock::Clock,
     note::Note,
     paths,
     queue::{self, Queue, Queued},
     records::{self, Records},
     signal::Shown,
     tags::{self, FileInfo},
-    transfers::{Pace, Reason as _},
+    transfers::{OUTAGE, Reason as _},
     worker::{self, Hub as _},
 };
 
@@ -116,7 +116,7 @@ impl Lists {
 
 pub(super) struct Hub {
     config: UploadsConfig,
-    pace: Pace,
+    clock: Arc<dyn Clock>,
     /// Never borrowed while something is waited for.
     lists: RefCell<Lists>,
     shown: Arc<Shown<UploadsState>>,
@@ -160,7 +160,7 @@ impl worker::Hub for Hub {
 impl Hub {
     pub fn new(
         config: UploadsConfig,
-        pace: Pace,
+        clock: Arc<dyn Clock>,
         shown: Arc<Shown<UploadsState>>,
         progress: ProgressMap,
         executor: &Rc<LocalExecutor<'static>>,
@@ -174,7 +174,7 @@ impl Hub {
         };
         Rc::new(Self {
             config,
-            pace,
+            clock,
             lists: RefCell::new(lists),
             shown,
             progress,
@@ -342,7 +342,7 @@ impl Hub {
     }
 
     async fn try_again_later(self: Rc<Self>) {
-        Timer::after(self.pace.outage).await;
+        self.clock.after(OUTAGE).await;
         if self.lists().queue.try_again() {
             self.pump();
         }

@@ -18,6 +18,7 @@
 //! Points in time are milliseconds since the epoch.
 
 mod beside;
+mod clock;
 mod cue;
 mod download;
 mod label;

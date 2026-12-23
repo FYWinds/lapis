@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use async_io::Timer;
 use blocking::unblock;
 use futures_lite::{StreamExt, future};
 use lapis_model::{
@@ -30,6 +29,7 @@ use super::{
 };
 use crate::{
     Failure,
+    clock::Clock,
     label::{NewTags, label, sniff},
     ncm,
     note::{FileFacts, Note, nominal_bitrate},
@@ -42,6 +42,8 @@ use crate::{
 pub(super) const PARTS: &str = ".lapis";
 /// A transfer that breaks is taken up again this many times in a row.
 const RETRIES: u32 = 5;
+/// After a while, which is longer every time.
+const RETRY: Duration = Duration::from_millis(500);
 /// Bytes after which a transfer counts as having worked.
 const STEADY: u64 = 256 * 1024;
 /// New addresses in a row that do not work.
@@ -449,7 +451,7 @@ impl Transfer<'_> {
                 // Whatever it says, the others may do better.
                 return Err(Trouble::Failed(failure));
             }
-            Timer::after(self.hub.pace.retry * failures).await;
+            self.hub.clock.after(RETRY * failures).await;
         }
         unblock(move || file.sync_all()).await?;
         self.save();
@@ -753,8 +755,8 @@ async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
             .map(|artist| artist.name.to_string())
     };
     let ((cover, lyrics), album_artist) = future::zip(
-        future::zip(in_time(cover), in_time(lyrics)),
-        in_time(album_artist),
+        future::zip(in_time(&*hub.clock, cover), in_time(&*hub.clock, lyrics)),
+        in_time(&*hub.clock, album_artist),
     )
     .await;
     Extras {
@@ -764,9 +766,9 @@ async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
     }
 }
 
-async fn in_time<T>(work: impl Future<Output = Option<T>>) -> Option<T> {
+async fn in_time<T>(clock: &dyn Clock, work: impl Future<Output = Option<T>>) -> Option<T> {
     let late = async {
-        Timer::after(EXTRAS).await;
+        clock.after(EXTRAS).await;
         None
     };
     future::or(work, late).await

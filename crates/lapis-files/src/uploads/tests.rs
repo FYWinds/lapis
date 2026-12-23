@@ -1,26 +1,18 @@
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 use futures_lite::future::block_on;
 
 use super::*;
 use crate::{
-    testing::{self, PATIENCE, Service, cloud_file},
+    testing::{self, Clock, Service, cloud_file},
+    transfers::OUTAGE,
     worker::Hub as _,
-};
-
-const QUICK: Pace = Pace {
-    retry: Duration::from_millis(1),
-    outage: Duration::from_millis(100),
-    regret: Duration::from_millis(100),
-    settle: Duration::from_millis(50),
 };
 
 struct Home {
     dir: tempfile::TempDir,
     service: Service,
+    clock: Clock,
     account: UserId,
     uploads: Option<Uploads>,
 }
@@ -30,6 +22,7 @@ impl Home {
         let mut home = Self {
             dir: tempfile::tempdir().unwrap(),
             service: Service::new(),
+            clock: Clock::default(),
             account: UserId(1),
             uploads: None,
         };
@@ -41,12 +34,12 @@ impl Home {
     fn open(&mut self) {
         self.uploads = None;
         let config = UploadsConfig {
-            database: Database::open(self.dir.path().join("test.db"), [SCHEMA]),
+            database: testing::database(self.dir.path().join("test.db"), SCHEMA),
             cloud: Arc::new(self.service.clone()),
             account: self.account,
             at_once: 2,
         };
-        self.uploads = Some(Uploads::build(config, QUICK));
+        self.uploads = Some(Uploads::build(config, Arc::new(self.clock.clone())));
         self.until("the records", |state| state.loaded);
     }
 
@@ -82,20 +75,16 @@ impl Home {
             name.to_string_lossy().into_owned()
         };
         self.service
-            .change(|shop| shop.uploads.iter().map(name).collect())
+            .see(|shop| shop.uploads.iter().map(name).collect())
     }
 
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&UploadsState) -> bool) -> Arc<UploadsState> {
-        let start = Instant::now();
-        loop {
-            let state = self.uploads().state();
-            if is(&state) {
-                return state;
-            }
-            assert!(start.elapsed() < PATIENCE, "never came: {what}: {state:?}");
-            thread::sleep(Duration::from_millis(2));
-        }
+        let uploads = self.uploads();
+        testing::until(what, uploads.watch(), || {
+            let state = uploads.state();
+            if is(&state) { Ok(state) } else { Err(state) }
+        })
     }
 
     #[track_caller]
@@ -110,15 +99,6 @@ impl Home {
         self.until("the stop", |state| {
             state.stopped.as_ref().is_some_and(|f| f.kind == kind)
         })
-    }
-
-    #[track_caller]
-    fn sent_up_to(&self, job: UploadId, place: u64) {
-        let start = Instant::now();
-        while self.uploads().progress().get(&job).map(|p| p.done) != Some(place) {
-            assert!(start.elapsed() < PATIENCE, "never came to {place}");
-            thread::sleep(Duration::from_millis(2));
-        }
     }
 }
 
@@ -198,9 +178,8 @@ fn what_was_not_done_waits_for_the_user_after_a_restart() {
     home.stop_at("a.mp3", 60);
     home.stop_at("b.mp3", 200);
     home.add(&[&a, &b]);
-    home.until("both", |state| {
-        states(state) == [UploadState::Running, UploadState::Processing] && home.sent().len() == 2
-    });
+    home.service
+        .until("both", |shop| shop.stopped_uploads.len() == 2);
     home.open();
     let state = home.uploads().state();
     assert_eq!(states(&state), [UploadState::Paused, UploadState::Paused]);
@@ -259,6 +238,7 @@ fn an_outage_ends_by_itself() {
     home.stopped(UploadFailureKind::Network);
     home.stop_at("a.mp3", 50);
     home.service.change(|shop| shop.offline = false);
+    home.clock.pass(OUTAGE);
     home.until("the upload", |state| {
         states(state) == [UploadState::Running]
     });
@@ -266,6 +246,7 @@ fn an_outage_ends_by_itself() {
     home.stopped(UploadFailureKind::Network);
     home.go_on();
     home.service.change(|shop| shop.offline = false);
+    home.clock.pass(OUTAGE);
     home.done(1);
 }
 
@@ -297,7 +278,8 @@ fn a_cancelled_upload_can_be_taken_back() {
     let file = home.put("a.mp3", 100);
     home.stop_at("a.mp3", 50);
     let jobs = home.add(&[&file]).jobs;
-    home.sent_up_to(jobs[0], 50);
+    home.service
+        .until("the stop", |shop| shop.stopped_uploads.contains("a.mp3"));
     home.uploads().cancel(jobs.clone());
     // Not if the same was asked for again.
     let again = home.add(&[&file]).jobs;
@@ -310,7 +292,7 @@ fn a_cancelled_upload_can_be_taken_back() {
     home.uploads().restore_jobs(jobs);
     home.go_on();
     home.done(1);
-    assert!(home.service.change(|shop| shop.drive.len() == 1));
+    assert!(home.service.see(|shop| shop.drive.len() == 1));
 }
 
 #[test]

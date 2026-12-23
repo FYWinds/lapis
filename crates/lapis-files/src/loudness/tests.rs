@@ -1,7 +1,4 @@
-use std::{
-    path::PathBuf,
-    time::{Instant, SystemTime},
-};
+use std::time::SystemTime;
 
 use super::*;
 use crate::testing::{self, PATIENCE};
@@ -26,13 +23,12 @@ impl Home {
     /// Again, if it is open.
     fn open(&mut self) -> &Meter {
         self.meter = None;
-        let meter = Meter::build(self.database(), Duration::from_millis(10));
+        let meter = Meter::build(self.database(), Duration::ZERO);
         self.meter.insert(meter)
     }
 
     fn database(&self) -> Database {
-        let path: PathBuf = self.dir.path().join("test.db");
-        Database::open(path, [SCHEMA])
+        testing::database(self.dir.path().join("test.db"), SCHEMA)
     }
 
     /// The names of the files there are records of.
@@ -57,11 +53,9 @@ fn told(known: Known) -> Option<f32> {
 /// Waits without asking, which would have it measured before its turn.
 #[track_caller]
 fn until(meter: &Meter, what: &str, is: impl Fn(&State) -> bool) {
-    let start = Instant::now();
-    while !is(&meter.shared.state()) {
-        assert!(start.elapsed() < PATIENCE, "never came: {what}");
-        thread::sleep(Duration::from_millis(1));
-    }
+    let (state, changed) = (meter.shared.state(), &meter.shared.changed);
+    let waited = changed.wait_timeout_while(state, PATIENCE, |state| !is(state));
+    assert!(!waited.unwrap().1.timed_out(), "never came: {what}");
 }
 
 fn is_near(loudness: Option<f32>, wanted: f32) -> bool {

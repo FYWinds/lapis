@@ -1,8 +1,4 @@
-use std::{
-    fs,
-    path::Path,
-    time::{Instant, SystemTime},
-};
+use std::{fs, os::windows::fs::OpenOptionsExt, path::Path, time::SystemTime};
 
 use futures_lite::future::block_on;
 
@@ -10,7 +6,7 @@ use super::*;
 use crate::{
     label::{NewTags, label},
     note::{Note, NoteKind},
-    testing::{self, PATIENCE, Service, song},
+    testing::{self, Service, song},
 };
 
 struct Home {
@@ -48,16 +44,19 @@ impl Home {
     }
 
     fn database(&self) -> Database {
-        Database::open(self.dir.path().join("test.db"), [SCHEMA])
+        testing::database(self.dir.path().join("test.db"), SCHEMA)
     }
 
     fn open(&mut self, options: LibraryOptions) -> &Library {
         self.library = None;
         let database = self.database();
         let preferences = Arc::new(Preferences::open(self.dir.path()));
+        const NEVER: Duration = Duration::from_hours(1);
         let pace = Pace {
-            settle: Duration::from_millis(50),
-            gap: Duration::from_millis(1),
+            settle: Duration::ZERO,
+            show: NEVER,
+            look: NEVER,
+            gap: Duration::ZERO,
         };
         self.library
             .insert(Library::build(database, preferences, options, pace))
@@ -86,15 +85,10 @@ fn quiet() -> LibraryOptions {
 impl Library {
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&LibraryState) -> bool) -> Arc<LibraryState> {
-        let start = Instant::now();
-        loop {
+        testing::until(what, self.watch(), || {
             let state = self.state();
-            if is(&state) {
-                return state;
-            }
-            assert!(start.elapsed() < PATIENCE, "never came: {what}");
-            thread::sleep(Duration::from_millis(5));
-        }
+            if is(&state) { Ok(state) } else { Err(state) }
+        })
     }
 
     /// Waits for the scans that were asked for.
@@ -435,13 +429,6 @@ const SHEET: &str = "TITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n\
     TRACK 01 AUDIO\nTITLE \"一\"\nINDEX 01 00:00:00\n\
     TRACK 02 AUDIO\nTITLE \"二\"\nINDEX 01 00:20:00\n";
 
-/// Nobody else can read it meanwhile.
-fn seize(path: &Path) -> fs::File {
-    use std::os::windows::fs::OpenOptionsExt;
-    let mut options = fs::File::options();
-    options.read(true).share_mode(0).open(path).unwrap()
-}
-
 #[test]
 fn a_sheet_takes_the_place_of_its_file() {
     let mut home = Home::new();
@@ -473,7 +460,9 @@ fn a_sheet_keeps_its_songs_while_the_audio_cannot_be_read() {
     home.put("disc.cue", SHEET.as_bytes());
     let before = ids(&home.start(quiet()));
     assert_eq!(before.len(), 2);
-    let held = seize(&audio);
+    // Nobody else can read it meanwhile.
+    let mut options = fs::File::options();
+    let held = options.read(true).share_mode(0).open(&audio).unwrap();
     home.put("disc.cue", format!("{SHEET}\n").as_bytes());
     assert_eq!(ids(&home.library().scanned()), before);
     drop(held);
@@ -486,8 +475,10 @@ fn the_audio_of_a_sheet_can_come_later() {
     home.start(LibraryOptions::default());
     let library = home.library();
     // It is there, but somebody is still writing it.
-    let audio = home.put("disc.flac", b"");
-    let held = seize(&audio);
+    let audio = home.music.join("disc.flac");
+    let mut options = fs::File::options();
+    let options = options.write(true).create_new(true).share_mode(0);
+    let held = options.open(&audio).unwrap();
     home.put("disc.cue", SHEET.as_bytes());
     // Read after the sheet, or along with it.
     home.put_song("a.mp3", &named("甲"));

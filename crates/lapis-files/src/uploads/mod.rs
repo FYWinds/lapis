@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use self::hub::{Hub, ProgressMap};
 use crate::{
     Failure, Progress, TransferState,
+    clock::{Clock, SystemClock},
     signal::Shown,
-    transfers::{Pace, Reason},
+    transfers::Reason,
     worker::Worker,
 };
 
@@ -190,10 +191,10 @@ pub struct Uploads {
 
 impl Uploads {
     pub fn open(config: UploadsConfig) -> Self {
-        Self::build(config, Pace::default())
+        Self::build(config, Arc::new(SystemClock))
     }
 
-    fn build(config: UploadsConfig, pace: Pace) -> Self {
+    fn build(config: UploadsConfig, clock: Arc<dyn Clock>) -> Self {
         let shown = Arc::new(Shown::new(UploadsState {
             loaded: false,
             opened: Opened::AsLeft,
@@ -205,7 +206,7 @@ impl Uploads {
         let progress = ProgressMap::default();
         let worker = Worker::start("lapis uploads", {
             let (shown, progress) = (shown.clone(), progress.clone());
-            move |executor| Hub::new(config, pace, shown, progress, executor)
+            move |executor| Hub::new(config, clock, shown, progress, executor)
         });
         Self {
             shown,

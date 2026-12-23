@@ -33,9 +33,10 @@ use self::{
     mover::SharedTally,
 };
 use crate::{
-    Failure, Progress, paths, records,
+    Failure, Progress,
+    clock::{Clock, SystemClock},
+    paths, records,
     signal::Shown,
-    transfers::Pace,
     worker::{Hub as _, Worker},
 };
 
@@ -233,10 +234,10 @@ pub struct Downloads {
 
 impl Downloads {
     pub fn open(config: DownloadsConfig) -> Self {
-        Self::build(config, Pace::default())
+        Self::build(config, Arc::new(SystemClock))
     }
 
-    fn build(config: DownloadsConfig, pace: Pace) -> Self {
+    fn build(config: DownloadsConfig, clock: Arc<dyn Clock>) -> Self {
         let shown = Arc::new(Shown::new(DownloadsState {
             loaded: false,
             opened: Opened::AsLeft,
@@ -251,7 +252,7 @@ impl Downloads {
         let (progress, tally) = (ProgressMap::default(), SharedTally::default());
         let worker = Worker::start("lapis downloads", {
             let (shown, progress, tally) = (shown.clone(), progress.clone(), tally.clone());
-            move |executor| Hub::new(config, pace, shown, progress, tally, executor)
+            move |executor| Hub::new(config, clock, shown, progress, tally, executor)
         });
         Self {
             shown,

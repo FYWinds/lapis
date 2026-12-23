@@ -9,8 +9,8 @@ use std::{
 use lapis_model::Error;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::walk::SETTLE;
-
+/// Until the service is tried again after it could not be reached.
+pub(crate) const OUTAGE: Duration = Duration::from_secs(30);
 /// Speed is that of these last seconds.
 const SPEED_OVER: Duration = Duration::from_secs(4);
 
@@ -97,30 +97,6 @@ pub(crate) trait Reason: Copy + PartialEq + Serialize + DeserializeOwned {
 
     /// Whether to go on after a while without being told to.
     fn passes(self) -> bool;
-}
-
-/// Waiting times, shorter in tests.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Pace {
-    /// Before a broken transfer is taken up again, and longer every time.
-    pub retry: Duration,
-    /// Before the service is tried again after it could not be reached.
-    pub outage: Duration,
-    /// Before what came of a cancelled transfer is thrown away.
-    pub regret: Duration,
-    /// How long nothing has to change in a folder before it is looked through.
-    pub settle: Duration,
-}
-
-impl Default for Pace {
-    fn default() -> Self {
-        Self {
-            retry: Duration::from_millis(500),
-            outage: Duration::from_secs(30),
-            regret: Duration::from_secs(30),
-            settle: SETTLE,
-        }
-    }
 }
 
 #[derive(Default)]

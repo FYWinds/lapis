@@ -40,7 +40,7 @@ use crate::{
     paths, records,
     signal::Shown,
     tags,
-    walk::{SETTLE, Stamp},
+    walk::{LOOK, SETTLE, Stamp},
 };
 
 /// The tables of [`Library`].
@@ -86,8 +86,6 @@ fn read_again(file: &Connection, formats: &str) -> rusqlite::Result<()> {
     ))
 }
 
-/// Until the service is asked about more songs.
-const GAP: Duration = Duration::from_secs(1);
 /// How many songs the service is asked about at once.
 const BATCH: usize = 50;
 /// Answers that fail in a row before it is left alone.
@@ -96,8 +94,25 @@ const FAILURES: u32 = 3;
 /// Waiting times, shorter in tests.
 #[derive(Debug, Clone, Copy)]
 struct Pace {
+    /// How long files have to be left alone before they are read.
     settle: Duration,
+    /// How often the lists are renewed while songs are found.
+    show: Duration,
+    /// How often to look whether folders came or went.
+    look: Duration,
+    /// Until the service is asked about more songs.
     gap: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            settle: SETTLE,
+            show: Duration::from_millis(250),
+            look: LOOK,
+            gap: Duration::from_secs(1),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,11 +193,7 @@ impl Library {
         preferences: Arc<Preferences>,
         options: LibraryOptions,
     ) -> Self {
-        let pace = Pace {
-            settle: SETTLE,
-            gap: GAP,
-        };
-        Self::build(database, preferences, options, pace)
+        Self::build(database, preferences, options, Pace::default())
     }
 
     fn build(
@@ -205,7 +216,7 @@ impl Library {
             preferences,
             shown.clone(),
             options,
-            pace.settle,
+            pace,
             inbox.clone(),
         );
         let thread = thread::Builder::new()

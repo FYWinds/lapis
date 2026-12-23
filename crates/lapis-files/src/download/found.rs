@@ -14,7 +14,6 @@ use std::{
     time::Instant,
 };
 
-use async_io::Timer;
 use blocking::unblock;
 use futures_lite::future;
 use lapis_model::{Access, Quality, Song, Track};
@@ -32,7 +31,7 @@ use crate::{
     note::Note,
     paths, records,
     tags::{self, FileInfo},
-    walk::{self, Change, LOOK, PATIENCE, Stamp},
+    walk::{self, Change, LOOK, PATIENCE, SETTLE, Stamp},
 };
 
 pub(super) const FOUND: &str = "download_found";
@@ -245,7 +244,7 @@ impl Hub {
             loop {
                 let stirs = async { stirred.changed().await };
                 let time = async {
-                    Timer::after(LOOK).await;
+                    self.clock.after(LOOK).await;
                     false
                 };
                 if future::or(stirs, time).await || self.is_out_of_step().await {
@@ -254,10 +253,10 @@ impl Hub {
             }
             // Not while somebody is at it.
             let begun = Instant::now();
-            while !self.hurry.take() && begun.elapsed() < self.pace.settle * PATIENCE {
+            while !self.hurry.take() && begun.elapsed() < SETTLE * PATIENCE {
                 let stirs = async { stirred.changed().await };
                 let quiet = async {
-                    Timer::after(self.pace.settle).await;
+                    self.clock.after(SETTLE).await;
                     false
                 };
                 if !future::or(stirs, quiet).await {

@@ -7,11 +7,10 @@ use std::{
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::{Arc, Mutex, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use async_executor::LocalExecutor;
-use async_io::Timer;
 use blocking::unblock;
 use lapis_disk::Signal;
 use lapis_model::{Album, AlbumId, Download, Error, Quality, Track};
@@ -27,11 +26,13 @@ use super::{
     transfer::{self, Parts},
 };
 use crate::{
-    Failure, Progress, paths,
+    Failure, Progress,
+    clock::Clock,
+    paths,
     queue::{self, Queue, Queued},
     records::{self, Records},
     signal::Shown,
-    transfers::Pace,
+    transfers::OUTAGE,
     worker::{self, Hub as _},
 };
 
@@ -41,6 +42,8 @@ pub(super) const FILES: &str = "download_files";
 /// Written down this often in the middle of a file, in bytes: what comes after
 /// is loaded again if the power fails.
 const CHECKPOINT: u64 = 8 << 20;
+/// Until what came of a cancelled download is thrown away.
+pub(super) const REGRET: Duration = Duration::from_secs(30);
 
 pub(super) type ProgressMap = Arc<Mutex<HashMap<JobId, Progress>>>;
 
@@ -187,7 +190,7 @@ impl Lists {
 
 pub(super) struct Hub {
     pub config: DownloadsConfig,
-    pub pace: Pace,
+    pub clock: Arc<dyn Clock>,
     settings: RefCell<DownloadSettings>,
     /// Never borrowed while something is waited for.
     lists: RefCell<Lists>,
@@ -255,7 +258,7 @@ impl worker::Hub for Hub {
 impl Hub {
     pub fn new(
         config: DownloadsConfig,
-        pace: Pace,
+        clock: Arc<dyn Clock>,
         shown: Arc<Shown<DownloadsState>>,
         progress: ProgressMap,
         tally: SharedTally,
@@ -276,7 +279,7 @@ impl Hub {
         Rc::new(Self {
             settings: RefCell::new(config.settings.clone()),
             config,
-            pace,
+            clock,
             lists: RefCell::new(lists),
             shown,
             progress,
@@ -506,7 +509,7 @@ impl Hub {
     }
 
     async fn try_again_later(self: Rc<Self>) {
-        Timer::after(self.pace.outage).await;
+        self.clock.after(OUTAGE).await;
         if self.lists().queue.try_again() {
             self.pump();
         }
@@ -764,7 +767,7 @@ impl Hub {
         let numbers = gone.iter().map(|id| id.0).collect();
         drop(records::forget(&self.config.database, JOBS, numbers));
         self.spawn(async move |hub| {
-            Timer::after(hub.pace.regret).await;
+            hub.clock.after(REGRET).await;
             let parts = hub.give_up(&gone);
             if !parts.is_empty() {
                 unblock(move || parts.iter().for_each(Parts::discard)).await;

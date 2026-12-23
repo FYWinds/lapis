@@ -1,9 +1,4 @@
-use std::{
-    fs,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, time::Duration};
 
 use futures_lite::future::block_on;
 use lapis_model::{
@@ -11,20 +6,14 @@ use lapis_model::{
     SongId, UserId, UserRef,
 };
 
-use super::*;
+use super::{hub, *};
 use crate::{
     label::{NewTags, label},
     ncm::NcmFile,
     note::{Note, NoteKind},
     tags,
-    testing::{self, PATIENCE, Service, md5, song},
-};
-
-const QUICK: Pace = Pace {
-    retry: Duration::from_millis(1),
-    outage: Duration::from_millis(100),
-    regret: Duration::from_millis(100),
-    settle: Duration::from_millis(50),
+    testing::{self, Clock, Service, md5, song},
+    transfers::OUTAGE,
 };
 
 const COVER: &[u8] = b"\xFF\xD8\xFFcover";
@@ -32,6 +21,7 @@ const COVER: &[u8] = b"\xFF\xD8\xFFcover";
 struct Home {
     dir: tempfile::TempDir,
     service: Service,
+    clock: Clock,
     settings: DownloadSettings,
     downloads: Option<Downloads>,
 }
@@ -46,6 +36,7 @@ impl Home {
             settings: DownloadSettings::new(folder),
             dir,
             service: Service::new(),
+            clock: Clock::default(),
             downloads: None,
         };
         home.open();
@@ -53,7 +44,7 @@ impl Home {
     }
 
     fn database(&self) -> Database {
-        Database::open(self.dir.path().join("test.db"), [SCHEMA])
+        testing::database(self.dir.path().join("test.db"), SCHEMA)
     }
 
     /// Again, if it is open.
@@ -73,7 +64,7 @@ impl Home {
             }),
             settings: self.settings.clone(),
         };
-        self.downloads = Some(Downloads::build(config, QUICK));
+        self.downloads = Some(Downloads::build(config, Arc::new(self.clock.clone())));
         self.until("the records", |state| state.loaded);
     }
 
@@ -112,10 +103,8 @@ impl Home {
         self.service
             .change(|shop| shop.stop_at.insert(track(id), place));
         let job = self.add([id])[0];
-        self.until("this place", |_| {
-            let progress = self.downloads().progress();
-            progress.get(&job).is_some_and(|it| it.done == place)
-        });
+        let is_there = |shop: &testing::Shop| shop.stopped.contains(&track(id));
+        self.service.until("this place", is_there);
         job
     }
 
@@ -127,27 +116,23 @@ impl Home {
     fn starts(&self, id: u64) -> Vec<u64> {
         let ranges = self
             .service
-            .change(|shop| shop.ranges.get(&track(id)).cloned());
+            .see(|shop| shop.ranges.get(&track(id)).cloned());
         ranges.iter().flatten().map(|range| range.start).collect()
     }
 
     /// How often its address was asked for, which may count for a limit.
     fn asked(&self, id: u64) -> usize {
         self.service
-            .change(|shop| shop.asked.get(&track(id)).copied().unwrap_or(0))
+            .see(|shop| shop.asked.get(&track(id)).copied().unwrap_or(0))
     }
 
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&DownloadsState) -> bool) -> Arc<DownloadsState> {
-        let start = Instant::now();
-        loop {
-            let state = self.downloads().state();
-            if is(&state) {
-                return state;
-            }
-            assert!(start.elapsed() < PATIENCE, "never came: {what}: {state:?}");
-            thread::sleep(Duration::from_millis(2));
-        }
+        let downloads = self.downloads();
+        testing::until(what, downloads.watch(), || {
+            let state = downloads.state();
+            if is(&state) { Ok(state) } else { Err(state) }
+        })
     }
 
     #[track_caller]
@@ -482,21 +467,21 @@ fn nothing_is_asked_for_after_the_limit() {
 #[test]
 fn everything_waits_for_the_network() {
     let home = Home::new();
-    home.sell(1);
-    home.sell(2);
+    (1..=3).for_each(|id| drop(home.sell(id)));
     home.service.change(|shop| shop.offline = true);
-    let jobs = home.add([1, 2]);
+    let job = home.add([1])[0];
+    // But not for ever.
+    (0..3).for_each(|_| home.clock.pass(OUTAGE));
+    assert_eq!(home.failed(job), FailureKind::Network);
+
+    let jobs = home.add([2, 3]);
     home.until("the stop", |state| {
         let mut jobs = jobs.iter().map(|job| state_of(state, *job));
         state.stopped.is_some() && jobs.all(|state| state == Some(JobState::Waiting))
     });
     home.service.change(|shop| shop.offline = false);
-    home.done(2);
-
-    // But not for ever.
-    home.service.change(|shop| shop.offline = true);
-    let job = home.add([3])[0];
-    assert_eq!(home.failed(job), FailureKind::Network);
+    home.clock.pass(OUTAGE);
+    home.until("both", |state| state.files().len() == 2);
 }
 
 #[test]
@@ -520,16 +505,24 @@ fn nothing_is_asked_for_without_a_place_for_it() {
 
 #[test]
 fn a_cancelled_download_leaves_nothing() {
-    let home = Home::new();
+    let mut home = Home::new();
     let job = home.begun(1, 100_000);
     home.downloads().cancel(vec![job]);
-    home.until("the end", |state| {
-        state.jobs.is_empty() && home.files().is_empty()
-    });
+    home.clock.pass(hub::REGRET);
+    // What had come was given up before this is answered.
+    home.add([]);
     home.go_on();
     home.downloads().restore_jobs(vec![job]);
     home.done(1);
     assert_eq!(home.starts(1), [0, 0]);
+
+    // Nor is there anything to regret after the end.
+    let job = home.begun(2, 100_000);
+    home.downloads().cancel(vec![job]);
+    // The transfer has let go of it once this is answered.
+    home.add([]);
+    home.downloads = None;
+    assert_eq!(home.files(), ["歌手 - 歌1.mp3"]);
 }
 
 // Records.
@@ -895,11 +888,12 @@ fn a_move_can_be_interrupted_in_the_middle_of_a_file() {
     home.until("the folder", |state| state.elsewhere().len() == 5);
     let ids: Vec<_> = old.iter().map(|file| file.id).collect();
     home.downloads().move_files(ids.clone());
-    home.until("the first copy", |_| {
-        home.downloads().move_progress().done > 0
+    let new = home.settings.folder.clone();
+    home.until("the first one", |state| {
+        state.files().iter().any(|file| file.path.starts_with(&new))
     });
-    // It is wanted for something else.
-    let kept = block_on(home.downloads().remove(vec![ids[0]], true)).unwrap();
+    // The next one is wanted for something else.
+    let kept = block_on(home.downloads().remove(vec![ids[1]], true)).unwrap();
     assert!(kept.is_empty());
     home.downloads().pause_move();
     home.until("the pause", |state| {
@@ -1076,7 +1070,6 @@ fn an_upgrade_takes_the_place_of_the_old_file() {
     home.listed(&["official.mp3"]);
     assert_eq!(home.upgrade(1).len(), 1);
     home.listed(&["歌手 - 歌1.mp3"]);
-    home.until("the end of the old file", |_| !path.exists());
     assert_eq!(home.files(), ["歌手 - 歌1.mp3"]);
     // There is nothing to do any more.
     assert!(home.upgrade(1).is_empty());
@@ -1096,8 +1089,11 @@ fn a_file_in_another_place_stays_when_there_is_a_better_one() {
 
 #[test]
 fn an_upgrade_that_is_none_changes_nothing() {
-    let home = Home::new();
-    home.sell(1);
+    let mut home = Home::new();
+    // What comes after something begins when that is over.
+    home.settings.at_once = 1;
+    home.downloads().set_settings(home.settings.clone());
+    (1..=3).for_each(|id| drop(home.sell(id)));
     home.service
         .change(|shop| shop.most = Some(Quality::Standard));
     home.put_noted("a.mp3", 1, &testing::mp3(10));
@@ -1106,15 +1102,13 @@ fn an_upgrade_that_is_none_changes_nothing() {
     assert_eq!(home.failed(job), FailureKind::NotBetter);
     home.downloads().cancel(vec![job]);
     home.upgrade_quietly(1);
-    home.until("the question", |_| home.asked(1) == 2);
-    home.until("nothing left of it", |state| {
-        state.jobs.is_empty() && home.files() == ["a.mp3"]
-    });
-    // And it is not tried again and again.
-    home.upgrade_quietly(1);
-    home.sell(2);
     home.add([2]);
     home.listed(&["a.mp3", "歌手 - 歌2.mp3"]);
+    assert_eq!(home.asked(1), 2);
+    // And it is not tried again and again.
+    home.upgrade_quietly(1);
+    home.add([3]);
+    home.listed(&["a.mp3", "歌手 - 歌2.mp3", "歌手 - 歌3.mp3"]);
     assert_eq!(home.asked(1), 2);
 }
 
@@ -1127,8 +1121,9 @@ fn nobody_sees_a_quiet_upgrade() {
     home.service
         .change(|shop| shop.stop_at.insert(track(1), 10_000));
     home.upgrade_quietly(1);
-    let state = home.until("the transfer", |_| home.starts(1) == [0]);
-    assert!(state.jobs.is_empty() && home.downloads().progress().is_empty());
+    home.service
+        .until("the transfer", |shop| shop.stopped.contains(&track(1)));
+    assert!(home.downloads().state().jobs.is_empty() && home.downloads().progress().is_empty());
     home.go_on();
     home.listed(&["歌手 - 歌1.mp3"]);
 }
