@@ -65,7 +65,7 @@ pub fn start(cx: &mut App) {
     // the next previews from there.
     if IS_PREVIEW && settings.read(cx).system.update_channel.is_none() {
         settings::change(cx, |settings| {
-            settings.system.update_channel = Some(UpdateChannel::Nightly);
+            settings.system.update_channel = Some(UpdateChannel::Canary);
         });
     }
     let updates = cx.new(|cx| {
@@ -93,7 +93,7 @@ pub fn start(cx: &mut App) {
 
 fn wants_previews(cx: &App) -> bool {
     let settings = services(cx).settings.read(cx);
-    seams::updates_itself(cx) && *settings.system.channel() == UpdateChannel::Nightly
+    seams::updates_itself(cx) && *settings.system.channel() == UpdateChannel::Canary
 }
 
 pub fn updates(cx: &App) -> Entity<Updates> {

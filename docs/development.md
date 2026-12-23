@@ -126,7 +126,7 @@ what belongs to its release into `dist/<version>`. It takes PowerShell 7 and a
 in `CHANGELOG.md` is what the release on GitHub says, and what lapis shows about
 the new version.
 
-With `-Version 0.2.0-nightly.20261223.1` it makes a preview, whose text is the
+With `-Version 0.2.0-canary.12` it makes a preview, whose text is the
 part of `CHANGELOG.md` that is not released yet. Previews are offered to those
 who have chosen them in the settings. Nobody is taken back to a lower version:
 who no longer wants previews keeps the one there is until the next version.
@@ -175,6 +175,6 @@ Work on a branch and open a pull request: `main` only takes what has passed the
 checks. What a user will notice goes into the first part of `CHANGELOG.md`, in
 Chinese.
 
-Every night a preview is made from `main`. A version is released by a tag such as
+Every commit of `main` is released as a preview, the Canary version. A version is released by a tag such as
 `v0.2.0` on a commit of `main` that has its number in `Cargo.toml` and its part
 with a date in `CHANGELOG.md`. After that the number in `Cargo.toml` goes up.

@@ -578,9 +578,8 @@ group! {
 choice! {
     UpdateChannel {
         Stable = "stable",
-        /// The previews of the next version as well, one for every day that
-        /// something changed.
-        Nightly = "nightly",
+        /// The previews of the next version as well, one for every change.
+        Canary = "canary",
     }
 }
 
@@ -592,7 +591,7 @@ impl System {
     /// and nothing else is.
     pub fn channel(&self) -> &UpdateChannel {
         self.update_channel.as_ref().unwrap_or(if IS_PREVIEW {
-            &UpdateChannel::Nightly
+            &UpdateChannel::Canary
         } else {
             &UpdateChannel::Stable
         })

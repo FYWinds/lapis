@@ -13,7 +13,7 @@ What belongs to the release of a version is in dist\<version> then:
   SHA256SUMS.txt                     of the files above
   notes.md                           the text of the release
 
-A preview, whose version is like 0.2.0-nightly.20261223.1, has none for package
+A preview, whose version is like 0.2.0-canary.12, has none for package
 managers. What is new comes from CHANGELOG.md: from the part of the version, or
 for a preview from the one that is not released yet.
 
@@ -254,7 +254,7 @@ try {
         '其余文件供应用内更新和包管理器使用。校验值见 `SHA256SUMS.txt`，来源可以用 `gh attestation verify <文件> -R FYWinds/lapis` 核对。'
     )
     if ($isPreview) {
-        $download += '', '这是每日构建，可能不稳定，更新后不能退回正式版，只能等下一个正式版。'
+        $download += '', '这是 Canary 版本，主分支每次改动后自动发布，可能不稳定。安装后不能退回正式版，只能等下一个正式版。'
     }
     $text = (@($notes, '') + $download) -join "`n"
     [IO.File]::WriteAllText((Join-Path $place 'notes.md'), $text.TrimStart() + "`n")
