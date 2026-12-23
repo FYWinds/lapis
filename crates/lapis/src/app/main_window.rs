@@ -67,7 +67,7 @@ impl MainWindow {
                 this.waiting = Task::ready(());
                 this.state = match engine {
                     Ok((engine, notices)) => {
-                        services::install(engine, notices, cx);
+                        services::install(Arc::new(engine), notices, cx);
                         desktop::start(cx);
                         this.returning = cx.observe_window_activation(window, |_, window, cx| {
                             if window.is_window_active() {

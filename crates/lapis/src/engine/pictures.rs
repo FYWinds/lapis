@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::{Context, Poll},
@@ -71,10 +71,9 @@ impl Pictures {
             let web = web.clone();
             Arc::new(move |address| web.get(address))
         };
-        Ok(Self {
-            web: Some(web),
-            ..Self::from(fetch, dir, limit)
-        })
+        let mut pictures = Self::from(fetch, dir, limit);
+        pictures.web = Some(web);
+        Ok(pictures)
     }
 
     /// The same with pictures that come from somewhere else.
@@ -160,7 +159,8 @@ impl Pictures {
             let file = fetch(from.into()).await?;
             let keep = file.clone();
             // Nobody has to wait for the disk.
-            unblock(move || shelf.put(&path, &keep)).detach();
+            let writing = Writing::begin(shelf);
+            unblock(move || writing.0.put(&path, &keep)).detach();
             Ok(file)
         })
     }
@@ -226,6 +226,13 @@ impl Pictures {
     }
 }
 
+impl Drop for Pictures {
+    /// Nothing is left half written.
+    fn drop(&mut self) {
+        self.shelf.finish();
+    }
+}
+
 /// The sizes a picture is asked for in.
 fn sides(address: &str) -> &'static [u32] {
     if address.starts_with("http") {
@@ -276,6 +283,26 @@ struct Shelf {
     limit: AtomicU64,
     /// `None` before anybody has looked.
     used: Mutex<Option<u64>>,
+    /// How many files are being written that nobody waits for.
+    writing: Mutex<usize>,
+    written: Condvar,
+}
+
+/// One of the files that are being written.
+struct Writing(Arc<Shelf>);
+
+impl Writing {
+    fn begin(shelf: Arc<Shelf>) -> Self {
+        *lock(&shelf.writing) += 1;
+        Self(shelf)
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        *lock(&self.0.writing) -= 1;
+        self.0.written.notify_all();
+    }
 }
 
 /// Names of files that are being written.
@@ -287,7 +314,17 @@ impl Shelf {
             dir,
             limit: AtomicU64::new(limit),
             used: Mutex::new(None),
+            writing: Mutex::new(0),
+            written: Condvar::new(),
         }
+    }
+
+    /// Waits until the files that came are written.
+    fn finish(&self) {
+        let writing = self
+            .written
+            .wait_while(lock(&self.writing), |writing| *writing > 0);
+        drop(writing.unwrap_or_else(PoisonError::into_inner));
     }
 
     fn path(&self, address: &str) -> PathBuf {
@@ -657,27 +694,11 @@ mod tests {
         assert_eq!(address("made-up:cover"), None);
     }
 
-    /// A file, and what is disconnected once nobody has it any more.
-    fn told_when_let_go(content: &'static [u8]) -> (Bytes, Receiver<()>) {
-        struct Told {
-            content: &'static [u8],
-            _sender: mpsc::Sender<()>,
-        }
-        impl AsRef<[u8]> for Told {
-            fn as_ref(&self) -> &[u8] {
-                self.content
-            }
-        }
-        let (_sender, is_let_go) = mpsc::channel();
-        (Bytes::from_owner(Told { content, _sender }), is_let_go)
-    }
-
     #[test]
     fn a_picture_on_the_disk_needs_no_network() -> Outcome {
         const ADDRESS: &str = "http://pictures.example/a.jpg";
         let dir = tempfile::tempdir()?;
-        let (picture, is_let_go) = told_when_let_go(b"picture");
-        let picture = Mutex::new(Some(picture));
+        let picture = Mutex::new(Some(Bytes::from("picture")));
         let once: Fetch = Arc::new(move |_| {
             let gone = || Error::new(ErrorKind::Offline, "made up");
             Box::pin(std::future::ready(lock(&picture).take().ok_or_else(gone)))
@@ -686,7 +707,7 @@ mod tests {
         pictures.set_small(false);
         block_on(pictures.get(ADDRESS, 400))?;
         // It is written after the answer.
-        is_let_go.recv().expect_err("nothing is sent");
+        pictures.shelf.finish();
 
         // Whatever format it was asked for in, and also where it is too large.
         pictures.set_small(true);

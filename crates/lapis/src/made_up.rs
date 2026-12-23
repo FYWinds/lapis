@@ -1,6 +1,7 @@
 //! The engine and the services on made-up data, for tests of the interface.
 
 use std::future::poll_fn;
+use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
 use std::thread;
@@ -14,14 +15,44 @@ use tempfile::TempDir;
 
 use crate::app::{looks, scale::Scale};
 use crate::engine::{Engine, Ground, Notice, Source, Taken};
-use crate::services;
+use crate::services::{self, Services};
 use lapis_fixtures::{FakeBackend, Scene};
 
-/// Hold on to it for as long as anything is asked.
+/// Hold on to it for as long as anything is asked, and get it before whatever
+/// may hold on to a part of the application.
 pub struct World {
     pub backend: Arc<FakeBackend>,
+    cx: TestAppContext,
+    /// Until the end.
+    engine: Option<Arc<Engine>>,
     /// Everything is kept in there.
     _dir: TempDir,
+}
+
+impl Drop for World {
+    /// Ends the application and then the engine: the directory stays if a file in
+    /// it is still open.
+    fn drop(&mut self) {
+        // A failure may have left the application in the middle of something.
+        if thread::panicking() {
+            return;
+        }
+        let Some(engine) = self.engine.take() else {
+            return;
+        };
+        let cx = &mut self.cx;
+        cx.quit();
+        until(cx, "the last who uses the engine", |cx| {
+            Arc::strong_count(&engine) == 1 + usize::from(cx.has_global::<Services>())
+        });
+        let closed = engine.closed();
+        cx.update(App::clear_globals);
+        drop(engine);
+        // Nothing may go on without the services. What was going to is dropped,
+        // with the records it had.
+        cx.dispatcher.drain_tasks();
+        come(cx, "the end of the records", closed);
+    }
 }
 
 pub fn start(cx: &mut TestAppContext) -> World {
@@ -35,7 +66,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
 }
 
 /// The engine alone, for what is to do without the services.
-pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Engine, Receiver<Notice>) {
+pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Arc<Engine>, Receiver<Notice>) {
     // The engine has threads of its own.
     cx.executor().allow_parking();
     lapis_fixtures::answer_at_once();
@@ -51,12 +82,19 @@ pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Engine, Receiver
     };
     let opened = block_on(Engine::open(Arc::new(ground), source));
     let (engine, notices) = opened.expect("the engine runs");
+    let engine = Arc::new(engine);
     cx.update(|cx| {
         looks::init(&Appearance::default(), cx);
         cx.set_global(Scale::default());
         crate::dev::install(cx);
     });
-    (World { backend, _dir: dir }, engine, notices)
+    let world = World {
+        backend,
+        cx: cx.clone(),
+        engine: Some(engine.clone()),
+        _dir: dir,
+    };
+    (world, engine, notices)
 }
 
 /// Only something that never ends takes this long.
@@ -78,13 +116,28 @@ impl Drop for Wanted<'_> {
 /// waits for a timer needs the clock of the test to be advanced.
 #[track_caller]
 pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
+    let is_so = poll_fn(|_| {
+        if cx.read(&is) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    });
+    come(cx, what, is_so);
+}
+
+/// Goes on until something has come.
+#[track_caller]
+fn come(cx: &TestAppContext, what: &str, something: impl Future<Output = ()>) {
     let _wanted = Wanted(what);
     let begun = Instant::now();
-    cx.foreground_executor().block_test(poll_fn(|_| {
-        if cx.read(&is) {
-            return Poll::Ready(());
-        }
-        assert!(begun.elapsed() < PATIENCE, "it goes on without an end");
-        Poll::Pending
+    let mut something = pin!(something);
+    cx.foreground_executor().block_test(poll_fn(|context| {
+        let come = something.as_mut().poll(context);
+        assert!(
+            come.is_ready() || begun.elapsed() < PATIENCE,
+            "it goes on without an end"
+        );
+        come
     }));
 }

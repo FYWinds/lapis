@@ -419,11 +419,16 @@ fn nothing_begins_before_the_settings_can_be_read() -> Outcome {
         .read(true)
         .share_mode(0)
         .open(&file)?;
-    let source = Source::MadeUp { backend, dir: data };
-    let Taken::Ours(ground) = Ground::take(&source)? else {
+    let Locked::Ours(ours) = lapis_disk::lock(&data)? else {
         return Err("somebody has the directory".into());
     };
-    let ground = Arc::new(ground);
+    let ground = Arc::new(Ground {
+        preferences: Arc::new(Preferences::open_with(&data, Duration::ZERO)),
+        dir: data.clone(),
+        music: data.join("music"),
+        _lock: ours,
+    });
+    let source = Source::MadeUp { backend, dir: data };
     let mut opening = pin!(Engine::open(ground.clone(), source));
     assert!(block_on(poll_once(&mut opening)).is_none());
 

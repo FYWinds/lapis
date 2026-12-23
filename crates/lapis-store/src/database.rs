@@ -143,7 +143,7 @@ impl Database {
     /// Waits until [`Self::generation`] is more than `after`. False if that will
     /// not happen any more, because the last [`Database`] is gone. Does not hold
     /// on to one itself.
-    pub fn replaced(&self, after: u64) -> impl Future<Output = bool> + Send + 'static {
+    pub fn replaced(&self, after: u64) -> impl Future<Output = bool> + Send + use<> {
         let status = Arc::downgrade(&self.0.status);
         let mut watch = self.0.status.replaced.watch();
         async move {

@@ -243,7 +243,7 @@ mod tests {
         let settings = Settings::default();
         let content = example::content(Arc::new(settings.clone()), pictures);
         let (alone, cx) = cx.add_window_view(|_, _| Alone::default());
-        let services = cx.update(|_, cx| Services::example_on(Arc::new(engine), content, cx));
+        let services = cx.update(|_, cx| Services::example_on(engine, content, cx));
         let mut there = cx.update(|window, cx| window.to_async(cx));
         let preview = Preview::of(services, &mut there).expect("there is a window");
         let pages = preview.pages.clone();
