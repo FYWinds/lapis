@@ -15,6 +15,9 @@ env:
   CARGO_TERM_COLOR: always
   # Nobody debugs here, and it is most of what would be on the disk.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # Not needed, but what is cached goes by all variables that begin like this:
+  # a change to any of them has everything built again.
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
 
 jobs:
   lint:
