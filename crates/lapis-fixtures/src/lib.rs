@@ -25,7 +25,7 @@ mod trials;
 mod verses;
 mod world;
 
-pub use backend::{FakeBackend, Scene};
+pub use backend::{FakeBackend, Scene, answer_at_once};
 pub use catalogue::picks;
 pub use connection::Signer;
 pub use devices::Listing;

@@ -137,11 +137,12 @@ mod tests {
     fn what_is_cleared_comes_back(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let history = cx.read(|cx| services(cx).searches.clone());
+        let past = |words: &str, at| PastSearch {
+            words: words.into(),
+            at,
+        };
         history.update(cx, |history, cx| {
-            history.add("rain", cx);
-            // They are kept by the millisecond.
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            history.add("snow", cx);
+            history.restore(vec![past("rain", 1), past("snow", 2)], cx);
         });
         let has = |cx: &mut TestAppContext, expected: &[&str]| {
             made_up::until(cx, "the searches", |cx| words(&history, cx) == expected);

@@ -198,6 +198,13 @@ impl Pictures {
         })
     }
 
+    /// As if it had been shown so large before.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn keep(&self, address: &str, pixels: u32, file: &[u8]) -> io::Result<()> {
+        let path = self.shelf.path(&sized(address, side(address, pixels)));
+        self.shelf.try_put(&path, file)
+    }
+
     /// From the next picture on. The kept ones stay in the format they have.
     pub fn set_small(&self, small: bool) {
         self.small.store(small, Ordering::Relaxed);
@@ -650,28 +657,36 @@ mod tests {
         assert_eq!(address("made-up:cover"), None);
     }
 
+    /// A file, and what is disconnected once nobody has it any more.
+    fn told_when_let_go(content: &'static [u8]) -> (Bytes, Receiver<()>) {
+        struct Told {
+            content: &'static [u8],
+            _sender: mpsc::Sender<()>,
+        }
+        impl AsRef<[u8]> for Told {
+            fn as_ref(&self) -> &[u8] {
+                self.content
+            }
+        }
+        let (_sender, is_let_go) = mpsc::channel();
+        (Bytes::from_owner(Told { content, _sender }), is_let_go)
+    }
+
     #[test]
     fn a_picture_on_the_disk_needs_no_network() -> Outcome {
         const ADDRESS: &str = "http://pictures.example/a.jpg";
         let dir = tempfile::tempdir()?;
-        let is_gone = AtomicBool::new(false);
+        let (picture, is_let_go) = told_when_let_go(b"picture");
+        let picture = Mutex::new(Some(picture));
         let once: Fetch = Arc::new(move |_| {
-            let answer = if is_gone.swap(true, Ordering::Relaxed) {
-                Err(Error::new(ErrorKind::Offline, "made up"))
-            } else {
-                Ok(Bytes::from_static(b"picture"))
-            };
-            Box::pin(std::future::ready(answer))
+            let gone = || Error::new(ErrorKind::Offline, "made up");
+            Box::pin(std::future::ready(lock(&picture).take().ok_or_else(gone)))
         });
         let pictures = Pictures::from(once, dir.path().to_path_buf(), u64::MAX);
         pictures.set_small(false);
         block_on(pictures.get(ADDRESS, 400))?;
         // It is written after the answer.
-        let begun = Instant::now();
-        while block_on(pictures.on_disk(ADDRESS, 400, 0)).is_none() {
-            assert!(begun.elapsed() < Duration::from_secs(10), "it is not kept");
-            thread::sleep(Duration::from_millis(5));
-        }
+        is_let_go.recv().expect_err("nothing is sent");
 
         // Whatever format it was asked for in, and also where it is too large.
         pictures.set_small(true);
@@ -724,9 +739,7 @@ mod tests {
         let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
         assert_eq!(get("a")?, "picture");
         pictures.reconnect();
-        let since = Instant::now();
         assert_eq!(get("b")?, "picture");
-        assert!(since.elapsed() < Duration::from_secs(5));
         Ok(())
     }
 

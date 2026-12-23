@@ -29,8 +29,7 @@ const APPLICATION: &str = "1585186974376132722";
 const COVER: u32 = 400;
 
 struct Discord {
-    place: Place,
-    pace: Pace,
+    start: Box<dyn Fn() -> Presence>,
     /// While the user wants it.
     presence: Option<Presence>,
     /// What was to be shown last, and of which track.
@@ -47,14 +46,14 @@ pub fn is_there(cx: &App) -> bool {
 /// Call once, when there are services.
 pub fn start(cx: &mut App) {
     if let Some(place) = seams::discord(APPLICATION, cx) {
-        begin(place, Pace::USUAL, cx);
+        begin(move || Presence::start(place.clone(), Pace::USUAL), cx);
     }
 }
 
-fn begin(place: Place, pace: Pace, cx: &mut App) {
+/// `start` starts telling somebody what plays.
+fn begin(start: impl Fn() -> Presence + 'static, cx: &mut App) {
     cx.set_global(Discord {
-        place,
-        pace,
+        start: Box::new(start),
         presence: None,
         last: None,
     });
@@ -91,11 +90,8 @@ fn follow(cx: &mut App) {
         return;
     };
     discord.last = last;
-    let Discord { place, pace, .. } = discord;
-    let presence = &mut discord.presence;
-    presence
-        .get_or_insert_with(|| Presence::start(place.clone(), *pace))
-        .tell(wish);
+    let presence = discord.presence.get_or_insert_with(&discord.start);
+    presence.tell(wish);
 }
 
 /// What is to be shown now, and what that leaves for the next time.

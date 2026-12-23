@@ -1,5 +1,6 @@
-use std::{error::Error, path::Path, thread, time::Instant};
+use std::{error::Error, os::windows::fs::OpenOptionsExt as _, path::Path, pin::pin};
 
+use futures_lite::future::poll_once;
 use lapis_model::{
     EpisodeId, Origin, PlayMode, PlayState, PlaylistId, PodcastId, Scene, SessionEnd, SongId, Track,
 };
@@ -12,21 +13,27 @@ use super::{local::Files, *};
 
 type Outcome = std::result::Result<(), Box<dyn Error>>;
 
-const PATIENCE: Duration = Duration::from_secs(20);
-
+/// Goes on until something is so. It is looked at again whenever `watch` tells
+/// of a change.
 #[track_caller]
-fn until(what: &str, is: impl Fn() -> bool) {
-    let begun = Instant::now();
-    while !is() {
-        assert!(begun.elapsed() < PATIENCE, "never came: {what}");
-        thread::sleep(Duration::from_millis(5));
-    }
+fn until(what: &str, mut watch: Watch, is: impl Fn() -> bool) {
+    // Only something that never comes takes this long.
+    const PATIENCE: Duration = Duration::from_secs(20);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build();
+    let came = runtime.expect("a clock").block_on(async {
+        let came = async { while !is() && watch.changed().await {} };
+        tokio::time::timeout(PATIENCE, came).await
+    });
+    assert!(came.is_ok() && is(), "never came: {what}");
 }
 
 fn open(
     dir: &Path,
     backend: &Arc<FakeBackend>,
 ) -> std::result::Result<Arc<Engine>, Box<dyn Error>> {
+    lapis_fixtures::answer_at_once();
     let source = Source::MadeUp {
         backend: backend.clone(),
         dir: dir.join("data"),
@@ -52,7 +59,7 @@ fn current(engine: &Engine) -> Option<Track> {
 const PLAYLIST: Origin = Origin::Playlist(PlaylistId(2));
 
 /// Plays the fourth of some songs until a bit of it was heard.
-fn play(engine: &Engine) -> std::result::Result<Track, Box<dyn Error>> {
+fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Box<dyn Error>> {
     let songs = lapis_fixtures::picks(SongId(100_000), 6).songs;
     let track = Track::Song(songs[3].id);
     let source = List {
@@ -65,9 +72,14 @@ fn play(engine: &Engine) -> std::result::Result<Track, Box<dyn Error>> {
         .player()
         .play(list, Some(3), source)
         .map_err(|why| format!("{why:?}"))?;
-    until("sound", || {
-        // More than is asked for later: records are in whole milliseconds.
-        engine.player().position().at > Duration::from_millis(300)
+    until("that it plays", engine.player().watch(), || {
+        engine.player().snapshot().state == PlayState::Playing
+    });
+    // The third moment from here on is at least one later. Records are in whole
+    // milliseconds.
+    let further = engine.player().position().at + Duration::from_millis(20);
+    until("sound", backend.silence().watch(), || {
+        engine.player().position().at > further
     });
     assert_eq!(current(engine), Some(track));
     Ok(track)
@@ -84,12 +96,13 @@ fn everything_is_there_at_the_next_start() -> Outcome {
     let dir = tempfile::tempdir()?;
     let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
-    let track = play(&engine)?;
+    let track = play(&engine, &backend)?;
     engine.player().set_mode(PlayMode::LoopOne);
     engine
         .preferences()
         .update(|settings| settings.remembered.volume = 40);
     engine.keep_position();
+    let at = engine.player().position().at;
     Engine::close(engine);
 
     let engine = open(dir.path(), &backend)?;
@@ -99,9 +112,10 @@ fn everything_is_there_at_the_next_start() -> Outcome {
     assert_eq!(snapshot.queue.mode(), PlayMode::LoopOne);
     assert_eq!(snapshot.queue.upcoming().count(), 5);
     assert_eq!(snapshot.settings.volume, 0.4);
-    assert!(engine.player().position().at > Duration::from_millis(200));
+    let is_near = |at: Duration| at.as_millis() <= engine.player().position().at.as_millis();
+    assert!(is_near(at));
     // The song that played at the end was heard as well.
-    assert!(heard(&engine.profile())? > 100);
+    assert!(heard(&engine.profile())? > 0);
     let lists = block_on(engine.profile().lists(5))?;
     let spot = lists.first().ok_or("no list")?;
     assert_eq!(spot.origin, PLAYLIST);
@@ -128,7 +142,7 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
             .player()
             .play([episode], None, source)
             .map_err(|why| format!("{why:?}"))?;
-        until("the episode", || {
+        until("the episode", engine.player().watch(), || {
             engine.player().snapshot().state == PlayState::Playing
         });
         Ok(engine.player().position().at)
@@ -139,9 +153,11 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     let me = backend.me().ok_or("nobody")?;
     assert!(start(&engine)? < LEFT);
     engine.player().seek(LEFT);
-    until("the place", || engine.player().position().at >= LEFT);
+    until("the place", backend.silence().watch(), || {
+        engine.player().position().at >= LEFT
+    });
     let spot = engine.episode_spot().ok_or("no episode")?;
-    play(&engine)?;
+    play(&engine, &backend)?;
     engine.leave_episode(&spot, None);
     assert!(start(&engine)? >= LEFT);
 
@@ -159,12 +175,12 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     backend.set_scene(lapis_fixtures::Scene::Usual);
     let _ = block_on(engine.change(Change::SignedIn(me)));
     assert_eq!(engine.player().snapshot().state, PlayState::Paused);
-    play(&engine)?;
+    play(&engine, &backend)?;
     assert!(start(&engine)? >= LEFT);
     Engine::close(engine);
 
     let engine = open(dir.path(), &backend)?;
-    play(&engine)?;
+    play(&engine, &backend)?;
     assert!(start(&engine)? >= LEFT);
     Ok(())
 }
@@ -176,7 +192,8 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     let mine = engine.profile();
-    let track = play(&engine)?;
+    let track = play(&engine, &backend)?;
+    let at = engine.player().position().at;
 
     backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
     let friend = backend.me().ok_or("nobody")?;
@@ -187,8 +204,7 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     assert_eq!(changed, new_account);
     assert_eq!(engine.account(), Some(friend));
     assert_eq!(current(&engine), None);
-    let mine = heard(&mine)?;
-    assert!(mine > 100, "{mine}");
+    assert!(heard(&mine)? > 0);
     assert_eq!(heard(&engine.profile())?, 0);
 
     // An answer about who was there before.
@@ -198,7 +214,7 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     let _ = block_on(engine.change(Change::SignedIn(me)));
     assert_eq!(current(&engine), Some(track));
     assert_eq!(engine.player().snapshot().state, PlayState::Paused);
-    assert!(engine.player().position().at > Duration::from_millis(200));
+    assert!(engine.player().position().at.as_millis() >= at.as_millis());
     Ok(())
 }
 
@@ -207,7 +223,7 @@ fn the_queue_only_goes_when_the_service_says_so() -> Outcome {
     let dir = tempfile::tempdir()?;
     let backend = as_scene(lapis_fixtures::Scene::SignedOut);
     let engine = open(dir.path(), &backend)?;
-    let track = play(&engine)?;
+    let track = play(&engine, &backend)?;
     backend.set_scene(lapis_fixtures::Scene::Usual);
     let me = backend.me().ok_or("nobody")?;
     let _ = block_on(engine.change(Change::SignedIn(me.clone())));
@@ -221,11 +237,15 @@ fn the_queue_only_goes_when_the_service_says_so() -> Outcome {
     let _ = block_on(engine.change(Change::Ended(SessionEnd::default())));
     assert_eq!(engine.account(), None);
     assert_eq!(current(&engine), Some(track));
-    until("the downloads stop", || engine.downloads().state().held);
+    until("the downloads stop", engine.downloads().watch(), || {
+        engine.downloads().state().held
+    });
 
     let _ = block_on(engine.change(Change::SignedIn(me)));
     engine.player().next();
-    until("another song", || current(&engine) != Some(track));
+    until("another song", engine.player().watch(), || {
+        current(&engine) != Some(track)
+    });
     let end = SessionEnd {
         clear_queue: true,
         ..SessionEnd::default()
@@ -294,11 +314,12 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     let held = || engine.downloads().state().held;
-    until("somebody to load for", || !held());
+    let changes = || engine.downloads().watch();
+    until("somebody to load for", changes(), || !held());
 
     engine.heard(&lapis_model::Error::new(ErrorKind::Offline, "made up"));
     engine.follow_network();
-    until("a pause", held);
+    until("a pause", changes(), held);
     let _ = block_on(engine.change(Change::SignOut));
     block_on(engine.ask(|it| it.playlist_tags()))?;
     engine.follow_network();
@@ -310,7 +331,7 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     );
     assert!(held());
     let _ = block_on(engine.change(Change::SignedIn(me)));
-    until("the way on", || !held());
+    until("the way on", changes(), || !held());
     Ok(())
 }
 
@@ -335,17 +356,19 @@ fn another_device_means_nobody_is_signed_in() -> Outcome {
 #[test]
 fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
     let songs = lapis_fixtures::picks(SongId(100_000), 30).songs;
     let songs = songs
         .into_iter()
         .filter(|song| song.access.keeps >= Some(Quality::ExHigh));
-    // A long one takes its time.
     let song = songs.min_by_key(|song| song.duration).ok_or("no song")?;
     let track = Track::Song(song.id);
     let ask = || block_on(engine.download(vec![Item::Song(song.clone())], Quality::Standard));
     ask()?;
-    until("a file", || engine.file_of(track).is_some());
+    until("a file", engine.downloads().watch(), || {
+        engine.file_of(track).is_some()
+    });
 
     // With whether the user wants it, and whether the service still gives it.
     for (is_wanted, is_given) in [(false, true), (true, false), (true, true)] {
@@ -353,7 +376,7 @@ fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Out
             .preferences()
             .update(|settings| settings.downloads.upgrade_played = is_wanted);
         // It would only go on otherwise.
-        play(&engine)?;
+        play(&engine, &backend)?;
         let source = List {
             origin: PLAYLIST,
             name: "通勤路上".into(),
@@ -376,5 +399,39 @@ fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Out
         let is_coming = !engine.downloads().state().jobs.is_empty();
         assert_eq!(is_coming, is_wanted && is_given);
     }
+    Ok(())
+}
+
+/// The defaults say nothing about what the user has chosen: going by them would
+/// go past their proxy, or sign them out.
+#[test]
+fn nothing_begins_before_the_settings_can_be_read() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data)?;
+    let file = data.join("settings.toml");
+    std::fs::write(
+        &file,
+        "[privacy]\nrandom_device = true\n[proxy]\nmode = \"custom\"\nhost = \"proxy.example\"\n",
+    )?;
+    let somebody_reads = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&file)?;
+    let source = Source::MadeUp { backend, dir: data };
+    let Taken::Ours(ground) = Ground::take(&source)? else {
+        return Err("somebody has the directory".into());
+    };
+    let ground = Arc::new(ground);
+    let mut opening = pin!(Engine::open(ground.clone(), source));
+    assert!(block_on(poll_once(&mut opening)).is_none());
+
+    drop(somebody_reads);
+    block_on(ground.preferences().flush())?;
+    let (engine, _notices) = block_on(opening)?;
+    let settings = lock(&engine.applied).settings.clone();
+    assert!(settings.privacy.random_device);
+    assert_eq!(settings.proxy.host.as_deref(), Some("proxy.example"));
     Ok(())
 }

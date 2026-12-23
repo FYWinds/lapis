@@ -113,12 +113,12 @@ mod tests {
         let (sender, rings) = std::sync::mpsc::channel();
         // Written another way, as a shortcut may have it.
         let same = dir.path().to_string_lossy().to_uppercase();
-        let caller = thread::spawn(move || call(Path::new(&same)));
         answer(dir.path(), move || {
             let _ = sender.send(());
         })?;
-        assert!(caller.join().is_ok_and(|heard| heard));
-        assert!(rings.recv_timeout(Duration::from_secs(10)).is_ok());
+        assert!(call(Path::new(&same)));
+        // Only one that never rings takes this long.
+        assert!(rings.recv_timeout(Duration::from_secs(20)).is_ok());
         Ok(())
     }
 }

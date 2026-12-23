@@ -882,37 +882,21 @@ mod tests {
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
-    use std::thread;
-
-    use futures_lite::future::block_on;
     use gpui::TestAppContext;
     use lapis_fixtures::PictureLine;
 
     use super::*;
-    use crate::engine::Pictures;
-    use crate::made_up;
+    use crate::made_up::{self, until};
 
     #[gpui::test]
     fn a_damaged_file_is_not_the_picture_missing(cx: &mut TestAppContext) {
         const ADDRESS: &str = "http://pictures.example/a.jpg";
         let world = made_up::start(cx);
         world.backend.set_picture_line(PictureLine::Cut);
-        let (cache, dir) = cx.read(|cx| {
-            let services = services(cx);
-            let dir = services.engine.dir().join("pictures");
-            (services.artwork.clone(), dir)
-        });
-        // As if it had been shown before.
-        let keep = |file: Bytes| {
-            let fetch = Arc::new(move |_: Arc<str>| -> Answer<Bytes> {
-                Box::pin(std::future::ready(Ok(file.clone())))
-            });
-            let pictures = Pictures::from(fetch, dir.clone(), u64::MAX);
-            block_on(pictures.get(ADDRESS, 200)).expect("it is there");
-            // It is written after the answer.
-            while block_on(pictures.on_disk(ADDRESS, 200, 200)).is_none() {
-                thread::sleep(Duration::from_millis(5));
-            }
+        let cache = cx.read(|cx| services(cx).artwork.clone());
+        let keep = |file: &[u8], cx: &mut TestAppContext| {
+            let kept = cx.read(|cx| services(cx).engine.pictures().keep(ADDRESS, 200, file));
+            kept.expect("there is a place for files");
         };
         let artwork = Artwork::Remote(ADDRESS.into());
         let view = cx.new(|_| ());
@@ -922,24 +906,22 @@ mod window_tests {
             })
         };
 
-        keep(Bytes::from_static(b"half a pict"));
+        keep(b"half a pict", cx);
         draw(cx);
         // The network was asked for it, and is again.
         let key = (artwork.clone(), 100);
-        made_up::until(cx, "the failure", |cx| {
+        until(cx, "the failure", |cx| {
             cache.read(cx).failures.contains_key(&key)
         });
         let mut png = Cursor::new(Vec::new());
         image::RgbImage::new(200, 200)
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("there is memory");
-        keep(png.into_inner().into());
-        let begun = Instant::now();
-        while !matches!(draw(cx), Some(CoverArt::Picture { .. })) {
-            assert!(begun.elapsed() < Duration::from_secs(20), "never came");
-            cx.run_until_parked();
-            thread::sleep(Duration::from_millis(5));
-            cx.executor().advance_clock(Duration::from_millis(50));
-        }
+        keep(&png.into_inner(), cx);
+        cx.executor().advance_clock(AGAIN[0]);
+        draw(cx);
+        until(cx, "the picture", |cx| {
+            matches!(cache.read(cx).slots.get(&key), Some(Slot::Ready { .. }))
+        });
     }
 }

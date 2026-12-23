@@ -1,6 +1,8 @@
 //! The engine and the services on made-up data, for tests of the interface.
 
+use std::future::poll_fn;
 use std::sync::Arc;
+use std::task::Poll;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
 pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Engine, Receiver<Notice>) {
     // The engine has threads of its own.
     cx.executor().allow_parking();
+    lapis_fixtures::answer_at_once();
     let dir = tempfile::tempdir().expect("there is a place for files");
     let backend = Arc::<FakeBackend>::default();
     backend.set_scene(scene);
@@ -56,23 +59,32 @@ pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Engine, Receiver
     (World { backend, _dir: dir }, engine, notices)
 }
 
-const STEP: Duration = Duration::from_millis(5);
+/// Only something that never ends takes this long.
+const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Goes on until something is so. The made-up service takes its time, on
-/// threads the test knows nothing of; the timers of the test keep up with it.
+/// Says what did not come when the test ends over it.
+struct Wanted<'a>(&'a str);
+
+impl Drop for Wanted<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            eprintln!("never came: {}", self.0);
+        }
+    }
+}
+
+/// Goes on until something is so. It is looked at again whenever anything has
+/// happened, also on threads the test knows nothing of. No time passes: what
+/// waits for a timer needs the clock of the test to be advanced.
 #[track_caller]
 pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
+    let _wanted = Wanted(what);
     let begun = Instant::now();
-    loop {
-        cx.run_until_parked();
+    cx.foreground_executor().block_test(poll_fn(|_| {
         if cx.read(&is) {
-            return;
+            return Poll::Ready(());
         }
-        assert!(
-            begun.elapsed() < Duration::from_secs(20),
-            "never came: {what}"
-        );
-        thread::sleep(STEP);
-        cx.executor().advance_clock(STEP);
-    }
+        assert!(begun.elapsed() < PATIENCE, "it goes on without an end");
+        Poll::Pending
+    }));
 }
