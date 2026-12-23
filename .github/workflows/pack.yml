@@ -1,0 +1,36 @@
+# Packs a version and releases it. The other two say which one, and when.
+name: pack
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+      GPUI_KEY:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Before the version is written to Cargo.toml: what is cached goes by it.
+      - uses: ./.github/actions/setup
+        with:
+          cache: dist
+          gpui-key: ${{ secrets.GPUI_KEY }}
+      - name: Get the version before
+        run: packaging/fetch-before.ps1 -Version $env:VERSION
+      - name: Pack
+        run: packaging/pack.ps1 -Version $env:VERSION
+      - name: Release
+        run: packaging/publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA

@@ -1,0 +1,51 @@
+name: check
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      GPUI_KEY:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nobody debugs here, and it is most of what would be on the disk.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  lint:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          cache: lint
+          gpui-key: ${{ secrets.GPUI_KEY }}
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets --features lapis/devtools -- -D warnings
+      - name: Room that is left
+        if: always()
+        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{ n = 'Free GB'; e = { [int]($_.Free / 1GB) } }
+
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          cache: test
+          gpui-key: ${{ secrets.GPUI_KEY }}
+      - run: cargo test --workspace --features lapis/devtools --no-run
+      - run: cargo test --workspace --features lapis/devtools --no-fail-fast
+      - name: Room that is left
+        if: always()
+        run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{ n = 'Free GB'; e = { [int]($_.Free / 1GB) } }
