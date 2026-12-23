@@ -567,6 +567,8 @@ group! {
     Privacy {
         /// Puts what is played here into the account's history.
         report_plays: bool = true;
+        /// Shows what plays to others, as the user's activity in Discord.
+        show_in_discord: bool = false;
         /// Shows the service a made-up device instead of this one.
         random_device: bool = false;
     }

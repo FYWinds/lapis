@@ -7,6 +7,7 @@ use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, value};
 use crate::app::session;
+use crate::desktop::discord;
 use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
@@ -84,6 +85,15 @@ impl Shows for Content {
             text::report_hint_off()
         })
         .words(text::report_words());
+        let discord = discord::is_there(cx).then(|| {
+            Item::switch(
+                "discord",
+                text::discord(),
+                setting!(privacy.show_in_discord),
+            )
+            .hint(text::discord_hint())
+            .words(text::discord_words())
+        });
         let telemetry = Item::row("telemetry", text::telemetry(), |_, cx| never(cx))
             .hint(text::telemetry_hint())
             .words(text::telemetry_words());
@@ -111,8 +121,10 @@ impl Shows for Content {
             Some(count) => text::history_hint(count),
         })
         .words(text::history_words());
+        let mut told = Group::new().item(reports);
+        told.items.extend(discord);
         vec![
-            Group::new().item(reports).item(telemetry).item(device),
+            told.item(telemetry).item(device),
             Group::new().item(searches),
         ]
     }

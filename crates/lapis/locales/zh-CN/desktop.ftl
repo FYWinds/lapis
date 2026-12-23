@@ -1,5 +1,6 @@
 ### Outside of the window: the icon in the notification area and its menu, the
-### buttons on the taskbar, and the notifications of the system.
+### buttons on the taskbar, the notifications of the system, and what Discord
+### shows.
 
 # In place of a title: in the menu of the icon, in the mini player and in the
 # lyrics on the desktop.
@@ -29,3 +30,7 @@ desktop-downloaded-more = { $titles }……
 # Below "it could not be changed", for the switch that starts lapis together
 # with the system.
 desktop-autostart-refused = Windows 拒绝修改启动项
+
+# A button beside what plays that others see in Discord. It opens the page of
+# the song. At most 32 characters.
+desktop-discord-open = 在网易云音乐中打开
