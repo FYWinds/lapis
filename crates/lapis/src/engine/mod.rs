@@ -35,8 +35,8 @@ use futures_lite::future::block_on;
 use lapis_api::{Api, Connection, Upkeep};
 use lapis_disk::{InstanceLock, Locked, Watch};
 use lapis_files::{
-    DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
-    UPLOADS_SCHEMA, Uploads, UploadsConfig,
+    DOWNLOADS_SCHEMA, Downloaded, Downloads, DownloadsConfig, LIBRARY_SCHEMA, LOUDNESS_SCHEMA,
+    Library, LibraryOptions, Meter, Songs, UPLOADS_SCHEMA, Uploads, UploadsConfig,
 };
 use lapis_model::{Account, Backend, Error, ErrorKind, FileId, Result, Song, UserId};
 use lapis_player::{
@@ -155,6 +155,9 @@ pub enum Notice {
     BadProxy,
 }
 
+/// All the files there were: the user's own, and what was downloaded.
+type Metered = (Arc<Songs>, Arc<[Arc<Downloaded>]>);
+
 pub struct Engine {
     // The order matters: they are dropped one after the other. The player hands
     // the last reports to the service and what was heard to the records; all of
@@ -164,6 +167,10 @@ pub struct Engine {
     uploads: Mutex<Option<Uploads>>,
     downloads: Arc<Downloads>,
     local: Arc<Library>,
+    /// Knows how loud the files are.
+    meter: Arc<Meter>,
+    /// The files it was given last.
+    metered: Mutex<Option<Metered>>,
     backend: Arc<dyn Backend>,
     connection: Arc<dyn Connection>,
     pictures: Arc<Pictures>,
@@ -248,7 +255,13 @@ impl Engine {
         }
 
         let dir = &ground.dir;
-        let schemas = [SCHEMA, LIBRARY_SCHEMA, DOWNLOADS_SCHEMA, UPLOADS_SCHEMA];
+        let schemas = [
+            SCHEMA,
+            LIBRARY_SCHEMA,
+            DOWNLOADS_SCHEMA,
+            UPLOADS_SCHEMA,
+            LOUDNESS_SCHEMA,
+        ];
         let database = Database::open(dir.join("lapis.db"), schemas);
         match database.opened().await? {
             Opened::AsLeft => {}
@@ -318,6 +331,8 @@ impl Engine {
             library_options(excluded.clone()),
         ));
 
+        let meter = Arc::new(Meter::open(database.clone()));
+
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
             backend: backend.clone(),
@@ -329,6 +344,7 @@ impl Engine {
             files: Some(Arc::new(Files {
                 library: local.clone(),
                 downloads: downloads.clone(),
+                meter: meter.clone(),
             })),
             on_heard: Some(note_plays(profile.clone())),
             queue,
@@ -344,6 +360,8 @@ impl Engine {
             uploads: Mutex::new(None),
             downloads,
             local,
+            meter,
+            metered: Mutex::default(),
             backend,
             connection,
             pictures: Arc::new(pictures),

@@ -237,7 +237,10 @@ impl Core {
         let stage = match result {
             Ok((sound, loader)) => {
                 let transfer = loader.map(|loader| self.load_file(number, loader));
-                Stage::Ready(Found::new(sound, transfer))
+                let measuring = self.await_loudness(&sound);
+                let mut found = Found::new(sound, transfer);
+                found.measuring = measuring;
+                Stage::Ready(found)
             }
             Err(error) if is_current => return self.fail(error),
             Err(error) => {
@@ -272,8 +275,53 @@ impl Core {
         // Not lost when the next track starts at this moment.
         let keep = async move { fetcher.keep(download, media, question).await };
         self.executor.spawn(keep).detach();
+        let is_it = |load: &&mut Load| load.number == number;
+        let sound = self
+            .loads()
+            .find(is_it)
+            .and_then(|load| load.sound().cloned());
+        let measuring = sound.and_then(|sound| self.await_loudness(&sound));
+        if let Some(found) = self.loads().find(is_it).and_then(Load::found_mut) {
+            found.measuring = measuring;
+        }
         if self.load().is_some_and(|load| load.number == number) {
             self.plan();
+        }
+    }
+
+    /// Has the loudness taken over once it is known. `None` if there is nothing
+    /// to wait for, or not yet.
+    fn await_loudness(&self, sound: &Sound) -> Option<Task<()>> {
+        let measuring = match (&sound.measuring, &sound.kind) {
+            (Some(measuring), _) => measuring.clone(),
+            // Whoever gave it knows no more.
+            (None, Kind::File(_)) => return None,
+            (None, _) if sound.loudness.is_some() || !sound.is_complete() => return None,
+            (None, _) => {
+                let files = self.fetcher.files.as_ref()?;
+                files.measure(sound.source.clone())?
+            }
+        };
+        let source = sound.source.clone();
+        let known = async move { measuring.recv().await.ok() };
+        Some(self.spawn(known, move |core, loudness| {
+            if let Some(loudness) = loudness {
+                core.measured(&source, loudness);
+            }
+        }))
+    }
+
+    fn measured(&mut self, source: &Arc<dyn ByteSource>, loudness: Loudness) {
+        // A track that is repeated is there twice.
+        let mut given = Vec::new();
+        for found in self.loads().filter_map(Load::found_mut) {
+            if Arc::ptr_eq(&found.sound.source, source) {
+                found.sound.loudness = Some(loudness);
+                given.extend(found.given.as_ref().map(|given| given.id));
+            }
+        }
+        for id in given {
+            self.engine.set_loudness(id, Some(loudness));
         }
     }
 
@@ -599,7 +647,7 @@ fn engine_track(id: TrackId, sound: &Sound, from: Duration) -> audio::Track {
         source: sound.source.clone(),
         part: sound.part,
         from,
-        loudness: sound.loudness,
+        loudness: Some(sound.likely_loudness()),
     }
 }
 

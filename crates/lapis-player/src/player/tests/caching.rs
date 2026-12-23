@@ -36,6 +36,7 @@ fn a_cached_song_plays_without_a_question_and_offline() {
     backend.change(|shop| shop.offline = true);
 
     let rig = Setup::cached(&backend, &dir).start();
+    rig.player.set_normalize(true);
     rig.play([1]);
     rig.hear(1.0);
     assert_eq!(backend.0.get().calls.len(), before);

@@ -19,7 +19,9 @@ mod testing;
 
 pub use cache::{CacheConfig, Listener};
 pub use fetch::Stream;
-pub use lapis_audio::{ByteSource, Curve, Device, DeviceId, Equalizer, Host, OutputError, Part};
+pub use lapis_audio::{
+    ByteSource, Curve, Device, DeviceId, Equalizer, Host, Loudness, OutputError, Part,
+};
 pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{

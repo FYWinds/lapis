@@ -58,6 +58,14 @@ impl Core {
         )
     }
 
+    /// What is known of the current track and the next one, in LUFS.
+    pub fn loudness(&self) -> Vec<f32> {
+        let sounds = self.sound().into_iter();
+        let sounds = sounds.chain(self.next.as_ref().and_then(Load::sound));
+        let known = sounds.filter_map(|sound| sound.loudness);
+        known.map(|loudness| loudness.integrated).collect()
+    }
+
     pub fn is_next_broken(&self) -> bool {
         let next = self.next.as_ref();
         next.is_some_and(|next| matches!(next.stage, load::Stage::Broken))

@@ -280,15 +280,19 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
     let ways = [
         (engine.player().watch(), Engine::keep_queue as fn(&Engine)),
         (engine.downloads().watch(), Engine::follow_downloads),
+        (engine.downloads().watch(), Engine::measure_files),
+        (engine.local().watch(), Engine::measure_files),
     ];
     for (mut watch, follow) in ways {
         let engine = Arc::downgrade(engine);
         cx.background_spawn(async move {
-            while watch.changed().await {
-                let Some(engine) = engine.upgrade() else {
-                    return;
-                };
+            // The first time for what has changed since the engine was opened.
+            while let Some(engine) = engine.upgrade() {
                 follow(&engine);
+                drop(engine);
+                if !watch.changed().await {
+                    return;
+                }
             }
         })
         .detach();
@@ -297,7 +301,7 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
     let for_settings = Arc::downgrade(engine);
     let executor = cx.background_executor().clone();
     cx.background_spawn(async move {
-        // The first time for what has changed since the engine was opened.
+        // The first time as above.
         while let Some(engine) = for_settings.upgrade() {
             let work = engine.follow_settings();
             drop(engine);

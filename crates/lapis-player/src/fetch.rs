@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use async_channel::Receiver;
 use blocking::unblock;
 use lapis_audio::{ByteSource, Loudness, Part};
 use lapis_model::{
@@ -24,6 +25,12 @@ use crate::{
 const RECENT: usize = 6;
 /// The service gives the gain that brings a song to this loudness, in LUFS.
 const GAIN_REFERENCE: f32 = -18.0;
+/// What is taken for true of a sound that nothing is known of: the usual song of
+/// today is that loud. Better too quiet for a moment than too loud.
+const LIKELY: Loudness = Loudness {
+    integrated: -9.0,
+    peak: Some(1.0),
+};
 /// Far more than any song or episode has, in bytes. A larger size is a mistake
 /// of the service, and must not fill up the disk.
 const LARGEST: u64 = 2 << 30;
@@ -104,7 +111,10 @@ pub(crate) struct Sound {
     pub size: u64,
     /// Of the whole track, also when only a part of it plays.
     pub duration: Option<Duration>,
+    /// `None` if nothing is known; see [`Sound::likely_loudness`].
     pub loudness: Option<Loudness>,
+    /// The loudness as it is known soon.
+    pub measuring: Option<Receiver<Loudness>>,
     pub source: Arc<dyn ByteSource>,
     pub part: Part,
     pub kind: Kind,
@@ -137,6 +147,7 @@ impl Sound {
             size: hit.source.size(),
             duration: meta.duration,
             loudness: loudness(meta.gain, meta.peak),
+            measuring: None,
             source: Arc::new(hit.source),
             part: Part::default(),
             kind: Kind::Cached(hit.entry),
@@ -156,6 +167,7 @@ impl Sound {
             size: file.source.size(),
             duration: file.duration,
             loudness: loudness(file.gain, file.peak),
+            measuring: file.measuring,
             source: file.source,
             part: file.part,
             kind: Kind::File(known),
@@ -167,6 +179,10 @@ impl Sound {
             Kind::Cached(_) | Kind::File(_) => true,
             Kind::Download(download) => download.is_complete(),
         }
+    }
+
+    pub fn likely_loudness(&self) -> Loudness {
+        self.loudness.unwrap_or(LIKELY)
     }
 }
 
@@ -289,6 +305,7 @@ impl Fetcher {
             size,
             duration: media.duration,
             loudness: loudness(media.gain, media.peak),
+            measuring: None,
             source: download.clone(),
             part: Part::default(),
             kind: Kind::Download(download.clone()),

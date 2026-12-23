@@ -1,6 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
-use lapis_audio::{ByteSource, Part};
+use async_channel::Receiver;
+use lapis_audio::{ByteSource, Loudness, Part};
 use lapis_model::{FileId, Quality, Result, SongId, Track};
 
 /// The files on this machine, as far as playing needs them: the user's own, and
@@ -21,6 +22,14 @@ pub trait LocalFiles: Send + Sync + 'static {
     /// disk. When it fails, or the file turns out not to play, the service is
     /// asked instead.
     fn open_download(&self, track: Track) -> Result<LocalFile>;
+
+    /// Finds out how loud something is that the service says nothing about, once
+    /// all of it is there. Nothing comes when it cannot be told, and nobody
+    /// waits for it any more once the receiver is dropped. Has to answer at
+    /// once. `None` if nobody does such a thing.
+    fn measure(&self, _source: Arc<dyn ByteSource>) -> Option<Receiver<Loudness>> {
+        None
+    }
 }
 
 /// A file, open to be played.
@@ -35,10 +44,12 @@ pub struct LocalFile {
     /// What the service called it. Otherwise the bitrate tells.
     pub quality: Option<Quality>,
     /// The correction in dB that brings it to -18 LUFS, which is what ReplayGain
-    /// tags have. Without it the loudness stays as it is.
+    /// tags have. Without it the file is taken for a loud one.
     pub gain: Option<f32>,
     /// The loudest sample, 1 being full scale.
     pub peak: Option<f32>,
+    /// What is known better soon, and heard as soon as it is.
+    pub measuring: Option<Receiver<Loudness>>,
     /// The song it is in the catalogue, for a file of the library. Without one
     /// the service is not told that it was played.
     pub song: Option<SongId>,

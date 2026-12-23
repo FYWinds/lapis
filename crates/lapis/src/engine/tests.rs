@@ -3,9 +3,12 @@ use std::{error::Error, path::Path, thread, time::Instant};
 use lapis_model::{
     EpisodeId, Origin, PlayMode, PlayState, PlaylistId, PodcastId, Scene, SessionEnd, SongId, Track,
 };
-use lapis_player::queue::{Candidate, Source as List};
+use lapis_player::{
+    LocalFile, LocalFiles,
+    queue::{Candidate, Source as List},
+};
 
-use super::*;
+use super::{local::Files, *};
 
 type Outcome = std::result::Result<(), Box<dyn Error>>;
 
@@ -299,6 +302,61 @@ fn the_player_goes_by_the_settings() -> Outcome {
         .update(|settings| settings.remembered.muted = true);
     drop(engine.follow_settings());
     assert_eq!(engine.player().snapshot().settings.volume, 0.0);
+    Ok(())
+}
+
+/// A WAV file of so many seconds with a tone at half of full scale in it.
+fn tone(seconds: u32) -> Vec<u8> {
+    const RATE: u32 = 8000;
+    let size = seconds * RATE * 2;
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + size).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 2).to_le_bytes());
+    file.extend(b"\x02\0\x10\0data");
+    file.extend(size.to_le_bytes());
+    let wave = [0i16, 11_585, 16_384, 11_585, 0, -11_585, -16_384, -11_585];
+    let samples = wave.iter().cycle().take((seconds * RATE) as usize);
+    file.extend(samples.flat_map(|sample| sample.to_le_bytes()));
+    file
+}
+
+#[test]
+fn files_play_as_loud_as_they_were_measured() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let music = dir.path().join("music");
+    std::fs::create_dir(&music)?;
+    std::fs::write(music.join("a.wav"), tone(90))?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
+    block_on(engine.local().add_folder(&music))?;
+    let is_there = || {
+        engine.measure_files();
+        let count = |file: &mut lapis_store::rusqlite::Connection| {
+            file.query_row("SELECT count(*) FROM loudness", [], |row| row.get(0))
+        };
+        block_on(engine.store.database().run(count)).is_ok_and(|count: u32| count == 1)
+    };
+    until("the record of the file", is_there);
+
+    let files = Files {
+        library: engine.local.clone(),
+        downloads: engine.downloads.clone(),
+        meter: engine.meter.clone(),
+    };
+    let song = engine.local().state().songs.all()[0].clone();
+    let file = files.open(song.id)?;
+    assert!(file.measuring.is_none());
+    // Both speakers play it at half of full scale, which is -6 LUFS.
+    let gain = file.gain.ok_or("no gain")?;
+    assert!((gain - -12.0).abs() < 0.1, "{gain}");
+    assert!((file.peak.ok_or("no peak")? - 0.5).abs() < 0.01);
+    // It counts for more than what the file says.
+    let claims = LocalFile {
+        gain: Some(7.0),
+        ..file
+    };
+    assert_eq!(files.measured(&song.path, claims).gain, Some(gain));
     Ok(())
 }
 

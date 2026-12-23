@@ -16,8 +16,8 @@ use std::{
 use async_channel::{Receiver, Sender};
 use async_executor::{Executor, Task};
 use lapis_audio::{
-    self as audio, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, MAX_SPEED, MIN_SPEED,
-    State, TrackId,
+    self as audio, ByteSource, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, Loudness,
+    MAX_SPEED, MIN_SPEED, State, TrackId,
 };
 use lapis_model::{
     AlbumRef, Error, ErrorKind, Media, MediaRequest, Origin, PlayEnd, PlayReport, PlayState,

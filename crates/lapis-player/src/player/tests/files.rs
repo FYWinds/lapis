@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use lapis_audio::{FileSource, Part};
+use lapis_audio::{ByteSource, FileSource, Loudness, Part};
 use lapis_model::{
     Block, Error, FileId, Membership, PlayEnd, PlayEvent, Playability, Result, UserId,
 };
@@ -39,6 +39,7 @@ impl Folder {
             quality: None,
             gain: None,
             peak: None,
+            measuring: None,
             song: None,
         })
     }
@@ -329,4 +330,92 @@ fn files_of_one_album_do_not_fade_over() {
         let expected = if names == ["one", "one"] { 4.0 } else { 3.5 };
         assert!((seconds - expected).abs() < 0.05, "{names:?}: {seconds}");
     }
+}
+
+/// One that measures nothing by itself: the test says how loud it all is.
+struct Measuring {
+    folder: Folder,
+    /// Of the file, then of what else is played.
+    answers: Mutex<Vec<async_channel::Sender<Loudness>>>,
+}
+
+impl Measuring {
+    fn ask(&self) -> async_channel::Receiver<Loudness> {
+        let (answer, answered) = async_channel::bounded(1);
+        self.answers.lock().unwrap().push(answer);
+        answered
+    }
+
+    fn answer(&self, integrated: f32) {
+        let answer = self.answers.lock().unwrap().remove(0);
+        let peak = Some(0.5);
+        answer.try_send(Loudness { integrated, peak }).unwrap();
+    }
+}
+
+impl LocalFiles for Measuring {
+    fn open(&self, id: FileId) -> Result<LocalFile> {
+        Ok(LocalFile {
+            measuring: Some(self.ask()),
+            ..self.folder.open(id)?
+        })
+    }
+
+    fn has_download(&self, _: Track) -> bool {
+        false
+    }
+
+    fn open_download(&self, _: Track) -> Result<LocalFile> {
+        Err(gone())
+    }
+
+    fn measure(&self, _: Arc<dyn ByteSource>) -> Option<async_channel::Receiver<Loudness>> {
+        Some(self.ask())
+    }
+}
+
+/// What is known of the loudness comes after the sound: of a file while it
+/// plays, and of a song that the service says nothing about once all of it is
+/// there.
+#[test]
+fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
+    let folder = Folder::new(vec![(1, "1.wav", Part::default(), None)]);
+    fs::write(folder.path("1.wav"), wav(level(5), RATE, 4.0)).unwrap();
+    let files = Arc::new(Measuring {
+        folder,
+        answers: Mutex::default(),
+    });
+    let rig = Setup {
+        files: Some(files.clone()),
+        settings: Settings::default(),
+        ..Setup::default()
+    }
+    .start();
+    rig.sell([2], 1.0);
+    rig.player.set_mode(PlayMode::Sequence);
+    let list = [file(1).into(), track(2).into()];
+    rig.player.play(list, Some(0), library()).unwrap();
+    rig.until_next_is(2);
+    rig.until("both are asked about", |_| {
+        files.answers.lock().unwrap().len() == 2
+    });
+    let gain = |db: f32| 10f32.powf(db / 20.0);
+    // Taken for a song of -9 LUFS, on the way to -14.
+    let is_near = |sample: f32, level: f32| (sample - level).abs() < 2e-3;
+    let heard = rig.desk.heard();
+    assert!(is_near(heard[heard.len() - 1], level(5) * gain(-5.0)));
+
+    files.answer(-12.0);
+    files.answer(-17.0);
+    rig.until("both are known", |core| core.loudness() == [-12.0, -17.0]);
+    rig.desk.allow(Duration::from_secs(10));
+    rig.desk.until_silent();
+    let heard = rig.desk.heard();
+    assert!(is_near(
+        heard[4 * RATE as usize - 500],
+        level(5) * gain(-2.0)
+    ));
+    assert!(is_near(heard[heard.len() - 500], level(2) * gain(3.0)));
+    let mut steps = heard[..4 * RATE as usize - 500].windows(2);
+    assert!(steps.all(|pair| (pair[1] - pair[0]).abs() < 1e-4));
 }

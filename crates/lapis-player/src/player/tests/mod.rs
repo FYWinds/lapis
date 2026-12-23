@@ -51,7 +51,11 @@ impl Default for Setup {
             cache: None,
             files: None,
             queue: Queue::new(1).into(),
-            settings: Settings::default(),
+            // Songs are told apart by how loud they are.
+            settings: Settings {
+                normalize: false,
+                ..Settings::default()
+            },
             devices: vec!["speakers"],
         }
     }

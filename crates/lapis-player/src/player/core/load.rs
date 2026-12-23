@@ -35,6 +35,8 @@ pub(super) struct Found {
     pub given: Option<Given>,
     /// As the engine sees it, once that has opened it.
     pub length: Option<Duration>,
+    /// Waits for its loudness.
+    pub measuring: Option<Task<()>>,
     _transfer: Option<Task<()>>,
 }
 
@@ -113,6 +115,7 @@ impl Found {
             sound,
             given: None,
             length: None,
+            measuring: None,
             _transfer: transfer,
         }
     }

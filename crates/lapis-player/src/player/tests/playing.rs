@@ -261,7 +261,7 @@ fn songs_fade_over_unless_they_are_of_one_album() {
                     keep_albums,
                     ..fade
                 },
-                ..Settings::default()
+                ..Setup::default().settings
             },
             ..Setup::default()
         }
