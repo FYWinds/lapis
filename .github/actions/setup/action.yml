@@ -4,27 +4,9 @@ inputs:
   cache:
     description: Which cache to use. Jobs that build differently need different ones.
     required: true
-  gpui-key:
-    description: A key that reads the fork of gpui, for as long as that is private.
-    default: ''
 runs:
   using: composite
   steps:
-    - name: Let cargo read the fork of gpui
-      if: inputs.gpui-key != ''
-      shell: pwsh
-      env:
-        KEY: ${{ inputs.gpui-key }}
-      run: |
-        $key = Join-Path $env:RUNNER_TEMP 'gpui-key'
-        [IO.File]::WriteAllText($key, ($env:KEY.Trim() -replace "`r") + "`n")
-        # ssh takes no key that others can read.
-        icacls $key /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
-        $key = $key.Replace('\', '/')
-        git config --global core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-        git config --global url.'git@github.com:FYWinds/gpui-lapis'.insteadOf 'https://github.com/FYWinds/gpui-lapis'
-        'CARGO_NET_GIT_FETCH_WITH_CLI=true' >> $env:GITHUB_ENV
-
     - name: Install the toolchain
       shell: pwsh
       run: |

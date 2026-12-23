@@ -3,8 +3,6 @@ name: check
 on:
   workflow_dispatch:
   workflow_call:
-    secrets:
-      GPUI_KEY:
 
 permissions:
   contents: read
@@ -27,7 +25,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: lint
-          gpui-key: ${{ secrets.GPUI_KEY }}
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features lapis/devtools -- -D warnings
@@ -43,7 +40,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: test
-          gpui-key: ${{ secrets.GPUI_KEY }}
       - run: cargo test --workspace --features lapis/devtools --no-run
       - run: cargo test --workspace --features lapis/devtools --no-fail-fast
       - name: Room that is left

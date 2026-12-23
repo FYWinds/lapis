@@ -7,8 +7,6 @@ on:
       version:
         type: string
         required: true
-    secrets:
-      GPUI_KEY:
 
 permissions:
   contents: write
@@ -27,7 +25,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: dist
-          gpui-key: ${{ secrets.GPUI_KEY }}
       - name: Get the version before
         run: packaging/fetch-before.ps1 -Version $env:VERSION
       - name: Pack

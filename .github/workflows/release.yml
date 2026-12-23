@@ -42,8 +42,6 @@ jobs:
   check:
     needs: decide
     uses: ./.github/workflows/check.yml
-    secrets:
-      GPUI_KEY: ${{ secrets.GPUI_KEY }}
 
   release:
     needs: [decide, check]
@@ -52,5 +50,3 @@ jobs:
     uses: ./.github/workflows/pack.yml
     with:
       version: ${{ needs.decide.outputs.version }}
-    secrets:
-      GPUI_KEY: ${{ secrets.GPUI_KEY }}
