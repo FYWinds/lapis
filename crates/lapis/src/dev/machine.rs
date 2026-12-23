@@ -2,12 +2,13 @@
 //! versions, for looking at what cannot be had by waiting.
 
 use gpui::{App, Global};
+use gpui_platform::SimulatedDeviceLoss;
 use lapis_devtools::Choice;
 use lapis_files::Item;
 use lapis_fixtures::{PictureLine, Traffic, Way};
 use lapis_model::SongId;
 
-use super::{deeds, made_up};
+use super::{Named, deeds, made_up};
 use crate::services::services;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -74,6 +75,56 @@ pub fn offer(cx: &mut App) {
             |releases, cx| cx.default_global::<Pretend>().releases = releases,
         )
         .note("从下一次检查开始"),
+    );
+    offer_device_losses(cx);
+}
+
+/// Takes the graphics device away from this program, not from the computer.
+fn offer_device_losses(cx: &mut App) {
+    const FIRST: SimulatedDeviceLoss = SimulatedDeviceLoss {
+        failing_attempts: 0,
+        failing_hardware_attempts: 0,
+        forget_history: true,
+    };
+    const LOSSES: [Named<Option<SimulatedDeviceLoss>>; 5] = [
+        (None, "none", "照旧"),
+        (Some(FIRST), "once", "丢一次，马上恢复"),
+        (
+            Some(SimulatedDeviceLoss {
+                failing_attempts: 4,
+                ..FIRST
+            }),
+            "slow",
+            "丢一次，约八秒后恢复",
+        ),
+        (
+            Some(SimulatedDeviceLoss {
+                failing_hardware_attempts: 5,
+                ..FIRST
+            }),
+            "cpu",
+            "显卡不回来，先用 CPU，约半分钟后换回",
+        ),
+        (
+            Some(SimulatedDeviceLoss {
+                forget_history: false,
+                ..FIRST
+            }),
+            "again",
+            "接着上次又丢一次，连续三次就用 CPU",
+        ),
+    ];
+    deeds(
+        "gpu",
+        "显卡设备丢失",
+        "点一下就丢，只影响这个程序。环境变量 GPUI_D3D11ON12 让丢失的错误是真的",
+        &LOSSES,
+        |loss, _| {
+            if let Some(loss) = loss {
+                gpui_platform::simulate_device_loss(loss);
+            }
+        },
+        cx,
     );
 }
 
