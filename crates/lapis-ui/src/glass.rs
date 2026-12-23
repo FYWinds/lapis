@@ -619,6 +619,9 @@ impl RenderOnce for ScrollEdge {
         } else {
             (0.45, 0.55, 0.30)
         };
+        // The lower half begins where the upper one is drawn to: between them the
+        // page would show as a line.
+        let turn = window.box_length(height * turn);
         let strong = if self.headed {
             blurred(10., 0.6, 1.)
         } else {
@@ -633,13 +636,13 @@ impl RenderOnce for ScrollEdge {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(height * turn)
+                    .h(turn)
                     .bg(tint(top, middle)),
             )
             .child(
                 div()
                     .absolute()
-                    .top(height * turn)
+                    .top(turn)
                     .left_0()
                     .right_0()
                     .bottom_0()
