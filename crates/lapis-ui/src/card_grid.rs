@@ -105,7 +105,7 @@ impl RenderOnce for CardGrid {
                 shape: self.shape,
                 columns,
                 gap,
-                height: self.row.map(|(height, _)| height),
+                height: (self.row).map(|(height, _)| window.box_length(px(height)).as_f32()),
                 text: cx.theme().text_body,
             };
             let ends = ends.update(cx, |ends, cx| ends.of(rows, count, &titles, window, cx));

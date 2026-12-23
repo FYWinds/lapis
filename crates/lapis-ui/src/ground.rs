@@ -182,7 +182,7 @@ mod tests {
                     .ground(Ground::new(px(8.)).rest(color()).hover(color()))
                     .on_click(move |_, _, _| clicked.borrow_mut().push(at))
             });
-            div().pt(px(ABOVE)).children(rows)
+            div().absolute().top(px(ABOVE)).children(rows)
         }
     }
 
@@ -193,11 +193,12 @@ mod tests {
             clicked: clicked.clone(),
         });
         cx.simulate_resize(size(px(200.), px(400.)));
+        cx.update(|window, _| crate::center_exactly(window));
         for (scale, inset) in [(1., 1.), (1.25, 1.), (1.5, 2.), (1.875, 2.), (2., 2.)] {
             cx.simulate_scale_factor_change(scale);
             cx.run_until_parked();
-            // Halves go down, as in the layout.
-            let [row, above] = [HEIGHT, ABOVE].map(|it| (it * scale - 0.5).ceil());
+            let row = cx.update(|window, _| window.box_length(px(HEIGHT)).as_f32() * scale);
+            let above = (ABOVE * scale).round();
             let mut drawn: Vec<_> = cx.update(|window, _| {
                 (window.painted_quads().iter())
                     .filter(|quad| quad.background == color().into())

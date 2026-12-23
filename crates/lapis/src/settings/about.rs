@@ -114,7 +114,7 @@ impl Content {
             open: page.open.clone(),
             this,
         });
-        let item = Item::block("license-list", "", move |_, cx| {
+        let item = Item::block("license-list", "", move |window, cx| {
             let theme = cx.theme();
             let said = |said: String| {
                 div()
@@ -128,7 +128,7 @@ impl Content {
             match list {
                 None => div().h(px(120.)).into_any_element(),
                 Some(list) if list.shown.is_empty() => said(settings::nothing_found(query.trim())),
-                Some(list) => list.draw(cx),
+                Some(list) => list.draw(window, cx),
             }
         });
         Group::new().head(head).item(item.flush().silent())
@@ -184,7 +184,7 @@ struct List {
 
 impl List {
     /// The rows, and the text of the open one below it.
-    fn draw(self, cx: &App) -> AnyElement {
+    fn draw(self, window: &Window, cx: &App) -> AnyElement {
         let count = self.shown.len();
         let open = self.open.as_ref();
         let place = open.and_then(|(open, _)| self.shown.iter().position(|it| it == open));
@@ -202,30 +202,37 @@ impl List {
                 .child(SelectableText::new(("license-text", *open), text.clone()))
         });
         div()
-            .child(self.clone().rows(0..split))
+            // Below the ground of the last one as much is left as beside it.
+            .pb(px(3.))
+            .child(self.clone().rows(0..split, window))
             .children(text)
-            .child(self.rows(split..count))
+            .child(self.rows(split..count, window))
             .into_any_element()
     }
 
     /// Only the rows that can be seen are made: there are hundreds.
-    fn rows(self, range: Range<usize>) -> impl IntoElement {
-        let height = px(ROW * range.len() as f32);
+    fn rows(self, range: Range<usize>, window: &Window) -> impl IntoElement {
+        let row_height = window.box_length(px(ROW));
+        let height = row_height * range.len() as f32;
         let prepare =
             move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
                 let seen = lapis_ui::seen(window, cx);
-                let row = |y: gpui::Pixels| ((y - bounds.top()) / px(ROW)).max(0.);
+                let row = |y: gpui::Pixels| ((y - bounds.top()) / row_height).max(0.);
                 let first = row(seen.top()).floor() as usize;
                 let end = (row(seen.bottom()).ceil() as usize).min(range.len());
                 let room = size(
                     AvailableSpace::Definite(bounds.size.width),
-                    AvailableSpace::Definite(px(ROW)),
+                    AvailableSpace::Definite(row_height),
                 );
+                let mouse = window.mouse_position();
+                let pointed = bounds.contains(&mouse).then(|| row(mouse.y) as usize);
                 (first..end)
                     .map(|at| {
-                        let mut row = self.row(range.start + at, window, cx);
+                        // Close to a ground a line would look like an edge of it.
+                        let is_parted = pointed.is_none_or(|it| it != at && it + 1 != at);
+                        let mut row = self.row(range.start + at, is_parted, window, cx);
                         row.layout_as_root(room, window, cx);
-                        let top = bounds.top() + px(ROW * at as f32);
+                        let top = bounds.top() + row_height * at as f32;
                         row.prepaint_at(point(bounds.left(), top), window, cx);
                         row
                     })
@@ -240,7 +247,7 @@ impl List {
         .h(height)
     }
 
-    fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn row(&self, at: usize, is_parted: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let index = self.shown[at];
         let project = &self.licenses.projects[index];
         let is_open = self.open.as_ref().is_some_and(|(open, _)| *open == index);
@@ -289,7 +296,7 @@ impl List {
             .on_click(move |_, _, cx| {
                 let _ = this.update(cx, |this, cx| this.toggle(index, cx));
             })
-            .when(at > 0, |row| {
+            .when(at > 0 && is_parted, |row| {
                 row.child(
                     div()
                         .absolute()

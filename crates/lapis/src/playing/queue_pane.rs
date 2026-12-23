@@ -21,7 +21,7 @@ use lapis_ui::{
     Icon, IconName, QueueEntry, QueueRow, format, motion,
 };
 
-use self::plan::{BOTTOM, Fixed, Key, Line, Plan, ROW, TOP};
+use self::plan::{BOTTOM, Fixed, Key, Line, Plan, TOP};
 use crate::data::artwork;
 use crate::playing::now;
 use crate::playing::playback::Playback;
@@ -98,7 +98,7 @@ impl QueuePane {
                 cx.observe(&episodes, |_, _, cx| cx.notify()),
             ],
             playback,
-            plan: Plan::new(queue, false),
+            plan: Plan::new(queue, false, QueueRow::HEIGHT),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             carry: Carry::default(),
@@ -116,7 +116,7 @@ impl QueuePane {
 
     /// For below something that says what plays: only what is to come.
     pub fn brief(mut self) -> Self {
-        self.plan = Plan::new(self.plan.queue.clone(), true);
+        self.plan = Plan::new(self.plan.queue.clone(), true, self.plan.row);
         self
     }
 
@@ -128,7 +128,7 @@ impl QueuePane {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let queue = &self.playback.read(cx).snapshot().queue;
         if !Arc::ptr_eq(queue, &self.plan.queue) {
-            let plan = Plan::new(queue.clone(), self.plan.is_brief);
+            let plan = Plan::new(queue.clone(), self.plan.is_brief, self.plan.row);
             // Other things than the rows change as well, also while they move.
             let moved = plan.line != self.plan.line || plan.list != self.plan.list;
             self.plan = plan;
@@ -239,14 +239,14 @@ impl QueuePane {
                 if let Some((section, track)) = self.selected {
                     let tracks = self.plan.tracks(section);
                     let at = tracks.iter().position(|&other| other == track);
-                    let y = self.plan.start(section) + at.unwrap_or(0) as f32 * ROW;
+                    let y = self.plan.start(section) + at.unwrap_or(0) as f32 * self.plan.row;
                     let page = self.scroll.bounds().size.height.as_f32();
                     let seen = self.scrolled();
                     // The first one brings back what is above it.
                     if at == Some(0) && by < 0 {
                         self.scroll_to(0.);
                     } else {
-                        self.scroll_to(seen.clamp(y + ROW + BOTTOM - page, y - TOP));
+                        self.scroll_to(seen.clamp(y + self.plan.row + BOTTOM - page, y - TOP));
                     }
                 }
             }
@@ -693,6 +693,12 @@ fn kind(track: Track) -> &'static str {
 
 impl Render for QueuePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let row_height = window.box_length(px(QueueRow::HEIGHT)).as_f32();
+        if row_height != self.plan.row {
+            // The scale is another one.
+            let queue = self.plan.queue.clone();
+            self.plan = Plan::new(queue, self.plan.is_brief, row_height);
+        }
         if let Some((from, since)) = self.rolling {
             let done = motion::since(since, ROLL, motion::EMPHASIZED_OUT, window, cx);
             self.scroll_to(from * (1. - done));
@@ -739,7 +745,7 @@ impl Render for QueuePane {
         wanted.extend(seed.map(|seed| Track::Song(seed.song)));
         // Rows on their way come from outside of what is seen.
         let (above, below) = if glide.is_some() {
-            (ROW, ROW)
+            (row_height, row_height)
         } else {
             (0., 0.)
         };
@@ -751,7 +757,7 @@ impl Render for QueuePane {
                 let track = self.plan.tracks(section)[at];
                 let key = (section, track);
                 wanted.push(track);
-                let y = self.plan.start(section) + at as f32 * ROW;
+                let y = self.plan.start(section) + at as f32 * row_height;
                 let was = self.glide.as_ref().and_then(|glide| {
                     let other = match section {
                         Section::Line => Section::List,
@@ -767,7 +773,7 @@ impl Render for QueuePane {
                     _ => y,
                 };
                 let row = self.row(section, at, window, cx);
-                let row = place(y, row).h(px(ROW));
+                let row = place(y, row).h(px(row_height));
                 lines.push(match left {
                     Some((leaving, done)) if leaving == key => row
                         .opacity(1. - done)

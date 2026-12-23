@@ -178,7 +178,7 @@ impl Below {
         };
         let left = if stacked { gutter } else { 0. };
         let each = (inside - left - gutter + 6. - 12. * (columns - 1) as f32) / columns as f32;
-        let albums_in = move |cards: Vec<AnyElement>| {
+        let albums_in = move |cards: Vec<Card>| {
             div()
                 .pl(px(left))
                 .pr(px(gutter))
@@ -186,10 +186,7 @@ impl Below {
                 .grid()
                 .grid_cols(columns as u16)
                 .gap_x(px(12.))
-                .children(
-                    (cards.into_iter())
-                        .map(move |card| div().h(height).flex().items_center().child(card)),
-                )
+                .children(cards.into_iter().map(move |card| card.height(height)))
                 .into_any_element()
         };
         let halves = |songs: Option<Section>, albums: Option<Section>| {
@@ -210,8 +207,7 @@ impl Below {
             Stand::There(section, came) => (section?.content, came),
             Stand::Coming => {
                 let songs = songs_in(1, (0..6).map(SongRow::loading));
-                let cards = (0..most)
-                    .map(|at| Card::loading(CardShape::Row, px(each), at).into_any_element());
+                let cards = (0..most).map(|at| Card::loading(CardShape::Row, px(each), at));
                 return Some(halves(
                     Some(Section::new("new-songs", text::new_songs()).child(songs)),
                     Some(
@@ -235,9 +231,7 @@ impl Below {
         // The first one is in front already.
         let albums = albums.iter().skip(1).take(most);
         let albums: Vec<_> = albums
-            .map(|album| {
-                cards::album(album, CardShape::Row, px(each), window, cx).into_any_element()
-            })
+            .map(|album| cards::album(album, CardShape::Row, px(each), window, cx))
             .collect();
         let songs = (!rows.is_empty()).then(|| {
             let section = Section::new("new-songs", text::new_songs()).child(songs_in(1, rows));

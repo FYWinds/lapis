@@ -13,9 +13,9 @@ use crate::focus::{PRESSED, focus_of, is_reached};
 use crate::measure::{at_most, text_width};
 use crate::metrics::centering;
 use crate::{
-    ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
-    IconName, LinkText, Menu, PlayButton, Skeleton, Wording, component_meta, focus_ring, motion,
-    tipped,
+    ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Ground,
+    Grounded, Icon, IconName, LinkText, Menu, PlayButton, Skeleton, Wording, component_meta,
+    focus_ring, motion, tipped,
 };
 
 static META: ComponentMeta = component_meta!("Card");
@@ -44,6 +44,8 @@ pub struct Card {
     /// What plays is from it; `true` while that is not paused.
     playing: Option<bool>,
     loading: Option<usize>,
+    /// Of a row, if it is not as high as its picture asks for.
+    height: Option<Pixels>,
     on_open: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
     menu: Option<MenuBuilder>,
@@ -70,6 +72,7 @@ impl Card {
             fresh: false,
             playing: None,
             loading: None,
+            height: None,
             on_open: None,
             on_play: None,
             menu: None,
@@ -93,6 +96,12 @@ impl Card {
             CardShape::Row => px(60.),
             _ => width,
         }
+    }
+
+    /// For rows that share out the height there is.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self
     }
 
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
@@ -186,7 +195,8 @@ impl Card {
         let picture = Skeleton::new().flex_none().size(side).rounded(radius);
         let card = div().w(self.width);
         let card = if self.shape == CardShape::Row {
-            card.p(px(6.)).flex().items_center().gap(px(12.))
+            let card = card.p(px(6.)).flex().items_center().gap(px(12.));
+            card.when_some(self.height, |card, height| card.py_0().h(height))
         } else {
             // Bars are not as high as the lines they stand for.
             card.flex().flex_col().gap(px(13.)).pb(px(9.))
@@ -399,12 +409,13 @@ impl RenderOnce for Card {
             .cursor_pointer()
             .map(|card| {
                 if is_row {
+                    let rest = is_hovered.then_some(hovered_ground);
                     card.p(px(6.))
+                        .when_some(self.height, |card, height| card.py_0().h(height))
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .rounded(theme.radius_lg)
-                        .when(is_hovered, |card| card.bg(hovered_ground))
+                        .ground(Ground::new(theme.radius_lg).all_round().rest(rest))
                 } else {
                     card.flex().flex_col().gap(px(9.))
                 }

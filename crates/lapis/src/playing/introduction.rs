@@ -310,7 +310,7 @@ impl Introduction {
             .mx(px(-8.))
             .min_h(px(34.))
             .px(px(8.))
-            .py(px(4.))
+            .py(px(6.))
             .flex()
             .items_baseline()
             .gap(px(14.))

@@ -6,12 +6,10 @@ use std::sync::Arc;
 
 use lapis_model::Track;
 use lapis_player::queue::{Entry, Queue, Section};
-use lapis_ui::QueueRow;
 
 /// Above and below the rows.
 pub const TOP: f32 = 6.;
 pub const BOTTOM: f32 = 16.;
-pub const ROW: f32 = QueueRow::HEIGHT;
 
 /// A row, wherever it is: the same track can be in both sections.
 pub type Key = (Section, Track);
@@ -50,6 +48,8 @@ pub struct Plan {
     /// Where the rows of the line and of the list begin.
     starts: [f32; 2],
     pub height: f32,
+    /// Of a row, as it is drawn.
+    pub row: f32,
     /// Tracks are counted as episodes, not as songs.
     pub only_episodes: bool,
     /// It begins with what is to come.
@@ -57,7 +57,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn new(queue: Arc<Queue>, is_brief: bool) -> Self {
+    pub fn new(queue: Arc<Queue>, is_brief: bool, row: f32) -> Self {
         let tracks = |entries: &mut dyn Iterator<Item = Entry<'_>>| -> Vec<Track> {
             entries.map(|entry| entry.track).collect()
         };
@@ -84,7 +84,7 @@ impl Plan {
         }
         if !is_brief {
             put(Line::Now, 33., &mut at);
-            put(Line::Current, ROW, &mut at);
+            put(Line::Current, row, &mut at);
         }
         let mut starts = [0.; 2];
         // The headings are taller while they have a button.
@@ -98,7 +98,7 @@ impl Plan {
             if !tracks.is_empty() {
                 put(Line::Heading(section), heading, &mut at);
                 *start = at;
-                at += tracks.len() as f32 * ROW;
+                at += tracks.len() as f32 * row;
             }
         }
         if queue.is_roaming() {
@@ -113,6 +113,7 @@ impl Plan {
             fixed,
             starts,
             height: at + BOTTOM,
+            row,
             only_episodes,
             is_brief,
             queue,
@@ -141,7 +142,7 @@ impl Plan {
     /// The rows of a section that are between two heights.
     pub fn seen(&self, section: Section, from: f32, to: f32) -> Range<usize> {
         let (start, count) = (self.start(section), self.tracks(section).len());
-        let row = |y: f32| ((y - start) / ROW).clamp(0., count as f32);
+        let row = |y: f32| ((y - start) / self.row).clamp(0., count as f32);
         row(from).floor() as usize..row(to).ceil() as usize
     }
 
@@ -154,8 +155,8 @@ impl Plan {
             .map(|section| {
                 let count = self.tracks(section).len();
                 let start = self.start(section);
-                let before = ((y - start) / ROW).round().clamp(0., count as f32);
-                (section, before as usize, start + before * ROW)
+                let before = ((y - start) / self.row).round().clamp(0., count as f32);
+                (section, before as usize, start + before * self.row)
             })
             .min_by(|a, b| (a.2 - y).abs().total_cmp(&(b.2 - y).abs()))
     }
@@ -165,7 +166,7 @@ impl Plan {
         let of = |section: Section| {
             let start = self.start(section);
             let rows = self.tracks(section).iter().enumerate();
-            rows.map(move |(at, &track)| ((section, track), start + at as f32 * ROW))
+            rows.map(move |(at, &track)| ((section, track), start + at as f32 * self.row))
         };
         of(Section::Line).chain(of(Section::List)).collect()
     }
@@ -193,6 +194,8 @@ mod tests {
 
     use super::*;
 
+    const ROW: f32 = 52.;
+
     fn song(id: u64) -> Track {
         Track::Song(SongId(id))
     }
@@ -214,7 +217,7 @@ mod tests {
         let mut queue = Queue::new(1);
         let _ = queue.play(candidates(list), Some(0), source());
         let _ = queue.line_up(candidates(line), source());
-        Plan::new(Arc::new(queue), false)
+        Plan::new(Arc::new(queue), false, ROW)
     }
 
     #[test]
