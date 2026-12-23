@@ -3,7 +3,6 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use async_channel::Receiver;
 use gpui::{App, AppContext as _, Task};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;

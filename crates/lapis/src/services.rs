@@ -157,6 +157,7 @@ impl Services {
             artwork: cx.new(|_| artwork),
             playback: cx.new(|_| playback),
             lyrics: cx.new(|_| lyrics),
+            scripts: cx.new(|_| Scripts::default()),
             network: cx.new(|_| Network::new()),
             searches: cx.new(|_| History::new()),
             arrangement: cx.new(|_| arrangement),

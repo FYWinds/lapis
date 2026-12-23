@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use async_channel::Receiver;
 use gpui::{App, Empty, Pixels, Task, Window, WindowOptions, px};
 use lapis_experiments::{Experiments, registry};
 use lapis_files::Space;
