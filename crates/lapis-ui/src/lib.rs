@@ -127,7 +127,7 @@ pub use floating::{
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
-pub use glass::{Glass, GlassBody, GlassButton, GlassLight, GlassTheme, ScrollEdge};
+pub use glass::{Glass, GlassBody, GlassButton, GlassLight, GlassTheme, GlassTrail, ScrollEdge};
 pub use heard_mark::HeardMark;
 pub use icon::{Assets, Icon, IconName};
 pub use inert::{inert, seen};
@@ -205,7 +205,6 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
 pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
     flow::prepare(window, cx);
-    rim::prepare(window, cx);
     scrim::prepare(window, cx);
     seek_bar::prepare(window, cx);
     progress_line::prepare(window, cx);

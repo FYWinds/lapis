@@ -5,132 +5,30 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::panic::Location;
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 use gpui::{
-    App, Bounds, Corners, CustomShader, Element, ElementId, EntityId, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Position, RenderOnce,
-    Rgba, ShaderUniforms, Style, Window, point, px, size,
+    App, Bounds, Element, ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, IntoElement, LayoutId, LightTrail, Pixels, Point, Position, RenderOnce,
+    Style, Window, point, px, size,
 };
-use gpui_base::transition;
+use gpui_base::{spring, transition};
 
-use crate::scrub::{Course, Dragged, Grip, Naming, Scrub, SeekHandler, TimeTip};
+use crate::scrub::{Course, Grip, Naming, Scrub, SeekHandler, TimeTip};
 use crate::seek_bar::Progress;
+use crate::theme::mix;
 use crate::{ActiveTheme, motion};
 
-/// The shader draws this far beyond the bar, for the glow.
-const MARGIN: f32 = 12.;
-/// The line runs along the middle of the glass's lit edge.
-const INSET: f32 = 0.75;
+/// Width of the line, and radius of its head, while nothing is done with it.
+const WIDTH: f32 = 2.;
+const HEAD: f32 = 2.2;
+/// How much of both is added with the pointer at it.
+const WIDER: f32 = 1.25;
+const HANDLE: f32 = 3.1;
 /// This far to either side of the line the pointer takes hold of it.
 const REACH: f32 = 9.;
-
-static SHADER: LazyLock<CustomShader> = LazyLock::new(|| {
-    CustomShader::new(
-        r#"
-// params[0]: left, top and right end of the line and its corner radius, in
-// logical pixels; params[1]: how far the light has got along the line, how
-// much the pointer is at it (0..1), device pixels per logical pixel, opacity;
-// params[2]: the light's colour; params[3]: its head's colour; params[4]: the
-// pointer's place along the line, how visible its mark is, and how far the light
-// goes on in a second.
-
-static const float RIM_PI = 3.14159265;
-
-float rim_quarter() { return RIM_PI * params[0].w * 0.5; }
-
-float2 rim_point(float s) {
-    float r = params[0].w, q = rim_quarter();
-    float top = params[0].z - params[0].x - 2.0 * r;
-    if (s < q) {
-        float a = RIM_PI + s / r;
-        return float2(params[0].x + r + r * cos(a), params[0].y + r + r * sin(a));
-    }
-    if (s < q + top) return float2(params[0].x + r + s - q, params[0].y);
-    float a = -RIM_PI * 0.5 + (s - q - top) / r;
-    return float2(params[0].z - r + r * cos(a), params[0].y + r + r * sin(a));
-}
-
-// Distance to the line up to `head` along it.
-float rim_distance(float2 p, float head) {
-    float r = params[0].w, q = rim_quarter();
-    float top = params[0].z - params[0].x - 2.0 * r;
-    float s, d;
-    if (p.x < params[0].x + r) {
-        float2 v = p - float2(params[0].x + r, params[0].y + r);
-        s = v.y >= 0.0 ? -1.0 : (atan2(v.y, v.x) + RIM_PI) * r;
-        d = abs(length(v) - r);
-    } else if (p.x > params[0].z - r) {
-        float2 v = p - float2(params[0].z - r, params[0].y + r);
-        s = v.y >= 0.0 ? 2.0 * q + top + 1.0 : q + top + (atan2(v.y, v.x) + RIM_PI * 0.5) * r;
-        d = abs(length(v) - r);
-    } else {
-        s = q + p.x - params[0].x - r;
-        d = abs(p.y - params[0].y);
-    }
-    if (s < 0.0) return distance(p, rim_point(0.0));
-    if (s > head) return distance(p, rim_point(head));
-    return d;
-}
-
-// How much of a line `half_width` wide to each side is left after a blur.
-float rim_blurred(float d, float half_width, float sigma) {
-    float k = 1.2 / (sigma * 1.41421356);
-    return 0.5 * (tanh((half_width - d) * k) + tanh((half_width + d) * k));
-}
-
-float rim_disc(float2 p, float2 center, float radius, float pixel) {
-    return saturate((radius - distance(p, center)) / pixel + 0.5);
-}
-
-void rim_over(inout float4 under, float3 color, float alpha) {
-    under.rgb = color * alpha + under.rgb * (1.0 - alpha);
-    under.a = alpha + under.a * (1.0 - alpha);
-}
-
-float4 shade(ShaderInput input) {
-    float pixel = 1.0 / params[1].z;
-    float2 p = input.position.xy * pixel;
-    float total = 2.0 * rim_quarter() + params[0].z - params[0].x - 2.0 * params[0].w;
-    float head = min(params[1].x + params[4].z * input.time, total), hot = params[1].y;
-    float2 end = rim_point(head);
-    float d = rim_distance(p, head);
-
-    // The light brightens towards its head.
-    float span = max(end.x, params[0].x + 60.0) - params[0].x;
-    float t = saturate((p.x - params[0].x) / span);
-    float late = saturate((t - 0.7) / 0.3);
-    float3 color = lerp(params[2].rgb, params[3].rgb, late);
-    float strength = t < 0.7 ? lerp(0.25, 0.8, t / 0.7) : lerp(0.8, 1.0, late);
-
-    float4 result = 0.0;
-    float lit = head > 0.0 ? 1.0 : 0.0;
-    float glow = rim_blurred(d, lerp(3.0, 4.5, hot), 3.0) * lerp(0.7, 0.9, hot);
-    rim_over(result, color, glow * strength * lit);
-    float core = saturate((lerp(0.75, 1.1, hot) - d) / pixel + 0.5);
-    rim_over(result, color, core * strength * lit);
-
-    float at_head = distance(p, end);
-    rim_over(result, params[2].rgb, 0.6 * exp(-at_head * at_head / 14.0) * (1.0 - hot));
-    rim_over(result, params[3].rgb, rim_disc(p, end, 1.8, pixel) * (1.0 - hot));
-    if (params[4].y > 0.0) {
-        rim_over(result, params[3].rgb, rim_disc(p, rim_point(params[4].x), 3.0, pixel) * params[4].y * hot);
-    }
-    float outside = max(at_head - 5.5, 0.0);
-    rim_over(result, params[2].rgb, 0.7 * exp(-outside * outside / 18.0) * hot);
-    rim_over(result, 1.0, rim_disc(p, end, 5.5, pixel) * hot);
-
-    result.a = max(result.a, 0.0001);
-    return float4(result.rgb / result.a, result.a * params[1].w);
-}
-"#,
-    )
-});
-
-/// Compiles the shader of this module before the first frame needs it.
-pub fn prepare(window: &Window, cx: &App) {
-    window.prepare_shader(&SHADER, cx);
-}
+/// How awake the light is with the pointer at it, and while it is dragged.
+const NEAR: f32 = 1.;
+const HELD: f32 = 1.7;
 
 /// The line along the rim of a bar at the origin, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -143,11 +41,12 @@ struct Line {
 
 impl Line {
     fn new(width: f32, corner: f32) -> Self {
+        let inset = LightTrail::inset(px(WIDTH)).as_f32();
         Self {
-            left: INSET,
-            top: INSET,
-            right: width - INSET,
-            radius: corner - INSET,
+            left: inset,
+            top: inset,
+            right: width - inset,
+            radius: corner - inset,
         }
     }
 
@@ -205,15 +104,15 @@ impl Line {
     }
 }
 
-/// Mount it in the `relative` player bar, which it covers without catching
-/// anything but what happens at the rim.
+/// Takes hold of the light. Mount it in the `relative` player bar, which it
+/// covers without catching anything but what happens at the rim; [`Self::light`]
+/// goes into the bar's glass.
 #[derive(IntoElement)]
 pub struct ProgressRim {
     id: ElementId,
     progress: Progress,
-    dragged: Dragged,
+    grip: Grip,
     corner: Pixels,
-    opacity: f32,
     naming: Option<Naming>,
     on_seek: SeekHandler,
 }
@@ -223,67 +122,92 @@ impl ProgressRim {
     pub fn new(
         id: impl Into<ElementId>,
         progress: Progress,
-        dragged: Dragged,
+        grip: Grip,
         corner: Pixels,
         on_seek: impl Fn(f32, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             progress,
-            dragged,
+            grip,
             corner,
-            opacity: 1.,
             naming: None,
             on_seek: Rc::new(on_seek),
         }
-    }
-
-    pub fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = opacity;
-        self
     }
 
     pub fn naming(mut self, naming: Option<Naming>) -> Self {
         self.naming = naming;
         self
     }
-}
 
-impl RenderOnce for ProgressRim {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let near = window.use_keyed_state(self.id.clone(), cx, |_, _| Dragged::default());
-        let grip = Grip {
-            near: near.read(cx).clone(),
-            dragged: self.dragged,
+    /// The light as it is now: it wakes under the pointer, and more so when it
+    /// is dragged, and is dimmer while nothing plays.
+    pub fn light(
+        &self,
+        is_playing: bool,
+        opacity: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> LightTrail {
+        let (near, dragged) = (self.grip.near.get(), self.grip.dragged.get());
+        let awake = match (near, dragged) {
+            (_, Some(_)) => HELD,
+            (Some(_), None) => NEAR,
+            (None, None) => 0.,
         };
-        let hot = transition(
-            (self.id.clone(), "hot"),
-            f32::from(grip.is_hot()),
-            motion::fade(),
+        let awake = spring(
+            (self.id.clone(), "awake"),
+            awake,
+            motion::snappy(),
+            window,
+            cx,
+        )
+        .max(0.);
+        let sounds = transition(
+            (self.id.clone(), "sounds"),
+            f32::from(is_playing),
+            motion::enter(),
             window,
             cx,
         );
+        let bright = motion::mix(0.4, 1., sounds.max(awake.min(1.)));
         let theme = cx.theme();
-        let white = |amount: f32| -> [f32; 4] {
-            let Rgba { r, g, b, .. } = theme.accent.into();
-            let mix = |value: f32| value + (1. - value) * amount;
-            [mix(r), mix(g), mix(b), 1.]
-        };
-        let (light, head) = if theme.is_dark() {
-            (white(0.15), white(0.65))
-        } else {
-            (white(0.), white(0.2))
-        };
+        let look = &theme.glass.trail;
+        let white = |amount| mix(theme.accent, gpui::white(), amount);
+        LightTrail {
+            at: dragged.unwrap_or(self.progress.fraction()),
+            rate: match dragged {
+                Some(_) => 0.,
+                None => self.progress.rate(),
+            },
+            color: white(look.white),
+            tip: white(look.tip),
+            fade: px(40.),
+            groove: look.groove,
+            opacity: opacity * motion::mix(0.7, 1., bright),
+            width: px(WIDTH + WIDER * awake),
+            head: px(HEAD + HANDLE * awake),
+            halo: px(2.3 + 0.4 * awake),
+            halo_opacity: look.halo * bright * (1. + 0.8 * awake),
+            reach: size(px(84. * (1. + 0.2 * awake)), px(42.)),
+            glow: (look.glow * bright * (1. + 0.4 * awake)).min(1.),
+            lift: look.lift,
+            ceiling: look.ceiling,
+            shade: look.shade,
+            mark: near.filter(|_| dragged.is_none()),
+        }
+    }
+}
+
+impl RenderOnce for ProgressRim {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         RimElement {
             id: self.id,
             progress: self.progress,
-            grip,
-            opacity: self.opacity,
+            grip: self.grip,
             naming: self.naming,
             corner: self.corner.as_f32(),
-            hot,
-            light,
-            head,
             view: window.current_view(),
             on_seek: self.on_seek,
         }
@@ -294,12 +218,8 @@ struct RimElement {
     id: ElementId,
     progress: Progress,
     grip: Grip,
-    opacity: f32,
     naming: Option<Naming>,
     corner: f32,
-    hot: f32,
-    light: [f32; 4],
-    head: [f32; 4],
     view: EntityId,
     on_seek: SeekHandler,
 }
@@ -396,52 +316,12 @@ impl Element for RimElement {
         _request_layout: &mut (),
         areas: &mut Vec<Hitbox>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) {
-        let line = Line::new(bounds.size.width.as_f32(), self.corner);
         let rim = Rim {
-            line,
+            line: Line::new(bounds.size.width.as_f32(), self.corner),
             origin: bounds.origin,
         };
-        let mut params = [[0.; 4]; gpui::SHADER_PARAMS];
-        params[0] = [
-            line.left + MARGIN,
-            line.top + MARGIN,
-            line.right + MARGIN,
-            line.radius,
-        ];
-        let drag = self.grip.dragged.get();
-        let (fraction, rate) = match drag {
-            Some(fraction) => (fraction, 0.),
-            None => (self.progress.fraction(), self.progress.rate()),
-        };
-        params[1] = [
-            fraction * line.length(),
-            self.hot,
-            window.scale_factor(),
-            self.opacity,
-        ];
-        params[2] = self.light;
-        params[3] = self.head;
-        if let (Some(at), None) = (self.grip.near.get(), drag) {
-            params[4] = [at * line.length(), 0.6, 0., 0.];
-        }
-        params[4][2] = rate * line.length();
-        let uniforms = ShaderUniforms {
-            params,
-            time: 0.,
-            time_rate: if rate > 0. { 1. } else { 0. },
-        };
-        // Only the strip the light can reach, not the whole bar.
-        let drawn = Bounds::new(
-            bounds.origin - point(px(MARGIN), px(MARGIN)),
-            size(
-                bounds.size.width + px(2. * MARGIN),
-                px(self.corner + 2. * MARGIN + 4.),
-            ),
-        );
-        window.paint_shader(drawn, Corners::default(), &SHADER, uniforms, cx);
-
         let scrub = Scrub {
             grip: self.grip.clone(),
             view: self.view,
@@ -480,8 +360,9 @@ mod tests {
     fn the_line_starts_and_ends_where_the_corners_do() {
         let line = line();
         let (start, end) = (line.at(0.), line.at(line.length()));
-        assert!((start.0 - INSET).abs() < 1e-3 && (start.1 - 20.).abs() < 1e-3);
-        assert!((end.0 - (1164. - INSET)).abs() < 1e-3 && (end.1 - 20.).abs() < 1e-3);
+        let inset = LightTrail::inset(px(WIDTH)).as_f32();
+        assert!((start.0 - inset).abs() < 1e-3 && (start.1 - 20.).abs() < 1e-3);
+        assert!((end.0 - (1164. - inset)).abs() < 1e-3 && (end.1 - 20.).abs() < 1e-3);
     }
 
     #[test]

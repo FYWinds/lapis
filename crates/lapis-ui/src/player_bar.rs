@@ -13,7 +13,7 @@ use gpui_base::transition;
 use crate::Spinner;
 use crate::press::{Manner, Under};
 use crate::rim::ProgressRim;
-use crate::scrub::{Dragged, Naming, SeekHandler};
+use crate::scrub::{Dragged, Grip, Naming, SeekHandler};
 use crate::seek_bar::{Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::text::{parts, player_bar as text};
@@ -581,8 +581,8 @@ impl RenderOnce for PlayerBar {
             window,
             cx,
         );
-        let dragged = window
-            .use_keyed_state((self.id.clone(), "drag"), cx, |_, _| Dragged::default())
+        let grip = window
+            .use_keyed_state((self.id.clone(), "grip"), cx, |_, _| Grip::default())
             .read(cx)
             .clone();
         let state = (self.now.as_ref()).map_or(BarState::Loading, |now| now.state.clone());
@@ -602,7 +602,7 @@ impl RenderOnce for PlayerBar {
             let (on_seek, naming) = (self.on_seek.clone(), self.naming.clone());
             let seeker = on_seek
                 .filter(|_| beside > 0.)
-                .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek));
+                .map(|on_seek| seeker(now.progress, &grip.dragged, naming, on_seek));
             let menu = now.menu.clone();
             let about = (beside < 1.).then(|| {
                 let about = about(now, window, cx);
@@ -633,6 +633,7 @@ impl RenderOnce for PlayerBar {
         });
 
         let theme = cx.theme();
+        let radius = theme.radius_bar;
         let is_there = progress.is_some();
         let transport = div()
             .flex_none()
@@ -648,7 +649,8 @@ impl RenderOnce for PlayerBar {
             });
 
         let times = progress.map(|progress| {
-            let at = dragged
+            let at = grip
+                .dragged
                 .get()
                 .map_or(progress.at, |fraction| progress.length.mul_f32(fraction));
             div()
@@ -682,16 +684,13 @@ impl RenderOnce for PlayerBar {
             .zip(self.on_seek)
             .filter(|_| is_sounding && lit > 0.)
             .map(|(progress, on_seek)| {
-                ProgressRim::new(
-                    "progress",
-                    progress,
-                    dragged.clone(),
-                    theme.radius_bar,
-                    move |to, window, cx| on_seek(to, window, cx),
-                )
+                ProgressRim::new("progress", progress, grip, radius, move |to, window, cx| {
+                    on_seek(to, window, cx)
+                })
                 .naming(self.naming)
-                .opacity(lit)
             });
+        let trail = (rim.as_ref()).map(|rim| rim.light(self.playing, lit, window, cx));
+        let theme = cx.theme();
 
         let bar = div()
             .id(self.id)
@@ -706,7 +705,7 @@ impl RenderOnce for PlayerBar {
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
-            .child(Glass::large(theme.radius_bar).pane(cx))
+            .child(Glass::large(radius).lit(trail).pane(cx))
             .child(self.region.measure())
             // The outer two share what the transport leaves, so that it stays
             // in the middle.
