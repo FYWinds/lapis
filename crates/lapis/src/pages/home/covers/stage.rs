@@ -162,7 +162,7 @@ impl Covers {
             .id(("cover", at))
             .absolute()
             .left(px(left))
-            .top(px((side - own) / 2.))
+            .top(metrics::centering(px(side), px(own), window))
             .child(ContextMenu::new(("cover-menu", at), face, move |_, cx| {
                 menu(&about, cx)
             }))
@@ -209,7 +209,7 @@ impl Covers {
                 div()
                     .id(id)
                     .absolute()
-                    .top(px(side / 2. - 20.))
+                    .top(metrics::centering(px(side), px(40.), window))
                     .size(px(40.))
                     .flex()
                     .items_center()

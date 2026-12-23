@@ -11,7 +11,7 @@ use gpui::{
 use gpui_base::transition;
 
 use super::{BOTTOM, PageScroll, Place, RowSpan};
-use crate::metrics::TOP_BAR;
+use crate::metrics::{TOP_BAR, centering};
 use crate::{ActiveTheme, Glass, PageRoom, format, motion};
 
 /// Rows from which a list has the bubble.
@@ -447,7 +447,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
                     .child(
                         div()
                             .absolute()
-                            .left(px(3.))
+                            .left(centering(px(10.), px(4.), window))
                             .top(px(track.top(at)))
                             .w(px(4.))
                             .h(px(track.thumb))

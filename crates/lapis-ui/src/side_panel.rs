@@ -293,8 +293,6 @@ impl RenderOnce for PanelTabs {
             .flex()
             .items_center()
             .gap(px(14.))
-            .border_b_1()
-            .border_color(theme.divider)
             .text_size(theme.text_emphasis)
             // Laid out before the tabs, which measure from here.
             .child(
@@ -305,11 +303,21 @@ impl RenderOnce for PanelTabs {
                 .absolute()
                 .inset_0(),
             )
+            // Not a border: that would leave the tabs a room of an odd height.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(1.))
+                    .bg(theme.divider),
+            )
             .children(tabs)
             .children(line.map(|(left, width)| {
                 div()
                     .absolute()
-                    .bottom(px(-1.))
+                    .bottom_0()
                     .left(left)
                     .w(width)
                     .h(px(2.))

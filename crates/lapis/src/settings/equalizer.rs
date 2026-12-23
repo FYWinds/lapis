@@ -453,6 +453,7 @@ impl Board {
 
     /// The point of a band, which is what takes the keys for it.
     fn point(&self, band: usize, gain: f32, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let half = window.box_length(px(REACH)) / 2.;
         let is_on = self.equalizer.enabled;
         let is_held = self.held == Some(band);
         let handle = &self.points[band];
@@ -487,8 +488,8 @@ impl Board {
             .absolute()
             .left(relative(eq_plot::across(band)))
             .top(relative(eq_plot::down(gain)))
-            .ml(px(-REACH / 2.))
-            .mt(px(-REACH / 2.))
+            .ml(-half)
+            .mt(-half)
             .size(px(REACH))
             .rounded_full()
             .cursor(CursorStyle::OpenHand)

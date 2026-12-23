@@ -9,6 +9,7 @@ use gpui::{
 use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, Icon, IconName, Wording, component_meta,
+    metrics::centering,
 };
 
 static META: ComponentMeta = component_meta!("NavItem");
@@ -267,7 +268,7 @@ impl RenderOnce for NavItem {
             div()
                 .absolute()
                 .right(px(4.))
-                .top(px((self.height - 26.) / 2.))
+                .top(centering(px(self.height), px(26.), window))
                 // It is not a press on the item, which could be the start of
                 // moving it.
                 .occlude()

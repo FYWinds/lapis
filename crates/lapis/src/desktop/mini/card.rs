@@ -14,7 +14,7 @@ use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, Appearance, BarButton, BarState, ContextMenu, CoverArt, CoverSwap, DropdownMenu,
     FadingEnd, FloatLayer, Icon, IconName, PlayDisc, SeekBar, SeekEdge, SeekLine, Theme, Tone,
-    Toned, Trouble, Wording, motion, swapped, tipped, with_theme,
+    Toned, Trouble, Wording, metrics, motion, swapped, tipped, with_theme,
 };
 
 use super::{
@@ -205,7 +205,8 @@ impl Mini {
             side,
             radius,
         } = square;
-        let (small, inset) = (side * scale, side * (1. - scale) / 2.);
+        let small = side * scale;
+        let inset = metrics::centering(px(side), px(small), window);
         let is_small = layout.shape != Shape::Cover && !layout.is_large;
         let shadow = match layout.shape {
             Shape::Cover => Vec::new(),
@@ -214,8 +215,8 @@ impl Mini {
         };
         let cover = div()
             .absolute()
-            .left(px(left + inset))
-            .top(px(top + inset))
+            .left(px(left) + inset)
+            .top(px(top) + inset)
             .size(px(small))
             .rounded(px(radius))
             .shadow(shadow)
