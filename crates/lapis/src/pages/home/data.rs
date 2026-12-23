@@ -2,6 +2,7 @@
 //! answers, so changing between them asks for nothing twice.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,6 +76,21 @@ pub struct HomeData {
     another: HashMap<HomeKind, Subscription>,
     /// Each asks again for one of all these, if that could not be had.
     again: Vec<Retry>,
+}
+
+/// What the pages are made of where nobody is asked for it. What is not in here
+/// is on its way for good.
+#[derive(Default)]
+pub struct Given {
+    /// Each of them, also those the service has nothing for.
+    pub sections: Vec<(HomeKind, Option<HomeSection>)>,
+    pub charts: Vec<ChartGroup>,
+    pub daily: Vec<DailySong>,
+    pub albums: Vec<Album>,
+    pub playlists: Vec<Playlist>,
+    pub updates: Vec<Episode>,
+    pub unfinished: Vec<UnfinishedEpisode>,
+    pub past: Past,
 }
 
 /// How one of the sections of the service stands, which may have nothing for it.
@@ -158,6 +174,35 @@ impl HomeData {
         this.follow(downloads, Self::look_at_downloads, cx);
         this.follow(files, Self::look_at_files, cx);
         this
+    }
+
+    pub fn given(given: Given, cx: &mut Context<Self>) -> Self {
+        fn all<K: Eq + Hash, T: Clone + Send + 'static>(
+            given: impl IntoIterator<Item = (K, T)>,
+            cx: &mut App,
+        ) -> HashMap<K, Entity<Asked<T>>> {
+            let given = given.into_iter();
+            let asked = given.map(|(key, value)| (key, cx.new(|_| Asked::given(value))));
+            asked.collect()
+        }
+        let albums = given.albums.into_iter();
+        let playlists = given.playlists.into_iter();
+        let updates = Page {
+            items: given.updates,
+            total: None,
+            next: None,
+        };
+        Self {
+            sections: all(given.sections, cx),
+            charts: Some(cx.new(|_| Asked::given(given.charts))),
+            daily: Some(cx.new(|_| Asked::given(given.daily))),
+            albums: all(albums.map(|it| (it.summary.id, it)), cx),
+            playlists: all(playlists.map(|it| (it.summary.id, it)), cx),
+            updates: Some(cx.new(|_| Asked::given(updates))),
+            unfinished: Some(given.unfinished),
+            past: Some(given.past),
+            ..Self::default()
+        }
     }
 
     fn follow(
@@ -311,10 +356,16 @@ impl HomeData {
         }
         let whole = self.playlist(chart.id, cx);
         let load = whole.read(cx).load();
-        let entries = load.value().into_iter().flat_map(ranked);
-        let entries = entries.map(|(rank, last_rank, song)| chart_entry(rank, last_rank, song));
+        let entries = load.value().map(Self::places).unwrap_or_default();
         let is_coming = load.value().is_none() && load.error().is_none();
-        (entries.collect(), is_coming)
+        (entries, is_coming)
+    }
+
+    /// The places of a chart with as many of its songs as are there.
+    pub fn places(chart: &Playlist) -> Vec<ChartEntry> {
+        let entries = ranked(chart);
+        let entries = entries.map(|(rank, last_rank, song)| chart_entry(rank, last_rank, song));
+        entries.collect()
     }
 
     pub fn podcast(&mut self, id: PodcastId, cx: &mut Context<Self>) -> Entity<Asked<Podcast>> {

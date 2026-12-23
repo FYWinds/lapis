@@ -465,7 +465,8 @@ mod tests {
     fn start(cx: &mut TestAppContext) -> (made_up::World, Entity<Tour>, PathBuf) {
         let world = made_up::start(cx);
         let dir = cx.read(|cx| services(cx).engine.dir().to_path_buf());
-        let tour = cx.new(|cx| Tour::new(false, cx));
+        let window = cx.add_empty_window();
+        let tour = window.update(|window, cx| cx.new(|cx| Tour::new(false, window, cx)));
         (world, tour, dir)
     }
 

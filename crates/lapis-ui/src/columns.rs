@@ -2,7 +2,7 @@
 
 use gpui::{App, Pixels, Window, px};
 
-use crate::{PageRoom, metrics};
+use crate::{PageRoom, metrics, window_size};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardShape {
@@ -27,7 +27,7 @@ pub struct Columns {
 
 /// The room a page has beside the sidebar and the panel.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
-    window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
+    window_size(window, cx).width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
 }
 
 impl CardShape {

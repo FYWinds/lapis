@@ -22,8 +22,7 @@ use lapis_ui::{
 };
 
 use self::covers::Covers;
-use self::data::HomeData;
-pub use self::data::Past;
+pub use self::data::{Given, HomeData, Past};
 use self::shelves::Shelves;
 use self::today::Today;
 use crate::pages::common;
@@ -49,6 +48,7 @@ pub struct HomePage {
 }
 
 impl HomePage {
+    /// The one that the settings say.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let data = cx.new(HomeData::new);
         let settings = services(cx).settings.clone();
@@ -61,8 +61,12 @@ impl HomePage {
             }
         })
         .detach();
+        Self::of(settings.read(cx).appearance.home, data, cx)
+    }
+
+    /// This one, whatever the settings say.
+    pub fn of(which: Home, data: Entity<HomeData>, cx: &mut Context<Self>) -> Self {
         cx.observe(&data, |_, _, cx| cx.notify()).detach();
-        let which = settings.read(cx).appearance.home;
         let scroll = PageScroll::new();
         Self {
             form: Self::form(which, &data, &scroll, cx),

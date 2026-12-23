@@ -10,7 +10,7 @@ use lapis_model::{
 };
 use lapis_player::{
     Player, Position, Setback, SetbackKind, Snapshot, Timer,
-    queue::{Candidate, Refused, Source},
+    queue::{Candidate, Queue, Refused, Source},
 };
 use lapis_store::EpisodeProgress;
 use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast};
@@ -86,6 +86,16 @@ pub struct Playback {
     looking: Task<()>,
     ticking: Task<()>,
     choosing: Task<()>,
+    /// It only looks as if something played, from the beginning again whenever
+    /// it is over.
+    pretends: Option<Pretended>,
+}
+
+/// Since when a song that nobody plays would have played.
+#[derive(Clone, Copy)]
+struct Pretended {
+    since: Instant,
+    length: Duration,
 }
 
 impl EventEmitter<Turned> for Playback {}
@@ -159,8 +169,37 @@ pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
 
 impl Playback {
     pub fn new(engine: &Engine) -> Self {
+        Self::with(engine.player().snapshot())
+    }
+
+    /// Looks as if a song played that is `at` this place now, without a player.
+    /// Whoever wants to see it move has to draw it again.
+    pub fn pretend(queue: Queue, song: Arc<Song>, at: Duration) -> Self {
+        let now = Instant::now();
+        let snapshot = Snapshot {
+            state: PlayState::Playing,
+            queue: Arc::new(queue),
+            stream: None,
+            setback: None,
+            settings: lapis_player::Settings::default(),
+            devices: Arc::default(),
+            output: None,
+            speed: 1.,
+            timer: None,
+        };
         Self {
-            snapshot: engine.player().snapshot(),
+            pretends: Some(Pretended {
+                since: now.checked_sub(at).unwrap_or(now),
+                length: song.duration,
+            }),
+            details: Details::Song(song),
+            ..Self::with(snapshot)
+        }
+    }
+
+    fn with(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
             details: Details::None,
             is_new: false,
             spot: None,
@@ -171,6 +210,7 @@ impl Playback {
             looking: Task::ready(()),
             ticking: Task::ready(()),
             choosing: Task::ready(()),
+            pretends: None,
         }
     }
 
@@ -615,7 +655,15 @@ impl Playback {
 
     /// At this moment.
     pub fn position(&self, cx: &gpui::App) -> Position {
-        services(cx).engine.player().position()
+        let Some(Pretended { since, length }) = self.pretends else {
+            return services(cx).engine.player().position();
+        };
+        let at = since.elapsed().as_secs_f32() % length.as_secs_f32();
+        Position {
+            at: Duration::from_secs_f32(at),
+            length: Some(length),
+            buffered: Duration::ZERO..length,
+        }
     }
 
     /// How long the song or the episode is.

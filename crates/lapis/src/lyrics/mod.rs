@@ -178,6 +178,16 @@ impl CurrentLyrics {
         }
     }
 
+    /// The words of a song that nobody has to be asked for.
+    pub fn given(song: SongId, words: Lyrics) -> Self {
+        Self {
+            track: Some(Track::Song(song)),
+            place: Some(Place::Song(song)),
+            words: Load::ready(words.into()),
+            ..Self::new()
+        }
+    }
+
     /// `None` as long as nobody knows, and for what has no words to have.
     pub fn words(&self) -> Option<&Words> {
         self.words.value()

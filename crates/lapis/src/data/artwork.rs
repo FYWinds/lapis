@@ -132,6 +132,8 @@ pub struct ArtworkCache {
     bytes: usize,
     /// Counts uses, to tell which picture was not used the longest.
     clock: u64,
+    /// Files that are here from the start, by their address.
+    given: HashMap<Arc<str>, Bytes>,
 }
 
 fn wait(by: &mut Waiting, view: EntityId, now: Instant) {
@@ -223,6 +225,9 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
 /// The same in any size that is on the disk, for what is blurred so much that
 /// nobody can tell.
 pub fn any_file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
+    if let Some(file) = services(cx).artwork.read(cx).given_file(artwork) {
+        return Box::pin(async move { Ok(file) });
+    }
     match artwork {
         Artwork::Remote(address) => services(cx).engine.pictures().any(address, pixels),
         Artwork::None | Artwork::File(_) => file(artwork, pixels, cx),
@@ -267,6 +272,32 @@ impl ArtworkCache {
             frame: Instant::now(),
             bytes: 0,
             clock: 0,
+            given: HashMap::new(),
+        }
+    }
+
+    /// For pictures that nobody has to be asked for.
+    pub fn given(files: HashMap<Arc<str>, Bytes>) -> Self {
+        Self {
+            given: files,
+            ..Self::new()
+        }
+    }
+
+    /// They take room on the graphics card until they are given up. For a cache
+    /// that goes; the one of the application stays as long as that.
+    pub fn drop_all(&mut self, cx: &mut Context<Self>) {
+        for (_, slot) in self.slots.drain() {
+            if let Slot::Ready { picture, .. } = slot {
+                cx.drop_image(picture, None);
+            }
+        }
+    }
+
+    fn given_file(&self, artwork: &Artwork) -> Option<Bytes> {
+        match artwork {
+            Artwork::Remote(address) => self.given.get(address).cloned(),
+            Artwork::None | Artwork::File(_) => None,
         }
     }
 
@@ -488,7 +519,7 @@ impl ArtworkCache {
 
     fn start(&mut self, cx: &mut Context<Self>) {
         self.give_up();
-        self.at_once = if services(cx).engine.is_waiting() {
+        self.at_once = if self.given.is_empty() && services(cx).engine.is_waiting() {
             FEW
         } else {
             AT_ONCE
@@ -497,7 +528,13 @@ impl ArtworkCache {
             let asked = key.clone();
             // A smaller one is of use only if it is better than what is shown.
             let above = self.closest(&key.0, u32::MAX).map_or(0, |(_, size)| size);
-            let near = near(&key.0, key.1, above, cx);
+            let near = match self.given_file(&key.0) {
+                Some(file) => {
+                    let pixels = key.1;
+                    Box::pin(async move { Ok(Some((pixels, decoded(&file, pixels)?))) })
+                }
+                None => near(&key.0, key.1, above, cx),
+            };
             let reading = cx.spawn(async move |this, cx| {
                 let near = cx.background_spawn(near).await;
                 let _ = this.update(cx, |this, cx| {

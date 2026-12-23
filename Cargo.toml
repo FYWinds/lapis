@@ -94,21 +94,21 @@ strip = "symbols"
 # the fork still carries that version number, so patching the whole group moves
 # both to the pinned commit.
 [patch.crates-io]
-gpui = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui-macros = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_derive_refineable = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_http_client = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_apple = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_ios = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_linux = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_macos = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_web = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_platform_windows = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_refineable = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_renderer_d3d11 = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_renderer_wgpu = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_scheduler = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_shared_string = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_sum_tree = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
-gpui_util = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
+gpui = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui-macros = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_derive_refineable = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_http_client = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_apple = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_ios = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_linux = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_macos = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_web = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_platform_windows = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_refineable = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_renderer_d3d11 = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_renderer_wgpu = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_scheduler = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_shared_string = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_sum_tree = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }
+gpui_util = { git = "https://github.com/FYWinds/gpui-lapis", rev = "062ad3a56c74fe3edd5570f39d4a5d9e8a615ad1" }

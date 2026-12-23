@@ -20,15 +20,21 @@ mod recent;
 mod roam;
 mod search;
 
-use gpui::{App, AppContext as _, Context, Window};
+use gpui::{App, AppContext as _, Context, Entity, Window};
+use lapis_store::settings::Home;
 
-pub use self::home::Past as HomePast;
+pub use self::home::{Given as HomeGiven, HomeData, Past as HomePast};
 use crate::shell::navigator::{OpenPage, Page};
 use crate::shell::route::Route;
 
 fn page<P: Page>(route: Route, build: impl FnOnce(&mut Context<P>) -> P, cx: &mut App) -> OpenPage {
     let page = cx.new(build);
     OpenPage::new(route, page, cx)
+}
+
+/// One of the home pages, made of what is there already.
+pub fn home(which: Home, data: Entity<HomeData>, cx: &mut App) -> OpenPage {
+    page(Route::Home, |cx| home::HomePage::of(which, data, cx), cx)
 }
 
 /// Builds the page of a route.

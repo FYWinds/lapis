@@ -4,13 +4,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use async_channel::Receiver;
 use futures_lite::future::block_on;
 use gpui::{App, TestAppContext};
 use lapis_store::settings::Appearance;
 use tempfile::TempDir;
 
 use crate::app::looks;
-use crate::engine::{Engine, Ground, Source, Taken};
+use crate::engine::{Engine, Ground, Notice, Source, Taken};
 use crate::services;
 use lapis_fixtures::{FakeBackend, Scene};
 
@@ -26,6 +27,13 @@ pub fn start(cx: &mut TestAppContext) -> World {
 }
 
 pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
+    let (world, engine, notices) = engine(scene, cx);
+    cx.update(|cx| services::install(engine, notices, cx));
+    world
+}
+
+/// The engine alone, for what is to do without the services.
+pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Engine, Receiver<Notice>) {
     // The engine has threads of its own.
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().expect("there is a place for files");
@@ -43,9 +51,8 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     cx.update(|cx| {
         looks::init(&Appearance::default(), cx);
         crate::dev::install(cx);
-        services::install(engine, notices, cx);
     });
-    World { backend, _dir: dir }
+    (World { backend, _dir: dir }, engine, notices)
 }
 
 const STEP: Duration = Duration::from_millis(5);

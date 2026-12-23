@@ -34,6 +34,15 @@ impl Arrangement {
         }
     }
 
+    /// One that nobody has to read.
+    pub fn given(layout: Layout) -> Self {
+        Self {
+            layout,
+            is_reading: false,
+            ..Self::new()
+        }
+    }
+
     /// Reads that of whoever is signed in now.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         self.is_reading = true;

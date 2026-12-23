@@ -8,7 +8,7 @@ use gpui::{
 };
 use lapis_ui::{
     ActiveTheme, Appearance, ContextMenu, Cover, CoverArt, CoverSwap, Icon, IconName, PlayButton,
-    Skeleton, metrics, motion, page_width, text_width,
+    Skeleton, metrics, motion, page_width, text_width, window_size,
 };
 
 use super::super::item::Slot;
@@ -313,7 +313,7 @@ impl Covers {
     pub(super) fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.advance(window);
         let width = page_width(window, cx).as_f32();
-        let sizes = Sizes::of(width, window.viewport_size().height.as_f32());
+        let sizes = Sizes::of(width, window_size(window, cx).height.as_f32());
         let front = self.index();
         let from = self
             .items
@@ -382,7 +382,7 @@ impl Covers {
 
     pub(super) fn loading(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = page_width(window, cx).as_f32();
-        let sizes = Sizes::of(width, window.viewport_size().height.as_f32());
+        let sizes = Sizes::of(width, window_size(window, cx).height.as_f32());
         let bar = |width: gpui::DefiniteLength, height: f32| Skeleton::bar(width, px(height));
         let line = (sizes.title * 1.22).round();
         let used = sizes.drop + 17. + 10. + line + 18. + sizes.above_acts + 32. + sizes.above_list;

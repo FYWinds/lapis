@@ -10,21 +10,9 @@ use gpui::{
 use gpui_base::transition;
 use lapis_ui::{ActiveTheme, Icon, IconName, motion};
 
-use super::{Place, Tour, aside, card, change, choices, now, text, timed, title};
-use crate::text::{Say, common, onboarding, onboarding_preview as preview};
+use super::{Place, Tour, aside, card, change, choices, example, now, text, timed, title};
+use crate::text::{common, onboarding, onboarding_preview as preview};
 
-/// What else is in the list: its name, whose it is, and when it was heard.
-const OTHERS: [[Say; 3]; 5] = [
-    [preview::soda, preview::soda_artist, preview::soda_when],
-    [preview::eaves, preview::eaves_artist, preview::eaves_when],
-    [preview::chime, preview::chime_artist, preview::chime_when],
-    [preview::map, preview::map_artist, preview::map_when],
-    [
-        preview::lighthouse,
-        preview::lighthouse_artist,
-        preview::lighthouse_when,
-    ],
-];
 const LIST_ROW: f32 = 48.;
 
 impl Tour {
@@ -93,6 +81,10 @@ impl Tour {
         let room = transition("record-room", target, grows, window, cx);
         let shown = transition("record-shown", target, shows, window, cx);
 
+        let mut songs = example::list(preview::songs()).enumerate();
+        let (_, playing) = songs.next().expect("something plays");
+        let mut heard = preview::heard().lines();
+        let just_now = heard.next().unwrap_or_default();
         let theme = cx.theme();
         let (hover, body, track) = (theme.hover, theme.text, theme.track);
         let name = theme.text_of(66.);
@@ -105,7 +97,7 @@ impl Tour {
             .px(px(16.))
             .pb(px(16.))
             .child(head(IconName::Monitor, "lapis", cx))
-            .child(self.playing("", 40., cx).h(px(58.)))
+            .child(self.song(0, playing, "", 40., cx).h(px(58.)))
             .child(
                 div().h(px(4.)).rounded(px(2.)).bg(track).child(
                     div()
@@ -125,12 +117,11 @@ impl Tour {
                 .overflow_hidden()
                 .bg(hover)
                 .opacity(shown)
-                .child(self.playing(preview::song_when(), 34., cx))
+                .child(self.song(0, playing, just_now, 34., cx))
         });
-        let others = OTHERS.iter().enumerate().map(|(at, song)| {
-            let [title, artist, when] = song.map(|text| text());
-            self.song(title, artist, at + 2, when, 34., cx)
-        });
+        let others = songs
+            .zip(heard)
+            .map(|((at, song), when)| self.song(at, song, when, 34., cx));
         let phone = card(cx)
             .w(px(232.))
             .h(px(356.))
@@ -155,16 +146,11 @@ impl Tour {
             .into_any_element()
     }
 
-    /// The song that lapis plays.
-    fn playing(&self, when: &'static str, side: f32, cx: &App) -> Div {
-        self.song(preview::song(), preview::song_artist(), 0, when, side, cx)
-    }
-
+    /// The song that has this place in the example.
     fn song(
         &self,
-        title: &'static str,
-        artist: &'static str,
-        picture: usize,
+        at: usize,
+        [title, artist, _]: [&'static str; 3],
         when: &'static str,
         side: f32,
         cx: &App,
@@ -174,7 +160,7 @@ impl Tour {
         let cover = div().flex_none().size(px(side));
         let cover = match &self.pictures {
             Some(pictures) => cover.child(
-                img(pictures.at(picture, 0.))
+                img(pictures.at(at))
                     .size_full()
                     .rounded(radius)
                     .object_fit(ObjectFit::Cover),

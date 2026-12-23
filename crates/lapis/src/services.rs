@@ -43,12 +43,16 @@ use crate::things::episodes::Episodes;
 
 /// The engine, to be used at once. Whoever held on to it when the program ends
 /// would keep it from ending in order.
-pub struct Running(Arc<Engine>);
+pub struct Running {
+    engine: Arc<Engine>,
+    /// See [`Services::is_example`].
+    is_example: bool,
+}
 
 impl Running {
     /// For what goes on in the background.
     pub fn weak(&self) -> Weak<Engine> {
-        Arc::downgrade(&self.0)
+        Arc::downgrade(&self.engine)
     }
 }
 
@@ -56,7 +60,8 @@ impl Deref for Running {
     type Target = Engine;
 
     fn deref(&self) -> &Engine {
-        &self.0
+        debug_assert!(!self.is_example, "an example has nothing to do with it");
+        &self.engine
     }
 }
 
@@ -95,10 +100,73 @@ pub struct Services {
 
 impl Global for Services {}
 
+/// What [`Services::example`] shows.
+pub struct Example {
+    pub settings: Arc<Settings>,
+    pub library: Library,
+    pub charts: Charts,
+    pub songs: Songs,
+    pub artwork: ArtworkCache,
+    pub playback: Playback,
+    pub lyrics: CurrentLyrics,
+    pub arrangement: Arrangement,
+}
+
 impl Services {
     /// The way to ask the service something; see [`Engine::ask`].
     pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
         self.engine.ask(ask)
+    }
+
+    /// The same for pages with content that is made up, only to be looked at.
+    /// Nothing of it plays, nobody is asked for more, and nothing is kept.
+    pub fn example(content: Example, cx: &mut App) -> Self {
+        let engine = services(cx).engine.engine.clone();
+        Self::example_on(engine, content, cx)
+    }
+
+    /// The same where there are no others, with an engine that nobody uses.
+    pub fn example_on(engine: Arc<Engine>, content: Example, cx: &mut App) -> Self {
+        let Example {
+            settings,
+            library,
+            charts,
+            songs,
+            artwork,
+            playback,
+            lyrics,
+            arrangement,
+        } = content;
+        Self {
+            engine: Running {
+                engine,
+                is_example: true,
+            },
+            settings: cx.new(|_| settings),
+            library: cx.new(|_| library),
+            collection: cx.new(|_| Collection::default()),
+            charts: cx.new(|_| charts),
+            songs: cx.new(|_| songs),
+            episodes: cx.new(|_| Episodes::new()),
+            thumbs: cx.new(|_| Thumbs::default()),
+            own_files: cx.new(|_| OwnFiles),
+            listened: cx.new(|_| Listened::default()),
+            artwork: cx.new(|_| artwork),
+            playback: cx.new(|_| playback),
+            lyrics: cx.new(|_| lyrics),
+            network: cx.new(|_| Network::new()),
+            searches: cx.new(|_| History::new()),
+            arrangement: cx.new(|_| arrangement),
+            // Nobody listens.
+            changes: async_channel::unbounded().0,
+            era: 0,
+        }
+    }
+
+    /// Whether the content is made up. The engine is that of the application,
+    /// and is not to be touched then.
+    pub fn is_example(&self) -> bool {
+        self.engine.is_example
     }
 
     /// Another one once everything that was loaded is forgotten. Answers to
@@ -165,7 +233,10 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         arrangement: arrangement.clone(),
         changes,
         era: 0,
-        engine: Running(engine.clone()),
+        engine: Running {
+            engine: engine.clone(),
+            is_example: false,
+        },
     };
     let library = services.library.clone();
     let searches = services.searches.clone();
@@ -218,7 +289,7 @@ pub fn trusts_recent(cx: &App) -> bool {
 /// For closing it once the interface is gone. `None` if it never came to run.
 pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     let services = cx.try_global::<Services>()?;
-    Some(services.engine.0.clone())
+    Some(services.engine.engine.clone())
 }
 
 /// Asks again for what could not be had without the network.

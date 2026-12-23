@@ -21,7 +21,7 @@ use lapis_model::{HomeKind, MetIn, SongId};
 use lapis_store::{HomeTile, Layout};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, Progress,
-    ProgressLine, Toast, metrics, motion, page_width, toast,
+    ProgressLine, Toast, metrics, motion, page_width, toast, window_size,
 };
 
 use self::choose::Choose;
@@ -812,7 +812,7 @@ fn line(playing: Option<bool>, progress: Option<Progress>) -> Option<Div> {
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = page_width(window, cx).as_f32() - 2. * metrics::GUTTER;
-        let places = Places::of(width, window.viewport_size().height.as_f32());
+        let places = Places::of(width, window_size(window, cx).height.as_f32());
         if self
             .form
             .replace(places.form)

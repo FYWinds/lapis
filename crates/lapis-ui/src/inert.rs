@@ -33,6 +33,11 @@ pub fn seen(window: &Window, cx: &App) -> Bounds<Pixels> {
     outside.unwrap_or_else(|| window.content_mask().bounds)
 }
 
+/// Has [`seen`] say something else from now on, and says what it said before.
+pub(crate) fn see(seen: Option<Bounds<Pixels>>, cx: &mut App) -> Option<Bounds<Pixels>> {
+    std::mem::replace(&mut cx.default_global::<Seen>().0, seen)
+}
+
 impl Element for Inert {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -71,12 +76,12 @@ impl Element for Inert {
         // Where the pointer can reach something is cut to the mask of this
         // phase, and what is drawn to that of the next one.
         let outside = seen(window, cx);
-        let before = cx.default_global::<Seen>().0.replace(outside);
+        let before = see(Some(outside), cx);
         let nothing = ContentMask {
             bounds: Bounds::default(),
         };
         window.with_content_mask(Some(nothing), |window| self.child.prepaint(window, cx));
-        cx.default_global::<Seen>().0 = before;
+        see(before, cx);
     }
 
     fn paint(

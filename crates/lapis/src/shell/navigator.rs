@@ -108,15 +108,7 @@ impl Global for Installed {}
 /// Call while building the main window.
 pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Navigator> {
     let current = pages::open(route, window, cx);
-    let handle = window.window_handle();
-    let navigator = cx.new(|_| Navigator {
-        window: handle,
-        current,
-        back: Vec::new(),
-        forward: Vec::new(),
-        turns: 0,
-        backwards: false,
-    });
+    let navigator = cx.new(|_| Navigator::new(current, window));
     cx.observe(&navigator, |navigator, cx| {
         let route = navigator.read(cx).current.route;
         collection::opened(route, cx);
@@ -219,6 +211,27 @@ fn with_window(
 }
 
 impl Navigator {
+    /// Begins with this page, and with no way back.
+    pub fn new(current: OpenPage, window: &Window) -> Self {
+        Self {
+            window: window.window_handle(),
+            current,
+            back: Vec::new(),
+            forward: Vec::new(),
+            turns: 0,
+            backwards: false,
+        }
+    }
+
+    /// Puts another page in place of the current one, of which nobody else is
+    /// told.
+    pub fn show(&mut self, page: OpenPage, cx: &mut Context<Self>) {
+        self.current = page;
+        self.turns += 1;
+        self.backwards = false;
+        cx.notify();
+    }
+
     pub fn current(&self) -> &OpenPage {
         &self.current
     }
