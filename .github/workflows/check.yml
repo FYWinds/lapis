@@ -44,9 +44,16 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: test
-      - run: cargo test --workspace --features lapis/devtools --no-run
+      - run: cargo test --workspace --all-targets --features lapis/devtools --no-run
       - run: echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
-      - run: cargo test --workspace --features lapis/devtools --no-fail-fast
+      # In another order each time, so that none comes to need the one before; the
+      # seed is in the log. Cargo itself must not see the variable that opens this:
+      # it would build most of the dependencies again.
+      - name: Test
+        run: >
+          cargo test --workspace --all-targets --features lapis/devtools --no-fail-fast
+          --config "target.x86_64-pc-windows-msvc.runner=['C:/Program Files/Git/usr/bin/env.exe', 'RUSTC_BOOTSTRAP=1']"
+          -- -Zunstable-options --shuffle
       - name: Room that is left
         if: always()
         run: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{ n = 'Free GB'; e = { [int]($_.Free / 1GB) } }
