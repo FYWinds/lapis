@@ -9,6 +9,10 @@ use gpui::{Bounds, Pixels, Point, Size, canvas, point, prelude::*, px};
 pub(crate) const WINDOW_MARGIN: f32 = 8.;
 /// Between a panel and what it stands clear of.
 const GAP: f32 = 8.;
+/// Between a menu and its submenu.
+const SUBMENU_GAP: f32 = 4.;
+/// A panel is not made lower than this to stay clear of its trigger.
+const LEAST_HEIGHT: f32 = 160.;
 
 /// A part of the window that what opens from inside it stays clear of, such
 /// as the player bar: panels opened from its buttons float over the whole bar
@@ -98,7 +102,8 @@ pub(crate) enum Anchoring {
         clear: Bounds<Pixels>,
         above: bool,
     },
-    /// Next to the item of a menu, for its submenu.
+    /// Next to a menu, level with the item that the submenu is of: as wide as
+    /// the menu and as high as the item.
     Beside(Bounds<Pixels>),
 }
 
@@ -110,6 +115,18 @@ impl Anchoring {
             clear: side.clear.as_ref().map_or(trigger, FloatRegion::bounds),
             above: side.above,
         }
+    }
+
+    /// How high a panel can be here without covering what it was opened from.
+    pub(super) fn most_height(self, area: Bounds<Pixels>) -> Pixels {
+        let whole = area.size.height - px(WINDOW_MARGIN * 2.);
+        let Self::Trigger { clear, .. } = self else {
+            return whole;
+        };
+        let beyond = px(GAP + WINDOW_MARGIN);
+        let over = clear.top() - area.top() - beyond;
+        let under = area.bottom() - clear.bottom() - beyond;
+        over.max(under).max(px(LEAST_HEIGHT)).min(whole)
     }
 
     /// The same, seen from another point.
@@ -193,13 +210,11 @@ pub(super) fn place(
             }
         }
         Anchoring::Beside(item) => {
-            let right = item.right() + px(2.);
-            let fits = right + panel.width <= window.width - margin;
-            let x = if fits {
-                right
-            } else {
-                item.left() - px(2.) - panel.width
-            };
+            let right = item.right() + px(SUBMENU_GAP);
+            let left = item.left() - px(SUBMENU_GAP) - panel.width;
+            let fits = right + panel.width <= window.width - margin
+                || left < margin && window.width - item.right() >= item.left();
+            let x = within(if fits { right } else { left }, panel.width, window.width);
             let y = within(item.top() - px(5.), panel.height, window.height);
             Placed {
                 origin: point(x, y),
@@ -285,5 +300,32 @@ mod tests {
             (corner.origin, corner.seed),
             (at(790., 390.), at(200., 300.))
         );
+    }
+
+    #[test]
+    fn a_submenu_never_lies_on_its_menu() {
+        let panel = size(px(200.), px(100.));
+        for left in [8., 300., 792.] {
+            let item = rect(left, 200., 200., 32.);
+            let placed = place(Anchoring::Beside(item), panel, px(12.), WINDOW);
+            let x = placed.origin.x;
+            assert!(x >= item.right() + px(4.) || x + panel.width <= item.left() - px(4.));
+        }
+    }
+
+    #[test]
+    fn a_long_menu_leaves_its_button_free() {
+        let button = rect(100., 400., 32., 32.);
+        let area = Bounds::new(at(0., 0.), WINDOW);
+        for above in [false, true] {
+            let anchoring = Anchoring::Trigger {
+                trigger: button,
+                clear: button,
+                above,
+            };
+            let height = anchoring.most_height(area);
+            let placed = place(anchoring, size(px(200.), height), px(12.), WINDOW);
+            assert_eq!((placed.origin.y, height), (px(8.), px(384.)));
+        }
     }
 }

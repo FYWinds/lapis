@@ -9,11 +9,11 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Effect, Element, ElementId,
     GlobalElementId, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, Pixels, Point, Position, RenderOnce, ScrollEvent, Size, Style,
-    Window, canvas, deferred, div, prelude::*, px,
+    Window, canvas, deferred, div, prelude::*,
 };
 use gpui_base::{Easing, FocusTrapElement as _, POPUP_PRIORITY};
 
-use super::place::{Anchoring, FloatRoom, WINDOW_MARGIN, place};
+use super::place::{Anchoring, FloatRoom, place};
 use super::tip::{draw_tip, hide_tip};
 use super::{Body, Float, Floats, GROW, close, floats, grown, growth, open_in, settle, shown_in};
 use crate::inert::inert;
@@ -230,11 +230,11 @@ fn content(
     let (anchoring, generation) = (float.anchoring, float.generation);
     let (root, submenu, glass) = match &float.body {
         Body::Menu { state, .. } => {
-            let height = match room {
-                Some(room) => room.area().size.height,
-                None => window.viewport_size().height,
+            let area = match room {
+                Some(room) => room.area(),
+                None => Bounds::new(Point::default(), window.viewport_size()),
             };
-            let max_height = height - px(WINDOW_MARGIN * 2.);
+            let max_height = anchoring.most_height(area);
             let (root, submenu) = menu_panel(state, is_live, max_height, cx);
             (root, submenu, Glass::small(cx.theme().radius_lg))
         }
