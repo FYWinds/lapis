@@ -34,6 +34,13 @@ adds effect layers, glass and shaders of the application and gets over a lost
 graphics device, pinned to one commit through `[patch.crates-io]` in
 `Cargo.toml`.
 
+A test is there for something a user would suffer from, and that no other test
+notices: break the code, and only then is it known whether it does. There are none
+for looks, for tables that repeat the code, or for what Windows and other people's
+libraries do. None waits for real time: clocks are handed in and moved on by the
+test, and what another thread does is waited for by being told. They run in any
+order, and in a random one on GitHub.
+
 The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
 crates on the terminal. With `--live` they talk to the real service with the
 user's own account; without it they send nothing.
