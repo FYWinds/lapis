@@ -259,19 +259,21 @@ fn coverage(drawing: &Tree, side: u32, placed: Placed) -> Option<Pixmap> {
 }
 
 /// Where a mark is clearest. On a small picture its edges should be those of
-/// pixels, so a few sizes and shifts by less than a pixel are tried.
+/// pixels, so a few sizes are tried. It hardly leaves the middle for that: a
+/// pixel more on one side is seen at once.
 fn place(mark: &Tree, side: u32) -> Option<Placed> {
-    /// To either side, in all half a pixel.
-    const SHIFTS: i32 = 4;
+    /// To either side, in sixteenths of a pixel.
+    const SHIFTS: i8 = 2;
+    /// To either side, in hundredths of the size it has on the grid.
+    const SIZES: i8 = 8;
     let plain = Placed::plain(side);
     if side as f32 >= LARGE {
         return Some(plain);
     }
     let mut best = (f32::MIN, plain);
-    for step in -2_i8..=2 {
-        let grown = growth(side as f32) + f32::from(step) * 0.025;
+    for step in -SIZES..=SIZES {
         let mut placed = Placed {
-            scale: plain.scale * grown.clamp(GROWN[1], GROWN[0]),
+            scale: plain.scale * (growth(side as f32) + f32::from(step) * 0.01),
             ..plain
         };
         // How clear the upright edges are does not depend on the height, so
@@ -281,8 +283,9 @@ fn place(mark: &Tree, side: u32) -> Option<Placed> {
             let mut clearest = f32::MIN;
             for shift in -SHIFTS..=SHIFTS {
                 let mut tried = from;
-                tried.middle[axis] += shift as f32 / (2 * SHIFTS) as f32;
-                let clear = clearness(&coverage(mark, side, tried)?);
+                tried.middle[axis] += f32::from(shift) / 16.;
+                // A larger one has longer edges, which are no clearer for that.
+                let clear = clearness(&coverage(mark, side, tried)?) / tried.scale;
                 if clear > clearest {
                     (clearest, placed) = (clear, tried);
                 }
