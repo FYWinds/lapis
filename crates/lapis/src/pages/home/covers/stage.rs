@@ -4,7 +4,7 @@ use std::{time::Duration, time::Instant};
 
 use gpui::{
     AnyElement, App, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ScrollDelta, Window, black, canvas, div, point, prelude::*, px, relative,
+    MouseUpEvent, Pixels, ScrollDelta, Window, black, canvas, div, point, prelude::*, px, relative,
 };
 use lapis_ui::{
     ActiveTheme, Appearance, ContextMenu, Cover, CoverArt, CoverSwap, Icon, IconName, PlayButton,
@@ -19,10 +19,17 @@ use crate::data::artwork;
 
 /// How far below the covers their shadows reach.
 const SHADOW: f32 = 64.;
-/// What a cover is loaded as, whatever size the window gives it.
+/// What a cover is loaded as, whatever size the window gives it: so many
+/// physical pixels, and more where the interface is larger than usual.
 const PICTURE: f32 = 800.;
 /// Without motion things only fade in.
 const FADE: Duration = Duration::from_millis(150);
+
+/// Loaded in one size, not anew with every pixel the window grows by.
+fn picture(window: &Window) -> Pixels {
+    let scale = window.display_scale_factor().min(window.scale_factor());
+    px(PICTURE / scale)
+}
 
 impl Covers {
     fn names(&self, sizes: &Sizes, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -101,8 +108,7 @@ impl Covers {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let item = &self.items[at];
-        // Loaded in one size, not anew with every pixel the window grows by.
-        let size = px(PICTURE / window.scale_factor());
+        let size = picture(window);
         let art = if item.is_coming() {
             CoverArt::Loading
         } else {
@@ -179,7 +185,7 @@ impl Covers {
                     // Those beside it are fetched before one gets there.
                     if away.abs() < 2.5 {
                         let item = &self.items[at];
-                        let size = px(PICTURE / window.scale_factor());
+                        let size = picture(window);
                         artwork::cover(&item.artwork, item.seed, size, window, cx);
                     }
                     return None;

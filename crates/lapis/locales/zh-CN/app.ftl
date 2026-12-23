@@ -19,6 +19,10 @@ app-bad-proxy = 代理地址或端口无效
 # A setting stays as it was.
 app-not-changed = 更改失败
 
+# After the keys for it. `.most` is said where the screen has no room for more.
+app-scale = 界面缩放 { $percent }%
+    .most = 界面缩放 { $percent }%，已达到当前屏幕的上限
+
 # What the system does not do.
 app-folder-not-opened = 无法打开文件夹
 app-no-file-dialog = 无法打开系统的文件选择窗口

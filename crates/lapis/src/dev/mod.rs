@@ -196,7 +196,7 @@ fn offer_scenes(cx: &mut App) {
 }
 
 /// What a script that works the window wants to know about it.
-fn report(_: &mut Window, cx: &mut App) -> String {
+fn report(window: &mut Window, cx: &mut App) -> String {
     if !has_services(cx) {
         return "starting".to_owned();
     }
@@ -221,7 +221,7 @@ fn report(_: &mut Window, cx: &mut App) -> String {
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
          line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
-         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
+         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\nwindow={:?} at={:?} pixels={}\n{}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -251,6 +251,9 @@ fn report(_: &mut Window, cx: &mut App) -> String {
         downloads.held,
         snapshot.settings,
         snapshot.output.as_ref().map(|output| &output.name),
+        window.viewport_size(),
+        window.bounds(),
+        window.scale_factor(),
         song_list::report(cx),
         crate::desktop::lyrics::report(cx),
     )

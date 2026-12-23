@@ -1,16 +1,16 @@
 //! Colours, the logo, sizes, motion, and which of the home pages.
 
-use gpui::{Context, Entity, FontWeight, Window, div, prelude::*, px, relative};
+use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 use lapis_store::settings::{
     Accent, AppIcon, Appearance, Home, IconColor, Motion, SongRows, TextSize, Theme,
 };
-use lapis_ui::{ActiveTheme, ColorScheme, IconName, Logo};
+use lapis_ui::{ActiveTheme, ColorScheme, IconName, Logo, Select, SelectOption};
 
 use super::color_picker::{ColorEvent, ColorPicker};
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
-use crate::app::looks;
+use crate::app::{looks, scale};
 use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{navigator, sidebar};
@@ -164,12 +164,42 @@ impl Shows for Content {
             colours,
             Group::new()
                 .item(size)
+                .item(whole_scale(cx))
                 .item(rows)
                 .item(motion)
                 .item(sidebar),
             Group::titled(text::home()).tools(look).item(homes),
         ]
     }
+}
+
+/// Shows the scale that is in use. The one that was chosen may be too large for
+/// the screen.
+fn whole_scale(cx: &App) -> Item {
+    let now = scale::now(cx);
+    let steps = scale::STEPS.into_iter().filter(|step| *step <= now.most);
+    let steps: Vec<_> = steps.collect();
+    let hint: SharedString = if now.is_limited() {
+        text::scale_limited(now.most).into()
+    } else {
+        text::scale_hint().into()
+    };
+    Item::row("scale", text::scale(), move |_, _| {
+        let chosen = steps.iter().position(|step| *step == now.percent);
+        let options: Vec<_> = steps
+            .iter()
+            .map(|step| SelectOption::new(format!("{step}%")))
+            .collect();
+        Select::new("scale", chosen.unwrap_or(usize::MAX))
+            .width(px(100.))
+            .options(options)
+            .on_change(move |index, _, cx| {
+                parts::change(cx, |settings| settings.appearance.scale = steps[index]);
+            })
+    })
+    .hint(hint)
+    .words(text::scale_words())
+    .of(setting!(appearance.scale))
 }
 
 /// What the logo of the program shows.

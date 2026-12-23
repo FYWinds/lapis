@@ -21,8 +21,10 @@ use lapis_ui::{
 };
 
 use crate::app::keys::{
-    self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ToggleQueue,
+    self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ScaleBack, ScaleDown,
+    ScaleUp, ToggleQueue,
 };
+use crate::app::scale::{self, Turn};
 use crate::desktop;
 use crate::dialogs;
 use crate::login::LoginLayer;
@@ -72,7 +74,7 @@ pub struct Shell {
     room: PageRoom,
     /// The colours of what plays, or of what played before until those arrive.
     palette: Palette,
-    _watching: [Subscription; 7],
+    _watching: [Subscription; 9],
 }
 
 impl Shell {
@@ -84,8 +86,10 @@ impl Shell {
         window.focus(&focus, cx);
         let playback = services(cx).playback.clone();
         let artwork = services(cx).artwork.clone();
+        let settings = services(cx).settings.clone();
         let engine = &services(cx).engine;
-        engine.set_display_scale(window.scale_factor());
+        engine.set_display_scale(window.display_scale_factor());
+        scale::follow(window, cx);
         desktop::tell_player(cx);
         let panel = cx.new(SidePanel::new);
         let now_bar = cx.new(|cx| NowBar::new(panel.clone(), window, cx));
@@ -117,9 +121,14 @@ impl Shell {
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
                 cx.observe_window_activation(window, |_, _, cx| desktop::tell_player(cx)),
                 cx.observe_window_bounds(window, |_, window, cx| {
-                    let scale = window.scale_factor();
+                    scale::follow(window, cx);
+                    let scale = window.display_scale_factor();
                     services(cx).engine.set_display_scale(scale);
                     desktop::logo::rescaled(scale, cx);
+                }),
+                cx.observe_window_display(window, |_, window, cx| scale::follow(window, cx)),
+                cx.observe_in(&settings, window, |_, _, window, cx| {
+                    scale::follow(window, cx);
                 }),
             ],
             panel,
@@ -392,6 +401,10 @@ impl Render for Shell {
         let all = div()
             .relative()
             .size_full()
+            .key_context(keys::WINDOW)
+            .on_action(|_: &ScaleUp, _, cx| scale::turn(Turn::Up, cx))
+            .on_action(|_: &ScaleDown, _, cx| scale::turn(Turn::Down, cx))
+            .on_action(|_: &ScaleBack, _, cx| scale::turn(Turn::Back, cx))
             .child(root)
             .child(self.onboarding.clone());
         ComponentUse::new(&META).tag(all)

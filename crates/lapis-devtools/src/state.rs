@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 pub struct DevState {
     /// The page that was open.
     pub route: Option<String>,
-    /// Frame of the main window, `[x, y, width, height]` in logical pixels.
+    /// Frame of the main window, `[x, y, width, height]` in logical pixels of
+    /// the system, whatever the scale of the interface.
     pub window: Option<[f32; 4]>,
     pub maximized: bool,
     /// Debug switches that are on.

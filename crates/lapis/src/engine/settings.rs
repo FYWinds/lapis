@@ -142,8 +142,8 @@ pub fn download_folder(settings: &settings::Downloads, usual: &Path) -> PathBuf 
         .unwrap_or_else(|| usual.to_path_buf())
 }
 
-/// `display_scale` is how many pixels of the screen one of the interface has:
-/// covers in the files are made for it.
+/// `display_scale` is how many pixels of the screen a logical one of the system
+/// has, without the scale of the interface: covers in the files are made for it.
 pub fn downloads(
     settings: &settings::Downloads,
     usual: &Path,

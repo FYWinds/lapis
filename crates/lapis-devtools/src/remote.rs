@@ -5,8 +5,10 @@
 //!
 //! With `LAPIS_DEV_REMOTE` set to a directory, a file `run` that appears there
 //! is taken as a script, one command to a line, and `done` is written when it
-//! is over, with what was said on the way. Distances are logical pixels, times
-//! milliseconds.
+//! is over, with what was said on the way. Times are milliseconds. Distances
+//! are the pixels that the interface is laid out in: `say` tells how many
+//! physical ones each of them has, with the scale of the system and that of the
+//! settings in it. A place that is read off a picture is divided by that.
 //!
 //! ```text
 //! cursor X Y               where windows find the pointer when they look for it

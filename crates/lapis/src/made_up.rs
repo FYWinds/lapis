@@ -9,7 +9,7 @@ use gpui::{App, TestAppContext};
 use lapis_store::settings::Appearance;
 use tempfile::TempDir;
 
-use crate::app::looks;
+use crate::app::{looks, scale::Scale};
 use crate::engine::{Engine, Ground, Source, Taken};
 use crate::services;
 use lapis_fixtures::{FakeBackend, Scene};
@@ -42,6 +42,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     let (engine, notices) = opened.expect("the engine runs");
     cx.update(|cx| {
         looks::init(&Appearance::default(), cx);
+        cx.set_global(Scale::default());
         crate::dev::install(cx);
         services::install(engine, notices, cx);
     });

@@ -21,6 +21,7 @@ use super::{
     system::menu_place,
     window::{Handle, later, popup, work_area},
 };
+use crate::app::scale;
 use crate::data::artwork;
 use crate::playing::{
     controls::volume_slider,
@@ -96,12 +97,14 @@ pub fn open(cx: &mut App) {
     }) else {
         return;
     };
+    let scale = scale::now(cx);
     let options = WindowOptions {
         focus: !seams::is_in_background(),
         window_background: WindowBackgroundAppearance::Blurred,
-        ..popup(size(px(WIDTH), px(height(cx))))
+        ..popup(scale.outside(size(px(WIDTH), px(height(cx)))))
     };
     let menu = cx.open_window(options, move |window, cx| {
+        window.set_content_scale(scale.factor(), cx);
         lapis_ui::prepare_window(window, cx);
         seams::name_window("tray", window, cx);
         let menu = cx.new(|cx| TrayMenu::new(window, cx));
@@ -167,10 +170,7 @@ impl TrayMenu {
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             mini::observe(cx),
             cx.observe_in(&settings, window, |_, _, window, cx| {
-                let size = size(px(WIDTH), px(height(cx)));
-                if window.viewport_size() != size {
-                    fit(size, window, cx);
-                }
+                fit(px(height(cx)), window, cx);
                 cx.notify();
             }),
         ];
@@ -509,10 +509,12 @@ impl TrayMenu {
 }
 
 /// Gives the window another height, with its lower edge where it was.
-fn fit(size: gpui::Size<gpui::Pixels>, window: &Window, cx: &App) {
+fn fit(height: gpui::Pixels, window: &Window, cx: &App) {
     let scale = window.scale_factor();
-    let grown = ((size.height - window.viewport_size().height).as_f32() * scale).round() as i32;
-    let Some(handle) = Handle::of(window) else {
+    let [now, wanted] = [window.viewport_size().height, height]
+        .map(|height| (height.as_f32() * scale).round() as i32);
+    let grown = wanted - now;
+    let Some(handle) = Handle::of(window).filter(|_| grown != 0) else {
         return;
     };
     later(cx, move || {

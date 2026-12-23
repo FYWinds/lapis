@@ -34,12 +34,17 @@ actions!(
         OpenSettings,
         LeapBack,
         LeapOn,
+        ScaleUp,
+        ScaleDown,
+        ScaleBack,
     ]
 );
 
 /// The context of the shell. The keys count wherever nothing inside of it has
 /// a use for them.
 pub const SHELL: &str = "Shell";
+/// That of the whole main window, for keys that count beside the shell as well.
+pub const WINDOW: &str = "Window";
 
 /// Sets the keys the user can choose apart from all the others.
 const CHOSEN: KeyBindingMetaIndex = KeyBindingMetaIndex(1);
@@ -96,6 +101,12 @@ pub fn bind(settings: Arc<Settings>, cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("left", LeapBack, Some(SHELL)),
             KeyBinding::new("right", LeapOn, Some(SHELL)),
+            // The number pad writes the same. With Shift the equals sign is a
+            // plus on many keyboards; it need not be held.
+            KeyBinding::new("ctrl-=", ScaleUp, Some(WINDOW)),
+            KeyBinding::new("ctrl-+", ScaleUp, Some(WINDOW)),
+            KeyBinding::new("ctrl--", ScaleDown, Some(WINDOW)),
+            KeyBinding::new("ctrl-0", ScaleBack, Some(WINDOW)),
         ]);
     }
     // A single one cannot be taken away.

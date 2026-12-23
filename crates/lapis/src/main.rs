@@ -36,7 +36,7 @@ use gpui::{
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{keys, logs, looks};
+use app::{keys, logs, looks, scale};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance};
@@ -89,6 +89,7 @@ fn main() {
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
     let settings = ground.preferences().get();
     let is_hidden = desktop::starts_hidden(&settings);
+    let chosen_scale = settings.appearance.scale;
     looks::init(&settings.appearance, cx);
     seams::init(&source, cx);
     keys::bind(settings, cx);
@@ -102,11 +103,15 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     .detach();
 
     let route = seams::saved_route(&source, cx).unwrap_or_default();
-    let bounds = seams::saved_bounds(cx)
-        .unwrap_or_else(|| WindowBounds::centered(None, size(px(1180.), px(760.)), cx));
+    let bounds = seams::saved_bounds(cx);
+    let scale = scale::begin(chosen_scale, bounds.as_ref(), cx);
+    let bounds = bounds.unwrap_or_else(|| {
+        let size = scale.outside(size(px(1180.), px(760.)));
+        WindowBounds::centered(None, size, cx)
+    });
     let options = WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(size(px(960.), px(600.))),
+        window_min_size: Some(scale.outside(scale::LEAST)),
         show: !is_hidden,
         // The shell draws the title bar.
         titlebar: Some(TitlebarOptions {
@@ -118,6 +123,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     };
     let options = seams::window_options(options, cx);
     let window = cx.open_window(options, move |window, cx| {
+        window.set_content_scale(scale.factor(), cx);
         lapis_ui::prepare_window(window, cx);
         seams::attach_main_window(window, cx);
         desktop::attach(window, cx);

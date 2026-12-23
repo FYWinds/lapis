@@ -34,6 +34,13 @@ settings-look-text-size = 字体大小
     .extra-large = 特大
     .words = 字号 放大
 
+# Of everything, on top of the scale of the system. `.limited` is there where the
+# screen has no room for the largest one.
+settings-look-scale = 界面缩放
+    .hint = 可按 Ctrl 和 + 或 - 调整，按 Ctrl 和 0 恢复。不影响桌面歌词
+    .limited = 当前屏幕最大可用 { $most }%。可按 Ctrl 和 + 或 - 调整，按 Ctrl 和 0 恢复。不影响桌面歌词
+    .words = 放大 缩小 大小 比例 百分比 DPI
+
 # How close the songs of a list stand.
 settings-look-song-rows = 歌曲列表密度
     .comfortable = 宽松

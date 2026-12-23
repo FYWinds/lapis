@@ -305,7 +305,8 @@ pub fn keep_frame(window: &Window, cx: &mut App) {
     let dev = cx.global_mut::<DevTools>();
     // The window was widened to make room for the pick tool's panel.
     let panel = if dev.picker_open && !maximized {
-        picker_width(window)
+        // The frame is measured in pixels of the system.
+        picker_width(window) * (window.scale_factor() / window.display_scale_factor())
     } else {
         px(0.)
     };

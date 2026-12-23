@@ -98,6 +98,9 @@ group! {
         theme: Theme = Theme::System;
         accent: Accent = Accent::Coral;
         text_size: TextSize = TextSize::Standard;
+        /// Of the whole interface, in percent of what the system asks for. The
+        /// screen may have no room for it.
+        scale: u8 = 100, within 75..=150;
         song_rows: SongRows = SongRows::Comfortable;
         motion: Motion = Motion::System;
         home: Home = Home::Cover;

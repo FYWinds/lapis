@@ -110,7 +110,7 @@ impl Toast {
     }
 }
 
-/// A toast that can be taken back before its time.
+/// A toast that can be changed or taken back before its time.
 #[derive(Debug, Clone, Copy)]
 pub struct ShownToast(u64);
 
@@ -118,6 +118,16 @@ impl ShownToast {
     /// For when what it says turned out wrong.
     pub fn withdraw(self, cx: &mut App) {
         update(cx, |queue, now| queue.dismiss(self.0, now));
+    }
+
+    /// Says something else in its place, and has it stay from now on. `false`
+    /// if it is gone already.
+    pub fn replace(self, toast: Toast, cx: &mut App) -> bool {
+        let mut is_there = false;
+        update(cx, |queue, now| {
+            is_there = queue.replace(self.0, toast, now);
+        });
+        is_there
     }
 }
 
@@ -209,6 +219,16 @@ impl<T> Queue<T> {
         if let Some(entry) = self.active_mut(id) {
             entry.left_at = Some(now);
         }
+    }
+
+    fn replace(&mut self, id: u64, value: T, now: Instant) -> bool {
+        let Some(entry) = self.active_mut(id) else {
+            return false;
+        };
+        entry.value = value;
+        // Not while the pointer is on it.
+        entry.due = entry.due.map(|_| now + entry.stay);
+        true
     }
 
     /// Its time starts again when the pointer leaves.
@@ -538,5 +558,19 @@ mod tests {
         assert_eq!(queue.next_change(at(start, 12_000)), None);
         queue.hover(1, false, at(start, 12_000));
         assert_eq!(queue.next_change(at(start, 12_000)), Some(ACTION_TIMEOUT));
+    }
+
+    #[test]
+    fn one_that_is_replaced_stays_from_then_on_unless_it_has_left() {
+        let start = Instant::now();
+        let mut queue = Queue::default();
+        let id = queue.push("before", TIMEOUT, start);
+        assert!(queue.replace(id, "after", at(start, 3000)));
+        assert_eq!(queue.entries[0].value, "after");
+        assert_eq!(queue.next_change(at(start, 3000)), Some(TIMEOUT));
+
+        queue.advance(at(start, 3000) + TIMEOUT);
+        assert!(!queue.replace(id, "late", at(start, 3000) + TIMEOUT));
+        assert_eq!(ids(&queue), [(0, false)]);
     }
 }
