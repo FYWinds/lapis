@@ -49,6 +49,8 @@ pub(crate) enum Command {
     Pause,
     Resume,
     Equalizer(Tuning),
+    /// The highest amplitude that comes out.
+    Ceiling(f32),
     /// Loudness correction of one voice.
     Gain {
         serial: u64,
@@ -81,8 +83,9 @@ impl Next {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Entry {
     /// When the current voice is over, without a gap. With a `seam` this one
-    /// starts with the last frames of the current one.
-    Splice { seam: bool },
+    /// starts with the last frames of the current one. One that `joins` is as
+    /// loud as the current one at first.
+    Splice { seam: bool, joins: bool },
     /// Over the last `frames` of the current voice.
     FadeAtEnd { curve: Curve, frames: u32 },
     /// As soon as it is ready.
@@ -125,6 +128,8 @@ pub struct Renderer {
     /// what to do.
     broken: bool,
     fading: [Option<Voice>; FADING],
+    /// Of the last voice that came to its end.
+    last_gain: f32,
     tempo: Tempo,
     /// Zero when paused.
     transport: Ramp,
@@ -135,7 +140,13 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub(crate) fn new(rate: u32, shared: Arc<Shared>, tuning: &Tuning, lines: Lines) -> Self {
+    pub(crate) fn new(
+        rate: u32,
+        shared: Arc<Shared>,
+        tuning: &Tuning,
+        ceiling: f32,
+        lines: Lines,
+    ) -> Self {
         Self {
             rate,
             lines,
@@ -144,16 +155,18 @@ impl Renderer {
             next: None,
             broken: false,
             fading: Default::default(),
+            last_gain: 1.0,
             tempo: Tempo::new(rate),
             transport: Ramp::at(1.0),
             volume: Ramp::at(shared.volume()),
             filters: Filters::new(rate, tuning),
-            limiter: Limiter::new(rate),
+            limiter: Limiter::new(rate, ceiling),
             lengths: Lengths {
                 edge: rate / 100,
                 volume: rate / 50,
                 gain: rate / 10,
                 slow_gain: 2 * rate,
+                joined_gain: 3 * rate,
                 refill: rate as usize,
             },
             shared,
@@ -309,7 +322,7 @@ impl Renderer {
         let mut done = 0;
         while let Some(voice) = &mut self.current {
             let spliced = self.next.as_ref().is_some_and(|next| {
-                next.how == Entry::Splice { seam: true } && next.voice.is_ready()
+                matches!(next.how, Entry::Splice { seam: true, .. }) && next.voice.is_ready()
             });
             done += voice.mix(&mut out[2 * done..], spliced, self.lengths);
             self.report();
@@ -319,6 +332,7 @@ impl Renderer {
             }
             let voice = self.current.take();
             if let Some(voice) = &voice {
+                self.last_gain = voice.gain.value();
                 let broken = voice.is_broken();
                 self.broken = broken && !self.next.as_ref().is_some_and(Next::is_told_to_start);
                 let notice = if broken {
@@ -343,10 +357,18 @@ impl Renderer {
         let Some(mut next) = self.next.take_if(|next| next.voice.is_ready()) else {
             return;
         };
-        if let Entry::FadeAtEnd { curve, frames } | Entry::FadeNow { curve, frames } = next.how {
-            // It comes late: the one before is on its way out already.
-            let fading = self.fading.iter().flatten().map(|voice| voice.fade.left());
-            next.voice.fade = Fade::rising(curve, frames.min(fading.max().unwrap_or(0)));
+        match next.how {
+            Entry::FadeAtEnd { curve, frames } | Entry::FadeNow { curve, frames } => {
+                // It comes late: the one before is on its way out already.
+                let fading = self.fading.iter().flatten().map(|voice| voice.fade.left());
+                next.voice.fade = Fade::rising(curve, frames.min(fading.max().unwrap_or(0)));
+            }
+            Entry::Splice { joins: true, .. } => {
+                let own = next.voice.gain.target();
+                next.voice.gain = Ramp::at(self.last_gain);
+                next.voice.gain.go(own, self.lengths.joined_gain);
+            }
+            Entry::Splice { joins: false, .. } => {}
         }
         self.current = Some(next.voice);
     }
@@ -436,6 +458,7 @@ impl Renderer {
                 Command::Pause => self.transport.go(0.0, self.lengths.edge),
                 Command::Resume => self.transport.go(1.0, self.lengths.edge),
                 Command::Equalizer(tuning) => self.filters.set(&tuning),
+                Command::Ceiling(ceiling) => self.limiter.set_ceiling(ceiling),
                 Command::Gain { serial, gain, pace } => {
                     let next = self.next.as_mut().map(|next| &mut next.voice);
                     let mut voices = self.current.iter_mut().chain(next);

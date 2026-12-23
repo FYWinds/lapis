@@ -23,6 +23,13 @@ pub trait LocalFiles: Send + Sync + 'static {
     /// instead. It is asked as well when the user wants a better quality.
     fn open_file(&self, track: Track) -> Result<LocalFile>;
 
+    /// How loud the file of a track is, if that is known already. Minus infinity
+    /// for one that nothing is heard of. `None` as well for a part of a file:
+    /// every part is taken for as loud as all of it. Has to answer at once.
+    fn loudness(&self, _track: Track) -> Option<Loudness> {
+        None
+    }
+
     /// Finds out how loud something is that the service says nothing about, once
     /// all of it is there. Nothing comes when it cannot be told, and nobody
     /// waits for it any more once the receiver is dropped. Has to answer at

@@ -40,6 +40,15 @@ const RETRIES: u32 = 10;
 const BRIEF: Duration = Duration::from_secs(1);
 /// Frames a track needs to have before it starts, as part of a second.
 const HEAD_START: u32 = 5;
+/// The highest sample when the loudness is evened out, in dB. The sound between
+/// the samples goes a bit higher, and Windows limits what comes close to full
+/// scale once more.
+const CEILING: f32 = -1.0;
+/// The most that is taken off the peaks of a quiet track to turn it up, in dB.
+const LIMITED: f32 = 3.0;
+/// The most a track is turned up, in dB. One that is even quieter would be mostly
+/// noise.
+const MOST_UP: f32 = 12.0;
 
 /// Chosen by whoever loads a track, and not used for another one later.
 pub type TrackId = u64;
@@ -52,6 +61,10 @@ pub struct Track {
     /// Where to start.
     pub from: Duration,
     pub loudness: Option<Loudness>,
+    /// The music of the track before goes on in this one. If it follows without
+    /// a crossfade, it starts as loud as that one was made, and comes to its own
+    /// loudness slowly.
+    pub joins: bool,
 }
 
 /// What of a file is the track, for files that hold several, like a whole CD.
@@ -74,13 +87,13 @@ pub struct Loudness {
 
 impl Loudness {
     /// The correction, in dB, that brings the track to `target` LUFS. A quiet
-    /// track is only turned up as far as its peaks allow: turning up more and
-    /// limiting would take away what makes it different from a loud one.
+    /// track is only turned up as far as its peaks allow: limiting them more
+    /// would take away what makes it different from a loud one.
     fn correction(&self, target: f32) -> f32 {
         let wanted = target - self.integrated;
-        let room = self.peak.map_or(0.0, |peak| -20.0 * peak.log10());
+        let room = CEILING + LIMITED - 20.0 * self.peak.unwrap_or(1.0).log10();
         if wanted.is_finite() {
-            wanted.min(room.max(0.0))
+            wanted.min(room.clamp(0.0, MOST_UP))
         } else {
             0.0
         }
@@ -366,7 +379,7 @@ impl Engine {
     }
 
     /// Brings all tracks with a known loudness to this one, in LUFS. `None`
-    /// leaves them as they are.
+    /// leaves them as they are, up to full scale.
     pub fn set_normalization(&self, target: Option<f32>) {
         self.send(Message::Normalize(target));
     }
@@ -426,6 +439,7 @@ struct Loaded {
     id: TrackId,
     deck: Deck,
     loudness: Option<Loudness>,
+    joins: bool,
     /// How it takes over from the track before.
     crossfade: Option<Crossfade>,
     /// Known once it is open.
@@ -578,6 +592,7 @@ impl Control {
             }
             Message::Normalize(target) => {
                 self.target = target;
+                self.command(Command::Ceiling(self.ceiling()));
                 self.adjust(Pace::Quick, |_| true);
             }
             Message::Loudness(track, loudness) => {
@@ -641,6 +656,7 @@ impl Control {
             id: track.id,
             deck,
             loudness: track.loudness,
+            joins: track.joins,
             crossfade: crossfade.filter(|crossfade| !crossfade.duration.is_zero()),
             format: None,
             at: track.from,
@@ -749,6 +765,11 @@ impl Control {
         for (serial, gain) in gains.into_iter().flatten() {
             self.command(Command::Gain { serial, gain, pace });
         }
+    }
+
+    /// The highest amplitude that may come out.
+    fn ceiling(&self) -> f32 {
+        self.target.map_or(1.0, |_| amplitude(CEILING))
     }
 
     fn gain(&self, loaded: &Loaded) -> f32 {
@@ -879,6 +900,7 @@ impl Control {
                 let seam = from_start.then(|| current.deck.continue_with()).flatten();
                 let how = Entry::Splice {
                     seam: seam.is_some(),
+                    joins: next.joins,
                 };
                 (how, seam)
             }
@@ -1096,6 +1118,7 @@ impl Control {
             let _ = orders.send(Message::OutputLost(number));
         });
         let (shared, equalizer) = (self.shared.clone(), self.equalizer);
+        let ceiling = self.ceiling();
         let mut made = None;
         let make = Box::new(|rate| {
             let (commands, command_queue) = RingBuffer::new(64);
@@ -1114,7 +1137,8 @@ impl Control {
                 notices: notice_queue,
                 retired: retired_queue,
             };
-            Renderer::new(rate, shared, &Tuning::new(&equalizer, rate), lines)
+            let tuning = Tuning::new(&equalizer, rate);
+            Renderer::new(rate, shared, &tuning, ceiling, lines)
         });
         // cpal has places where it panics if the device goes away at that
         // moment. Without this thread nothing would work any more.

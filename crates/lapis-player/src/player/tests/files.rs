@@ -15,6 +15,8 @@ struct Folder {
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
     /// Of songs of the service.
     copies: Mutex<Vec<(u64, &'static str, Quality)>>,
+    /// How loud the files are said to be, in LUFS.
+    loud: Vec<(u64, f32)>,
 }
 
 impl Folder {
@@ -23,7 +25,13 @@ impl Folder {
             dir: tempfile::tempdir().unwrap(),
             songs,
             copies: Mutex::default(),
+            loud: Vec::new(),
         }
+    }
+
+    fn loudness_of(&self, id: u64) -> Option<f32> {
+        let mut loud = self.loud.iter();
+        loud.find(|loud| loud.0 == id).map(|loud| loud.1)
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -57,7 +65,18 @@ impl LocalFiles for Folder {
         Ok(LocalFile {
             part,
             song,
+            gain: self.loudness_of(id.0).map(|loudness| -18.0 - loudness),
+            peak: Some(0.5),
             ..self.load(name)?
+        })
+    }
+
+    fn loudness(&self, track: Track) -> Option<Loudness> {
+        let song = self.songs.iter().find(|song| song.0 == number(track))?;
+        let integrated = self.loudness_of(song.0)?;
+        (song.2 == Part::default()).then_some(Loudness {
+            integrated,
+            peak: Some(0.5),
         })
     }
 
@@ -472,6 +491,86 @@ fn files_of_one_album_do_not_fade_over() {
     }
 }
 
+/// Plays three files, the first two of one album, and tells by how many decibels
+/// each was turned up or down: at its start and at its end.
+fn turned(mode: PlayMode, second: Part) -> Vec<[f32; 2]> {
+    let whole = Part::default();
+    let mut folder = Folder::new(vec![
+        (1, "1.wav", whole, None),
+        (2, "2.wav", second, None),
+        (3, "3.wav", whole, None),
+    ]);
+    folder.loud = vec![(1, -10.0), (2, -15.0), (3, -20.0)];
+    for song in 1..=3 {
+        let file = wav(level(9), RATE, 4.0);
+        fs::write(folder.path(&format!("{song}.wav")), file).unwrap();
+    }
+    let rig = Setup {
+        files: Some(Arc::new(folder)),
+        settings: Settings::default(),
+        ..Setup::default()
+    }
+    .start();
+    let songs = ["one", "one", "other"].map(|name| {
+        let mut song = details(0, 0);
+        song.album.name = name.into();
+        song
+    });
+    let known = songs.iter().zip(1..);
+    let known = known.map(|(song, id)| (FileId(id), song));
+    rig.player.learn_files(known);
+    rig.player.set_mode(mode);
+    let list = (1..=3).map(|id| file(id).into());
+    rig.player.play(list, Some(0), library()).unwrap();
+    let mut order = Vec::new();
+    for _ in 1..3 {
+        rig.until_playing();
+        rig.until("the next one is ready", Core::is_next_open);
+        order.push(rig.song());
+        rig.desk.allow(Duration::from_secs(4));
+        let last = order[order.len() - 1];
+        rig.until("it plays", |core| now(&core.snapshot()) != last);
+    }
+    order.push(rig.song());
+    rig.desk.allow(Duration::from_secs(4));
+    // Shuffled, it would go on.
+    rig.until("all is heard", |core| {
+        rig.desk.is_done() || core.snapshot().state == PlayState::Paused
+    });
+    let heard = rig.desk.heard();
+    let mut heard: Vec<_> = order
+        .into_iter()
+        .zip(heard.chunks(4 * RATE as usize))
+        .map(|(song, heard)| {
+            let db = |sample: f32| (20.0 * (sample / level(9)).log10() * 10.0).round() / 10.0;
+            (song, [db(heard[500]), db(heard[4 * RATE as usize - 500])])
+        })
+        .collect();
+    heard.sort_by_key(|(song, _)| *song);
+    heard.into_iter().map(|(_, turned)| turned).collect()
+}
+
+#[test]
+fn an_album_in_its_order_keeps_its_loud_and_quiet_songs() {
+    let whole = Part::default();
+    // The loudest one is brought to -14, and the other goes with it.
+    let album = turned(PlayMode::Sequence, whole);
+    assert_eq!(album, [[-4.0; 2], [-4.0; 2], [4.0; 2]]);
+    // In another order each song is on its own.
+    let alone = turned(PlayMode::Shuffle, whole);
+    assert_eq!(alone, [[-6.0; 2], [-1.0; 2], [4.0; 2]]);
+    // So it is when nobody can say how loud one of them is, but the music does
+    // not jump.
+    let part = Part {
+        end: Some(Duration::from_secs(4)),
+        ..whole
+    };
+    let unknown = turned(PlayMode::Sequence, part);
+    assert_eq!([unknown[0], unknown[2]], [[-6.0; 2], [4.0; 2]]);
+    let [start, end] = unknown[1];
+    assert!((-6.0..-5.8).contains(&start) && end == -1.0, "{unknown:?}");
+}
+
 /// One that measures nothing by itself: the test says how loud it all is.
 struct Measuring {
     folder: Folder,
@@ -540,10 +639,10 @@ fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
         files.answers.lock().unwrap().len() == 2
     });
     let gain = |db: f32| 10f32.powf(db / 20.0);
-    // Taken for a song of -9 LUFS, on the way to -14.
+    // Taken for a song of -9 LUFS, on the way to -16.
     let is_near = |sample: f32, level: f32| (sample - level).abs() < 2e-3;
     let heard = rig.desk.heard();
-    assert!(is_near(heard[heard.len() - 1], level(5) * gain(-5.0)));
+    assert!(is_near(heard[heard.len() - 1], level(5) * gain(-7.0)));
 
     files.answer(-12.0);
     files.answer(-17.0);
@@ -553,9 +652,9 @@ fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
     let heard = rig.desk.heard();
     assert!(is_near(
         heard[4 * RATE as usize - 500],
-        level(5) * gain(-2.0)
+        level(5) * gain(-4.0)
     ));
-    assert!(is_near(heard[heard.len() - 500], level(2) * gain(3.0)));
+    assert!(is_near(heard[heard.len() - 500], level(2) * gain(1.0)));
     let mut steps = heard[..4 * RATE as usize - 500].windows(2);
     assert!(steps.all(|pair| (pair[1] - pair[0]).abs() < 1e-4));
 }

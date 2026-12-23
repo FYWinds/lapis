@@ -1,4 +1,6 @@
-/// Holds peaks at full scale. It looks ahead, so the volume is already down
+use super::fade::Ramp;
+
+/// Holds peaks at a ceiling. It looks ahead, so the volume is already down
 /// when a peak arrives, and what fits is not touched at all.
 pub(super) struct Limiter {
     /// The frames looked ahead at.
@@ -17,13 +19,15 @@ pub(super) struct Limiter {
     /// which would be too coarse close to one.
     reduction: f32,
     decay: f32,
+    ceiling: Ramp,
+    glide: u32,
 }
 
 /// Sums of gains are exact down to here, so the average of ones is one.
 const MIN_GAIN: f32 = 1.0 / 4096.0;
 
 impl Limiter {
-    pub fn new(rate: u32) -> Self {
+    pub fn new(rate: u32, ceiling: f32) -> Self {
         const LOOK_AHEAD: f32 = 0.005;
         const RELEASE: f32 = 0.1;
         let length = ((rate as f32 * LOOK_AHEAD) as usize).max(1);
@@ -38,7 +42,13 @@ impl Limiter {
             now: 0,
             reduction: 0.0,
             decay: (-1.0 / (rate as f32 * RELEASE)).exp(),
+            ceiling: Ramp::at(ceiling),
+            glide: rate / 10,
         }
+    }
+
+    pub fn set_ceiling(&mut self, ceiling: f32) {
+        self.ceiling.go(ceiling, self.glide);
     }
 
     /// Frames by which the output is late.
@@ -59,8 +69,9 @@ impl Limiter {
             self.count -= 1;
         }
         let peak = frame[0].abs().max(frame[1].abs());
-        if peak > 1.0 {
-            let need = (1.0 / peak).max(MIN_GAIN);
+        let ceiling = self.ceiling.next();
+        if peak > ceiling {
+            let need = (ceiling / peak).max(MIN_GAIN);
             while self.count > 0 && self.needs[(self.first + self.count - 1) % length].1 >= need {
                 self.count -= 1;
             }

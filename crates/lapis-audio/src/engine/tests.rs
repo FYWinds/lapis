@@ -285,6 +285,7 @@ fn from_source(id: TrackId, source: Arc<Memory>) -> Track {
         part: Part::default(),
         from: Duration::ZERO,
         loudness: None,
+        joins: false,
     }
 }
 
@@ -870,9 +871,11 @@ fn loudness_is_evened_out_as_far_as_the_peaks_allow() {
     assert_eq!(correction(-8.0, Some(1.2)), -6.0);
     assert_eq!(correction(-14.0, None), 0.0);
     assert_eq!(correction(-20.0, Some(0.1)), 6.0);
-    assert!((correction(-20.0, Some(0.707_945_8)) - 3.0).abs() < 1e-4);
+    // To a decibel below full scale, and three more for the limiter.
+    assert!((correction(-20.0, Some(0.707_945_8)) - 5.0).abs() < 1e-4);
     assert_eq!(correction(-20.0, Some(1.5)), 0.0);
-    assert_eq!(correction(-20.0, None), 0.0);
+    assert_eq!(correction(-20.0, None), 2.0);
+    assert_eq!(correction(-40.0, Some(0.01)), 12.0);
     assert_eq!(correction(f32::NEG_INFINITY, Some(0.0)), 0.0);
 
     let rig = Rig::new(&[("speakers", RATE)]);
@@ -949,7 +952,8 @@ fn loudness_that_becomes_known_later_comes_in_slowly() {
         .filter(|level| (gain(-5.0) + 1e-3..gain(-2.0) - 1e-3).contains(*level));
     assert!(changing.count().abs_diff(200) < 5);
     // It had not begun, so nobody hears it change: it is right at once.
-    let right = second[1..95].iter().all(|level| (level - 0.5).abs() < 1e-3);
+    let up = gain(2.0);
+    let right = second[1..95].iter().all(|level| (level - up).abs() < 1e-3);
     assert!(right, "{second:?}");
 }
 

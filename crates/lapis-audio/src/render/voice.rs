@@ -102,6 +102,9 @@ pub(super) struct Lengths {
     pub gain: u32,
     /// The same when it changes for no reason the user knows of.
     pub slow_gain: u32,
+    /// From the loudness of the track before to its own, for one that goes on
+    /// where that ended.
+    pub joined_gain: u32,
     /// To gather before going on after running dry.
     pub refill: usize,
 }

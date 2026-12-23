@@ -40,7 +40,7 @@ settings-sound-unplugged = 设备断开时
     .words = 拔掉 耳机 蓝牙 断开 暂停
 
 settings-sound-normalize = { common-normalize }
-    .hint = 统一不同歌曲的音量，无需反复调节
+    .hint = 统一不同歌曲的音量；按顺序播放本地专辑时，保留曲目之间的强弱
     .words = 音量平衡 标准化 忽大忽小
 
 # In the drawing of two songs that go over into each other.

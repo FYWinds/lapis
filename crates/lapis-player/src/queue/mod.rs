@@ -322,6 +322,17 @@ impl Queue {
         }
     }
 
+    /// All of the list, if that is the order it plays in; empty otherwise. Also
+    /// has what is [passed over](Queue::is_blocked).
+    pub fn in_order(&self) -> &[Track] {
+        let goes_on = matches!(self.flow(), Order::Sequence | Order::LoopAll);
+        if goes_on && !self.roaming && self.heart.is_none() {
+            &self.lineup.list
+        } else {
+            &[]
+        }
+    }
+
     /// The list that plays. `None` while roaming, or with nothing to play.
     pub fn source(&self) -> Option<&Source> {
         self.lineup.source.as_deref()
@@ -697,6 +708,10 @@ impl Queue {
     /// The tracks that are passed over.
     pub fn blocked(&self) -> impl Iterator<Item = Track> {
         self.blocked.keys().copied()
+    }
+
+    pub fn is_blocked(&self, track: Track) -> bool {
+        self.blocked.contains_key(&track)
     }
 
     /// What became known about playing some tracks. Blocked ones stay in the

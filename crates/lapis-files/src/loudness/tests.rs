@@ -95,6 +95,11 @@ fn a_file_is_measured_once_until_it_changes() {
     meter.set_files(vec![path.clone(), path.clone(), other.clone()]);
     until(meter, "both files", |state| state.known.len() == 2);
     assert!(is_near(told(meter.loudness(&path)), -20.0));
+    assert!(is_near(
+        meter.known(&path).map(|known| known.integrated),
+        -20.0
+    ));
+    assert!(meter.known(Path::new("c.wav")).is_none());
 
     // Nobody looks into one that looks the same from outside.
     fs::write(&path, sound(-30.0, 2)).unwrap();
@@ -126,6 +131,8 @@ fn what_cannot_be_told_is_not_tried_again() {
     let meter = home.open();
     for path in [&silent, &broken] {
         assert!(matches!(meter.loudness(path), Known::Loudness(None)));
+        let known = meter.known(path).map(|known| known.integrated);
+        assert_eq!(known, Some(f32::NEG_INFINITY));
     }
     // This one may still come.
     home.put("missing.wav", &sound(-20.0, 1));

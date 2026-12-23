@@ -351,6 +351,8 @@ fn files_play_as_loud_as_they_were_measured() -> Outcome {
     let gain = file.gain.ok_or("no gain")?;
     assert!((gain - -12.0).abs() < 0.1, "{gain}");
     assert!((file.peak.ok_or("no peak")? - 0.5).abs() < 0.01);
+    let known = files.loudness(Track::File(song.id)).ok_or("unknown")?;
+    assert!((known.integrated - -6.0).abs() < 0.1, "{known:?}");
     // It counts for more than what the file says.
     let claims = LocalFile {
         gain: Some(7.0),

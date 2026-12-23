@@ -24,6 +24,9 @@ pub enum OwnFile {
     Library(Arc<LocalSong>),
 }
 
+/// What the gain is meant to bring a song to, in LUFS.
+const REFERENCE: f32 = -18.0;
+
 impl OwnFile {
     pub fn quality(&self) -> Quality {
         match self {
@@ -94,8 +97,6 @@ impl Files {
     /// Puts in how loud a file is. What was measured is right, whatever the file
     /// says about itself.
     pub fn measured(&self, path: &Path, file: LocalFile) -> LocalFile {
-        /// What the gain is meant to bring a song to, in LUFS.
-        const REFERENCE: f32 = -18.0;
         match self.meter.loudness(path) {
             Known::Loudness(Some(loudness)) => LocalFile {
                 gain: Some(REFERENCE - loudness.integrated),
@@ -126,6 +127,26 @@ impl LocalFiles for Files {
             Some(OwnFile::Library(song)) => self.open_song(song.id),
             None => Err(Error::new(ErrorKind::NotFound, "there is no file of it")),
         }
+    }
+
+    fn loudness(&self, track: Track) -> Option<Loudness> {
+        let song = match track {
+            Track::File(id) => self.library.state().songs.get(id)?.clone(),
+            Track::Song(_) | Track::Episode(_) => match self.of(track)? {
+                OwnFile::Library(song) => song,
+                OwnFile::Download(file) => {
+                    let told = file.gain.map(|gain| Loudness {
+                        integrated: REFERENCE - gain,
+                        peak: file.peak,
+                    });
+                    return told.or_else(|| self.meter.known(&file.path));
+                }
+            },
+        };
+        if song.cue.is_some() {
+            return None;
+        }
+        self.meter.known(&song.path)
     }
 
     fn measure(&self, source: Arc<dyn ByteSource>) -> Option<Receiver<Loudness>> {

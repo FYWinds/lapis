@@ -40,7 +40,10 @@ use crate::{
 };
 
 /// What all songs are brought to, in LUFS.
-const LOUDNESS: f32 = -14.0;
+const LOUDNESS: f32 = -16.0;
+/// How much louder the loudest song of an album is, in LU, when the album plays
+/// in its order. All others keep their distance to it.
+const LOUDEST: f32 = 2.0;
 /// How often it is considered to load what comes next.
 const TICK: Duration = Duration::from_secs(2);
 
@@ -579,22 +582,61 @@ impl Core {
     }
 
     fn is_same_album(&self, one: Track, other: Track) -> bool {
-        match (self.knowledge.detail(one), self.knowledge.detail(other)) {
-            (Some(one), Some(other)) => {
-                let (one, other) = (&one.album, &other.album);
-                // Without an album of the catalogue only the name tells.
-                one.id == other.id
-                    && (one.id.is_some() || one.name == other.name && !one.name.is_empty())
-            }
-            _ => {
-                // Then the list tells, for what is of the list.
-                let source = self.queue.source();
-                let current = self.queue.current().and_then(|current| current.source);
-                source.is_some_and(|source| matches!(source.origin, Origin::Album(_)))
-                    && current == source
-                    && self.queue.line().next().is_none()
-            }
-        }
+        self.compare_albums(one, other).unwrap_or_else(|| {
+            // Then the list tells, for what is of the list.
+            let source = self.queue.source();
+            let current = self.queue.current().and_then(|current| current.source);
+            source.is_some_and(|source| matches!(source.origin, Origin::Album(_)))
+                && current == source
+                && self.queue.line().next().is_none()
+        })
+    }
+
+    /// Whether two tracks are of one album; `None` without details of both.
+    fn compare_albums(&self, one: Track, other: Track) -> Option<bool> {
+        let one = &self.knowledge.detail(one)?.album;
+        let other = &self.knowledge.detail(other)?.album;
+        // Without an album of the catalogue only the name tells.
+        let is_same = one.id == other.id
+            && (one.id.is_some() || one.name == other.name && !one.name.is_empty());
+        Some(is_same)
+    }
+
+    /// What is played of an album one after the other, around a track of the
+    /// list. Empty if the list does not play in its order.
+    fn album_around(&self, track: Track) -> &[Track] {
+        let list = self.queue.in_order();
+        let Some(at) = list.iter().position(|other| *other == track) else {
+            return &[];
+        };
+        let belongs = |other: &&Track| {
+            self.queue.is_blocked(**other) || self.compare_albums(track, **other) == Some(true)
+        };
+        let before = list[..at].iter().rev().take_while(belongs).count();
+        let after = list[at + 1..].iter().take_while(belongs).count();
+        &list[at - before..=at + after]
+    }
+
+    /// What a track of the list is taken for so that its album keeps its loud and
+    /// its quiet songs. `None` if it plays on its own, or not all of the others
+    /// are known.
+    fn album_loudness(&self, track: Track) -> Option<Loudness> {
+        let files = self.fetcher.files.as_ref()?;
+        let songs = self.album_around(track).iter();
+        let mut songs = songs.filter(|song| !self.queue.is_blocked(**song));
+        let first = files.loudness(*songs.next()?)?;
+        let second = files.loudness(*songs.next()?)?;
+        let louder = |one: Loudness, other: Loudness| Loudness {
+            integrated: one.integrated.max(other.integrated),
+            peak: one.peak.zip(other.peak).map(|(one, other)| one.max(other)),
+        };
+        let loudest = songs.try_fold(louder(first, second), |loudest, song| {
+            Some(louder(loudest, files.loudness(*song)?))
+        })?;
+        Some(Loudness {
+            integrated: loudest.integrated - LOUDEST,
+            ..loudest
+        })
     }
 }
 

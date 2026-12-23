@@ -19,6 +19,8 @@ pub(super) struct Load {
     pub fade: Option<Crossfade>,
     /// Where the engine was told to start it, for one that comes next.
     pub from: Duration,
+    /// Whether it was told that the music goes on in it.
+    pub joins: bool,
 }
 
 #[expect(clippy::large_enum_variant, reason = "there are two at most")]
@@ -46,6 +48,8 @@ pub(super) struct Given {
     /// What the engine knows it by.
     pub id: TrackId,
     pub turn: Turn,
+    /// What it is taken for as a part of its album.
+    pub album: Option<Loudness>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,7 @@ impl Load {
             stage,
             fade: None,
             from: Duration::ZERO,
+            joins: false,
         }
     }
 
@@ -121,9 +126,15 @@ impl Found {
         }
     }
 
-    pub fn give(&mut self, id: TrackId) {
+    pub fn give(&mut self, id: TrackId, album: Option<Loudness>) {
         let turn = Turn::Waits;
-        self.given = Some(Given { id, turn });
+        self.given = Some(Given { id, turn, album });
+    }
+
+    /// What the engine goes by.
+    pub fn loudness(&self) -> Loudness {
+        let album = self.given.as_ref().and_then(|given| given.album);
+        album.unwrap_or_else(|| self.sound.likely_loudness())
     }
 
     pub fn allow(&self, limit: u64, purpose: Purpose) {

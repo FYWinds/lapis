@@ -184,6 +184,18 @@ impl Meter {
         }
     }
 
+    /// Of any file, if it was measured already. Minus infinity for one that
+    /// nothing is heard of. Goes by what is remembered, not by the disk.
+    pub fn known(&self, path: &Path) -> Option<Loudness> {
+        let state = self.shared.state();
+        let entry = state.known.get(&paths::key(path))?;
+        let silence = Loudness {
+            integrated: f32::NEG_INFINITY,
+            peak: Some(0.0),
+        };
+        entry.loudness.or(entry.is_final().then_some(silence))
+    }
+
     /// Of something that is played and not a file of the user's. All of its
     /// bytes have to be there. Given up when nobody waits any more, and nothing
     /// comes when it cannot be told.

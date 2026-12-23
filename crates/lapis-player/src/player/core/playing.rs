@@ -319,7 +319,8 @@ impl Core {
         for found in self.loads().filter_map(Load::found_mut) {
             if Arc::ptr_eq(&found.sound.source, source) {
                 found.sound.loudness = Some(loudness);
-                given.extend(found.given.as_ref().map(|given| given.id));
+                let alone = found.given.as_ref().filter(|given| given.album.is_none());
+                given.extend(alone.map(|given| given.id));
             }
         }
         for id in given {
@@ -347,15 +348,17 @@ impl Core {
     fn hand_over(&mut self) {
         let id = self.number();
         let speed = self.speed();
+        let load = self.load().filter(|_| !self.queue.is_from_line());
+        let album = load.and_then(|load| self.album_loudness(load.wish.track));
         let Now::Track { load, .. } = &mut self.now else {
             return;
         };
         let Stage::Ready(found) = &mut load.stage else {
             return;
         };
-        found.give(id);
+        found.give(id, album);
         found.allow(u64::MAX, Purpose::Play);
-        let track = engine_track(id, &found.sound, self.from);
+        let track = engine_track(id, found, self.from, false);
         self.engine.set_speed(speed);
         self.engine.play(track, load.fade.take());
         if self.paused {
@@ -606,6 +609,10 @@ impl Core {
         let part = plays.map_or(1.0, |plays| ahead.div_duration_f64(plays));
         let from = self.start_of(track);
         let fade = self.fade_into(track);
+        let joins = self.joins(track);
+        let is_from_line = self.queue.line().next().is_some();
+        let album = (!is_from_line).then(|| self.album_loudness(track));
+        let album = album.flatten();
         let (id, alone) = (self.number(), self.plays_alone());
         let Some(next) = &mut self.next else {
             return;
@@ -614,13 +621,35 @@ impl Core {
             return;
         };
         found.allow((part * found.sound.size as f64) as u64, Purpose::Preload);
-        if !alone && (found.given.is_none() || (next.fade, next.from) != (fade, from)) {
-            found.give(id);
-            next.fade = fade;
-            next.from = from;
-            let track = engine_track(id, &found.sound, from);
-            self.engine.set_next(Some((track, fade)));
+        if alone {
+            return;
         }
+        let how = (fade, from, joins);
+        match &mut found.given {
+            Some(given) if (next.fade, next.from, next.joins) == how => {
+                // It may have been measured, or another order chosen. What is
+                // heard already is left as it is.
+                if given.album != album {
+                    given.album = album;
+                    let id = given.id;
+                    self.engine.set_loudness(id, Some(found.loudness()));
+                }
+            }
+            _ => {
+                found.give(id, album);
+                (next.fade, next.from, next.joins) = how;
+                let track = engine_track(id, found, from, joins);
+                self.engine.set_next(Some((track, fade)));
+            }
+        }
+    }
+
+    /// Whether the music of the current track goes on in this one.
+    fn joins(&self, next: Track) -> bool {
+        let is_other = |current: &Track| *current != next;
+        let current = self.track().filter(is_other);
+        !self.queue.in_order().is_empty()
+            && current.and_then(|current| self.compare_albums(current, next)) == Some(true)
     }
 
     fn crossfade(&self) -> Crossfade {
@@ -660,13 +689,14 @@ fn progress(position: &Position) -> f64 {
     length.map_or(0.0, |length| position.at.div_duration_f64(length))
 }
 
-fn engine_track(id: TrackId, sound: &Sound, from: Duration) -> audio::Track {
+fn engine_track(id: TrackId, found: &Found, from: Duration, joins: bool) -> audio::Track {
     audio::Track {
         id,
-        source: sound.source.clone(),
-        part: sound.part,
+        source: found.sound.source.clone(),
+        part: found.sound.part,
         from,
-        loudness: Some(sound.likely_loudness()),
+        loudness: Some(found.loudness()),
+        joins,
     }
 }
 

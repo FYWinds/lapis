@@ -59,6 +59,7 @@ impl Player {
                 part: Part::default(),
                 from: Duration::ZERO,
                 loudness: None,
+                joins: false,
             }),
             Err(error) => {
                 eprintln!("{file}: {error}");

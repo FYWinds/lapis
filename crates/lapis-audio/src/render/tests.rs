@@ -151,7 +151,7 @@ fn moving_a_band_makes_no_noise() {
 }
 
 fn limit(samples: &[f32]) -> Vec<f32> {
-    let mut limiter = Limiter::new(RATE);
+    let mut limiter = Limiter::new(RATE, 1.0);
     let delay = limiter.delay() as usize;
     let mut samples = [samples, &vec![0.0; 2 * delay]].concat();
     limiter.process(&mut samples);
@@ -183,6 +183,26 @@ fn the_limiter_only_touches_what_does_not_fit() {
     assert!(held.rest < 0.01, "{held:?}");
 }
 
+#[test]
+fn the_ceiling_of_the_limiter_moves_without_a_click() {
+    let mut limiter = Limiter::new(RATE, 1.0);
+    let mut samples = tone(1000.0, RATE, 0.95, 0, RATE as usize);
+    let (before, after) = samples.split_at_mut(RATE as usize);
+    limiter.process(before);
+    limiter.set_ceiling(0.8);
+    limiter.process(after);
+    let half = RATE as usize / 2;
+    let level = |part: &[f64]| fit(part, 1000.0, RATE).amplitude;
+    let heard = left(&samples);
+    assert!((level(&heard[480..half]) - 0.95).abs() < 1e-3);
+    let held = &heard[half + RATE as usize / 5..];
+    assert!(held.iter().all(|sample| sample.abs() < 0.8 + 1e-6));
+    assert!(level(held) > 0.79);
+    let smooth = 0.95 * (std::f64::consts::TAU * 1000.0 / f64::from(RATE)).powi(2);
+    let rough = roughness(&heard[480..]);
+    assert!(rough < 1.05 * smooth, "{rough} instead of {smooth}");
+}
+
 /// A renderer with voices whose rings are full from the start.
 struct Bench {
     renderer: Renderer,
@@ -208,6 +228,7 @@ impl Bench {
                 RATE,
                 shared,
                 &Tuning::new(&Equalizer::default(), RATE),
+                1.0,
                 lines,
             ),
             commands,
@@ -351,7 +372,10 @@ fn a_splice_leaves_no_gap_even_within_a_block() {
     bench.send(Command::Cut(Some(first)));
     bench.send(Command::Next(Some(Next {
         voice: second,
-        how: Entry::Splice { seam: false },
+        how: Entry::Splice {
+            seam: false,
+            joins: false,
+        },
     })));
     assert_eq!(bench.render(9000), whole);
     let notices: Vec<_> = std::iter::from_fn(|| bench.notices.pop().ok()).collect();
@@ -364,6 +388,33 @@ fn a_splice_leaves_no_gap_even_within_a_block() {
             Notice::Ended(2)
         ]
     );
+}
+
+#[test]
+fn music_that_goes_on_in_the_next_track_changes_its_loudness_slowly() {
+    for joins in [false, true] {
+        let mut bench = Bench::new();
+        let second = RATE as usize;
+        let mut first = bench.voice(1, &vec![0.5; 2 * second]);
+        first.gain = Ramp::at(0.4);
+        let mut next = bench.voice(2, &vec![0.5; 2 * 4 * second]);
+        next.gain = Ramp::at(1.0);
+        bench.send(Command::Cut(Some(first)));
+        let how = Entry::Splice { seam: false, joins };
+        bench.send(Command::Next(Some(Next { voice: next, how })));
+        let heard = left(&bench.render(5 * second));
+        assert!((heard[second - 1] - 0.2).abs() < 1e-6);
+        assert!((heard[5 * second - 1] - 0.5).abs() < 1e-6);
+        let step = heard.windows(2).map(|pair| pair[1] - pair[0]);
+        let step = step.fold(0.0, f64::max);
+        let halfway = heard[second + 3 * second / 2];
+        if joins {
+            assert!(step < 1e-5, "{step}");
+            assert!((halfway - 0.35).abs() < 1e-3, "{halfway}");
+        } else {
+            assert!((step - 0.3).abs() < 1e-6, "{step}");
+        }
+    }
 }
 
 #[test]

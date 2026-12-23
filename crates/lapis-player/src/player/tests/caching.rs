@@ -29,7 +29,7 @@ fn stocked() -> (TestBackend, TempDir) {
 fn a_cached_song_plays_without_a_question_and_offline() {
     let (backend, dir) = stocked();
     // 6 dB below the target: heard at half the level.
-    backend.change(|shop| shop.gain = Some(-10.0206));
+    backend.change(|shop| shop.gain = Some(-8.0206));
     fill(&backend, &dir);
     assert_eq!(files(&dir, "part").len(), 0);
     let before = backend.0.get().calls.len();
@@ -40,9 +40,9 @@ fn a_cached_song_plays_without_a_question_and_offline() {
     rig.play([1]);
     rig.hear(1.0);
     assert_eq!(backend.0.get().calls.len(), before);
-    // Loudness is known without the service: -18 + 10.02 is brought to -14.
+    // Loudness is known without the service: -18 + 8.02 is brought to -16.
     let heard = rig.desk.heard();
-    let expected = level(1) * 10f32.powf((-14.0 - (-18.0 + 10.0206)) / 20.0);
+    let expected = level(1) * 10f32.powf((-16.0 - (-18.0 + 8.0206)) / 20.0);
     assert!((heard[1000] - expected).abs() < 1e-3, "{}", heard[1000]);
     // Before that, the length is an estimate.
     rig.until_open();
