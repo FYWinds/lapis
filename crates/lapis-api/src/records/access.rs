@@ -370,7 +370,7 @@ mod tests {
             flag,
             ..Privilege::default()
         };
-        // Seen for real: the rate says less than the name.
+        // The rate can say less than the name.
         assert_eq!(
             best(&song(Some("lossless"), 900_000, 0)),
             Some(Quality::Lossless)

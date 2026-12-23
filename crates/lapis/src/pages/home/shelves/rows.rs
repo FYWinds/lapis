@@ -27,6 +27,7 @@ use crate::things::Thing;
 use crate::things::cards;
 use crate::things::song_rows::Group;
 
+/// The side of the cover a row of songs begins with.
 pub(super) const SEED: f32 = 176.;
 
 type Loading = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
@@ -413,7 +414,6 @@ fn cards_loading(shape: CardShape, rows: usize) -> AnyElement {
 }
 
 /// Latin letters stand off from the Chinese around them.
-/// The side of the cover a row of songs begins with.
 fn spaced(name: &str) -> String {
     let latin = |letter: Option<char>| letter.is_some_and(|it| it.is_ascii_graphic());
     let before = if latin(name.chars().next()) { " " } else { "" };

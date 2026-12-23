@@ -6,7 +6,7 @@ shell-account-signed-out = 未登录
 # The item goes on to the next one with each click, and has it at its end.
 shell-account-appearance = 主题
 
-# On buttons that do not work yet.
+# On buttons that only work for somebody who is signed in.
 shell-account-sign-in-to-like = 登录后才能喜欢
 shell-account-sign-in-to-thumb = 登录后才能点赞
 shell-account-sign-in-to-reply = 登录后才能回复

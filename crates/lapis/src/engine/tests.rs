@@ -446,7 +446,7 @@ fn another_signer_is_connected_only_once() -> Outcome {
     let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
     let signing = lapis_store::settings::Signing {
         url: Some("http://127.0.0.1:7410".into()),
-        token: lapis_store::settings::Secret::new("k3v9-tide-lamp"),
+        token: lapis_store::settings::Secret::new("a-made-up-token"),
         extension: None,
     };
     let answer = engine.set_signing(signing.clone());

@@ -332,7 +332,7 @@ mod tests {
     fn endpoint(port: u16) -> Endpoint {
         serde_json::from_value(serde_json::json!({
             "v": 1, "pid": 7, "port": port, "token": "00112233445566778899aabbccddeeff",
-            "label": "agent", "cwd": "X:\\work", "started": "2026-12-18T09:00:00Z"
+            "label": "agent", "cwd": "/work", "started": "2026-12-18T09:00:00Z"
         }))
         .unwrap()
     }
@@ -353,7 +353,7 @@ mod tests {
             }],
             context: Context {
                 app: "lapis 0.1.0 (devtools)".into(),
-                source_root: "X:\\lapis".into(),
+                source_root: "/work/lapis".into(),
                 ..Context::default()
             },
         }
@@ -396,7 +396,7 @@ mod tests {
                     }],
                     "image": { "mime": "image/png", "data": "AQID", "width": 4, "height": 5 }
                 }],
-                "context": { "app": "lapis 0.1.0 (devtools)", "source_root": "X:\\lapis" }
+                "context": { "app": "lapis 0.1.0 (devtools)", "source_root": "/work/lapis" }
             })
         );
     }

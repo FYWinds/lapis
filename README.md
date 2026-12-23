@@ -1,22 +1,27 @@
 # lapis
 
-A desktop music client for Windows, made with gpui. It signs in to a music
-service with the user's own account: home page, search, library, playlists,
+A desktop client for NetEase Cloud Music (网易云音乐) on Windows, made with gpui.
+It signs in with the user's own account: home page, search, library, playlists,
 albums, artists, charts, podcasts, comments and private roaming, a full page for
 the song that plays, lyrics on the desktop and a mini player. Tracks are played
 without gaps or crossfaded, with an equalizer. Songs can be downloaded, the
 user's own files can be put into the cloud drive, and the music that is on the
-computer already is in the library as well.
+computer already is in the library as well. The interface is in Chinese.
+
+This is a third-party client. It is not affiliated with, authorized by or
+endorsed by NetEase. What can be played depends on the account.
 
 Work in progress: there is no release yet.
 
-This repository builds on its own. It holds no request-signing material; signed
-requests go through a separate sign backend reached via `crates/lapis-signer-api`.
-The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
-crates on the terminal. They talk to the real service with the user's own
-account.
+This repository builds on its own and holds no request-signing material.
+Requests go out unsigned unless a sign backend is set up in the settings: a
+server, or a library on this computer, that implements
+`crates/lapis-signer-api`. Signing in and playing work without one.
 
 ## Building
+
+It takes [rustup](https://rustup.rs), the C++ build tools of Visual Studio and a
+Windows SDK, whose `rc.exe` and `fxc.exe` are used.
 
 ```
 cargo run                 # the client
@@ -27,6 +32,10 @@ cargo test --workspace --features lapis/devtools
 The toolchain is pinned in `rust-toolchain.toml`. gpui comes from a fork that
 adds effect layers, glass and shaders of the application, pinned to one commit
 through `[patch.crates-io]` in `Cargo.toml`.
+
+The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
+crates on the terminal. With `--live` they talk to the real service with the
+user's own account; without it they send nothing.
 
 ## Crates
 
@@ -65,6 +74,9 @@ through `[patch.crates-io]` in `Cargo.toml`.
 - **Component gallery**: a page with the theme, every component in each of its
   states, and the motion presets side by side. Light or dark and the colour
   scheme are switched here.
+- **Scripts**: with `LAPIS_DEV_REMOTE` set to a directory, the windows can be
+  worked and pictured from a script. `crates/lapis-devtools/src/remote.rs` lists
+  the commands.
 - The page and the window frame are remembered, so a rebuild and restart comes
   back to the same place.
 
@@ -102,7 +114,7 @@ What the interface says is not in the code. It is in
 `crates/lapis/locales/zh-CN/*.ftl` (and in `crates/lapis-ui/locales` for what
 components say by themselves), in the format of
 [Fluent](https://projectfluent.org). The build makes a function of each
-message: `playlist-songs` in `playlist.ftl` is `text::playlist::songs(count)`.
+message: `common-songs` in `common.ftl` is `text::common::songs(count)`.
 A wrong name or a missing value does not compile, and a message that nobody
 uses is a warning. `crates/lapis-text` has the details.
 
@@ -110,8 +122,8 @@ A message is a whole sentence with places in it, never a piece of one. What
 several places say is in `common.ftl`.
 
 A new language is a new directory with the same files. What it lacks is said in
-Chinese, and the build lists it. The list of languages is not in the settings
-yet, as there is only one.
+Chinese, and the build lists it. Chinese is the only one so far, so the settings
+offer no choice.
 
 ## Experiments
 

@@ -410,7 +410,6 @@ mod tests {
         }
         assert_eq!(size_for(0., true), SMALLEST);
         assert_eq!(size_for(900., true), LARGEST);
-        // As in the design.
         assert_eq!(thickness(34, true), 109.);
     }
 

@@ -153,7 +153,7 @@ mod tests {
         let old = latin1(&[0xB2, 0xE2, 0xCA, 0xD4]);
         assert_eq!(mend_from(&old, GBK), "测试");
         assert_eq!(mend_from(&latin1("测试".as_bytes()), GBK), "测试");
-        assert_eq!(mend_from("Café del Mar", GBK), "Café del Mar");
+        assert_eq!(mend_from("Café au lait", GBK), "Café au lait");
         assert_eq!(mend_from("élan", GBK), "élan");
         assert_eq!(mend_from("测试", GBK), "测试");
     }

@@ -436,7 +436,7 @@ mod tests {
     ];
 
     #[test]
-    fn the_cover_is_as_large_as_it_was_designed() {
+    fn the_cover_and_the_lyrics_grow_with_the_window() {
         let cover = |width, height| Geometry::new(width, height).split.beside.cover;
         assert_eq!(cover(1180., 760.).width.round(), 378.);
         assert_eq!(cover(1180., 760.).x, 59.);

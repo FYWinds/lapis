@@ -9,15 +9,15 @@
 //! include!(concat!(env!("OUT_DIR"), "/text.rs"));
 //! ```
 //!
-//! Each message is a function there: `playlist-songs` in `playlist.ftl` is
-//! `text::playlist::songs`, and what it has a place for is what the function
+//! Each message is a function there: `common-songs` in `common.ftl` is
+//! `text::common::songs`, and what it has a place for is what the function
 //! takes. So a message that does not exist, or lacks something, does not
 //! compile, and one that nobody says any more is dead code. Nothing is looked up
 //! while the client runs: a message without places is a `&'static str`.
 //!
 //! A number in a place for an amount, such as `$count`, is written as `1,234`.
 //!
-//! The attributes of a message are functions, too: `.hint` of `playlist-songs`
+//! The attributes of a message are functions, too: `.hint` of `common-songs`
 //! is `songs_hint`.
 
 use std::{

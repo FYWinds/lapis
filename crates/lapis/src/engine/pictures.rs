@@ -452,7 +452,7 @@ fn client(proxy: &settings::Proxy) -> io::Result<Client> {
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
         // Far from the servers one connection is slow, whatever it is asked for
-        // at the same time: from another continent, three times as slow as many.
+        // at the same time: it can take three times as long as many.
         .http1_only();
     let proxy = super::settings::proxy(proxy).ok_or(io::ErrorKind::InvalidInput)?;
     let builder = match proxy {

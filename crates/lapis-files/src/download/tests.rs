@@ -986,7 +986,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
         Item::Episode(episode),
         Item::Cloud(cloud(1, true, "a.MP3")),
         // Not everything after a point is an extension.
-        Item::Cloud(cloud(2, false, "01. Why Me?")),
+        Item::Cloud(cloud(2, false, "01. A Title?")),
     ]);
     let state = home.done(3);
     let unnamed = home.files().iter().any(|name| name.ends_with("云 (1).mp3"));
