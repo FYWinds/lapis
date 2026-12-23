@@ -203,13 +203,12 @@ fn source(
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{SongId, Track};
+    use lapis_model::{SongId, Track, Trial};
 
     use super::*;
 
-    #[test]
-    fn lines_are_written_like_the_reference() {
-        let started = PlayReport {
+    fn started() -> PlayReport {
+        PlayReport {
             event: PlayEvent::Started,
             track: Track::Song(SongId(1000001)),
             origin: Origin::Playlist(PlaylistId(2000002)),
@@ -223,32 +222,99 @@ mod tests {
             from_file: false,
             focused: true,
             mini: false,
-        };
+        }
+    }
+
+    fn context() -> Context {
+        Context {
+            at: 1_800_000_000,
+            membership: Membership::None,
+            liked: None,
+            quality: Quality::ExHigh,
+        }
+    }
+
+    #[test]
+    fn lines_are_written_like_the_reference() {
         let ended = PlayReport {
             event: PlayEvent::Ended {
                 why: PlayEnd::Skipped,
                 listened: Duration::from_millis(60_500),
             },
             alg: None,
-            ..started.clone()
-        };
-        let context = Context {
-            at: 1_800_000_000,
-            membership: Membership::None,
-            liked: None,
-            quality: Quality::ExHigh,
+            ..started()
         };
         let terms = Terms {
             fee: 8,
             right_source: 0,
         };
         assert_eq!(
-            line(&started, &context, terms).expect("a line"),
+            line(&started(), &context(), terms).expect("a line"),
             "1800000000\u{1}_plv\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"/\",\"status\":\"front\",\"id\":\"1000001\",\"bitrate\":320,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":2,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":8,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
         assert_eq!(
-            line(&ended, &context, Terms::default()).expect("a line"),
+            line(&ended, &context(), Terms::default()).expect("a line"),
             "1800000000\u{1}_pld\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"\",\"status\":\"front\",\"id\":\"1000001\",\"time\":61,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"realtime\":61,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":1,\"lyriceffect\":\"default\",\"displayMode\":\"classic\",\"bitrate\":320,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":0,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"disableSystemSleep\":0,\"end\":\"ui\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
+    }
+
+    /// The rest is written down with the reference.
+    #[test]
+    fn lists_and_excerpts_are_told_apart() {
+        let read = |scene, mode, alg: Option<&str>, trial| {
+            let report = PlayReport {
+                origin: Origin::Playlist(PlaylistId(10)),
+                scene,
+                mode,
+                alg: alg.map(Into::into),
+                trial,
+                ..started()
+            };
+            let context = Context {
+                liked: Some(PlaylistId(10)),
+                ..context()
+            };
+            let line = line(&report, &context, Terms::default()).expect("a line");
+            let json = line.rsplit('\u{1}').next().expect("three parts");
+            serde_json::from_str::<serde_json::Value>(json).expect("JSON")
+        };
+        for (scene, mode, alg, expected) in [
+            (
+                Scene::Elsewhere,
+                PlayMode::Shuffle,
+                None,
+                ["random", "likeMusic", "10", "track"],
+            ),
+            (
+                Scene::Heartbeat,
+                PlayMode::Heartbeat,
+                None,
+                ["ai", "likeMusic", "10", "list"],
+            ),
+            (
+                Scene::Heartbeat,
+                PlayMode::Heartbeat,
+                Some("x"),
+                ["ai", "aiMode", "10", "track"],
+            ),
+            (
+                Scene::Roam,
+                PlayMode::LoopAll,
+                None,
+                ["playFm", "userfm", "1000001", "track"],
+            ),
+        ] {
+            let line = read(scene, mode, alg, None);
+            let read = ["mode", "source", "sourceId", "sourcetype"].map(|name| &line[name]);
+            assert_eq!(read, expected);
+        }
+
+        let trial = Trial {
+            start: Duration::from_secs(30),
+            end: Duration::from_secs(60),
+        };
+        let line = read(Scene::Elsewhere, PlayMode::LoopAll, None, Some(trial));
+        let read = ["is_audition", "audition_start", "audition_end"].map(|name| &line[name]);
+        assert_eq!(read, [1, 30, 60]);
     }
 }

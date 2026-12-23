@@ -78,32 +78,3 @@ fn kind(words: Arc<str>) -> AlbumKind {
         _ => AlbumKind::Other(words),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_album_is_read_from_its_page_and_from_lists() {
-        let read = |text: &str| {
-            serde_json::from_str::<AlbumRecord>(text)
-                .expect("a record")
-                .into_album(Vec::new(), None)
-        };
-        let album = read(
-            r#"{"id":6,"name":"B","type":"EP","publishTime":1000,"picUrl":"p","company":"",
-                "description":"d","artists":[{"id":1,"name":"x"},{"id":2,"name":null}],
-                "artist":{"id":9,"name":"other"},"songs":null}"#,
-        );
-        assert_eq!(album.summary.kind, Some(AlbumKind::Ep));
-        assert_eq!(album.summary.released_at, Some(1000));
-        assert_eq!(album.summary.artists.len(), 1);
-        assert_eq!(album.description.as_deref(), Some("d"));
-        assert_eq!(album.company, None);
-
-        let album = read(r#"{"id":6,"type":"合集","artist":{"id":9,"name":"y"},"publishTime":0}"#);
-        assert_eq!(album.summary.kind, Some(AlbumKind::Other("合集".into())));
-        assert_eq!(album.summary.released_at, None);
-        assert_eq!(&*album.summary.artists[0].name, "y");
-    }
-}

@@ -11,6 +11,7 @@ mod accounts;
 mod batches;
 mod catalog;
 mod client;
+mod clock;
 mod cloud;
 mod cookies;
 mod crypto;

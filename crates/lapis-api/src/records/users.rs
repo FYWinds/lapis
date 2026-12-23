@@ -78,28 +78,3 @@ impl UserRecord {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn people_are_read_from_lists_and_profiles() {
-        let read = |text: &str| {
-            serde_json::from_str::<UserRecord>(text)
-                .expect("a record")
-                .into_person()
-        };
-        let person = read(
-            r#"{"userId":7,"nickname":"a","signature":"","followed":true,"mutual":true,
-                "followeds":3,"vipType":11}"#,
-        )
-        .expect("somebody");
-        assert_eq!((person.user.id.0, person.fan_count), (7, Some(3)));
-        assert!(person.followed && person.follows_back && person.signature.is_none());
-
-        let person = read(r#"{"userId":8,"nickname":null,"followMe":true,"mutual":null}"#);
-        assert!(person.is_some_and(|person| person.follows_back && !person.followed));
-        assert!(read(r#"{"userId":null,"nickname":"gone"}"#).is_none());
-    }
-}

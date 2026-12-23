@@ -124,14 +124,16 @@ impl Client {
             .ok_or_else(|| Error::new(ErrorKind::SignedOut, "the session is not this account's"))?;
         let request = membership::request(&account.user);
         let answer = self.call(&request);
-        account.membership = match membership::read(answer, self.tuning.membership_limit).await {
-            Some(membership) => membership,
-            // Still a member: better the kind that was found out before.
-            None if account.membership != Membership::None => {
-                account.membership.max(known.membership)
-            }
-            None => account.membership,
-        };
+        account.membership =
+            match membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await
+            {
+                Some(membership) => membership,
+                // Still a member: better the kind that was found out before.
+                None if account.membership != Membership::None => {
+                    account.membership.max(known.membership)
+                }
+                None => account.membership,
+            };
         let is_news = {
             let mut state = self.state();
             let is_news = state.epoch() == epoch && account != known;

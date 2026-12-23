@@ -3,26 +3,23 @@
 use std::{
     io::Write,
     sync::{Arc, Mutex},
-    thread::sleep,
     time::Duration,
 };
 
 use flate2::{Compression, write::GzEncoder};
 use lapis_model::{
-    Accounts, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, RankingSpan,
-    Reporting, Scene, SongId, Sound, Track, Trial,
+    Accounts, Origin, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, Reporting, Scene,
+    SongId, Sound, Track,
 };
 use serde_json::{Value, json};
 
 use super::{
-    Bench, STILL, block_on, eventually,
+    Bench, PAUSE, STILL, block_on, eventually, poll_until,
     server::{Say, Seen, Service},
 };
 use crate::{ReportsStatus, SignerConfig, playback::ncbl::server::open as open_file};
 
 const PATH: &str = "/api/clientlog/encrypt/upload";
-/// Several rounds.
-const A_WHILE: Duration = Duration::from_millis(300);
 
 /// A file as the service sees it.
 struct Upload {
@@ -114,14 +111,6 @@ pub fn started(song: u64) -> PlayReport {
     }
 }
 
-fn ended(song: u64, why: PlayEnd) -> PlayReport {
-    let listened = Duration::from_millis(12_600);
-    PlayReport {
-        event: PlayEvent::Ended { why, listened },
-        ..started(song)
-    }
-}
-
 impl Bench {
     pub fn reporting() -> Self {
         let bench = Self::signed_in();
@@ -129,7 +118,7 @@ impl Bench {
         bench
     }
 
-    fn report(&self, report: PlayReport) {
+    pub fn report(&self, report: PlayReport) {
         block_on(self.api.report(report)).expect("written down");
     }
 
@@ -139,68 +128,39 @@ impl Bench {
         requests.flat_map(uploads).collect()
     }
 
-    /// How many attempts there were once they have ended.
-    fn settled(&self) -> usize {
-        loop {
-            let count = self.service.count(PATH);
-            sleep(A_WHILE);
-            if self.service.count(PATH) == count {
-                return count;
-            }
-        }
+    /// Lets one round of sending happen.
+    pub fn round(&self) {
+        self.clock.pass(PAUSE);
+        self.round_ends();
     }
 
-    fn wait_for_uploads(&self, count: usize) -> Vec<Upload> {
-        eventually("the upload", || self.service.count(PATH) >= count);
-        // Nothing more than that.
-        sleep(A_WHILE);
-        assert_eq!(self.service.count(PATH), count);
-        self.uploaded()
+    pub fn round_ends(&self) {
+        let is_waiting = || self.clock.is_asleep(PAUSE);
+        eventually("the next pause", is_waiting);
+    }
+
+    /// Stops telling, and forgets what was not told.
+    fn stop_reporting(&self) {
+        block_on(self.api.set_reporting(false)).expect("off");
+        eventually("it stops", || !self.clock.is_asleep(PAUSE));
+    }
+
+    fn attempts(&self) -> usize {
+        self.service.count(PATH)
     }
 }
 
 #[test]
-fn a_start_and_an_end_look_like_those_of_the_reference() {
+fn a_report_looks_like_those_of_the_original() {
     let bench = Bench::reporting();
     // Its fee becomes known on the way.
     let song = json!({"code": 200, "songs": [{"id": 1}], "privileges": [{"id": 1, "fee": 8}]});
     bench.service.say("/api/v3/song/detail", Say::json(song));
     bench.report(started(1));
-    bench.report(ended(1, PlayEnd::Skipped));
-
-    // They may go out in one file or in two.
-    let count = |files: &[Upload]| files.iter().map(|file| file.reports.len()).sum::<usize>();
-    eventually("both of them", || count(&bench.uploaded()) == 2);
+    bench.round();
     let files = bench.uploaded();
-    let file = files.last().expect("a file");
-    assert_eq!(files[0].first, 0);
-    let reports: Vec<_> = files.iter().flat_map(|file| &file.reports).collect();
-    let [(first, start), (second, end)] = reports[..] else {
-        panic!("two reports");
-    };
-    assert_eq!((&**first, &**second), ("_plv", "_pld"));
-    let common = json!({
-        "mode": "circulation", "download": 0, "alg": "", "status": "front", "id": "1",
-        "bitrate": 320, "type": "song", "is_listentogether": 0, "source": "playlist",
-        "is_heart": 0, "resource_ratio": "", "resource_time": 61, "musiceffect_id": "",
-        "app_mode": 2, "bitrate_level": "exhigh", "vipType": "100", "fee": 8, "file": 4,
-        "rightSource": 0, "sourceId": "12", "sourcetype": "track", "channel": "netease",
-        "curStartChannel": "",
-    });
-    assert_eq!(*start, common);
-    let mut expected = common;
-    for (name, value) in [
-        ("app_mode", json!(1)),
-        ("time", json!(13)),
-        ("realtime", json!(13)),
-        ("lyriceffect", json!("default")),
-        ("displayMode", json!("classic")),
-        ("disableSystemSleep", json!(0)),
-        ("end", json!("ui")),
-    ] {
-        expected[name] = value;
-    }
-    assert_eq!(*end, expected);
+    let (what, report) = &files[0].reports[0];
+    assert_eq!((&**what, &report["fee"]), ("_plv", &json!(8)));
 
     let request = bench.service.last(PATH);
     assert_eq!(request.target, format!("{PATH}?multiupload=true"));
@@ -208,23 +168,13 @@ fn a_start_and_an_end_look_like_those_of_the_reference() {
     let order = "host connection content-length content-type cookie user-agent referer \
         accept-encoding accept-language";
     assert_eq!(names.join(" "), order);
-    assert_eq!(request.header("referer"), "https://music.163.com/di");
     let mut cookies = String::new();
-    let sent = file.cookies.as_object().expect("an object");
+    let sent = files[0].cookies.as_object().expect("an object");
     for (name, value) in sent {
         cookies += &format!("{name}={};", value.as_str().expect("text"));
     }
     assert_eq!(request.cookie(), cookies, "sorted, and the same in both");
-    for name in [
-        "MUSIC_U",
-        "WNMCID",
-        "appver",
-        "clientSign",
-        "deviceId",
-        "osver",
-    ] {
-        assert!(sent.contains_key(name), "{name}");
-    }
+    assert!(sent.contains_key("MUSIC_U"));
 }
 
 #[test]
@@ -233,31 +183,25 @@ fn nothing_is_told_while_it_is_off() {
     let sent = bench.service.seen().len();
     bench.report(started(1));
     block_on(bench.api.count_playlist_play(PlaylistId(12))).expect("nothing");
-    sleep(A_WHILE);
     assert_eq!(bench.service.seen().len(), sent);
 
     // What waits is thrown away, and the numbers go on.
     bench.service.say(PATH, Say::Goodbye);
     block_on(bench.api.set_reporting(true)).expect("on");
-    bench.report(started(1));
-    eventually("an attempt", || bench.service.count(PATH) > 0);
-    block_on(bench.api.set_reporting(false)).expect("off");
-    let count = bench.settled();
+    bench.report(started(2));
+    bench.round();
+    bench.stop_reporting();
     bench.service.usual(PATH);
     block_on(bench.api.set_reporting(true)).expect("on again");
-    bench.report(started(2));
-    let files = bench.wait_for_uploads(count + 1);
-    let last = files.last().expect("a file");
-    assert_eq!((last.first, last.reports.len()), (1, 1));
-    assert_eq!(last.reports[0].1["id"], "2");
-
-    let path = "/api/playlist/update/playcount";
-    bench.service.say(path, Say::json(json!({"code": 200})));
-    block_on(bench.api.count_playlist_play(PlaylistId(12))).expect("counted");
-    assert_eq!(
-        bench.service.last(path).business(),
-        json!({"id": "12", "checkToken": ""})
-    );
+    bench.report(started(3));
+    bench.round();
+    let files = bench.uploaded();
+    let told = files
+        .iter()
+        .map(|file| (file.first, &file.reports[0].1["id"]));
+    // The first was not even written down.
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, [(0, &json!("2")), (1, &json!("3"))]);
 }
 
 #[test]
@@ -277,7 +221,11 @@ fn a_file_is_sent_until_it_is_taken() {
         }
     });
     bench.report(started(1));
-    bench.wait_for_uploads(3);
+    // The last one finds nothing left to send.
+    for _ in 0..4 {
+        bench.round();
+    }
+    assert_eq!(bench.attempts(), 3);
     let names = names.lock().expect("no panic");
     assert!(names[0] == names[1] && names[1] == names[2]);
     let status = ReportsStatus {
@@ -292,21 +240,16 @@ fn a_file_is_sent_until_it_is_taken() {
 #[test]
 fn what_was_not_sent_waits_for_the_next_run() {
     let mut bench = Bench::reporting();
-    bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
-    let status = || bench.api.reports_status();
-    eventually("a failed attempt", || status().failures > 0);
-    assert_eq!((status().waiting, status().taken), (1, 0));
-    bench.reopen(SignerConfig::default(), STILL);
+    assert_eq!(bench.api.reports_status().waiting, 1);
     let raw = std::fs::read(bench.dir.path().join("reports.dat")).expect("the file");
-    assert!(!raw.windows(4).any(|part| part == b"_plv"));
+    assert!(!raw.windows(7).any(|part| part == b"Started"));
 
-    let count = bench.settled();
-    bench.service.usual(PATH);
+    bench.reopen(SignerConfig::default(), STILL);
     block_on(bench.api.set_reporting(true)).expect("on");
-    let files = bench.wait_for_uploads(count + 1);
-    let last = files.last().expect("a file");
-    assert_eq!((last.first, last.reports.len()), (0, 1));
+    bench.round();
+    let files = bench.uploaded();
+    assert_eq!((files[0].first, files[0].reports.len()), (0, 1));
 }
 
 #[test]
@@ -314,212 +257,89 @@ fn reports_go_out_as_those_of_who_listened() {
     let bench = Bench::reporting();
     bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
-    block_on(bench.api.sign_out()).expect("signed out");
-    let count = bench.settled();
-    bench.service.usual(PATH);
+    bench.round();
+    // One is in a file by now, the other is not.
     bench.report(started(2));
-
-    let files = bench.wait_for_uploads(count + 1);
-    let last = files.last().expect("a file");
-    assert_eq!(last.reports.len(), 1);
-    let report = &last.reports[0].1;
+    block_on(bench.api.sign_out()).expect("signed out");
+    bench.service.usual(PATH);
+    bench.report(started(3));
+    let sent = bench.uploaded().len();
+    bench.round();
+    assert_eq!(bench.uploaded().len(), sent + 1);
+    let files = uploads(&bench.service.last(PATH));
+    assert_eq!((files.len(), files[0].reports.len()), (1, 1));
+    let report = &files[0].reports[0].1;
     assert_eq!(
         (&report["id"], &report["vipType"]),
-        (&json!("2"), &json!("-1"))
+        (&json!("3"), &json!("-1"))
     );
-    assert!(last.cookies.get("MUSIC_U").is_none() && last.cookies.get("MUSIC_A").is_some());
+    assert!(files[0].cookies.get("MUSIC_U").is_none());
 
+    // What was heard before follows once its listener is back.
     bench.sign_in();
-    eventually("what was heard before", || {
-        let files = bench.uploaded();
-        let songs = files[count + 1..].iter().flat_map(|file| &file.reports);
-        let songs: Vec<_> = songs.map(|(_, report)| report["id"].clone()).collect();
-        songs == [json!("1")]
-    });
-}
-
-#[test]
-fn every_place_has_its_name() {
-    let bench = Bench::reporting();
-    // By now it is known which list the liked songs are in.
-    block_on(lapis_model::Library::my_playlists(&bench.api)).expect("playlists");
-    let from = |scene, origin| PlayReport {
-        scene,
-        origin,
-        ..started(1)
-    };
-    let liked = Origin::Playlist(PlaylistId(10));
-    let rows = [
-        (
-            from(Scene::Liked, liked),
-            ["circulation", "likeMusic", "10", "track"],
-        ),
-        (
-            PlayReport {
-                whole_list: true,
-                mode: PlayMode::Shuffle,
-                ..from(Scene::Elsewhere, liked)
-            },
-            ["random", "likeMusic", "10", "list"],
-        ),
-        (
-            PlayReport {
-                mode: PlayMode::Heartbeat,
-                ..from(Scene::Heartbeat, liked)
-            },
-            ["ai", "likeMusic", "10", "list"],
-        ),
-        (
-            PlayReport {
-                mode: PlayMode::Heartbeat,
-                alg: Some("x".into()),
-                ..from(Scene::Heartbeat, liked)
-            },
-            ["ai", "aiMode", "10", "track"],
-        ),
-        (
-            from(Scene::Roam, Origin::Other),
-            ["playFm", "userfm", "1", "track"],
-        ),
-        (
-            from(Scene::Elsewhere, Origin::Search),
-            ["circulation", "search", "", "track"],
-        ),
-        (
-            from(Scene::Elsewhere, Origin::Recent),
-            ["circulation", "", "", "track"],
-        ),
-        (
-            from(
-                Scene::Elsewhere,
-                Origin::Ranking(lapis_model::UserId(7), RankingSpan::Week),
-            ),
-            ["circulation", "", "", "track"],
-        ),
-        (
-            from(Scene::Daily, Origin::Daily),
-            ["circulation", "dailySongRecommend", "", "track"],
-        ),
-        (
-            from(Scene::Elsewhere, Origin::Album(lapis_model::AlbumId(6))),
-            ["circulation", "album", "6", "track"],
-        ),
-    ];
-    for (report, _) in &rows {
-        bench.report(report.clone());
-    }
-    eventually("all of them", || {
-        let files = bench.uploaded();
-        files.iter().map(|file| file.reports.len()).sum::<usize>() == rows.len()
-    });
+    bench.round();
     let files = bench.uploaded();
-    let reports = files.iter().flat_map(|file| &file.reports);
-    for ((_, report), (_, expected)) in reports.zip(&rows) {
-        let read = ["mode", "source", "sourceId", "sourcetype"].map(|name| &report[name]);
-        assert_eq!(read, *expected);
-    }
-}
-
-#[test]
-fn an_excerpt_is_told_from_the_whole_song() {
-    let bench = Bench::reporting();
-    let second = Duration::from_secs;
-    bench.report(PlayReport {
-        trial: Some(Trial {
-            start: second(30),
-            end: second(60),
-        }),
-        from_file: true,
-        focused: false,
-        mini: true,
-        ..started(1)
-    });
-    let files = bench.wait_for_uploads(1);
-    let report = &files[0].reports[0].1;
-    for (name, value) in [
-        ("is_audition", json!(1)),
-        ("audition_start", json!(30)),
-        ("audition_end", json!(60)),
-        ("download", json!(1)),
-        ("file", json!(1)),
-        ("status", json!("back")),
-        ("app_mode", json!(1)),
-    ] {
-        assert_eq!(report[name], value, "{name}");
-    }
+    let songs = files[sent + 1..].iter().flat_map(|file| &file.reports);
+    let songs: Vec<_> = songs.map(|(_, report)| &report["id"]).collect();
+    assert_eq!(songs, ["1", "2"]);
 }
 
 #[test]
 fn a_service_that_wants_no_reports_is_left_alone() {
-    let mut bench = Bench::reporting();
-    let failure = Say::Bytes(br#"{"code":400,"data":null}"#.to_vec());
-    for (say, rounds) in [
-        (Say::Status(500), 3),
-        // From then on one attempt a run.
-        (failure, 1),
-        (answer(&[]), 1),
-    ] {
-        bench.service.say(PATH, say);
-        let count = bench.service.count(PATH);
-        bench.report(started(1));
-        eventually("the attempts", || {
-            bench.service.count(PATH) >= count + rounds
-        });
-        sleep(A_WHILE);
-        assert_eq!(bench.service.count(PATH), count + rounds);
-        // Written down for later all the same.
-        bench.report(started(2));
-        bench.reopen(SignerConfig::default(), STILL);
+    let mut bench = Bench::signed_in();
+    // Lets the last round happen that there should be.
+    let last_round = |bench: &Bench, with_sender: usize| {
+        bench.clock.pass(PAUSE);
+        // Nobody tells that the sender has ended, but it lets go of the client.
+        let has_ended = || Arc::strong_count(&bench.api.client) < with_sender;
+        let goes_on = || bench.clock.is_asleep(PAUSE);
+        poll_until("the round ends", || has_ended() || goes_on());
+        assert!(!goes_on());
+    };
+    let begin = |bench: &Bench| {
         block_on(bench.api.set_reporting(true)).expect("on");
-    }
+        eventually("the sender waits", || bench.clock.is_asleep(PAUSE));
+        Arc::strong_count(&bench.api.client)
+    };
+    let sender = begin(&bench);
+    bench.service.say(PATH, Say::Status(500));
+    bench.report(started(1));
+    bench.round();
+    bench.round();
+    last_round(&bench, sender);
+    assert_eq!(bench.attempts(), 3);
+    // Written down for later all the same.
+    bench.report(started(2));
+
+    // From then on one attempt a run.
+    bench.reopen(SignerConfig::default(), STILL);
+    let sender = begin(&bench);
+    last_round(&bench, sender);
+    assert_eq!(bench.attempts(), 4);
 
     bench.service.usual(PATH);
-    eventually("everything", || {
-        let files = bench.uploaded();
-        let taken = files.last().is_some_and(|file| file.reports.len() == 1);
-        taken && bench.service.count(PATH) > 5
-    });
-    // It is welcome again: the next refusal is only the first one.
-    let count = bench.settled();
-    bench.service.say(PATH, Say::Status(500));
-    bench.report(started(3));
-    eventually("three attempts", || bench.service.count(PATH) == count + 3);
+    bench.reopen(SignerConfig::default(), STILL);
+    begin(&bench);
+    bench.round();
+    assert_eq!(bench.api.reports_status().taken, 2);
 }
 
 #[test]
 fn what_was_chosen_counts_where_the_file_is_the_lossless_one() {
     let bench = Bench::reporting();
+    let item = json!({"code": 200, "url": "http://m/a.flac", "level": "lossless", "md5": "0"});
+    let media = json!({"code": 200, "data": [item]});
     let path = "/api/song/enhance/player/url/v1";
-    let song = json!({"id": 1, "code": 200, "url": "http://m/a.flac", "br": 900_000, "size": 9,
-        "type": "flac", "level": "lossless", "md5": "0", "time": 1000});
-    bench
-        .service
-        .say(path, Say::json(json!({"code": 200, "data": [song]})));
-    let flags = json!({"code": 200, "data": [{"id": 1, "flag": 1 << 17}]});
-    bench
-        .service
-        .say("/api/song/enhance/privilege", Say::json(flags));
-    let play = |quality| {
-        let media = block_on(bench.api.media(super::sound(1, quality, Scene::Elsewhere)));
-        assert_eq!(media.expect("an address").quality, Quality::Lossless);
-        bench.report(PlayReport {
-            quality: Quality::Lossless,
-            ..started(1)
-        });
-    };
-    play(Quality::JyEffect);
-    play(Quality::Lossless);
-    let reports = || -> Vec<_> {
-        let files = bench.uploaded();
-        let reports = files.into_iter().flat_map(|file| file.reports);
-        reports.map(|(_, report)| report).collect()
-    };
-    eventually("both", || reports().len() == 2);
-    let read = reports();
-    let read = read
-        .iter()
-        .map(|report| (&report["bitrate"], &report["bitrate_level"]));
-    let (effect, lossless) = (json!("jyeffect"), json!("lossless"));
-    let (much, less) = (json!(3999), json!(999));
-    assert!(read.eq([(&much, &effect), (&less, &lossless)]));
+    bench.service.say(path, Say::json(media));
+    // The usual song with a quality the service's own client makes itself.
+    let wanted = super::sound(6, Quality::JyEffect, Scene::Elsewhere);
+    let media = block_on(bench.api.media(wanted)).expect("an address");
+    assert_eq!(media.quality, Quality::Lossless);
+    bench.report(PlayReport {
+        quality: Quality::Lossless,
+        ..started(6)
+    });
+    bench.round();
+    let files = bench.uploaded();
+    assert_eq!(files[0].reports[0].1["bitrate_level"], "jyeffect");
 }

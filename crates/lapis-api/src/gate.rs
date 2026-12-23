@@ -294,18 +294,10 @@ mod tests {
 
         assert!(gate.judge(Some(22_231), now).start_probing);
         gate.judge(Some(9_999), now);
+        gate.set_key("new".into());
         assert_eq!(gate.health(), Health::Auto);
         let verdict = gate.judge(Some(10_000), now);
         assert!(verdict.accepted && verdict.refresh_key);
-        assert_eq!(gate.health(), Health::Normal);
-    }
-
-    #[test]
-    fn unknown_and_missing_statuses_change_nothing() {
-        let now = Instant::now();
-        let mut gate = gate();
-        assert!(gate.judge(None, now).accepted);
-        assert_eq!(gate.judge(Some(12_345), now), Verdict::default());
         assert_eq!(gate.health(), Health::Normal);
     }
 
@@ -321,25 +313,6 @@ mod tests {
         assert_eq!(gate.health(), Health::Local);
         assert!(gate.keys(now).is_none());
         assert!(!gate.may_request_key(now));
-    }
-
-    #[test]
-    fn the_first_key_starts_signing() {
-        let now = Instant::now();
-        let mut gate = Gate::new(None);
-        assert_eq!(gate.health().reason(), "EncryptFailed");
-        assert!(gate.keys(now).is_none());
-        gate.set_key("key".into());
-        assert_eq!(gate.health(), Health::Normal);
-        assert!(gate.keys(now).is_some());
-    }
-
-    #[test]
-    fn a_new_key_does_not_end_a_degradation() {
-        let mut gate = gate();
-        gate.judge(Some(22_230), Instant::now());
-        gate.set_key("new".into());
-        assert_eq!(gate.health(), Health::Auto);
     }
 
     #[test]

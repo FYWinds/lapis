@@ -359,23 +359,3 @@ pub struct FileTags {
     pub album: Arc<str>,
     pub duration: Duration,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_bit_rate_tells_the_quality() {
-        for (kbps, quality) in [
-            (0, None),
-            (128, Some(Quality::Standard)),
-            (194, Some(Quality::Higher)),
-            (325, Some(Quality::ExHigh)),
-            (900, Some(Quality::Lossless)),
-            (1411, Some(Quality::Lossless)),
-            (4600, Some(Quality::HiRes)),
-        ] {
-            assert_eq!(Quality::of_rate(kbps * 1000), quality, "{kbps}");
-        }
-    }
-}

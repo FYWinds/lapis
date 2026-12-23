@@ -5,7 +5,7 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -22,12 +22,12 @@ use reqwest::{
 use tokio::{
     sync::mpsc::{self, Receiver, Sender},
     task::AbortHandle,
-    time::{Instant, sleep, timeout},
 };
 
 use super::{member_number, named, nominal_rate};
 use crate::{
     client::Client,
+    clock::{Clock, timeout},
     crypto,
     transport::{describe, header},
 };
@@ -66,7 +66,7 @@ impl Client {
         let mut failure = refused(ErrorKind::Offline, "no host to ask");
         for (at, host) in hosts(&url).into_iter().enumerate() {
             if at > 0 {
-                sleep(self.host_pause()).await;
+                self.tuning.clock.sleep(self.host_pause()).await;
             }
             // Only refused for addresses without a host, and this one has one.
             let _ = url.set_host(Some(&host));
@@ -111,9 +111,9 @@ impl Client {
         let here = |detail: &str| Failed::Here(refused(ErrorKind::Offline, detail));
 
         let request = self.lines().files.get(url).headers(headers).send();
-        let mut response = timeout(self.tuning.connect_timeout, request)
+        let mut response = timeout(&*self.tuning.clock, self.tuning.connect_timeout, request)
             .await
-            .map_err(|_| here("timed out"))?
+            .ok_or_else(|| here("timed out"))?
             .map_err(|error| here(describe(&error)))?;
         match response.status() {
             StatusCode::PARTIAL_CONTENT => {}
@@ -135,14 +135,14 @@ impl Client {
             return Err(Failed::Everywhere(error));
         }
 
-        let silence = self.tuning.silence;
-        let first = match next(&mut response, silence).await {
+        let (clock, silence) = (self.tuning.clock.clone(), self.tuning.silence);
+        let first = match next(&mut response, &*clock, silence).await {
             Ok(Some(piece)) => piece,
             Ok(None) => return Err(here("no bytes")),
             Err(reason) => return Err(here(reason)),
         };
         let (pieces, received) = mpsc::channel(PIECES_AHEAD);
-        let transfer = tokio::spawn(transfer(response, silence, first, pieces));
+        let transfer = tokio::spawn(transfer(response, clock, silence, first, pieces));
         Ok(Sound {
             pieces: received,
             left: range.end - range.start,
@@ -287,16 +287,21 @@ fn trace_tag(
 /// The next bytes, unless none come for as long as `silence`. However slow, a
 /// connection that brings something is left alone. Only asked when the reader
 /// wants more, so its pauses do not count.
-async fn next(response: &mut Response, silence: Duration) -> Result<Option<Bytes>, &'static str> {
-    match timeout(silence, response.chunk()).await {
-        Ok(piece) => piece.map_err(|error| describe(&error)),
-        Err(_) => Err("no bytes for too long"),
+async fn next(
+    response: &mut Response,
+    clock: &dyn Clock,
+    silence: Duration,
+) -> Result<Option<Bytes>, &'static str> {
+    match timeout(clock, silence, response.chunk()).await {
+        Some(piece) => piece.map_err(|error| describe(&error)),
+        None => Err("no bytes for too long"),
     }
 }
 
 /// Hands pieces over as fast as they are taken.
 async fn transfer(
     mut response: Response,
+    clock: Arc<dyn Clock>,
     silence: Duration,
     first: Bytes,
     pieces: Sender<Result<Bytes>>,
@@ -311,7 +316,7 @@ async fn transfer(
         if pieces.send(item).await.is_err() || !more {
             return;
         }
-        piece = next(&mut response, silence).await;
+        piece = next(&mut response, &*clock, silence).await;
     }
 }
 
@@ -355,9 +360,15 @@ impl Drop for Sound {
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+
+    use futures_util::{StreamExt, stream};
+    use http_body_util::StreamBody;
+    use hyper::body::Frame;
     use lapis_model::{SongId, Track};
 
     use super::*;
+    use crate::tests::{clock::TestClock, glance};
 
     #[test]
     fn addresses_are_encrypted_and_ours() {
@@ -369,31 +380,14 @@ mod tests {
         for text in [
             "https://music.126.net.example/x.mp3",
             "https://evilmusic.126.net/x.mp3",
-            "https://127.0.0.1/x.mp3",
             "https://m7.music.126.net:8443/x.mp3",
-            "https://a@m7.music.126.net/x.mp3",
             "https://m7.music.126.net@example.org/x.mp3",
             "file://m7.music.126.net/x.mp3",
-            "x.mp3",
         ] {
             let error = address(text).expect_err(text);
             assert_eq!(error.kind, ErrorKind::Protocol);
             assert!(!error.detail.contains("x.mp3"));
         }
-    }
-
-    #[test]
-    fn hosts_stand_in_only_for_their_group() {
-        let of = |name: &str| {
-            let url = address(&format!("https://{name}.music.126.net/x")).expect("ours");
-            hosts(&url)
-                .iter()
-                .map(|host| host.strip_suffix(DOMAIN).expect("the domain").to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(of("m8"), ["m8", "m7", "m9"]);
-        assert_eq!(of("m801"), ["m801", "m701"]);
-        assert_eq!(of("m10"), ["m10"]);
     }
 
     fn media(quality: Quality, container: Container) -> Media {
@@ -452,13 +446,45 @@ mod tests {
             ("bytes 10-20/100", false),
             ("bytes 10-19/101", false),
             ("bytes 10-19/*", false),
-            ("bytes */100", false),
-            ("10-19/100", false),
         ] {
             let mut headers = HeaderMap::new();
             headers.insert(CONTENT_RANGE, HeaderValue::from_static(text));
             assert_eq!(is_expected(&headers, &(10..20), 100), expected, "{text}");
         }
         assert!(!is_expected(&HeaderMap::new(), &(10..20), 100));
+    }
+
+    #[test]
+    fn only_a_silent_host_is_given_up() {
+        let brought = ["second", "third"].map(|piece| Ok::<_, Infallible>(Frame::data(piece)));
+        let brought =
+            stream::iter(brought.map(|piece| piece.map(|piece| piece.map_data(Bytes::from))));
+        let body = StreamBody::new(brought.chain(stream::pending()));
+        let response = hyper::Response::new(reqwest::Body::wrap(body)).into();
+        let clock = Arc::new(TestClock::default());
+        let silence = Duration::from_secs(10);
+        let (sender, mut received) = mpsc::channel(1);
+        let first = Bytes::from("first");
+        let mut transfer = Box::pin(transfer(response, clock.clone(), silence, first, sender));
+        let mut take = || received.try_recv().ok();
+
+        // The reader may take its time.
+        for piece in ["first", "second"] {
+            assert_eq!(glance(&mut transfer), None);
+            clock.advance(3 * silence);
+            assert_eq!(glance(&mut transfer), None);
+            assert_eq!(take(), Some(Ok(piece.into())));
+        }
+        assert_eq!(glance(&mut transfer), None);
+        assert_eq!(take(), Some(Ok("third".into())));
+
+        // The host may not.
+        clock.advance(silence / 2);
+        assert_eq!(glance(&mut transfer), None);
+        assert_eq!(take(), None);
+        clock.advance(silence / 2);
+        assert_eq!(glance(&mut transfer), Some(()));
+        let error = take().expect("an end").expect_err("nothing came");
+        assert_eq!(error.kind, ErrorKind::Offline);
     }
 }

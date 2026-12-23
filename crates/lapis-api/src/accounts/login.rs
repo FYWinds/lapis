@@ -1,13 +1,10 @@
 //! Signing in by scanning a code with the phone.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use lapis_model::{Error, ErrorKind, LoginCode, LoginStep, Result};
 use serde::Deserialize;
-use tokio::{
-    sync::OwnedMutexGuard,
-    time::{Instant, sleep_until},
-};
+use tokio::sync::OwnedMutexGuard;
 
 use super::{ACCOUNT, AccountReply, membership, session::REFRESH_INTERVAL};
 use crate::{
@@ -84,7 +81,7 @@ impl Client {
         state.attempt = Some(Attempt {
             key: key.clone(),
             jar,
-            next: Instant::now() + self.tuning.poll_interval,
+            next: self.tuning.clock.now() + self.tuning.poll_interval,
             scanned: false,
             confirmed: None,
         });
@@ -99,7 +96,10 @@ impl Client {
         let Some((next, confirmed)) = attempt else {
             return Ok(LoginStep::Expired);
         };
-        sleep_until(next).await;
+        let clock = &self.tuning.clock;
+        clock
+            .sleep(next.saturating_duration_since(clock.now()))
+            .await;
 
         let _turn = if confirmed {
             turn
@@ -129,7 +129,7 @@ impl Client {
     async fn ask_about(self: &Arc<Self>, key: Arc<str>) -> Result<Option<LoginStep>> {
         let engine = self.start().await;
         let Some(jar) = self.of_attempt(&key, |attempt| {
-            attempt.next = Instant::now() + self.tuning.poll_interval;
+            attempt.next = self.tuning.clock.now() + self.tuning.poll_interval;
             attempt.jar.clone()
         }) else {
             return Ok(Some(LoginStep::Expired));
@@ -150,7 +150,7 @@ impl Client {
                 self.of_attempt(&key, |attempt| {
                     if !std::mem::replace(&mut attempt.scanned, true) {
                         // The service's own client starts counting anew here.
-                        attempt.next = Instant::now() + self.tuning.poll_interval;
+                        attempt.next = self.tuning.clock.now() + self.tuning.poll_interval;
                     }
                 });
                 LoginStep::Scanned {
@@ -188,7 +188,7 @@ impl Client {
         let now = cookies::now();
         let Some(mut jar) = self
             .of_attempt(&key, |attempt| {
-                attempt.next = Instant::now() + self.tuning.poll_interval;
+                attempt.next = self.tuning.clock.now() + self.tuning.poll_interval;
                 let lines = attempt.confirmed.as_ref()?;
                 let mut jar = attempt.jar.clone();
                 jar.absorb(lines.iter().map(String::as_str), now);
@@ -212,7 +212,9 @@ impl Client {
         jar.remove(VISITOR);
         let request = membership::request(&account.user);
         let answer = self.exchange(&engine, &request, Some(&jar));
-        if let Some(membership) = membership::read(answer, self.tuning.membership_limit).await {
+        if let Some(membership) =
+            membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await
+        {
             account.membership = membership;
         }
 

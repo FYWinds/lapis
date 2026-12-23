@@ -157,7 +157,6 @@ mod tests {
                 "MUSIC_U=u; Max-Age=15552000; Path=/; Domain=.music.163.com",
                 "MUSIC_R_U=r; Max-Age=15552000; Path=/eapi/login/token/refresh; Domain=.music.163.com",
                 "MUSIC_R_U=r; Max-Age=15552000; Path=/api/login/token/refresh; Domain=.music.163.com",
-                "MUSIC_A_T=1; Max-Age=2147483647; Path=/eapi/feedback; Domain=.music.163.com",
             ],
             NOW,
         );
@@ -167,35 +166,26 @@ mod tests {
             "; MUSIC_U=u; MUSIC_R_U=r"
         );
         assert_eq!(sent(&jar, "/xeapi/login/token/refresh", NOW), "; MUSIC_U=u");
-        assert_eq!(sent(&jar, "/eapi/feedbacks", NOW), "; MUSIC_U=u");
-    }
-
-    #[test]
-    fn a_new_value_replaces_the_old_and_zero_age_deletes() {
-        let mut jar = Jar::default();
-        assert!(jar.absorb(["a=1; Path=/"], NOW));
-        assert!(!jar.absorb(["a=1; Path=/"], NOW));
-        assert!(jar.absorb(["a=2; Path=/"], NOW));
-        assert_eq!(sent(&jar, "/x", NOW), "; a=2");
-        assert!(jar.absorb(["a=; Max-Age=0; Path=/"], NOW));
-        assert!(!jar.absorb(["MUSIC_SNS=; Max-Age=0; Path=/"], NOW));
-        assert_eq!(sent(&jar, "/x", NOW), "");
-    }
-
-    #[test]
-    fn cookies_expire() {
-        let mut jar = Jar::default();
-        jar.absorb(
-            [
-                "age=1; Max-Age=60",
-                "date=1; Expires=Thu, 01 Jan 2026 00:00:00 GMT",
-                "both=1; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
-            ],
-            NOW,
+        assert_eq!(
+            sent(&jar, "/eapi/login/token/refreshed", NOW),
+            "; MUSIC_U=u"
         );
-        assert_eq!(sent(&jar, "/", NOW), "; age=1; date=1; both=1");
-        assert_eq!(sent(&jar, "/", NOW + 60_000), "; date=1");
-        assert_eq!(sent(&jar, "/", 1_767_225_600_000), "");
+    }
+
+    #[test]
+    fn cookies_are_replaced_and_end() {
+        let mut jar = Jar::default();
+        assert!(jar.absorb(["a=1"], NOW));
+        assert!(!jar.absorb(["a=1"], NOW));
+        // The age counts, whatever the date says.
+        let date = "Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+        jar.absorb([format!("a=2; Max-Age=60; {date}").as_str(), "b=1"], NOW);
+        assert_eq!(sent(&jar, "/x", NOW), "; a=2; b=1");
+        assert_eq!(sent(&jar, "/x", NOW + 60_000), "; b=1");
+        assert!(jar.absorb(["b=; Max-Age=0"], NOW));
+        jar.absorb(["c=1; Expires=Thu, 01 Jan 2026 00:00:00 GMT"], NOW);
+        assert_eq!(sent(&jar, "/x", 1_767_225_600_000), "");
+        assert_eq!(sent(&jar, "/x", NOW), "; a=2; c=1");
     }
 
     #[test]

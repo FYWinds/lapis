@@ -3,21 +3,21 @@
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
-    path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     thread,
     time::Duration,
 };
 
 use lapis_model::{Catalog, EpisodeId, ErrorKind, PlayReport, Reporting, SongId, Sound, Track};
 
-use super::{
-    Bench, audio, block_on, config, eventually,
-    reports::started,
-    server::{Listener, Service},
-    tuning,
+use super::{Bench, PAUSE, audio, block_on, eventually, reports::started, server::Listener, tell};
+use crate::{
+    Connection, Proxy, ProxyProtocol, ProxyServer, client::Client, params::Params,
+    transport::Request,
 };
-use crate::{Api, Connection, Proxy, ProxyProtocol, ProxyServer, client::Tuning};
 
 const USER: &str = "somebody";
 const PASSWORD: &str = "p:@/ss";
@@ -27,6 +27,8 @@ struct Relay {
     port: u16,
     /// Where it was asked to go.
     seen: Arc<Mutex<Vec<String>>>,
+    /// How many connections it has said nothing on.
+    hanging: Arc<AtomicUsize>,
 }
 
 impl Relay {
@@ -39,16 +41,26 @@ impl Relay {
         let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = socket.local_addr().expect("an address").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
-        let log = seen.clone();
+        let hanging = Arc::new(AtomicUsize::new(0));
+        let (log, taken) = (seen.clone(), hanging.clone());
         thread::spawn(move || {
             let mut connections = socket.incoming().flatten();
-            let _silent: Vec<_> = connections.by_ref().take(silent).collect();
+            let mut hanging = Vec::new();
+            for stream in connections.by_ref().take(silent) {
+                hanging.push(stream);
+                taken.store(hanging.len(), Relaxed);
+                tell();
+            }
             for stream in connections {
                 let log = log.clone();
                 thread::spawn(move || relay(stream, &log));
             }
         });
-        Self { port, seen }
+        Self {
+            port,
+            seen,
+            hanging,
+        }
     }
 
     fn proxy(&self, protocol: ProxyProtocol, password: &str) -> Proxy {
@@ -182,7 +194,8 @@ fn everything_goes_through_the_proxy_that_is_set() {
 
         let sent = reports();
         block_on(bench.api.report(started(1))).expect("written down");
-        eventually("the report", || reports() > sent);
+        bench.round();
+        assert_eq!(reports(), sent + 1);
         assert!(relay.asked().contains(&service));
 
         // Without the right login there is no way out, and none around it.
@@ -198,108 +211,59 @@ fn everything_goes_through_the_proxy_that_is_set() {
     bench.api.set_proxy(Proxy::None).expect("set");
     songs().expect("songs");
     assert!(relay.asked().is_empty());
-    let nobody = ProxyServer::new(ProxyProtocol::Socks5, "127.0.0.1", 1, None, None);
-    let nobody = Proxy::Custom(nobody.expect("a proxy"));
-    let error = block_on(bench.api.try_proxy(nobody)).expect_err("nobody there");
-    assert_eq!(error.kind, ErrorKind::Offline);
-}
-
-/// Enough for a connection on a busy machine.
-const CONNECT: Duration = Duration::from_secs(1);
-
-/// With little time for connections.
-fn impatient(tuning: Tuning, dir: &Path) -> Api {
-    let tuning = Tuning {
-        connect_timeout: CONNECT,
-        logs_connect: CONNECT,
-        ..tuning
-    };
-    let api = Api::with_tuning(config(dir), tuning).expect("an API");
-    block_on(api.set_reporting(true)).expect("on");
-    api
 }
 
 #[test]
 fn a_report_gets_through_when_the_first_connections_hang() {
     // It hangs behind the first step of connecting, where the encryption would.
-    let gets_through = |protocol| {
-        let dir = tempfile::tempdir().expect("a directory");
-        let service = Service::start();
-        let api = impatient(tuning(&service.base), dir.path());
+    let limit = Duration::from_secs(5);
+    for protocol in [ProxyProtocol::Http, ProxyProtocol::Socks5] {
+        let bench = Bench::tuned(|tuning| tuning.logs_connect = limit);
+        block_on(bench.api.set_reporting(true)).expect("on");
         // The device registers now, so that this does not use up the
         // connections that hang.
-        block_on(api.songs(vec![SongId(1)])).expect("songs");
+        block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
         let relay = Relay::after_silence(3);
-        api.set_proxy(relay.proxy(protocol, PASSWORD)).expect("set");
-        block_on(api.report(PlayReport {
+        let proxy = relay.proxy(protocol, PASSWORD);
+        bench.api.set_proxy(proxy).expect("set");
+        bench.report(PlayReport {
             track: Track::Episode(EpisodeId(1)),
             ..started(1)
-        }))
-        .expect("written down");
-        eventually("the report", || api.reports_status().taken == 1);
-        assert_eq!(service.count("/api/clientlog/encrypt/upload"), 1);
-        assert_eq!(api.reports_status().failures, 0);
-    };
-    thread::scope(|both| {
-        for protocol in [ProxyProtocol::Http, ProxyProtocol::Socks5] {
-            both.spawn(move || gets_through(protocol));
+        });
+        bench.clock.pass(PAUSE);
+        for connection in 1..=3 {
+            let hangs = || relay.hanging.load(Relaxed) == connection;
+            eventually("a connection hangs", hangs);
+            bench.clock.pass(limit);
+        }
+        bench.round_ends();
+        assert_eq!(bench.service.count("/api/clientlog/encrypt/upload"), 1);
+        let status = bench.api.reports_status();
+        assert_eq!((status.taken, status.failures), (1, 0));
+    }
+}
+
+#[test]
+fn encryption_that_does_not_start_is_no_connection() {
+    let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = socket.local_addr().expect("an address");
+    let taken = Arc::new(AtomicUsize::new(0));
+    let count = taken.clone();
+    // Ends every connection before a word is said.
+    thread::spawn(move || {
+        for stream in socket.incoming().flatten() {
+            count.fetch_add(1, Relaxed);
+            drop(stream);
         }
     });
-}
-
-/// Takes connections and never says a word.
-struct Mute {
-    base: String,
-    taken: Arc<Mutex<Vec<TcpStream>>>,
-}
-
-impl Mute {
-    fn start() -> Self {
-        let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let base = format!("https://{}", socket.local_addr().expect("an address"));
-        let taken = Arc::new(Mutex::new(Vec::new()));
-        let held = taken.clone();
-        thread::spawn(move || {
-            for stream in socket.incoming().flatten() {
-                held.lock().expect("no panic").push(stream);
-            }
-        });
-        Self { base, taken }
-    }
-
-    fn assert_taken(&self, count: usize) {
-        let taken = || self.taken.lock().expect("no panic").len();
-        eventually("the connections", || taken() >= count);
-        assert_eq!(taken(), count);
-    }
-}
-
-#[test]
-fn reports_try_encryption_that_never_starts_as_no_connection() {
-    let mute = Mute::start();
-    let dir = tempfile::tempdir().expect("a directory");
-    let service = Service::start();
-    let tuning = Tuning {
-        logs: mute.base.clone(),
-        // One round is enough.
-        report_pause: 2 * CONNECT,
-        ..tuning(&service.base)
-    };
-    let api = impatient(tuning, dir.path());
-    block_on(api.report(started(1))).expect("written down");
-    eventually("the end of the round", || {
-        api.reports_status().failures == 1
-    });
-    mute.assert_taken(4);
-}
-
-#[test]
-fn encryption_that_never_starts_is_no_connection() {
+    let bench = Bench::tuned(|tuning| tuning.base = format!("https://{address}"));
     // Also a change can be tried again then.
-    let mute = Mute::start();
-    let dir = tempfile::tempdir().expect("a directory");
-    let api = impatient(tuning(&mute.base), dir.path());
-    let error = block_on(api.songs(vec![SongId(1)])).expect_err("nobody answers");
+    let request = Request::new("/api/thing", Params::default()).once();
+    let answer = bench.api.run(async move |client: Arc<Client>| {
+        let engine = client.start().await;
+        client.send(&engine, &request).await.map(drop)
+    });
+    let error = block_on(answer).expect_err("nobody answers");
     assert_eq!(error.kind, ErrorKind::Offline);
-    mute.assert_taken(3);
+    assert_eq!(taken.load(Relaxed), 3);
 }

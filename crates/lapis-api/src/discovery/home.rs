@@ -11,7 +11,7 @@ use lapis_model::{
     HomeSection, PlaylistCard, PlaylistId, Result, Song,
 };
 use serde::{Deserialize, Serialize};
-use tokio::{sync::oneshot, time::sleep};
+use tokio::sync::oneshot;
 
 use crate::{
     client::Client,
@@ -379,7 +379,7 @@ impl Client {
     }
 
     async fn answer_waiting(self: Arc<Self>) {
-        sleep(self.tuning.gathering).await;
+        self.tuning.clock.sleep(self.tuning.gathering).await;
         let list = std::mem::take(&mut *self.home.list());
         let codes: Vec<_> = list.iter().map(|asked| asked.code).collect();
         let mut blocks = self.blocks(&codes).await;

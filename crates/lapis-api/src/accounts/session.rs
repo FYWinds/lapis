@@ -9,10 +9,10 @@ use std::{
 
 use lapis_model::{Result, SessionEnd, SessionEndCause};
 use serde::Deserialize;
-use tokio::time::{sleep, timeout};
 
 use crate::{
     client::{Client, Engine, Epoch},
+    clock::timeout,
     cookies::Jar,
     params::Params,
     refusal,
@@ -86,7 +86,7 @@ impl Client {
     async fn check_sign_in(self: &Arc<Self>, watch: &mut SignInWatch, epoch: Epoch) {
         if watch
             .valid_until
-            .is_some_and(|until| Instant::now() < until)
+            .is_some_and(|until| self.tuning.clock.now() < until)
         {
             return;
         }
@@ -107,7 +107,7 @@ impl Client {
             Some(action) => {
                 watch.failures = 0;
                 match action {
-                    1 => watch.valid_until = Some(Instant::now() + CHECK_VALID),
+                    1 => watch.valid_until = Some(self.tuning.clock.now() + CHECK_VALID),
                     2 => self.end_sign_in(SessionEndCause::Removed, verdict),
                     _ => {}
                 }
@@ -140,8 +140,8 @@ impl Client {
         }
         let soon = watch
             .visitor_refused
-            .replace(Instant::now())
-            .is_some_and(|last| last.elapsed() < VISITOR_WINDOW);
+            .replace(self.tuning.clock.now())
+            .is_some_and(|last| self.tuning.clock.now() - last < VISITOR_WINDOW);
         watch.visitor_streak = if soon { watch.visitor_streak + 1 } else { 1 };
         if watch.visitor_streak >= VISITOR_LIMIT {
             return;
@@ -174,7 +174,8 @@ impl Client {
         let task = tokio::spawn(async move {
             let mut wait = first;
             loop {
-                sleep(wait + client.tuning.refresh_delay).await;
+                let wait_for = wait + client.tuning.refresh_delay;
+                client.tuning.clock.sleep(wait_for).await;
                 if client.state().account().is_none() {
                     return;
                 }
@@ -209,10 +210,10 @@ impl Client {
         tokio::spawn(async move {
             let request = Request::new("/api/logout", Params::default()).once();
             let told = client.exchange(&engine, &request, Some(&jar));
-            match timeout(GOODBYE, told).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => log::warn!("the service does not know of the end: {error}"),
-                Err(_) => log::warn!("the service does not know of the end: no answer in time"),
+            match timeout(&*client.tuning.clock, GOODBYE, told).await {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => log::warn!("the service does not know of the end: {error}"),
+                None => log::warn!("the service does not know of the end: no answer in time"),
             }
         });
     }

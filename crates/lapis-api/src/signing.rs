@@ -4,7 +4,7 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use lapis_disk::{Signal, Watch};
@@ -12,10 +12,7 @@ use lapis_model::{Error, ErrorKind, Result};
 use lapis_signer_api::{KeyRequestIn, KeyRequestType, OpenKeyResponseIn, SealRequestIn};
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
-use tokio::{
-    sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard},
-    time::sleep,
-};
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 
 use crate::{
     client::{Client, Engine},
@@ -313,7 +310,7 @@ impl Client {
         };
         let key_blob = {
             let mut gate = signing.gate();
-            if !gate.may_request_key(Instant::now()) {
+            if !gate.may_request_key(self.tuning.clock.now()) {
                 return Ok(());
             }
             gate.key().map(str::to_owned)
@@ -393,7 +390,9 @@ impl Client {
                 Route::Unsigned => false,
                 Route::Signed => true,
             };
-            wanted.then(|| gate.keys(Instant::now())).flatten()?
+            wanted
+                .then(|| gate.keys(self.tuning.clock.now()))
+                .flatten()?
         };
         let input = SealRequestIn {
             query: params.query(extras),
@@ -438,7 +437,7 @@ impl Client {
             if let (Some(key), Some(id)) = (text("x-encr-sskey"), text("x-encr-ssid")) {
                 gate.set_session(key, id);
             }
-            gate.judge(status, Instant::now())
+            gate.judge(status, self.tuning.clock.now())
         };
         if !verdict.accepted {
             log::warn!("a signed request was turned down: status {status:?}");
@@ -464,7 +463,7 @@ impl Client {
             };
             let mut interval = PROBE_FIRST;
             loop {
-                sleep(interval).await;
+                client.tuning.clock.sleep(interval).await;
                 if !degraded() {
                     return;
                 }

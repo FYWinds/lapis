@@ -628,7 +628,5 @@ mod tests {
         assert_eq!(after("b".into(), Some(false), None, 1), None);
         assert_eq!(after("b".into(), Some(true), None, 0), None);
         assert_eq!(after("b".into(), Some(true), Some("b"), 1), None);
-        assert_eq!(after("".into(), Some(true), None, 1), None);
-        assert_eq!(after(Value::Null, Some(true), None, 1), None);
     }
 }

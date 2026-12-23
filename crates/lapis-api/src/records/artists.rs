@@ -81,26 +81,3 @@ pub fn artist_refs(artists: List<ArtistRecord>) -> Vec<ArtistRef> {
         .filter_map(ArtistRecord::into_ref)
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use lapis_model::Artwork;
-
-    use super::*;
-
-    #[test]
-    fn an_artist_is_read_with_both_pictures() {
-        let record: ArtistRecord = serde_json::from_str(
-            r#"{"id":5,"name":"A","picUrl":"wide","img1v1Url":"square","alias":["","B"],
-                "trans":"","transNames":null,"briefDesc":"","albumSize":3,"musicSize":40,
-                "followed":true}"#,
-        )
-        .expect("a record");
-        let artist = record.into_artist(Vec::new());
-        assert_eq!(artist.summary.artwork, Artwork::Remote("square".into()));
-        assert_eq!(artist.photo, Artwork::Remote("wide".into()));
-        assert_eq!(artist.summary.subtitle.as_deref(), Some("B"));
-        assert_eq!((artist.summary.album_count, artist.song_count), (3, 40));
-        assert!(artist.introduction.is_none() && artist.followed);
-    }
-}

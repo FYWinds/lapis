@@ -5,6 +5,7 @@ use std::{
     error::Error,
     io,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
     time::Duration,
 };
@@ -27,10 +28,12 @@ use hyper_util::{
     rt::TokioExecutor,
 };
 use native_tls::TlsConnector;
-use tokio::time::timeout;
 use tower_service::Service;
 
-use crate::client::Tuning;
+use crate::{
+    client::Tuning,
+    clock::{Clock, timeout},
+};
 
 /// Connections that were not made before a request is given up. The host lets
 /// many of them hang halfway, while the next one is there at once.
@@ -41,6 +44,7 @@ type Over<T> = Client<Limited<HttpsConnector<T>>, Full<Bytes>>;
 /// To one host only: the way there is chosen once.
 pub struct Post {
     way: Way,
+    clock: Arc<dyn Clock>,
     /// For a connection and an answer.
     patience: Duration,
 }
@@ -58,6 +62,7 @@ enum Way {
 #[derive(Clone)]
 struct Limited<C> {
     connector: C,
+    clock: Arc<dyn Clock>,
     limit: Duration,
 }
 
@@ -76,8 +81,12 @@ where
     }
 
     fn call(&mut self, to: Uri) -> Self::Future {
-        let connection = timeout(self.limit, self.connector.call(to));
-        Box::pin(async { connection.await?.map_err(Into::into) })
+        let (clock, limit) = (self.clock.clone(), self.limit);
+        let connection = self.connector.call(to);
+        Box::pin(async move {
+            let connected = timeout(&*clock, limit, connection).await;
+            connected.ok_or("timed out")?.map_err(Into::into)
+        })
     }
 }
 
@@ -95,6 +104,7 @@ impl Post {
         let way = match proxies.intercept(&host) {
             None => Way::Straight(client.build(Limited {
                 connector: (http, tls.into()).into(),
+                clock: tuning.clock.clone(),
                 limit,
             })),
             Some(proxy) => {
@@ -107,6 +117,7 @@ impl Post {
                         }
                         Way::Tunnel(client.build(Limited {
                             connector: (tunnel, tls.into()).into(),
+                            clock: tuning.clock.clone(),
                             limit,
                         }))
                     }
@@ -119,6 +130,7 @@ impl Post {
                         }
                         Way::Socks(client.build(Limited {
                             connector: (socks, tls.into()).into(),
+                            clock: tuning.clock.clone(),
                             limit,
                         }))
                     }
@@ -128,6 +140,7 @@ impl Post {
         };
         Ok(Self {
             way,
+            clock: tuning.clock.clone(),
             patience: limit + tuning.read_timeout,
         })
     }
@@ -147,6 +160,7 @@ impl Post {
         *request.uri_mut() = url.parse().map_err(|_| "not an address")?;
         *request.headers_mut() = headers;
 
+        let clock = &*self.clock;
         let mut connections = 1;
         let answer: Response<Incoming> = loop {
             let request = request.clone();
@@ -158,7 +172,10 @@ impl Post {
                     Way::Closed => return Err("no way through this kind of proxy"),
                 })
             };
-            match timeout(self.patience, answer).await.map_err(|_| SILENT)?? {
+            match timeout(clock, self.patience, answer)
+                .await
+                .ok_or(SILENT)??
+            {
                 Ok(answer) => break answer,
                 Err(error) if !error.is_connect() => return Err(BROKE),
                 Err(_) if connections == CONNECTIONS => return Err("cannot connect"),
@@ -167,9 +184,9 @@ impl Post {
             }
         };
         let status = answer.status().as_u16();
-        let body = timeout(self.patience, answer.into_body().collect())
+        let body = timeout(clock, self.patience, answer.into_body().collect())
             .await
-            .map_err(|_| SILENT)?
+            .ok_or(SILENT)?
             .map_err(|_| BROKE)?;
         Ok((status, body.to_bytes()))
     }

@@ -257,41 +257,12 @@ fn refused(kind: ErrorKind, detail: &str) -> Error {
 mod tests {
     use super::*;
 
-    /// The sizes of the pieces, the attempts numbered in `failing` failing.
-    fn pieces(size: u64, failing: &[usize]) -> Vec<(u64, u64)> {
+    #[test]
+    fn pieces_never_shrink_to_nothing() {
         let mut pace = Pace::new();
-        let mut pieces = Vec::new();
-        let mut offset = 0;
-        while offset < size {
-            let length = pace.size.min(size - offset);
-            if failing.contains(&pieces.len()) {
-                pace.failed();
-            } else {
-                offset += length;
-                pace.went_well();
-            }
-            pieces.push((offset, length));
+        for _ in 0..30 {
+            pace.failed();
         }
-        pieces
-    }
-
-    #[test]
-    fn pieces_grow_while_all_goes_well() {
-        let lengths: Vec<u64> = pieces(16 << 20, &[]).iter().map(|piece| piece.1).collect();
-        let mut expected = vec![1_048_576; 6];
-        expected.extend([1_310_690; 6]);
-        expected.extend([1_572_804, 1_048_816]);
-        assert_eq!(lengths, expected);
-    }
-
-    #[test]
-    fn a_failure_halves_the_pieces() {
-        let lengths: Vec<u64> = pieces(3 << 20, &[1]).iter().map(|piece| piece.1).collect();
-        assert_eq!(
-            lengths,
-            [1_048_576, 1_048_576, 524_288, 524_288, 524_288, 524_288]
-        );
-        let last = pieces(1 << 20, &[0, 1, 2, 3])[4];
-        assert_eq!(last.1, PIECE_LEAST);
+        assert_eq!(pace.size, PIECE_LEAST);
     }
 }

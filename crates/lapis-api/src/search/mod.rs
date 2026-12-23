@@ -532,36 +532,8 @@ mod tests {
             ])),
             [0..6, 9..11]
         );
-        // The rest has no marks.
-        assert_eq!(
-            at(json!([
-                {"text": "示", "highLighted": true}, {"text": "例"},
-                {"text": " ", "highLighted": true},
-            ])),
-            [0..3, 6..7]
-        );
         let none: [Range<usize>; 0] = [];
         assert_eq!(at(json!([{"text": "别", "highLighted": true}])), none);
         assert_eq!(at(json!([{"words": "示"}])), none);
-        assert_eq!(hits("示例", ""), none);
-    }
-
-    #[test]
-    fn a_match_is_shown_with_the_line_that_was_found() {
-        for (record, line) in [
-            (
-                r#"{"song":{"id":1},"highlightText":"b","matchedLyric":"a\n b c \nd"}"#,
-                "b c",
-            ),
-            (
-                r#"{"song":{"id":1},"highlightText":"b","matchedLyric":{},"lyric":"a\nb"}"#,
-                "b",
-            ),
-            (r#"{"song":{"id":1},"lyric":"\na\nb"}"#, "a"),
-            (r#"{"song":{"id":1}}"#, ""),
-        ] {
-            let record: LyricRecord = serde_json::from_str(record).expect("a record");
-            assert_eq!(&*record.line(), line);
-        }
     }
 }

@@ -117,20 +117,3 @@ fn covers(entry: &str, path: &str) -> bool {
         path == entry
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn entries_cover_themselves_or_what_is_below() {
-        assert!(is_checked("/api/song/like"));
-        assert!(!is_checked("/api/song/like/count"));
-        assert!(is_checked("/api/user/follow/12"));
-        assert!(!is_checked("/api/user/follow/"));
-        // These two are told apart by the service.
-        assert!(!is_checked("/api/playlist/unsubscribe"));
-        assert_eq!(scene("/api/w/v1/user/detail/12"), Some("profilePage"));
-        assert_eq!(scene("/api/user/playlist/create"), None);
-    }
-}

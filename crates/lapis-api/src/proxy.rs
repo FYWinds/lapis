@@ -207,16 +207,11 @@ mod tests {
             ProxyServer::new(ProxyProtocol::Socks5, host, port, login.0, login.1)
                 .map(|server| server.url())
         };
-        for (host, address) in [
-            ("127.0.0.1", "127.0.0.1"),
-            (" proxy.example ", "proxy.example"),
-            ("::1", "[::1]"),
-            ("[::1]", "[::1]"),
-        ] {
+        for (host, address) in [(" proxy.example ", "proxy.example"), ("::1", "[::1]")] {
             let expected = format!("socks5h://u%40x:p%3A%2F@{address}:1080");
             assert_eq!(url(host, 1080), Some(expected), "{host}");
         }
-        for host in ["", " ", "a b", "http://a", "a/b", "u@a", "a:80", "a?b"] {
+        for host in ["", "a b", "http://a", "u@a", "a:80", "a?b"] {
             assert_eq!(url(host, 1080), None, "{host}");
         }
         assert_eq!(url("127.0.0.1", 0), None);

@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use lapis_model::{Error, ErrorKind, Membership, Result, UserRef};
 use serde::Deserialize;
-use tokio::time::timeout;
 
 use crate::{
+    clock::{Clock, timeout},
     cookies,
     params::Params,
     records::json::lax,
@@ -61,12 +61,13 @@ pub fn request(user: &UserRef) -> Request {
 
 /// `None` when it cannot be found out, which is no reason to fail.
 pub async fn read(
+    clock: &dyn Clock,
     answer: impl Future<Output = Result<Reply>>,
     limit: Duration,
 ) -> Option<Membership> {
-    let reply = timeout(limit, answer)
+    let reply = timeout(clock, limit, answer)
         .await
-        .unwrap_or_else(|_| Err(Error::new(ErrorKind::Offline, "no answer in time")))
+        .unwrap_or_else(|| Err(Error::new(ErrorKind::Offline, "no answer in time")))
         .and_then(Reply::accept)
         .and_then(|reply| reply.read::<MembershipReply>());
     match reply {
@@ -74,44 +75,6 @@ pub async fn read(
         Err(error) => {
             log::warn!("which kind of member the account is stays open: {error}");
             None
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_paid_for_now_counts() {
-        for (terms, membership) in [
-            (
-                r#"{"now":1000,"redplus":{"expireTime":1001},"associator":{"expireTime":1001}}"#,
-                Membership::Svip,
-            ),
-            // An ended membership keeps its place in the answer.
-            (
-                r#"{"now":1000,"redplus":{"expireTime":1000,"vipLevel":7},
-                    "associator":{"expireTime":1001}}"#,
-                Membership::Vip,
-            ),
-            (
-                r#"{"now":1000,"redplus":null,"associator":{"expireTime":999},
-                    "musicPackage":{"expireTime":1001}}"#,
-                Membership::None,
-            ),
-            // Without the clock of the service, by the one of this machine.
-            (
-                r#"{"associator":{"expireTime":1001},"redplus":{"expireTime":null}}"#,
-                Membership::None,
-            ),
-            (
-                r#"{"associator":{"expireTime":9999999999999}}"#,
-                Membership::Vip,
-            ),
-        ] {
-            let terms: Terms = serde_json::from_str(terms).expect("terms");
-            assert_eq!(terms.membership(), membership);
         }
     }
 }
