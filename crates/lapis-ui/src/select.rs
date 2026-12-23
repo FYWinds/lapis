@@ -375,7 +375,7 @@ impl RenderOnce for Select {
                                 .flex_none()
                                 .whitespace_nowrap()
                                 .text_size(theme.text_small)
-                                .text_color(theme.text_tertiary)
+                                .text_color(theme.text_on_glass)
                                 .child(detail)
                         }))
                         .child(div().flex_none().size(px(14.)).when(chosen, |mark| {

@@ -550,7 +550,7 @@ impl Render for Dialogs {
                 };
                 let hint = div()
                     .text_size(theme.text_small)
-                    .text_color(theme.text_tertiary)
+                    .text_color(theme.text_secondary)
                     .child(dialogs::private_hint());
                 let part = || div().flex().flex_col().gap(px(6.));
                 let secret = cx.listener(|this, chosen: &bool, _, cx| {

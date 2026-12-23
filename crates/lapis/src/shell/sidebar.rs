@@ -455,7 +455,7 @@ impl Sidebar {
             .items_center()
             .text_size(theme.text_caption)
             .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_tertiary)
+            .text_color(theme.text_secondary)
             .child(text)
     }
 
@@ -609,7 +609,7 @@ impl Sidebar {
             .pb(px(8.))
             .text_size(theme.text_caption)
             .line_height(gpui::relative(1.5))
-            .text_color(theme.text_tertiary)
+            .text_color(theme.text_secondary)
             .child(text::edit_hint())
             .children(restore.map(|restore| div().flex().ml(px(-4.)).child(restore)));
         below.push(note.into_any_element());
@@ -880,7 +880,7 @@ impl Render for Sidebar {
                 .items_center()
                 .text_size(theme.text_caption)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_tertiary)
+                .text_color(theme.text_secondary)
                 .child("开发构建");
             sidebar.child(
                 div()

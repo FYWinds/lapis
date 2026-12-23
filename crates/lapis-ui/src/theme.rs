@@ -319,7 +319,7 @@ impl Theme {
             mode,
             appearance,
             scheme,
-            glass: GlassTheme::new(appearance, window),
+            glass: GlassTheme::new(appearance),
             ink,
             text_scale,
             dense_rows,
@@ -342,7 +342,7 @@ impl Theme {
             text: pick(0xf3f3f6, 0x18181c),
             text_secondary: hsla(240. / 360., 0.06, if dark { 0.70 } else { 0.36 }, 1.),
             text_tertiary: hsla(240. / 360., 0.05, if dark { 0.48 } else { 0.56 }, 1.),
-            text_on_glass: hsla(240. / 360., 0.06, if dark { 0.80 } else { 0.28 }, 1.),
+            text_on_glass: hsla(240. / 360., 0.06, if dark { 0.86 } else { 0.28 }, 1.),
 
             accent,
             accent_hover: mixed(1., 0.12),
@@ -487,7 +487,6 @@ impl Theme {
             accent_pressed accent_soft on_accent logo on_logo danger success gold
         }
         mixed.glass = GlassTheme::mix(&from.glass, &to.glass, amount);
-        mixed.glass.window = mixed.window;
         mixed
     }
 
@@ -732,7 +731,7 @@ fn go_on_fading(window: &mut Window, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
+pub(crate) fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
     let (from, to) = (Rgba::from(from), Rgba::from(to));
     let mix = |from: f32, to: f32| from + (to - from) * amount;
     Rgba {
