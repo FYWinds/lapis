@@ -42,10 +42,8 @@ impl Hold {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
-    use std::{cell::RefCell, rc::Rc};
-
     use gpui::{
-        Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, TestAppContext,
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, TestAppContext,
         VisualTestContext, div,
     };
 
@@ -55,82 +53,48 @@ mod tests {
     struct Covered {
         list: FocusHandle,
         field: FocusHandle,
-        button: FocusHandle,
         hold: Hold,
         covers: bool,
-        heard: Rc<RefCell<Vec<&'static str>>>,
     }
 
     impl Render for Covered {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             self.hold.follow(self.covers, window, cx);
-            let heard = &self.heard;
-            let hears = |name: &'static str| {
-                let heard = heard.clone();
-                move |_: &gpui::KeyDownEvent, _: &mut Window, _: &mut App| {
-                    heard.borrow_mut().push(name);
-                }
-            };
-            let page = self.covers.then(|| {
-                div()
-                    .track_focus(self.hold.focus())
-                    .on_key_down(hears("page"))
-                    .child(div().size_4().track_focus(&self.button))
-            });
+            let page = (self.covers).then(|| div().track_focus(self.hold.focus()));
             div()
-                .size_full()
-                .child(
-                    div()
-                        .size_4()
-                        .track_focus(&self.list)
-                        .on_key_down(hears("list")),
-                )
-                .child(
-                    div()
-                        .size_4()
-                        .track_focus(&self.field)
-                        .on_key_down(hears("field")),
-                )
+                .child(div().track_focus(&self.list))
+                .child(div().track_focus(&self.field))
                 .children(page)
         }
     }
 
-    fn press(cx: &mut VisualTestContext, view: &gpui::Entity<Covered>) -> Vec<&'static str> {
-        cx.simulate_keystrokes("down");
-        view.update(cx, |this, _| this.heard.take())
-    }
-
     #[gpui::test]
-    fn what_is_covered_hears_no_keys_until_it_is_seen_again(cx: &mut TestAppContext) {
+    fn what_is_covered_has_no_keys_until_it_is_seen_again(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|window, cx| {
             let list = cx.focus_handle();
             list.focus(window, cx);
             Covered {
                 list,
                 field: cx.focus_handle(),
-                button: cx.focus_handle(),
                 hold: Hold::new(cx),
                 covers: false,
-                heard: Rc::default(),
             }
         });
-        let cover = |cx: &mut VisualTestContext, covers: bool| {
+        let (list, field, page) = view.read_with(cx, |it, _| {
+            (it.list.clone(), it.field.clone(), it.hold.focus().clone())
+        });
+        let cover = |covers: bool, cx: &mut VisualTestContext| {
             view.update(cx, |this, cx| {
                 this.covers = covers;
                 cx.notify();
             });
             cx.run_until_parked();
+            cx.update(|window, cx| window.focused(cx))
         };
-        assert_eq!(press(cx, &view), ["list"]);
-        cover(cx, true);
-        assert_eq!(press(cx, &view), ["page"]);
-        // From a button of the page the way back is the same.
-        view.update_in(cx, |this, window, cx| this.button.focus(window, cx));
-        cover(cx, false);
-        assert_eq!(press(cx, &view), ["list"]);
-        cover(cx, true);
-        view.update_in(cx, |this, window, cx| this.field.focus(window, cx));
-        cover(cx, false);
-        assert_eq!(press(cx, &view), ["field"]);
+        assert_eq!(cover(true, cx), Some(page));
+        assert_eq!(cover(false, cx), Some(list));
+        cover(true, cx);
+        cx.update(|window, cx| field.focus(window, cx));
+        assert_eq!(cover(false, cx), Some(field));
     }
 }

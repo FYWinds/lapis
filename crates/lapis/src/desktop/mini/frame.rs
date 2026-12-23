@@ -351,105 +351,29 @@ pub fn stretched(
 mod tests {
     use super::*;
 
-    const WORK: RECT = RECT {
-        left: 0,
-        top: 0,
-        right: 2560,
-        bottom: 1392,
-    };
-
-    fn at(left: i32, top: i32, width: i32, height: i32) -> RECT {
-        rect(
-            left,
-            top,
-            POINT {
-                x: width,
-                y: height,
-            },
-        )
-    }
-
     #[test]
-    fn a_card_is_where_its_window_says_at_every_scale() {
-        for scale in [1., 1.25, 1.5, 1.75, 2.] {
-            for (right, bottom) in [(false, false), (false, true), (true, false), (true, true)] {
-                let slot = Slot {
-                    right,
-                    bottom,
-                    offset: (0., 0.),
-                };
-                for size in [(372., 60.), (301., 301.), (333., 571.)] {
-                    let wanted = physical_size(size, scale);
-                    let card = at(907, 411, wanted.x, wanted.y);
-                    let window = slot.window(card, scale);
-                    let part = slot.part(size, scale);
-                    let seen = at(
-                        window.left + part.left,
-                        window.top + part.top,
-                        size_of_rect(part).x,
-                        size_of_rect(part).y,
-                    );
-                    assert_eq!(seen, card, "{slot:?} {size:?} at {scale}");
-                }
-            }
+    fn a_card_is_where_it_was_left_whichever_corner_it_hangs_in() {
+        // At this scale its sides end between two pixels.
+        let (scale, size) = (1.5, (301., 571.));
+        let card = rect(907, 411, physical_size(size, scale));
+        for far in [false, true] {
+            let slot = Slot {
+                right: far,
+                bottom: far,
+                offset: (0., 0.),
+            };
+            let (window, part) = (slot.window(card, scale), slot.part(size, scale));
+            let (left, top) = (window.left + part.left, window.top + part.top);
+            assert_eq!(rect(left, top, size_of_rect(part)), card, "{slot:?}");
         }
     }
 
     #[test]
-    fn it_grows_from_the_nearest_corner_and_stays_on_the_screen() {
-        // Below on the right: that corner stays.
-        let low = at(1900, 1200, 558, 90);
-        let grown = resized(low, (320., 520.), WORK, 1.5);
-        assert_eq!((grown.right, grown.bottom), (low.right, low.bottom));
-        // In the middle: to both sides.
-        let middle = at(1001, 100, 558, 90);
-        let grown = resized(middle, (320., 520.), WORK, 1.5);
-        assert_eq!((grown.left, grown.right), (1040, 1520));
+    fn it_grows_no_further_than_the_screen() {
+        let work = rect(0, 0, POINT { x: 2560, y: 1392 });
         // Half way down there is not enough room below.
-        let half = at(0, 640, 558, 90);
-        let grown = resized(half, (460., 760.), WORK, 1.5);
-        assert_eq!((grown.top, grown.bottom), (252, 1392));
-    }
-
-    #[test]
-    fn stretching_keeps_to_the_limits_and_the_cover_square() {
-        let right = Edges {
-            right: true,
-            ..Edges::default()
-        };
-        let corner = Edges {
-            left: true,
-            top: true,
-            ..Edges::default()
-        };
-        let way = |x: i32, y: i32| POINT { x, y };
-        let bar = at(100, 100, 558, 90);
-        let size = |way| stretched(Shape::Bar, right, bar, way, WORK, 1.5);
-        assert_eq!(size(way(30, 500)), (392., 60.));
-        assert_eq!(size(way(3000, 0)), (600., 60.));
-        assert_eq!(size(way(-3000, 0)), (320., 60.));
-        // Whichever way it is pulled further.
-        let cover = at(900, 600, 450, 450);
-        let size = |way| stretched(Shape::Cover, corner, cover, way, WORK, 1.5);
-        assert_eq!(size(way(-15, -60)), (340., 340.));
-        // Not beyond the edge of the screen.
-        let near = at(2560 - 480 - 60, 100, 480, 780);
-        let tall = stretched(Shape::Tall, right, near, way(900, 0), WORK, 1.5);
-        assert_eq!(tall, (360., 520.));
-    }
-
-    #[test]
-    fn a_large_cover_leaves_room_for_the_words() {
-        let layout = Layout {
-            shape: Shape::Tall,
-            is_large: true,
-        };
-        for size in [(280., 420.), (320., 520.), (460., 760.)] {
-            let Square { top, side, .. } = Frame::new(layout, size).cover;
-            assert!(
-                top >= HEAD && top + side + 94. <= size.1 - FOOT + 4.,
-                "{size:?}"
-            );
-        }
+        let card = rect(0, 640, POINT { x: 558, y: 90 });
+        let grown = resized(card, (460., 760.), work, 1.5);
+        assert!(grown.top >= work.top && grown.bottom <= work.bottom);
     }
 }

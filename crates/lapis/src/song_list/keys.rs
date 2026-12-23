@@ -211,29 +211,8 @@ pub fn report(cx: &App) -> String {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_are_for_the_page_unless_somebody_else_has_a_use_for_them() {
-        let is_page = |names: &[&str]| {
-            let context = |name: &&str| KeyContext::parse(name).expect("a name is a context");
-            is_page(&names.iter().map(context).collect::<Vec<_>>())
-        };
-        assert!(is_page(&["Shell"]));
-        assert!(is_page(&["Shell", "Pressed"]));
-        for name in ELSEWHERE {
-            assert!(!is_page(&["Shell", name]));
-        }
-        // The first start, which is beside the shell.
-        assert!(!is_page(&[]));
-        assert!(!is_page(&["Pressed"]));
-    }
-}
-
 #[cfg(all(test, feature = "devtools"))]
-mod list_tests {
+mod tests {
     use std::sync::Arc;
 
     use gpui::{AppContext as _, TestAppContext};

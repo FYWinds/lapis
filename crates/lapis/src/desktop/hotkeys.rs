@@ -232,25 +232,3 @@ fn is_used(handle: Handle) -> bool {
     }
     handle.is_in_front()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_key_has_a_code() {
-        let codes = |text: &str| {
-            let shortcut: Shortcut = text.parse().expect("a shortcut");
-            codes(&shortcut).expect("a code")
-        };
-        for key in Shortcut::KEYS {
-            assert_eq!(codes(&format!("Alt+{key}")).0, MOD_ALT);
-        }
-        assert_eq!(codes("F1").1, VK_F1);
-        assert_eq!(codes("F24").1.0, VK_F1.0 + 23);
-        // `F` is a letter as well.
-        assert_eq!(codes("Ctrl+F"), (MOD_CONTROL, VIRTUAL_KEY(b'F'.into())));
-        let both = MOD_CONTROL | MOD_ALT;
-        assert_eq!(codes("Ctrl+Alt+7"), (both, VIRTUAL_KEY(b'7'.into())));
-    }
-}

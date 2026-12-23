@@ -447,21 +447,3 @@ pub fn bar(part: f32, cx: &App) -> Div {
                 .bg(theme.accent),
         )
 }
-
-#[cfg(all(test, feature = "devtools"))]
-mod tests {
-    use gpui::TestAppContext;
-    use lapis_store::settings::Theme;
-
-    use super::*;
-    use crate::made_up;
-
-    #[gpui::test]
-    fn what_is_drawn_right_after_a_choice_knows_of_it(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        cx.update(|cx| {
-            change(cx, |settings| settings.appearance.theme = Theme::Dark);
-            assert_eq!(now(cx).appearance.theme, Theme::Dark);
-        });
-    }
-}

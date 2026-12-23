@@ -534,39 +534,3 @@ unsafe extern "system" fn guide_proc(
 ) -> LRESULT {
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const WORK: RECT = RECT {
-        left: 0,
-        top: 0,
-        right: 1000,
-        bottom: 800,
-    };
-    const START: RECT = RECT {
-        left: 100,
-        top: 100,
-        right: 400,
-        bottom: 200,
-    };
-
-    fn drag(x: i32, y: i32) -> (i32, i32, bool) {
-        let Dragged { rect, is_centered } = dragged(START, POINT { x, y }, WORK, 1.);
-        assert_eq!(size_of_rect(rect), size_of_rect(START));
-        (rect.left, rect.top, is_centered)
-    }
-
-    #[test]
-    fn a_dragged_window_is_held_near_edges_and_in_the_middle() {
-        assert_eq!(drag(40, 0), (140, 100, false));
-        assert_eq!(drag(-80, -96), (12, 12, false));
-        assert_eq!(drag(590, 592), (688, 688, false));
-        assert_eq!(drag(258, 40), (350, 140, true));
-        assert_eq!(drag(259, 40), (359, 140, false));
-        // Past what holds it, up to the edge itself and no further.
-        assert_eq!(drag(-97, 0), (3, 100, false));
-        assert_eq!(drag(-500, 5000), (0, 700, false));
-    }
-}

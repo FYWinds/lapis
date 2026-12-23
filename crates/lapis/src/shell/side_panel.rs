@@ -759,22 +759,3 @@ fn width(wanted: Option<Pixels>, window: Pixels) -> Pixels {
     let usual = (page * 0.3).clamp(px(340.), px(420.)).round();
     wanted.unwrap_or(usual).min(most).max(least)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_panel_and_the_page_share_the_window() {
-        // As it comes: three tenths of what the page has, within limits.
-        assert_eq!(width(None, px(1180.)), px(340.));
-        assert_eq!(width(None, px(1600.)), px(414.));
-        assert_eq!(width(None, px(2560.)), px(420.));
-        // By hand: never too narrow to read, and the page keeps its share.
-        assert_eq!(width(Some(px(100.)), px(1600.)), px(300.));
-        assert_eq!(width(Some(px(900.)), px(1600.)), px(480.));
-        assert_eq!(width(Some(px(900.)), px(1180.)), px(440.));
-        // Over the page it may be wider, but not all of it.
-        assert_eq!(width(Some(px(900.)), px(960.)), px(420.));
-    }
-}

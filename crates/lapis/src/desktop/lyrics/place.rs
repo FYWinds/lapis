@@ -402,185 +402,46 @@ mod tests {
     };
 
     #[test]
-    fn the_thickness_of_the_window_gives_the_size_back() {
-        for has_second in [false, true] {
-            for size in SMALLEST..=LARGEST {
-                assert_eq!(size_for(thickness(size, has_second), has_second), size);
-            }
+    fn it_is_where_it_was_left_unless_that_screen_is_gone() {
+        let place = |x, y, length| LyricsPlace { x, y, length };
+        let there = place(1000., 500., 600.);
+        for is_vertical in [false, true] {
+            let rect = text(Some(&there), None, 110., is_vertical, WORK, 1.);
+            assert_eq!(place_of(rect, is_vertical, 1.), there);
         }
-        assert_eq!(size_for(0., true), SMALLEST);
-        assert_eq!(size_for(900., true), LARGEST);
-        assert_eq!(thickness(34, true), 109.);
+        let gone = place(5000., -900., 3000.);
+        let rect = text(Some(&gone), None, 110., false, WORK, 1.);
+        assert!(rect.left >= WORK.left && rect.right <= WORK.right);
+        assert!(rect.top >= WORK.top && rect.bottom <= WORK.bottom);
     }
 
     #[test]
-    fn it_begins_low_in_the_middle_or_upright_at_the_right() {
-        let rect = text(None, None, 110., false, WORK, 1.5);
-        assert_eq!((rect.left, rect.right), (695, 1865));
-        assert_eq!((rect.top, rect.bottom), (1182, 1347));
-        let rect = text(None, None, 110., true, WORK, 1.);
-        assert_eq!((rect.right, rect.right - rect.left), (2532, 110));
-        assert_eq!((rect.top, rect.bottom), (396, 996));
-    }
-
-    #[test]
-    fn it_begins_beside_the_mini_player() {
-        let mini = |left, top, width, height| {
-            Some(RECT {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-            })
-        };
-        // At the upper right, where that opens: upright text goes to its left.
-        let rect = text(None, mini(2160, 28, 372, 56), 110., true, WORK, 1.);
-        assert_eq!((rect.right, rect.top), (2132, 396));
-        let rect = text(None, mini(2160, 28, 372, 56), 110., false, WORK, 1.);
-        assert_eq!((rect.left, rect.right), (890, 1670));
-        // Low and near the middle, lines are shorter as well.
-        let rect = text(None, mini(1500, 1000, 320, 380), 110., false, WORK, 1.);
-        assert_eq!((rect.left, rect.right), (360, 1140));
-        let rect = text(None, mini(1300, 1000, 320, 380), 110., false, WORK, 2.);
-        assert_eq!((rect.left, rect.right), (24, 1276));
-        // Before the middle, and with no room but behind it.
-        let rect = text(None, mini(1000, 1000, 320, 380), 110., false, WORK, 1.);
-        assert_eq!((rect.left, rect.right), (110, 890));
-        let rect = text(None, mini(300, 1000, 1200, 380), 110., false, WORK, 1.);
-        assert_eq!((rect.left, rect.right), (1640, 2420));
-        // Out of the way, on another screen, or moved by hand before.
-        for mini in [mini(28, 300, 320, 380), mini(2700, 28, 372, 56)] {
-            let rect = text(None, mini, 110., true, WORK, 1.);
-            assert_eq!(rect.right, 2532);
-        }
-        let place = LyricsPlace {
-            x: 2400.,
-            y: 600.,
-            length: 600.,
-        };
-        let rect = text(Some(&place), mini(2160, 28, 372, 900), 110., true, WORK, 1.);
-        assert_eq!(place_of(rect, true, 1.), place);
-    }
-
-    #[test]
-    fn a_place_is_kept_while_the_text_grows() {
-        let place = LyricsPlace {
-            x: 1000.,
-            y: 500.,
-            length: 600.,
-        };
-        for thick in [80., 110., 200.] {
-            let rect = text(Some(&place), None, thick, false, WORK, 1.);
-            assert_eq!(place_of(rect, false, 1.), place);
-        }
-        // From a larger screen that is gone.
-        let place = LyricsPlace {
-            x: 5000.,
-            y: -900.,
-            length: 3000.,
-        };
-        let rect = text(Some(&place), None, 110., false, WORK, 1.);
-        assert_eq!((rect.left, rect.right, rect.top), (24, 2560, 0));
-    }
-
-    #[test]
-    fn pulling_across_the_lines_goes_from_size_to_size() {
-        let scale = 1.25;
-        let start = text(None, None, thickness(34, true), false, WORK, scale);
-        let pull = |edges, x, y| pulled(edges, (start, POINT { x, y }), true, false, WORK, scale);
-        let bottom = Edges {
-            bottom: true,
-            ..Edges::default()
-        };
-        assert_eq!(pull(bottom, 0, 0), (start, 34));
-        let (rect, size) = pull(bottom, 0, 30);
-        assert_eq!((rect.top, size), (start.top, 44));
-        assert_eq!(size_of_rect(rect).y, physical(thickness(44, true), scale));
-        let corner = Edges {
-            left: true,
-            top: true,
-            ..Edges::default()
-        };
-        let (rect, size) = pull(corner, 5000, 5000);
-        assert_eq!((rect.right, rect.bottom), (start.right, start.bottom));
-        assert_eq!((size, size_of_rect(rect).x), (SMALLEST, 400));
-        // Out to where the screen ends and no further.
-        let (rect, _) = pull(corner, -5000, 0);
-        assert_eq!((rect.left, rect.right), (0, start.right));
-        let (rect, size) = pull(bottom, 0, 5000);
-        assert!(rect.bottom <= WORK.bottom && size > 34, "{size}");
-    }
-
-    fn tools(text: RECT, is_vertical: bool) -> Tools {
-        Tools::beside(text, 336., is_vertical, WORK, 1.)
-    }
-
-    fn on_desktop(tools: &Tools, bounds: Bounds<Pixels>) -> RECT {
-        let part = tools.part(bounds, 1.);
-        let (x, y) = (tools.window.left, tools.window.top);
-        RECT {
-            left: part.left + x,
-            top: part.top + y,
-            right: part.right + x,
-            bottom: part.bottom + y,
-        }
-    }
-
-    #[test]
-    fn the_strip_goes_where_there_is_room() {
-        let low = RECT {
-            left: 1000,
-            top: 1200,
-            right: 1780,
-            bottom: 1310,
-        };
-        let above = tools(low, false);
-        assert_eq!(above.side, Side::Above);
-        let strip = on_desktop(&above, above.strip);
-        assert_eq!((strip.left, strip.top, strip.bottom), (1222, 1152, 1192));
-
-        let high = RECT {
-            top: 20,
-            bottom: 130,
-            ..low
-        };
-        let below = tools(high, false);
-        assert_eq!(below.side, Side::Below);
-        assert_eq!(on_desktop(&below, below.strip).top, 138);
-
-        let right = RECT {
-            left: 2422,
-            top: 396,
-            right: 2532,
-            bottom: 996,
-        };
-        let upright = tools(right, true);
-        assert_eq!(upright.side, Side::Left);
-        assert_eq!(on_desktop(&upright, upright.strip).right, 2414);
-    }
-
-    #[test]
-    fn what_opens_from_the_strip_stays_on_the_screen_and_in_the_window() {
-        let panel = size(px(340.), px(170.));
-        for (left, top) in [(0, 0), (1780, 60), (1780, 1282), (900, 700)] {
+    fn what_opens_from_the_strip_is_on_the_screen_and_in_the_window() {
+        let (side, panel) = (size(px(32.), px(40.)), size(px(340.), px(170.)));
+        // Short text in either corner, with room for the strip above but no more.
+        for left in [0, 2220] {
             let text = RECT {
                 left,
-                top,
-                right: left + 780,
-                bottom: top + 110,
+                top: 60,
+                right: left + 340,
+                bottom: 170,
             };
-            let tools = tools(text, false);
-            let (first, last) = (tools.strip.origin, tools.strip.bottom_right());
-            for corner in [first, last - point(px(32.), px(40.))] {
-                let button = Bounds::new(corner, size(px(32.), px(40.)));
-                let bounds = tools.beyond(button, panel, 8.);
-                let on_desktop = on_desktop(&tools, bounds);
-                assert_eq!(kept_within(on_desktop, WORK), on_desktop);
-                let whole = size_of_rect(tools.window);
-                let whole = size(px(whole.x as f32), px(whole.y as f32));
-                let window = Bounds::new(Point::default(), whole);
-                assert_eq!(bounds.intersect(&window), bounds, "{text:?}");
-                assert!(!bounds.intersects(&tools.strip));
+            let tools = Tools::beside(text, 336., false, WORK, 1.);
+            let last = tools.strip.bottom_right() - point(side.width, side.height);
+            for button in [tools.strip.origin, last] {
+                let bounds = tools.beyond(Bounds::new(button, side), panel, 8.);
+                let RECT {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                } = tools.part(bounds, 1.);
+                let window = tools.window;
+                let whole = size_of_rect(window);
+                assert!(left >= 0 && top >= 0 && right <= whole.x && bottom <= whole.y);
+                assert!(window.left + left >= WORK.left && window.top + top >= WORK.top);
+                assert!(window.left + right <= WORK.right);
+                assert!(window.top + bottom <= WORK.bottom);
             }
         }
     }

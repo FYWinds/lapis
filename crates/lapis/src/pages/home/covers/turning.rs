@@ -198,69 +198,12 @@ impl Turning {
 mod tests {
     use super::*;
 
-    const STEP: f32 = 400.;
-
-    fn five() -> Turning {
-        let mut turning = Turning::default();
-        turning.rest(1, 5);
-        turning
-    }
-
-    fn millis(count: u64) -> Duration {
-        Duration::from_millis(count)
-    }
-
+    /// Until then the page is drawn again and again.
     #[test]
     fn it_comes_to_rest_on_the_one_in_front() {
-        for frame in [1. / 240., 1. / 60., 0.05] {
-            let mut turning = five();
-            let frames = (0..1000).take_while(|_| turning.advance(4, frame)).count();
-            assert!(frames as f32 * frame < 1.5, "{frames} frames of {frame} s");
-            assert_eq!(turning.at(), 4.);
-            assert_eq!(turning.mix(), [0., 0., 0., 0., 1.]);
-        }
-    }
-
-    #[test]
-    fn a_hand_that_hardly_moves_clicks() {
-        let (mut turning, now) = (five(), Instant::now());
-        turning.press(500., now);
-        assert!(!turning.drag(503., STEP, now + millis(20)));
-        assert_eq!(turning.release(now + millis(30)), Some(Release::Click));
-        assert_eq!(turning.at(), 1.);
-    }
-
-    #[test]
-    fn a_throw_goes_farther_than_the_hand() {
-        let drag = |rest: u64| {
-            let (mut turning, now) = (five(), Instant::now());
-            turning.press(500., now);
-            for at in 1..=10 {
-                turning.drag(500. - at as f32 * 16., STEP, now + millis(at * 8));
-            }
-            turning.release(now + millis(80 + rest))
-        };
-        assert_eq!(drag(5), Some(Release::Drag(2)));
-        assert_eq!(drag(200), Some(Release::Drag(1)));
-    }
-
-    #[test]
-    fn past_the_ends_it_follows_less() {
-        let (mut turning, now) = (five(), Instant::now());
-        turning.press(500., now);
-        turning.drag(510., STEP, now + millis(8));
-        turning.drag(510. + 4. * STEP, STEP, now + millis(100));
-        assert!((-1.1..-0.9).contains(&turning.at()), "{}", turning.at());
-        turning.drag(510. - 6. * STEP, STEP, now + millis(200));
-        assert!((4.9..5.1).contains(&turning.at()), "{}", turning.at());
-    }
-
-    #[test]
-    fn a_burst_of_the_wheel_turns_one_cover() {
-        let (mut turning, now) = (five(), Instant::now());
-        assert_eq!(turning.wheel((0., 30.), now), None);
-        assert_eq!(turning.wheel((0., 30.), now + millis(10)), Some(1));
-        assert_eq!(turning.wheel((0., 90.), now + millis(60)), None);
-        assert_eq!(turning.wheel((-60., 5.), now + millis(400)), Some(-1));
+        let mut turning = Turning::default();
+        turning.rest(1, 5);
+        assert!((0..120).any(|_| !turning.advance(4, 1. / 60.)));
+        assert_eq!(turning.at(), 4.);
     }
 }

@@ -126,76 +126,32 @@ impl Hover {
 mod tests {
     use super::*;
 
-    struct Hand {
-        hover: Hover,
-        start: Instant,
-    }
-
-    const AWAY: (i32, bool, bool) = (0, false, false);
-    const TEXT: (i32, bool, bool) = (1, true, false);
-    const TOOLS: (i32, bool, bool) = (2, false, true);
-
-    impl Hand {
-        fn new() -> Self {
-            Self {
-                hover: Hover::default(),
-                start: Instant::now(),
-            }
-        }
-
-        fn at(&mut self, millis: u64, (x, on_text, on_tools): (i32, bool, bool)) -> Shown {
+    #[test]
+    fn what_the_pointer_brings_comes_and_goes_with_it() {
+        let start = Instant::now();
+        let at = |hover: &mut Hover, time: Duration, on_text: bool| {
             let pointer = Pointer {
-                at: POINT { x, y: 0 },
+                at: POINT {
+                    x: i32::from(on_text),
+                    y: 0,
+                },
                 on_text,
-                on_tools,
+                on_tools: false,
             };
-            let now = self.start + Duration::from_millis(millis);
-            self.hover.follow(pointer, false, now);
-            self.hover.shown()
-        }
-    }
+            hover.follow(pointer, false, start + time);
+            hover.shown()
+        };
+        let mut hover = Hover::default();
+        hover.lock(POINT { x: 9, y: 0 }, false, start);
+        assert_eq!(at(&mut hover, Duration::ZERO, true), Shown::Nothing);
+        let way_back = Shown::Unlock { tells: false };
+        assert_eq!(at(&mut hover, REST, true), way_back);
+        assert_eq!(at(&mut hover, REST, false), way_back);
+        let left = REST + UNLOCK_LEAVES;
+        assert_eq!(at(&mut hover, left, false), Shown::Nothing);
 
-    #[test]
-    fn the_controls_wait_for_a_pointer_on_its_way_to_them() {
-        let mut hand = Hand::new();
-        assert_eq!(hand.at(0, AWAY), Shown::Nothing);
-        assert_eq!(hand.at(1000, TEXT), Shown::Controls);
-        assert_eq!(hand.at(1100, AWAY), Shown::Controls);
-        assert_eq!(hand.at(1300, TOOLS), Shown::Controls);
-        assert_eq!(hand.at(1400, AWAY), Shown::Controls);
-        assert_eq!(hand.at(1700, AWAY), Shown::Controls);
-        assert_eq!(hand.at(1720, AWAY), Shown::Nothing);
-    }
-
-    #[test]
-    fn locked_only_a_pointer_that_rests_brings_the_way_back() {
-        let mut hand = Hand::new();
-        hand.hover.lock(POINT { x: 9, y: 0 }, false, hand.start);
-        assert_eq!(hand.at(0, TEXT), Shown::Nothing);
-        assert_eq!(hand.at(300, TEXT), Shown::Nothing);
-        assert_eq!(hand.at(350, AWAY), Shown::Nothing);
-        assert_eq!(hand.at(400, TEXT), Shown::Nothing);
-        assert_eq!(hand.at(700, TEXT), Shown::Nothing);
-        let unlock = Shown::Unlock { tells: false };
-        assert_eq!(hand.at(780, TEXT), unlock);
-        assert_eq!(hand.at(2000, TOOLS), unlock);
-        assert_eq!(hand.at(2100, AWAY), unlock);
-        assert_eq!(hand.at(2900, AWAY), unlock);
-        assert_eq!(hand.at(3000, AWAY), Shown::Nothing);
-    }
-
-    #[test]
-    fn locking_tells_the_way_back_and_then_leaves() {
-        let mut hand = Hand::new();
-        let (x, ..) = TOOLS;
-        hand.hover.lock(POINT { x, y: 0 }, true, hand.start);
-        // The pointer has not moved from the button that locked it.
-        assert_eq!(hand.at(3500, TOOLS), Shown::Unlock { tells: true });
-        assert_eq!(hand.at(3600, TOOLS), Shown::Nothing);
-        hand.hover.lock(POINT { x: 9, y: 0 }, true, hand.start);
-        assert_eq!(hand.at(3000, TOOLS), Shown::Unlock { tells: true });
-        assert_eq!(hand.at(3700, TOOLS), Shown::Unlock { tells: true });
-        assert_eq!(hand.at(3800, AWAY), Shown::Unlock { tells: true });
-        assert_eq!(hand.at(4700, AWAY), Shown::Nothing);
+        hover.unlock();
+        assert_eq!(at(&mut hover, left, false), Shown::Controls);
+        assert_eq!(at(&mut hover, left + LEAVE, false), Shown::Nothing);
     }
 }

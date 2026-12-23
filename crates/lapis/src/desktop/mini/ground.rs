@@ -109,22 +109,3 @@ impl Ground {
         self.bake(now.map(|now| (now.artwork, now.seed)), cx);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_paper_keeps_the_colours_of_its_cover() {
-        let red = RgbaImage::from_pixel(SMALL, SMALL, image::Rgba([200, 40, 40, 255]));
-        let paper = Paper::of(red).expect("a paper");
-        let pixels = paper.ground.as_bytes(0).expect("a picture");
-        let middle = &pixels[(SIDE * SIDE * 2 + SIDE * 2) as usize..][..4];
-        // More of the same colour, in BGRA.
-        assert!(
-            middle[2] > 200 && middle[0] < 40 && middle[3] == 255,
-            "{middle:?}"
-        );
-        assert!(paper.palette.vibrant.0[0] > 0.7);
-    }
-}

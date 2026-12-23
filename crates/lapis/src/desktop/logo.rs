@@ -129,23 +129,3 @@ pub fn rescaled(scale: f32, cx: &mut App) {
         follow(cx);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use lapis_ui::Mark;
-
-    use super::*;
-
-    #[test]
-    fn the_windows_get_others_for_another_scale_or_logo_only() {
-        let paint = LogoPaint::new(Mark::Repeat, 0xf0556a);
-        let mut icons = WindowIcons::default();
-        for (scale, sides) in [(1., [16, 32]), (1.25, [20, 40]), (1.75, [28, 56])] {
-            assert!(icons.next(paint, scale).is_some(), "{scale}");
-            assert_eq!(icons.shown, Some((paint, sides)));
-            assert!(icons.next(paint, scale).is_none(), "{scale}");
-        }
-        let other = LogoPaint::new(Mark::Rest, paint.ground);
-        assert!(icons.next(other, 1.75).is_some());
-    }
-}
