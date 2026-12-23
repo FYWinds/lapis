@@ -1062,7 +1062,9 @@ impl RenderOnce for VolumeButton {
         let button = div()
             .id("volume-wheel")
             .on_scroll(move |event, window, cx| {
-                if turn(event, &level, &on_mute, window, cx) {
+                // The strip says it as well.
+                let is_told = floating::is_anything_open(window, cx);
+                if turn(event, &level, &on_mute, window, cx) && !is_told {
                     let now = level.read(cx).value().end();
                     let text = text::volume(format_args!("{now:.0}"));
                     floating::flash_tip(&"volume-wheel".into(), at.get(), text, window, cx);

@@ -491,6 +491,13 @@ impl Shows for Content {
             ],
         )
         .words(text::close_button_words());
+        let progress = Item::switch(
+            "taskbar-progress",
+            text::taskbar_progress(),
+            setting!(system.taskbar_progress),
+        )
+        .hint(text::taskbar_progress_hint())
+        .words(text::taskbar_progress_words());
 
         let songs = Item::switch(
             "notify-song",
@@ -523,6 +530,7 @@ impl Shows for Content {
                 .item(autostart)
                 .item(hidden)
                 .item(close_button),
+            Group::titled(text::taskbar()).item(progress),
             Group::titled(text::notices()).item(songs).item(downloads),
             self.network(cx),
             differences(),

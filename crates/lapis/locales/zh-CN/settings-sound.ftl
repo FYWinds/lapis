@@ -43,6 +43,13 @@ settings-sound-normalize = { common-normalize }
     .hint = 统一不同歌曲的音量；按顺序播放专辑时，保留曲目之间的强弱
     .words = 音量平衡 标准化 忽大忽小
 
+# What a position of the volume slider stands for.
+settings-sound-volume-curve = 音量调节方式
+    .linear = 线性
+    .logarithmic = 对数
+    .hint = 对数更接近人耳的听感，小音量时更容易细调；切换时音量大小不变
+    .words = 音量曲线 滑块 分贝 log
+
 # In the drawing of two songs that go over into each other.
 settings-sound-drawing-this = 这一首
 settings-sound-drawing-next = 下一首

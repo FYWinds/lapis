@@ -102,6 +102,8 @@ struct Shown {
     liked: Option<bool>,
     lyrics: bool,
     media_keys: bool,
+    /// Whether the taskbar has how far it is.
+    progress: bool,
     light_taskbar: bool,
 }
 
@@ -452,6 +454,7 @@ fn look(cx: &App) -> Shown {
         liked,
         lyrics: settings.desktop_lyrics.shown,
         media_keys: settings.shortcuts.media_keys,
+        progress: settings.system.taskbar_progress,
         light_taskbar: cx.global::<Desktop>().light_taskbar,
     }
 }
@@ -587,7 +590,8 @@ fn tell_position(at_once: bool, cx: &App) {
         .length
         .filter(|length| is_there && !length.is_zero());
     if let Some(taskbar) = &desktop.taskbar {
-        let done = length.map(|length| position.at.as_secs_f32() / length.as_secs_f32());
+        let shown = length.filter(|_| running.shown.progress);
+        let done = shown.map(|length| position.at.as_secs_f32() / length.as_secs_f32());
         let is_paused = !running.shown.buttons.is_playing();
         let told = taskbar.set_progress(done.map(|done| (done.min(1.), is_paused)));
         if let Err(error) = told {

@@ -254,7 +254,7 @@ impl EditPlaylist {
         let pixels = (drawn * window.scale_factor()).round() as u32;
         let made = cx.background_spawn(async move {
             let file = artwork::square_jpeg(&file.await?)?;
-            let preview = artwork::picture(&file, pixels)?;
+            let preview = artwork::picture(&file, pixels).await?;
             Some(NewCover { file, preview })
         });
         cx.spawn(async move |this, cx| {
