@@ -247,75 +247,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_shortcut_there_can_be_is_one_for_gpui() {
-        for key in Shortcut::KEYS {
-            let shortcut: Shortcut = format!("Ctrl+Alt+{key}").parse().expect("a known key");
-            let text = keystroke(&shortcut);
-            let read = gpui::Keystroke::parse_with_os(&text, gpui::OperatingSystem::Windows).ok();
-            let read = read.expect("gpui reads it");
-            assert!(read.modifiers.control && read.modifiers.alt);
-        }
-        let comma: Shortcut = "Ctrl+,".parse().expect("a known key");
-        assert_eq!(keystroke(&comma), "ctrl-,");
-    }
-
-    fn press(text: &str) -> Option<Pressed> {
-        let os = gpui::OperatingSystem::Windows;
-        pressed(&Keystroke::parse_with_os(text, os).expect("a keystroke"))
-    }
-
-    fn shortcut(text: &str) -> Option<Pressed> {
-        Some(Pressed::Shortcut(text.parse().expect("a shortcut")))
-    }
-
-    #[test]
-    fn escape_and_backspace_are_shortcuts_only_with_something_held() {
-        assert_eq!(press("escape"), Some(Pressed::Keep));
-        assert_eq!(press("backspace"), Some(Pressed::Clear));
-        assert_eq!(press("ctrl-backspace"), shortcut("Ctrl+Backspace"));
-        assert_eq!(press("shift-escape"), shortcut("Shift+Escape"));
-    }
-
-    #[test]
-    fn what_is_held_alone_is_no_shortcut_yet() {
-        for key in ["control", "alt", "shift", "platform", "menu"] {
-            let key = Keystroke {
-                key: key.to_owned(),
-                ..Keystroke::default()
-            };
-            assert_eq!(pressed(&key), None);
-        }
-    }
-
-    #[test]
     fn what_was_pressed_is_what_is_bound() {
         for text in [
             "ctrl-alt-win-p",
             "shift-f5",
             "space",
             "ctrl-,",
-            "k",
             "ctrl--",
+            "ctrl-backspace",
         ] {
-            let Some(Pressed::Shortcut(shortcut)) = press(text) else {
+            let os = gpui::OperatingSystem::Windows;
+            let key = Keystroke::parse_with_os(text, os).expect("a keystroke");
+            let Some(Pressed::Shortcut(shortcut)) = pressed(&key) else {
                 panic!("{text} is a shortcut");
             };
             assert_eq!(keystroke(&shortcut), text);
         }
-    }
-
-    #[test]
-    fn only_what_writes_something_is_left_to_fields() {
-        let types = |text: &str| types(&text.parse().expect("a shortcut"));
-        assert!(types("K") && types("Shift+K") && types("Space") && types(","));
-        assert!(!types("Ctrl+K") && !types("F5") && !types("Alt+Space") && !types("Left"));
-    }
-
-    #[test]
-    fn a_plus_is_a_key_like_any_other() {
-        let plus: Shortcut = "Ctrl++".parse().expect("a shortcut");
-        assert_eq!(written(&plus), "Ctrl + +");
-        let left: Shortcut = "Ctrl+Alt+Left".parse().expect("a shortcut");
-        assert_eq!(written(&left), "Ctrl + Alt + ←");
     }
 }

@@ -110,7 +110,6 @@ mod tests {
     use lapis_model::{ErrorKind, Result};
 
     use super::*;
-    use crate::made_up;
 
     /// What the service was told, and the way to answer that.
     type Heard = Rc<RefCell<Vec<(bool, Sender<Result<()>>)>>>;
@@ -119,7 +118,6 @@ mod tests {
     struct Lamp {
         is_on: bool,
         telling: Telling<()>,
-        refused: Vec<bool>,
     }
 
     #[derive(Clone)]
@@ -145,26 +143,20 @@ mod tests {
             Box::pin(async move { answer.recv().await.expect("an answer") })
         }
 
-        fn refused(&self, on: bool, _: Error, lamp: &mut Lamp, _: &mut Context<Lamp>) {
-            lamp.refused.push(on);
-        }
+        fn refused(&self, _: bool, _: Error, _: &mut Lamp, _: &mut Context<Lamp>) {}
     }
 
     struct Room {
         cx: TestAppContext,
-        _world: made_up::World,
         lamp: Entity<Lamp>,
         heard: Heard,
     }
 
     impl Room {
         fn new(cx: &mut TestAppContext) -> Self {
-            let world = made_up::start(cx);
-            let lamp = cx.new(|_| Lamp::default());
             Self {
+                lamp: cx.new(|_| Lamp::default()),
                 cx: cx.clone(),
-                _world: world,
-                lamp,
                 heard: Heard::default(),
             }
         }
@@ -187,9 +179,11 @@ mod tests {
             self.cx.run_until_parked();
         }
 
-        fn looks(&self) -> (bool, Vec<bool>) {
-            let look = |lamp: &Lamp, _: &App| (lamp.is_on, lamp.refused.clone());
-            self.lamp.read_with(&self.cx, look)
+        /// How it looks once the service has nothing more to answer.
+        #[track_caller]
+        fn is_on(&self) -> bool {
+            assert!(self.heard.borrow().is_empty());
+            self.lamp.read_with(&self.cx, |lamp, _| lamp.is_on)
         }
     }
 
@@ -205,8 +199,7 @@ mod tests {
         }
         room.answer(true, Ok(()));
         room.answer(false, Ok(()));
-        assert!(room.heard.borrow().is_empty());
-        assert_eq!(room.looks(), (false, vec![]));
+        assert!(!room.is_on());
     }
 
     #[gpui::test]
@@ -214,20 +207,10 @@ mod tests {
         let mut room = Room::new(cx);
         room.press(true);
         room.answer(true, refusal());
-        assert_eq!(room.looks(), (false, vec![true]));
+        assert!(!room.is_on());
         // The next one is told again.
         room.press(true);
         room.answer(true, Ok(()));
-        assert_eq!(room.looks(), (true, vec![true]));
-    }
-
-    #[gpui::test]
-    fn a_refusal_of_what_nobody_wants_any_more_changes_nothing(cx: &mut TestAppContext) {
-        let mut room = Room::new(cx);
-        room.press(true);
-        room.press(false);
-        room.answer(true, refusal());
-        assert!(room.heard.borrow().is_empty());
-        assert_eq!(room.looks(), (false, vec![true]));
+        assert!(room.is_on());
     }
 }

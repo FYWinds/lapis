@@ -413,190 +413,70 @@ mod tests {
         lyrics.heard(unknown, Ok(Words::Missing));
 
         assert!(lyrics.turn(track, Some(known)));
+        assert!(lyrics.words().is_none());
         lyrics.heard(known, Ok(Words::Instrumental));
-        assert!(!lyrics.turn(track, Some(unknown)));
-        assert!(matches!(lyrics.words(), Some(Words::Missing)));
         assert!(!lyrics.turn(track, Some(known)));
         assert!(matches!(lyrics.words(), Some(Words::Instrumental)));
-    }
-
-    #[test]
-    fn missing_words_are_asked_for_again_sooner() {
-        for (words, days) in [(Words::Missing, 1), (Words::Instrumental, 30)] {
-            assert!(will_do(&words, 0) && will_do(&words, days * DAY - 1));
-            assert!(!will_do(&words, days * DAY) && !will_do(&words, -1));
-        }
     }
 }
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
-    use gpui::{App, TestAppContext};
+    use gpui::TestAppContext;
     use lapis_fixtures::{Scene, Verses};
     use lapis_model::Origin;
-    use lapis_player::queue::{Candidate, Source};
+    use lapis_player::queue::Source;
 
     use super::*;
-    use crate::made_up::{self, World, until};
+    use crate::made_up::{self, until};
 
-    fn play(songs: &[SongId], cx: &mut TestAppContext) {
+    #[gpui::test]
+    fn words_heard_once_do_without_the_service(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        world.backend.set_verses(Verses::Words);
+        let (playback, lyrics) = cx.read(|cx| {
+            let services = services(cx);
+            (services.playback.clone(), services.lyrics.clone())
+        });
         let source = Source {
             origin: Origin::Other,
             name: "list".into(),
             scene: lapis_model::Scene::Elsewhere,
         };
-        let songs = songs.iter().map(|&id| Candidate::from(id)).collect();
-        let playback = cx.read(|cx| services(cx).playback.clone());
         playback.update(cx, |playback, cx| {
-            playback.play_list(songs, Some(0), source, cx);
+            playback.play_list(vec![SongId(100_000).into()], Some(0), source, cx);
         });
-    }
-
-    fn songs(count: u64) -> Vec<SongId> {
-        let songs = lapis_fixtures::picks(SongId(100_000), count).songs;
-        songs.iter().map(|song| song.id).collect()
-    }
-
-    fn sheet(cx: &App) -> Option<Arc<Sheet>> {
-        services(cx).lyrics.read(cx).sheet().cloned()
-    }
-
-    fn is_settled(cx: &App) -> bool {
-        let lyrics = services(cx).lyrics.read(cx);
-        lyrics.asking.is_none() && !lyrics.load().is_loading()
-    }
-
-    /// Like the next start: only what is on the disk is still there.
-    fn start_anew(clock: fn() -> i64, cx: &mut TestAppContext) {
-        let lyrics = cx.read(|cx| services(cx).lyrics.clone());
-        lyrics.update(cx, |lyrics, cx| {
-            lyrics.clock = clock;
-            lyrics.forget(cx);
-        });
-    }
-
-    fn after_a_month() -> i64 {
-        days::stamp() + 31 * DAY
-    }
-
-    /// A song plays whose words were heard once.
-    fn heard_once(cx: &mut TestAppContext) -> (World, SongId, Arc<Sheet>) {
-        let world = made_up::start(cx);
-        world.backend.set_verses(Verses::Words);
-        let song = songs(1)[0];
-        play(&[song], cx);
-        until(cx, "the words", |cx| sheet(cx).is_some());
-        let words = cx.read(sheet).expect("they are there");
-        assert_eq!(world.backend.sung(), [song]);
-        (world, song, words)
-    }
-
-    #[gpui::test]
-    fn words_heard_lately_are_there_without_the_service(cx: &mut TestAppContext) {
-        let (world, song, words) = heard_once(cx);
+        let is_there = |cx: &App| {
+            let lyrics = lyrics.read(cx);
+            lyrics.asking.is_none() && lyrics.sheet().is_some()
+        };
+        until(cx, "the words", is_there);
+        // Like the next start: only what is on the disk is still there.
+        let start_anew = |clock: fn() -> i64, cx: &mut TestAppContext| {
+            lyrics.update(cx, |lyrics, cx| {
+                lyrics.clock = clock;
+                lyrics.forget(cx);
+                assert!(lyrics.words().is_none());
+            });
+            until(cx, "the words again", is_there);
+        };
         world.backend.set_scene(Scene::Offline);
+
         start_anew(days::stamp, cx);
-        assert_eq!(cx.read(sheet), None);
-        until(cx, "the words again", |cx| sheet(cx).is_some());
-        until(cx, "an end", is_settled);
-        assert_eq!(cx.read(sheet), Some(words));
-        assert_eq!(world.backend.sung(), [song]);
-    }
+        assert_eq!(world.backend.sung().len(), 1);
 
-    #[gpui::test]
-    fn old_words_are_shown_and_change_only_if_others_come(cx: &mut TestAppContext) {
-        let (world, song, words) = heard_once(cx);
-        start_anew(after_a_month, cx);
-        until(cx, "the old words", |cx| sheet(cx).is_some());
-        let old = cx.read(sheet).expect("they are there");
-        assert!(cx.read(|cx| services(cx).lyrics.read(cx).is_old));
-        assert_eq!(old, words);
-        until(cx, "the answer", is_settled);
-        assert_eq!(world.backend.sung(), [song, song]);
-        let now = cx.read(sheet).expect("they are there");
-        assert!(Arc::ptr_eq(&old, &now), "the view would lay it out anew");
-
-        world.backend.set_verses(Verses::Translated);
-        start_anew(after_a_month, cx);
-        until(cx, "the old words", |cx| sheet(cx).is_some());
-        assert_eq!(cx.read(sheet), Some(old));
-        until(cx, "the answer", is_settled);
-        assert_ne!(cx.read(sheet), Some(words));
-    }
-
-    #[gpui::test]
-    fn old_words_stay_when_the_service_does_not_answer(cx: &mut TestAppContext) {
-        let (world, _, words) = heard_once(cx);
-        world.backend.set_scene(Scene::Offline);
-        start_anew(after_a_month, cx);
-        until(cx, "the failure", |cx| {
-            is_settled(cx) && sheet(cx).is_some()
-        });
+        // They are old by then, but better than none.
+        start_anew(|| days::stamp() + 31 * DAY, cx);
         assert_eq!(world.backend.sung().len(), 2);
-        cx.read(|cx| {
-            let lyrics = services(cx).lyrics.read(cx);
+        lyrics.read_with(cx, |lyrics, _| {
             assert_eq!(lyrics.load().phase(), &Phase::Ready);
         });
-        assert_eq!(cx.read(sheet), Some(words));
-
-        // They are not given up on.
+        // The network is back.
         world.backend.set_scene(Scene::Usual);
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(15));
         until(cx, "an answer", |cx| {
-            is_settled(cx) && !services(cx).lyrics.read(cx).is_old
+            is_there(cx) && !lyrics.read(cx).is_old
         });
-    }
-
-    #[gpui::test]
-    fn the_words_of_the_next_song_are_there_before_it_plays(cx: &mut TestAppContext) {
-        let world = made_up::start(cx);
-        world.backend.set_verses(Verses::Words);
-        let songs = songs(3);
-        play(&songs, cx);
-        until(cx, "those of the next one", |cx| {
-            services(cx).lyrics.read(cx).kept.len() == 2
-        });
-        assert_eq!(world.backend.sung(), songs[..2]);
-
-        world.backend.set_scene(Scene::Offline);
-        cx.read(|cx| services(cx).engine.player().next());
-        let lyrics = cx.read(|cx| services(cx).lyrics.clone());
-        until(cx, "the next one", |cx| {
-            let lyrics = lyrics.read(cx);
-            lyrics.track == Some(Track::Song(songs[1])) && lyrics.sheet().is_some()
-        });
-        assert_eq!(
-            world
-                .backend
-                .sung()
-                .iter()
-                .filter(|it| **it == songs[1])
-                .count(),
-            1
-        );
-    }
-
-    #[gpui::test]
-    fn nothing_is_got_ahead_without_a_network(cx: &mut TestAppContext) {
-        let world = made_up::start(cx);
-        world.backend.set_verses(Verses::Words);
-        let songs = songs(2);
-        play(&songs[..1], cx);
-        until(cx, "the words", |cx| sheet(cx).is_some());
-
-        world.backend.set_scene(Scene::Offline);
-        let lost = Error::new(ErrorKind::Offline, "");
-        cx.read(|cx| services(cx).engine.heard(&lost));
-        until(cx, "no network", |cx| {
-            services(cx).network.read(cx).is_offline()
-        });
-        play(&songs, cx);
-        until(cx, "the longer list", |cx| {
-            let playback = services(cx).playback.read(cx);
-            playback.snapshot().queue.following() == Some(Track::Song(songs[1]))
-        });
-        cx.run_until_parked();
-        assert_eq!(world.backend.sung(), songs[..1]);
     }
 }

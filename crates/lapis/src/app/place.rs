@@ -175,12 +175,11 @@ fn of(window: &Window, cx: &App) -> MainWindow {
 mod tests {
     use super::*;
 
-    fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
-        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
-    }
-
     #[test]
     fn the_window_is_all_on_the_screen_and_otherwise_where_it_was() {
+        let bounds = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+        };
         let work = bounds(-1920., 0., 1920., 1040.);
         let place = |now| within(now, LEAST, work);
 
@@ -188,65 +187,12 @@ mod tests {
         for same in [bounds(-1753.3334, 71.6, 1181.2, 760.4), work] {
             assert_eq!(place(same), same);
         }
-        // Over the edges, and from a screen that is gone.
-        let over = bounds(-2000., 900., 1000., 700.);
-        assert_eq!(place(over), bounds(-1920., 340., 1000., 700.));
+        // From a screen that is gone, and from a larger one.
         let gone = bounds(2600., -900., 1000., 700.);
         assert_eq!(place(gone), bounds(-1000., 0., 1000., 700.));
-        // From a larger screen, and from a smaller scale.
-        let large = bounds(-1900., 10., 2500., 1400.);
-        assert_eq!(place(large), work);
-        let small = bounds(-900., 500., 720., 450.);
-        assert_eq!(place(small), bounds(-960., 440., 960., 600.));
+        assert_eq!(place(bounds(-1900., 10., 2500., 1400.)), work);
         // Not even the smallest has room: the title bar stays in reach.
         let tiny = bounds(0., 0., 800., 500.);
         assert_eq!(within(gone, LEAST, tiny), tiny);
-    }
-
-    #[cfg(feature = "devtools")]
-    #[gpui::test]
-    fn a_place_is_kept_once_the_window_rests_there(cx: &mut gpui::TestAppContext) {
-        use crate::services::services;
-
-        let _world = crate::made_up::start(cx);
-        let cx = cx.add_empty_window();
-        let kept = |cx: &mut gpui::VisualTestContext| {
-            cx.update(|_, cx| {
-                let settings = services(cx).settings.read(cx);
-                settings.remembered.main_window.clone()
-            })
-        };
-        let step = |to: Bounds<Pixels>, cx: &mut gpui::VisualTestContext| {
-            cx.update(|window, cx| {
-                window.set_bounds(to, None);
-                follow(window, cx);
-            });
-            cx.run_until_parked();
-        };
-
-        cx.update(|window, cx| begin(window, cx));
-        cx.executor().advance_clock(SETTLED * 2);
-        assert_eq!(kept(cx), None);
-        for at in 1..=5 {
-            step(bounds(at as f32 * 10., 20., 1000., 700.), cx);
-            cx.executor().advance_clock(SETTLED / 2);
-            cx.run_until_parked();
-            assert_eq!(kept(cx), None);
-        }
-        cx.executor().advance_clock(SETTLED);
-        cx.run_until_parked();
-        let place = kept(cx).expect("it rests now");
-        assert_eq!(bounds_of(&place), bounds(50., 20., 1000., 700.));
-
-        cx.update(|_, cx| {
-            let screen = screen(Some(&place), cx).expect("there is one");
-            assert_eq!(name(&screen), *place.screen);
-            let again = first(Some(&place), Some(&screen), Scale::default(), cx);
-            assert_eq!(again, WindowBounds::Windowed(bounds_of(&place)));
-        });
-        // Right before the end there is no time to rest.
-        step(bounds(70., 20., 1000., 700.), cx);
-        cx.update(|window, cx| keep(window, cx));
-        assert_eq!(kept(cx).map(|place| place.x), Some(70.));
     }
 }

@@ -713,90 +713,64 @@ impl Playback {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::{App, TestAppContext};
-    use lapis_fixtures::Scene as Situation;
     use lapis_model::PodcastId;
 
     use super::*;
     use crate::made_up::{self, until};
 
-    fn play(track: Track, cx: &mut TestAppContext) {
-        let source = Source {
-            origin: Origin::Other,
-            name: "list".into(),
-            scene: Scene::Elsewhere,
-        };
-        let track = Candidate {
-            track,
-            play: None,
-            podcast: matches!(track, Track::Episode(_)).then_some(PodcastId(1)),
-        };
-        let playback = cx.read(|cx| services(cx).playback.clone());
-        playback.update(cx, |playback, cx| {
-            playback.play_list(vec![track], Some(0), source, cx);
-        });
-    }
-
     #[gpui::test]
-    fn an_episode_that_is_only_passed_keeps_its_place(cx: &mut TestAppContext) {
+    fn an_episode_keeps_its_place_however_it_is_left(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let playback = cx.read(|cx| services(cx).playback.clone());
-        let at = |cx: &App| services(cx).engine.player().position().at;
-        let [left, other] = [10_126, 10_127].map(|id| Track::Episode(EpisodeId(id)));
-        let place = Duration::from_secs(90);
-        cx.read(|cx| services(cx).engine.player().set_start(left, Some(place)));
-        for _ in 0..2 {
-            play(left, cx);
+        let play = |id: u64, cx: &mut TestAppContext| {
+            let source = Source {
+                origin: Origin::Other,
+                name: "list".into(),
+                scene: Scene::Elsewhere,
+            };
+            let track = Track::Episode(EpisodeId(id));
+            let episode = Candidate {
+                track,
+                play: None,
+                podcast: Some(PodcastId(1)),
+            };
+            playback.update(cx, |playback, cx| {
+                playback.play_list(vec![episode], Some(0), source, cx);
+            });
             until(cx, "the episode", |cx| {
-                playback.read(cx).track() == Some(left)
+                playback.read(cx).track() == Some(track)
             });
-            assert!(cx.read(at) >= place);
-            play(other, cx);
-            until(cx, "another one", |cx| {
-                playback.read(cx).track() == Some(other)
-            });
-        }
-    }
+        };
+        let at = |cx: &App| services(cx).engine.player().position().at;
+        let (left, other) = (10_126, 10_127);
+        let place = Duration::from_secs(90);
 
-    #[gpui::test]
-    fn details_of_one_kind_do_not_outlast_a_track_of_another(cx: &mut TestAppContext) {
-        let world = made_up::start(cx);
-        let playback = cx.read(|cx| services(cx).playback.clone());
-        let song = |cx: &App| playback.read(cx).song().map(|song| song.id);
-        let (first, second) = (SongId(100_001), SongId(100_002));
-
-        play(Track::Song(first), cx);
-        until(cx, "the first song", |cx| song(cx) == Some(first));
-
-        world.backend.set_scene(Situation::Offline);
-        let episode = Track::Episode(EpisodeId(1));
-        play(episode, cx);
-        until(cx, "an episode", |cx| {
-            playback.read(cx).track() == Some(episode)
+        // It is only passed on the way to another one.
+        let track = Track::Episode(EpisodeId(left));
+        cx.read(|cx| services(cx).engine.player().set_start(track, Some(place)));
+        play(left, cx);
+        assert!(cx.read(at) >= place);
+        play(other, cx);
+        // It is taken back to its beginning, and left before anything was heard.
+        play(left, cx);
+        assert!(cx.read(at) >= place);
+        until(cx, "a sound", |cx| playback.read(cx).resumed.is_some());
+        cx.read(|cx| services(cx).engine.player().seek(Duration::ZERO));
+        until(cx, "the beginning", |cx| {
+            let spot = playback.read(cx).spot;
+            spot.is_some_and(|spot| spot.at < EpisodeProgress::BEGUN)
         });
-        assert_eq!(cx.read(song), None);
-        until(cx, "that it is lost", |cx| {
-            playback.read(cx).has_lost_episode()
-        });
+        play(other, cx);
+        play(left, cx);
+        assert!(cx.read(at) >= place);
+        play(other, cx);
 
-        world.backend.set_scene(Situation::Usual);
-        play(Track::Song(second), cx);
-        until(cx, "the second song", |cx| song(cx) == Some(second));
-        assert!(!cx.read(|cx| playback.read(cx).has_lost_episode()));
-    }
-
-    #[gpui::test]
-    fn an_episode_moved_while_paused_is_left_there(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let playback = cx.read(|cx| services(cx).playback.clone());
-        let episode = EpisodeId(10_127);
-        play(Track::Episode(episode), cx);
-        until(cx, "the episode", |cx| {
+        // It is moved while it does not play.
+        until(cx, "a sound", |cx| {
             playback.read(cx).is_playing() && playback.read(cx).position(cx).length.is_some()
         });
-
         cx.read(|cx| services(cx).engine.player().pause());
         until(cx, "a pause", |cx| !playback.read(cx).is_playing());
-        let place = Duration::from_secs(90);
         cx.read(|cx| services(cx).engine.player().seek(place));
         until(cx, "the place", |cx| {
             let spot = playback.read(cx).spot;

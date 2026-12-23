@@ -679,8 +679,8 @@ mod tests {
         assert_eq!(ask().err(), Some(Trouble::TooOften));
         server.put(LIST, 200, "<html>");
         assert_eq!(ask().err(), Some(Trouble::Server));
-        let nobody = newest("http://127.0.0.1:1", &direct(), false, None);
-        assert_eq!(nobody.err(), Some(Trouble::Offline));
+        server.put_half(LIST, b"[]");
+        assert_eq!(ask().err(), Some(Trouble::Offline));
         Ok(())
     }
 

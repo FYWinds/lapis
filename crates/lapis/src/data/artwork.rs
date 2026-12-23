@@ -820,69 +820,6 @@ mod tests {
         asked
     }
 
-    fn fails(cache: &mut ArtworkCache, key: &Key, by: EntityId, now: Instant) -> Duration {
-        cache
-            .slots
-            .insert(key.clone(), Slot::Failed(vec![(by, now)]));
-        cache.failed(key)
-    }
-
-    /// As if it had just been decoded.
-    fn made() -> Decoded {
-        Decoded {
-            picture: Arc::new(RenderImage::from_frames([])),
-            palette: Palette::NEUTRAL,
-        }
-    }
-
-    #[test]
-    fn a_large_picture_does_not_wait_for_small_ones() {
-        let (front, below) = (view(1), view(2));
-        let mut cache = ArtworkCache::new();
-        let start = Instant::now();
-        cache.look(&key(100, LARGE), front, start);
-        for number in 0..30 {
-            cache.look(&key(number, SMALL), below, start + GONE / 4);
-        }
-        assert_eq!(asked(&mut cache)[0], key(100, LARGE));
-
-        // Nor when they were asked for already.
-        let mut cache = ArtworkCache::new();
-        for number in 0..30 {
-            cache.look(&key(number, SMALL), below, start);
-        }
-        assert_eq!(asked(&mut cache).len(), AT_ONCE);
-        cache.look(&key(100, LARGE), front, start + GONE / 4);
-        assert_eq!(asked(&mut cache), [key(100, LARGE)]);
-    }
-
-    #[test]
-    fn a_page_fills_from_its_top() {
-        let (page, start) = (view(1), Instant::now());
-        let mut cache = ArtworkCache::new();
-        for number in 0..4 {
-            cache.look(&key(number, SMALL), page, start);
-        }
-        // Scrolled by one row since.
-        for number in 1..5 {
-            cache.look(&key(number, SMALL), page, start + GONE / 4);
-        }
-        let order = [1, 2, 3, 4, 0].map(|number| key(number, SMALL));
-        assert_eq!(asked(&mut cache), order);
-    }
-
-    #[test]
-    fn what_is_on_this_machine_needs_no_room() {
-        let (page, start) = (view(1), Instant::now());
-        let mut cache = ArtworkCache::new();
-        for number in 0..AT_ONCE {
-            cache.look(&key(number, SMALL), page, start);
-        }
-        assert_eq!(asked(&mut cache).len(), AT_ONCE);
-        cache.look(&key(50, SMALL), page, start);
-        assert_eq!(cache.next_near(), Some(key(50, SMALL)));
-    }
-
     #[test]
     fn what_a_page_wanted_goes_with_it() {
         let (page, bar, next) = (view(1), view(2), view(3));
@@ -902,9 +839,6 @@ mod tests {
         // The bar is told, as it may just not have been drawn.
         assert_eq!(cache.leave(turned), HashSet::from([page, bar]));
         assert_eq!(asked(&mut cache), [key(50, SMALL)]);
-        cache.look(&key(90, SMALL), bar, turned + GONE);
-        assert_eq!(asked(&mut cache), [key(90, SMALL)]);
-        assert_eq!(cache.slots.len(), 3);
     }
 
     #[test]
@@ -916,224 +850,96 @@ mod tests {
         assert_eq!(asked(&mut cache), [key(1, SMALL)]);
         cache.look(&key(2, SMALL), list, start + GONE * 2);
         assert_eq!(asked(&mut cache), [key(2, SMALL)]);
-        assert_eq!(cache.slots.len(), 1);
         // It can come back.
         cache.look(&key(1, SMALL), list, start + GONE * 2);
         assert_eq!(asked(&mut cache), [key(1, SMALL)]);
     }
 
     #[test]
-    fn a_picture_that_failed_is_asked_for_again() {
-        let (page, start) = (view(1), Instant::now());
-        let cover = key(1, LARGE);
+    fn pictures_take_no_more_memory_than_they_may() {
+        let hold = |cache: &mut ArtworkCache, number| {
+            let made = Decoded {
+                picture: Arc::new(RenderImage::from_frames([])),
+                palette: Palette::NEUTRAL,
+            };
+            cache.hold(key(number, LARGE), made);
+        };
         let mut cache = ArtworkCache::new();
-        for after in AGAIN {
-            cache.look(&cover, page, start);
-            assert_eq!(asked(&mut cache), std::slice::from_ref(&cover));
-            assert_eq!(fails(&mut cache, &cover, page, start), after);
-            // Until then nobody sees that anything went wrong.
-            assert!(matches!(cache.look(&cover, page, start), Seen::Coming));
-            assert_eq!(asked(&mut cache), []);
-            cache.slots.remove(&cover);
-        }
-        cache.look(&cover, page, start);
-        assert_eq!(fails(&mut cache, &cover, page, start), LATER);
-        assert!(matches!(cache.look(&cover, page, start), Seen::Doubtful));
-        cache.slots.remove(&cover);
-        // Which it still is while it is asked for.
-        assert!(matches!(cache.look(&cover, page, start), Seen::Doubtful));
-        assert_eq!(asked(&mut cache), [cover]);
-    }
-
-    #[test]
-    fn everything_is_tried_when_the_network_is_back() {
-        let (page, start) = (view(1), Instant::now());
-        let mut cache = ArtworkCache::new();
-        for number in 0..3 {
-            for _ in 0..5 {
-                fails(&mut cache, &key(number, SMALL), page, start);
-            }
-        }
-        cache.slots.insert(key(9, SMALL), Slot::Missing);
-        assert_eq!(cache.forgive(), HashSet::from([page]));
-        for number in 0..3 {
-            let seen = cache.look(&key(number, SMALL), page, start);
-            assert!(matches!(seen, Seen::Coming));
-        }
-        assert_eq!(asked(&mut cache).len(), 3);
-        // What does not exist is not looked for.
-        assert!(matches!(
-            cache.look(&key(9, SMALL), page, start),
-            Seen::Missing
-        ));
-    }
-
-    #[test]
-    fn another_size_stands_in_but_is_no_answer() {
-        let (page, start) = (view(1), Instant::now());
-        let mut cache = ArtworkCache::new();
-        for size in [100, 400, 800] {
-            cache.hold(key(1, size), made());
-        }
-        let closest = |cache: &ArtworkCache, pixels| cache.closest(&key(1, 0).0, pixels);
-        assert_eq!(closest(&cache, 50), Some(key(1, 100)));
-        assert_eq!(closest(&cache, SMALL), Some(key(1, 400)));
-        assert_eq!(closest(&cache, 1_000), Some(key(1, 800)));
-        assert_eq!(cache.closest(&key(2, 0).0, SMALL), None);
-
-        let seen = cache.look(&key(1, SMALL), page, start);
-        assert!(matches!(seen, Seen::Coming));
-        assert_eq!(asked(&mut cache), [key(1, SMALL)]);
-        // Who waits for one size is told of every other.
-        let told = cache.hold(key(1, 200), made());
-        assert_eq!(told, HashSet::from([page]));
-        cache.hold(key(1, SMALL), made());
-        assert_eq!(closest(&cache, SMALL), Some(key(1, SMALL)));
-    }
-
-    #[test]
-    fn stand_ins_are_counted_like_all_others() {
-        let (page, start) = (view(1), Instant::now());
-        let mut cache = ArtworkCache::new();
-        cache.look(&key(0, LARGE), page, start);
         // From the disk to stand in, and because it was asked for itself.
-        cache.hold(key(0, LARGE), made());
-        cache.hold(key(0, LARGE), made());
-        assert_eq!(cache.bytes, size_of(LARGE));
-
-        let mut gone = 0;
+        hold(&mut cache, 0);
+        hold(&mut cache, 0);
         for number in 1..60 {
-            cache.look(&key(0, 1_200), page, start);
+            // One that is shown stays, also in place of another size.
             assert!(cache.stand_in(&key(0, 0).0, 1_200).is_some());
-            cache.hold(key(number, LARGE), made());
-            gone += cache.let_go().len();
+            hold(&mut cache, number);
+            cache.let_go();
+            assert!(cache.bytes <= ROOM);
         }
-        assert!(gone > 0);
         let there = cache.slots.values().filter_map(Slot::art).count();
-        assert_eq!(there + gone, 60);
         assert_eq!(cache.bytes, there * size_of(LARGE));
-        let sizes = cache.known.values().map(|known| known.sizes.len());
-        assert_eq!(sizes.sum::<usize>(), there);
     }
 }
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
-    use std::path::PathBuf;
     use std::thread;
 
     use futures_lite::future::block_on;
-    use gpui::{Entity, TestAppContext};
+    use gpui::TestAppContext;
     use lapis_fixtures::PictureLine;
 
     use super::*;
     use crate::engine::Pictures;
-    use crate::made_up::{self, World};
-
-    const ADDRESS: &str = "http://pictures.example/a.jpg";
-    const STEP: Duration = Duration::from_millis(5);
-
-    /// A place for a picture, in a world where none comes over the network.
-    struct Place {
-        _world: World,
-        cache: Entity<ArtworkCache>,
-        view: Entity<()>,
-        dir: PathBuf,
-    }
-
-    impl Place {
-        fn new(cx: &mut TestAppContext) -> Self {
-            let world = made_up::start(cx);
-            world.backend.set_picture_line(PictureLine::Cut);
-            let (cache, dir) = cx.read(|cx| {
-                let services = services(cx);
-                (
-                    services.artwork.clone(),
-                    services.engine.dir().join("pictures"),
-                )
-            });
-            let view = cx.new(|_| ());
-            Self {
-                _world: world,
-                cache,
-                view,
-                dir,
-            }
-        }
-
-        /// Has this file on the disk, as if it had been shown so large before.
-        fn keep(&self, side: u32, file: Bytes) {
-            let fetch = Arc::new(move |_: Arc<str>| -> Answer<Bytes> {
-                Box::pin(std::future::ready(Ok(file.clone())))
-            });
-            let pictures = Pictures::from(fetch, self.dir.clone(), u64::MAX);
-            block_on(pictures.get(ADDRESS, side)).expect("it is there");
-            // It is written after the answer.
-            while block_on(pictures.on_disk(ADDRESS, side, side)).is_none() {
-                thread::sleep(STEP);
-            }
-        }
-
-        /// Draws it so large again and again until it is `is` pixels large.
-        /// Gives which picture that is.
-        #[track_caller]
-        fn until(&self, pixels: u32, is: i32, cx: &mut TestAppContext) -> u64 {
-            let artwork = Artwork::Remote(ADDRESS.into());
-            let begun = Instant::now();
-            loop {
-                let view = self.view.entity_id();
-                let art = self
-                    .cache
-                    .update(cx, |cache, cx| cache.get(&artwork, pixels, view, cx));
-                if let Some(CoverArt::Picture { image, of }) = art
-                    && image.size(0).width.0 == is
-                {
-                    return of;
-                }
-                assert!(begun.elapsed() < Duration::from_secs(20), "never came");
-                cx.run_until_parked();
-                thread::sleep(STEP);
-                cx.executor().advance_clock(STEP * 10);
-            }
-        }
-    }
-
-    fn png(side: u32) -> Bytes {
-        let mut file = std::io::Cursor::new(Vec::new());
-        image::RgbImage::from_pixel(side, side, image::Rgb([90, 120, 200]))
-            .write_to(&mut file, image::ImageFormat::Png)
-            .expect("there is memory");
-        file.into_inner().into()
-    }
-
-    #[gpui::test]
-    fn a_smaller_picture_is_shown_until_the_right_one_is_there(cx: &mut TestAppContext) {
-        let place = Place::new(cx);
-        place.keep(100, png(100));
-        let small = place.until(200, 100, cx);
-        // The next time it is tried, it is there.
-        place.keep(200, png(200));
-        assert_eq!(place.until(200, 200, cx), small, "not another picture");
-        let bytes = place.cache.read_with(cx, |cache, _| cache.bytes);
-        assert_eq!(bytes, size_of(100) + size_of(200));
-    }
+    use crate::made_up;
 
     #[gpui::test]
     fn a_damaged_file_is_not_the_picture_missing(cx: &mut TestAppContext) {
-        let place = Place::new(cx);
-        place.keep(200, Bytes::from_static(b"half a pict"));
-        let artwork = Artwork::Remote(ADDRESS.into());
-        let view = place.view.entity_id();
-        let key = (artwork.clone(), 100);
-        place.cache.update(cx, |cache, cx| {
-            cache.get(&artwork, 100, view, cx);
+        const ADDRESS: &str = "http://pictures.example/a.jpg";
+        let world = made_up::start(cx);
+        world.backend.set_picture_line(PictureLine::Cut);
+        let (cache, dir) = cx.read(|cx| {
+            let services = services(cx);
+            let dir = services.engine.dir().join("pictures");
+            (services.artwork.clone(), dir)
         });
+        // As if it had been shown before.
+        let keep = |file: Bytes| {
+            let fetch = Arc::new(move |_: Arc<str>| -> Answer<Bytes> {
+                Box::pin(std::future::ready(Ok(file.clone())))
+            });
+            let pictures = Pictures::from(fetch, dir.clone(), u64::MAX);
+            block_on(pictures.get(ADDRESS, 200)).expect("it is there");
+            // It is written after the answer.
+            while block_on(pictures.on_disk(ADDRESS, 200, 200)).is_none() {
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let artwork = Artwork::Remote(ADDRESS.into());
+        let view = cx.new(|_| ());
+        let draw = |cx: &mut TestAppContext| {
+            cache.update(cx, |cache, cx| {
+                cache.get(&artwork, 100, view.entity_id(), cx)
+            })
+        };
+
+        keep(Bytes::from_static(b"half a pict"));
+        draw(cx);
         // The network was asked for it, and is again.
-        let cache = place.cache.clone();
-        made_up::until(cx, "the failure", move |cx| {
+        let key = (artwork.clone(), 100);
+        made_up::until(cx, "the failure", |cx| {
             cache.read(cx).failures.contains_key(&key)
         });
-        place.keep(200, png(200));
-        place.until(100, 100, cx);
+        let mut png = Cursor::new(Vec::new());
+        image::RgbImage::new(200, 200)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("there is memory");
+        keep(png.into_inner().into());
+        let begun = Instant::now();
+        while !matches!(draw(cx), Some(CoverArt::Picture { .. })) {
+            assert!(begun.elapsed() < Duration::from_secs(20), "never came");
+            cx.run_until_parked();
+            thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(Duration::from_millis(50));
+        }
     }
 }

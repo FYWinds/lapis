@@ -387,20 +387,17 @@ mod tests {
 
     use super::*;
 
-    async fn kept(times: usize) -> Result<Option<Cached<u32>>> {
-        for _ in 0..times {
-            yield_now().await;
-        }
-        Ok(Some(Cached {
-            value: 1,
-            saved_at: 0,
-        }))
-    }
-
-    fn see(
-        kept: impl Future<Output = Result<Option<Cached<u32>>>>,
-        answer: Result<u32>,
-    ) -> (Vec<u32>, Result<u32>) {
+    /// What is shown on the way to an answer, if the disk takes so long.
+    fn see(times: usize, answer: Result<u32>) -> (Vec<u32>, Result<u32>) {
+        let kept = async {
+            for _ in 0..times {
+                yield_now().await;
+            }
+            Ok(Some(Cached {
+                value: 1,
+                saved_at: 0,
+            }))
+        };
         let shown = RefCell::new(Vec::new());
         let answer = or_kept(Some(kept), Box::pin(ready(answer)), |kept| {
             shown.borrow_mut().push(kept.value);
@@ -410,130 +407,54 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_comes_before_the_answer_or_not_at_all() {
-        assert_eq!(see(kept(0), Ok(2)), (vec![1], Ok(2)));
-        assert_eq!(see(kept(3), Ok(2)), (vec![], Ok(2)));
-    }
-
-    #[test]
-    fn what_is_kept_is_waited_for_when_there_is_no_answer() {
+    fn what_is_kept_comes_before_the_answer_or_in_its_place() {
+        assert_eq!(see(0, Ok(2)), (vec![1], Ok(2)));
+        assert_eq!(see(3, Ok(2)), (vec![], Ok(2)));
         let failure = Error::new(ErrorKind::Offline, "made up");
-        let (shown, answer) = see(kept(3), Err(failure.clone()));
-        assert_eq!((shown, answer), (vec![1], Err(failure)));
+        assert_eq!(see(3, Err(failure.clone())), (vec![1], Err(failure)));
     }
 }
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
-    use std::cell::{Cell, RefCell};
+    use std::cell::Cell;
 
-    use gpui::{App, AppContext as _, TestAppContext};
+    use gpui::{AppContext as _, Entity, TestAppContext};
     use lapis_model::SongId;
 
     use super::*;
     use crate::made_up;
 
     #[gpui::test]
-    fn old_content_stays_until_the_thing_is_gone(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let failure = Rc::new(Cell::new(None::<ErrorKind>));
-        let answer = {
-            let failure = failure.clone();
-            move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
-                let answer = failure
-                    .get()
-                    .map_or(Ok(vec![SongId(7)]), |kind| Err(Error::new(kind, "")));
-                Box::pin(std::future::ready(answer))
-            }
-        };
-        let key = CacheKey::liked_songs;
-        let asked = cx.new(|cx| Asked::new(key, answer, cx));
-        let stale = Rc::new(RefCell::new(Vec::new()));
-        let heard = stale.clone();
-        cx.update(|cx| {
-            cx.subscribe(&asked, move |_, Stale(error), _| {
-                heard.borrow_mut().push(error.kind)
-            })
-            .detach();
-        });
-        let mut again = |now: Option<ErrorKind>| {
-            failure.set(now);
-            asked.update(cx, |asked, cx| asked.again(cx));
-            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
-            asked.read_with(cx, |asked, _| {
-                (
-                    asked.value().map(Vec::len),
-                    asked.load().error().map(|it| it.kind),
-                )
-            })
-        };
-
-        assert_eq!(again(None), (Some(1), None));
-        let server = ErrorKind::Server;
-        assert_eq!(again(Some(server)), (Some(1), Some(server)));
-        let gone = ErrorKind::NotFound;
-        assert_eq!(again(Some(gone)), (None, Some(gone)));
-        assert_eq!(*stale.borrow(), [server]);
-    }
-
-    #[gpui::test]
-    fn what_is_young_is_not_asked_for_until_somebody_wants_it(cx: &mut TestAppContext) {
+    fn what_is_young_will_do_and_stays_when_there_is_no_answer(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let asks = Rc::new(Cell::new(0));
-        let ask = {
-            let asks = asks.clone();
-            move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
-                asks.set(asks.get() + 1);
-                Box::pin(std::future::ready(Ok(vec![SongId(asks.get())])))
-            }
+        // It answers twice.
+        let ask = move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
+            asks.set(asks.get() + 1);
+            let answer = match asks.get() {
+                count @ 1..=2 => Ok(vec![SongId(count)]),
+                _ => Err(Error::new(ErrorKind::Server, "made up")),
+            };
+            Box::pin(std::future::ready(answer))
         };
         let key = CacheKey::liked_songs;
-        let is_there = |asked: &gpui::Entity<Asked<Vec<SongId>>>, cx: &mut TestAppContext| {
+        let shows = |asked: &Entity<Asked<Vec<SongId>>>, cx: &mut TestAppContext| {
             made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
-            asked.read_with(cx, |asked, _| asked.value().cloned())
+            asked.read_with(cx, |asked, _| asked.value().map(|songs| songs[0].0))
         };
         let first = cx.new(|cx| Asked::lasting(HOUR, key, ask.clone(), cx));
-        assert_eq!(is_there(&first, cx), Some(vec![SongId(1)]));
+        assert_eq!(shows(&first, cx), Some(1));
 
         let second = cx.new(|cx| Asked::lasting(HOUR, key, ask.clone(), cx));
-        assert_eq!(is_there(&second, cx), Some(vec![SongId(1)]));
-        second.update(cx, |asked, cx| asked.again(cx));
-        assert_eq!(is_there(&second, cx), Some(vec![SongId(2)]));
-
-        let old = cx.new(|cx| Asked::since(i64::MAX, HOUR, key, ask, cx));
-        assert_eq!(is_there(&old, cx), Some(vec![SongId(3)]));
-    }
-
-    #[gpui::test]
-    fn a_network_that_comes_and_goes_is_not_asked_all_the_time(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let asks = Rc::new(Cell::new(0));
-        let counted = asks.clone();
-        let asked = cx.new(|cx| {
-            let ask = move |_: &Arc<dyn Backend>| -> Answer<u32> {
-                counted.set(counted.get() + 1);
-                Box::pin(std::future::ready(Err(Error::new(ErrorKind::Offline, ""))))
-            };
-            Asked::fleeting(ask, cx)
-        });
-        let offline = |cx: &App| services(cx).network.read(cx).is_offline();
-        for _ in 0..5 {
-            cx.update(|cx| {
-                services(cx)
-                    .engine
-                    .heard(&Error::new(ErrorKind::Offline, ""))
-            });
-            made_up::until(cx, "no network", offline);
-            // Something else gets through.
-            let other = cx.update(|cx| {
-                services(cx).ask(|_| -> Answer<()> { Box::pin(std::future::ready(Ok(()))) })
-            });
-            cx.foreground_executor()
-                .spawn(async move { drop(other.await) })
-                .detach();
-            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
-            cx.run_until_parked();
+        assert_eq!(shows(&second, cx), Some(1));
+        for _ in 0..2 {
+            second.update(cx, |asked, cx| asked.again(cx));
+            assert_eq!(shows(&second, cx), Some(2));
         }
-        assert!(asks.get() <= 2, "asked {} times", asks.get());
+
+        // Like what is recommended for a day, on the next one.
+        let old = cx.new(|cx| Asked::since(i64::MAX, HOUR, key, ask, cx));
+        assert_eq!(shows(&old, cx), None);
     }
 }

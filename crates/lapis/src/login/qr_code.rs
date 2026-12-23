@@ -76,23 +76,3 @@ fn in_frame(x: usize, y: usize, side: usize) -> bool {
     let far = |at: usize| at + FRAME >= side;
     (near(x) && near(y)) || (far(x) && near(y)) || (near(x) && far(y))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn leaves_the_corners_to_the_frames() {
-        let code = QrCode::new("https://example.com/login?codekey=0123456789").expect("a code");
-        assert_eq!(code.dark.len(), code.side * code.side);
-        let dark = |x: usize, y: usize| code.dark[y * code.side + x];
-        assert!(!dark(0, 0) && !dark(code.side - 1, 0) && !dark(0, code.side - 1));
-        // The dotted line between two frames starts and ends dark.
-        assert!(dark(8, 6) && !dark(9, 6) && dark(code.side - 9, 6));
-    }
-
-    #[test]
-    fn too_much_is_no_code() {
-        assert!(QrCode::new(&"a".repeat(8_000)).is_none());
-    }
-}

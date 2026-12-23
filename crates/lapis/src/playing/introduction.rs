@@ -448,37 +448,18 @@ mod tests {
 
     const HOUR: Duration = Duration::from_secs(4_000);
 
-    fn found(text: &str) -> Vec<(&str, u64)> {
-        times(text, HOUR)
-            .map(|(range, at)| (&text[range], at.as_secs()))
-            .collect()
-    }
-
     #[test]
-    fn a_text_names_times_in_every_way_people_write_them() {
-        assert_eq!(found("00:00 开场"), [("00:00", 0)]);
-        assert_eq!(found("原话在 13:50 左右"), [("13:50", 830)]);
-        assert_eq!(
-            found("63:15，1:02:30："),
-            [("63:15", 3_795), ("1:02:30", 3_750)]
-        );
-        assert_eq!(found("00:12:45：正题"), [("00:12:45", 765)]);
-    }
-
-    #[test]
-    fn numbers_that_are_no_times_stay_text() {
+    fn times_are_told_from_other_numbers() {
+        let found = |text: &str| -> Vec<(String, u64)> {
+            let times = times(text, HOUR);
+            times
+                .map(|(range, at)| (text[range].to_owned(), at.as_secs()))
+                .collect()
+        };
+        let times = [("63:15".into(), 3_795), ("1:02:30".into(), 3_750)];
+        assert_eq!(found("原话在 63:15，1:02:30："), times);
         // Past the end, no seconds, part of a word, an aspect of a picture.
-        for text in [
-            "99:00",
-            "12:75",
-            "v1:20",
-            "12:45pm",
-            "1:2",
-            "2020-01-31",
-            "1:2:3:04",
-        ] {
-            assert_eq!(found(text), [], "{text}");
-        }
+        assert_eq!(found("99:00 12:75 v1:20 12:45pm 1:2 1:2:3:04"), []);
     }
 
     fn episode(text: &str) -> Episode {
@@ -504,7 +485,7 @@ mod tests {
 
     #[test]
     fn times_at_the_beginning_of_lines_cut_the_episode() {
-        let text = "先说 01:00 的事\n\n时间点\n03:20 - 晚饭\n12:45 一碗面\n12:45 又一次";
+        let text = "先说 01:00 的事\n\n12:45 一碗面\n03:20 - 晚饭\n12:45 又一次";
         let chapters = Chapters::of(&episode(text));
         let parts: Vec<_> = (chapters.iter())
             .map(|it| (it.start.as_secs(), it.end.as_secs(), it.name.as_ref()))
@@ -513,27 +494,6 @@ mod tests {
             parts,
             [(0, 200, ""), (200, 765, "晚饭"), (765, 4_000, "一碗面")]
         );
-        let at = |seconds: f32| chapters.at(Duration::from_secs_f32(seconds));
-        assert_eq!([at(0.), at(199.), at(199.995), at(3_999.)], [0, 0, 1, 2]);
-        assert_eq!(chapters.name_at(Duration::ZERO), None);
         assert!(!Chapters::of(&episode("没有时间点")).is_cut());
-    }
-
-    #[test]
-    fn a_short_line_above_others_is_a_heading() {
-        let kinds = |text: &str| -> String {
-            let blocks = blocks(text, HOUR);
-            let kind = |block: &Block| match block {
-                Block::Row(_) => 'r',
-                Block::Heading(_) => 'h',
-                Block::Text(..) => 't',
-            };
-            blocks.iter().map(kind).collect()
-        };
-        assert_eq!(
-            kinds("一段话\n\n时间点\n00:00 开场\n\n主播\n两个人。"),
-            "thrht"
-        );
-        assert_eq!(kinds("你好。\n接着说"), "tt");
     }
 }

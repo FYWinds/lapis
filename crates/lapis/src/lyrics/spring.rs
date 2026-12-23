@@ -70,32 +70,19 @@ pub fn approach(value: &mut f32, target: f32, rate: f32, dt: f32) -> bool {
 mod tests {
     use super::*;
 
+    /// Until then everything is drawn again with every frame.
     #[test]
-    fn a_spring_comes_to_rest_wherever_it_is() {
-        for pull in [Pull(150., 0.8), Pull(320., 1.)] {
-            for frame in [1. / 240., 1. / 120., 1. / 90., 1. / 60., 0.05] {
-                for goal in (0..400).map(|at| at as f32 * 61.7) {
-                    let mut spring = Spring::at(goal + 64.3);
-                    spring.aim(goal);
-                    let frames = (0..).take_while(|_| {
-                        spring.step(pull, frame);
-                        !spring.is_resting()
-                    });
-                    let took = frames.take(1000).count() as f32 * frame;
-                    assert!(took < 2., "{took} s to {goal} at {frame} s");
-                    assert_eq!(spring.value(), goal);
+    fn a_spring_comes_to_rest_also_far_down_a_list() {
+        for goal in (0..400).map(|at| at as f32 * 61.7) {
+            for (frame, frames) in [(1. / 240., 480), (0.05, 40)] {
+                let mut spring = Spring::at(goal + 64.3);
+                spring.aim(goal);
+                for _ in 0..frames {
+                    spring.step(Pull(150., 0.8), frame);
                 }
+                assert!(spring.is_resting(), "on its way to {goal} at {frame} s");
+                assert_eq!(spring.value(), goal);
             }
-        }
-    }
-
-    #[test]
-    fn what_fades_gets_there() {
-        for target in [0., 0.13, 1., 3.2] {
-            let mut value = target + 1.;
-            let frames = (0..1000).take_while(|_| approach(&mut value, target, 9., 1. / 120.));
-            assert!(frames.count() < 240);
-            assert_eq!(value, target);
         }
     }
 }

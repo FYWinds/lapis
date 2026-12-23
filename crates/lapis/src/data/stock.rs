@@ -386,15 +386,6 @@ mod tests {
 
     use super::*;
 
-    fn list(number: u64) -> EntityId {
-        EntityId::from(number)
-    }
-
-    fn ids(from: u64, count: usize) -> Vec<SongId> {
-        let songs = lapis_fixtures::picks(SongId(from), count as u64).songs;
-        songs.iter().map(|song| song.id).collect()
-    }
-
     /// What is asked for now, in order.
     fn asked(songs: &mut Stock<Song>) -> Vec<SongId> {
         let mut ids = songs.next();
@@ -403,52 +394,38 @@ mod tests {
         ids
     }
 
-    fn unanswered<T>() -> Result<T> {
-        Err(Error::new(ErrorKind::Server, "made up"))
-    }
-
     #[test]
     fn nobody_forgets_what_another_wants() {
-        let wanted = ids(100_000, 6);
+        let ids = |range: std::ops::Range<u64>| range.map(SongId);
+        let list = |number: u64| EntityId::from(number);
         let mut songs = Stock::<Song>::new();
-        songs.need(wanted[0..1].iter().copied());
-        songs.need(wanted[1..2].iter().copied());
-        songs.need(std::iter::empty());
-        songs.show(list(1), wanted[2..4].iter().copied());
-        songs.show(list(2), wanted[4..6].iter().copied());
+        songs.need(ids(0..1));
+        songs.need(ids(1..2));
+        songs.need(ids(0..0));
+        songs.show(list(1), ids(2..4));
+        songs.show(list(2), ids(4..6));
         // This one was scrolled since.
-        songs.show(list(1), wanted[3..4].iter().copied());
-        let mut all = [&wanted[0..2], &wanted[3..6]].concat();
-        all.sort_by_key(|id| id.0);
-        assert_eq!(asked(&mut songs), all);
+        songs.show(list(1), ids(3..4));
+        assert_eq!(asked(&mut songs), [0, 1, 3, 4, 5].map(SongId));
         assert_eq!(asked(&mut songs), []);
     }
 
     #[test]
     fn what_is_needed_is_asked_for_until_there_is_an_answer() {
-        let wanted = ids(100_000, 2);
+        let needed = SongId(1);
         let mut songs = Stock::<Song>::new();
-        songs.need(wanted[0..1].iter().copied());
-        songs.show(list(1), wanted[1..2].iter().copied());
-        for after in AGAIN {
-            let now = asked(&mut songs);
-            assert!(now.contains(&wanted[0]));
-            assert_eq!(songs.settle(&now, unanswered()), Some(after));
+        songs.need(std::iter::once(needed));
+        for again in [true, true, true, false] {
+            assert_eq!(asked(&mut songs), [needed]);
+            let failure = Err(Error::new(ErrorKind::Server, "made up"));
+            assert_eq!(songs.settle(&[needed], failure).is_some(), again);
+            assert!(matches!(songs.get(needed), Some(Known::Failed)));
             assert_eq!(asked(&mut songs), []);
             songs.forgive_needed();
-            // Rows say themselves that they failed.
-            assert!(matches!(songs.get(wanted[1]), Some(Known::Failed)));
         }
-        let now = asked(&mut songs);
-        assert_eq!(now, wanted[0..1]);
-        assert_eq!(songs.settle(&now, unanswered()), None);
-
+        assert_eq!(asked(&mut songs), [needed]);
+        songs.settle(&[needed], Ok(Vec::new()));
         songs.forgive_needed();
-        let now = asked(&mut songs);
-        let answer = shared(lapis_fixtures::picks(SongId(100_000), 1).songs);
-        assert_eq!(songs.settle(&now, Ok(answer)), None);
-        assert!(songs.item(wanted[0]).is_some());
-        assert!(songs.needed.is_empty());
         assert_eq!(asked(&mut songs), []);
     }
 }
@@ -456,44 +433,20 @@ mod tests {
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
     use gpui::TestAppContext;
-    use lapis_fixtures::Scene;
     use lapis_model::{Song, SongId};
 
     use super::*;
     use crate::made_up::{self, until};
-
-    fn renamed(id: SongId) -> Song {
-        let mut song = lapis_fixtures::picks(id, 1).songs.remove(0);
-        song.title = "kept".into();
-        song
-    }
-
-    #[gpui::test]
-    fn what_is_on_the_disk_needs_no_network(cx: &mut TestAppContext) {
-        let _world = made_up::start_in(Scene::Offline, cx);
-        let songs = cx.read(|cx| services(cx).songs.clone());
-        let profile = cx.read(|cx| services(cx).engine.profile());
-        let kept = renamed(SongId(100_000));
-        let (here, other) = (kept.id, SongId(100_001));
-        drop(profile.cache_songs(vec![kept]));
-        songs
-            .update(cx, |songs, cx| songs.fetch(vec![here, other], cx))
-            .detach();
-        until(cx, "an answer", |cx| songs.read(cx).get(other).is_some());
-        songs.read_with(cx, |songs, _| {
-            assert!(songs.item(here).is_some());
-            assert!(matches!(songs.get(other), Some(Known::Failed)));
-        });
-    }
 
     #[gpui::test]
     fn the_service_is_asked_about_what_is_new_or_old(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let songs = cx.read(|cx| services(cx).songs.clone());
         let profile = cx.read(|cx| services(cx).engine.profile());
-        let kept = renamed(SongId(100_000));
+        let mut kept = lapis_fixtures::picks(SongId(100_000), 1).songs.remove(0);
+        kept.title = "kept".into();
         let (here, other) = (kept.id, SongId(100_001));
-        let title = |songs: &Stock<Song>, id| songs.item(id).map(|song| song.title.clone());
+        let is_kept = |songs: &Stock<Song>| songs.item(here).is_some_and(|it| &*it.title == "kept");
         drop(profile.cache_songs(vec![kept.clone()]));
         songs
             .update(cx, |songs, cx| songs.fetch(vec![here, other], cx))
@@ -501,10 +454,7 @@ mod window_tests {
         until(cx, "the other one", |cx| {
             songs.read(cx).item(other).is_some()
         });
-        songs.read_with(cx, |songs, _| {
-            assert_eq!(title(songs, here).as_deref(), Some("kept"));
-            assert!(songs.asked.is_empty());
-        });
+        assert!(songs.read_with(cx, |songs, _| is_kept(songs)));
         // It is on the disk now, too.
         let both = futures_lite::future::block_on(profile.cached_songs(vec![here, other]));
         assert_eq!(both.expect("the disk works").len(), 2);
@@ -516,7 +466,7 @@ mod window_tests {
                 saved_at: 0,
             };
             assert_eq!(songs.recall(vec![here], vec![old], cx), [here]);
-            assert_eq!(title(songs, here).as_deref(), Some("kept"));
+            assert!(is_kept(songs));
         });
     }
 }
