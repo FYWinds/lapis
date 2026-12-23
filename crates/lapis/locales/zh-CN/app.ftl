@@ -33,3 +33,6 @@ app-key-space = 空格
 # Why it does not start, in a box of the system's.
 app-not-answering = lapis 已在运行，但没有响应。请在任务管理器中结束进程，然后重新打开。
 app-no-data-folder = 无法打开数据文件夹，启动失败。
+
+# In such a box as well, while the window stays empty. The program runs on.
+app-no-graphics = 图形设备不可用，窗口暂时无法显示内容，恢复后会自动显示。如果长时间没有恢复，请更新显卡驱动或重新启动电脑。

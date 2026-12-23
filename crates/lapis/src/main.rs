@@ -36,7 +36,7 @@ use gpui::{
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{keys, logs, looks};
+use app::{graphics, keys, logs, looks};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance};
@@ -129,7 +129,9 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     });
     // Dropping the task would cancel opening the window.
     cx.spawn(async move |cx| {
-        let _window: WindowHandle<Root> = window.await.expect("the main window opens");
+        let window: WindowHandle<Root> = window.await.expect("the main window opens");
+        cx.spawn(async move |cx| graphics::complain_if_missing(window.into(), cx).await)
+            .detach();
         while rings.recv().await.is_ok() {
             // It may be hidden.
             cx.update(|cx| desktop::show_main(cx));
