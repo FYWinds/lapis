@@ -19,6 +19,7 @@ use tokio::{
 use crate::{
     Config, Upkeep,
     accounts::{Attempt, SignInWatch},
+    clock::{Clock, RealTime},
     cloud::Unfinished,
     cookies::{self, Jar, USER, VISITOR},
     crypto,
@@ -37,6 +38,7 @@ use crate::{
 
 /// Times and places that only tests change.
 pub struct Tuning {
+    pub clock: Arc<dyn Clock>,
     pub base: String,
     /// Takes a while.
     pub machine: fn() -> Identity,
@@ -73,6 +75,7 @@ pub struct Tuning {
 impl Default for Tuning {
     fn default() -> Self {
         Self {
+            clock: Arc::new(RealTime),
             base: "https://interfacepc.music.163.com".to_owned(),
             machine: Identity::from_machine,
             connect_timeout: Duration::from_secs(10),

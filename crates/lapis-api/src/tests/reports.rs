@@ -3,7 +3,6 @@
 use std::{
     io::Write,
     sync::{Arc, Mutex},
-    thread::sleep,
     time::Duration,
 };
 
@@ -15,14 +14,12 @@ use lapis_model::{
 use serde_json::{Value, json};
 
 use super::{
-    Bench, PATIENCE, STILL, block_on, eventually,
+    Bench, PAUSE, STILL, block_on, eventually, poll_until,
     server::{Say, Seen, Service},
 };
 use crate::{ReportsStatus, SignerConfig, playback::ncbl::server::open as open_file};
 
 const PATH: &str = "/api/clientlog/encrypt/upload";
-/// Several rounds.
-const A_WHILE: Duration = Duration::from_millis(150);
 
 /// A file as the service sees it.
 struct Upload {
@@ -121,7 +118,7 @@ impl Bench {
         bench
     }
 
-    fn report(&self, report: PlayReport) {
+    pub fn report(&self, report: PlayReport) {
         block_on(self.api.report(report)).expect("written down");
     }
 
@@ -131,23 +128,25 @@ impl Bench {
         requests.flat_map(uploads).collect()
     }
 
-    /// How many attempts there were once they have ended.
-    fn settled(&self) -> usize {
-        loop {
-            let count = self.service.count(PATH);
-            sleep(A_WHILE);
-            if self.service.count(PATH) == count {
-                return count;
-            }
-        }
+    /// Lets one round of sending happen.
+    pub fn round(&self) {
+        self.clock.pass(PAUSE);
+        self.round_ends();
     }
 
-    fn wait_for_uploads(&self, count: usize) -> Vec<Upload> {
-        eventually("the upload", || self.service.count(PATH) >= count);
-        // Nothing more than that.
-        sleep(A_WHILE);
-        assert_eq!(self.service.count(PATH), count);
-        self.uploaded()
+    pub fn round_ends(&self) {
+        let is_waiting = || self.clock.is_asleep(PAUSE);
+        eventually("the next pause", is_waiting);
+    }
+
+    /// Stops telling, and forgets what was not told.
+    fn stop_reporting(&self) {
+        block_on(self.api.set_reporting(false)).expect("off");
+        eventually("it stops", || !self.clock.is_asleep(PAUSE));
+    }
+
+    fn attempts(&self) -> usize {
+        self.service.count(PATH)
     }
 }
 
@@ -158,7 +157,8 @@ fn a_report_looks_like_those_of_the_original() {
     let song = json!({"code": 200, "songs": [{"id": 1}], "privileges": [{"id": 1, "fee": 8}]});
     bench.service.say("/api/v3/song/detail", Say::json(song));
     bench.report(started(1));
-    let files = bench.wait_for_uploads(1);
+    bench.round();
+    let files = bench.uploaded();
     let (what, report) = &files[0].reports[0];
     assert_eq!((&**what, &report["fee"]), ("_plv", &json!(8)));
 
@@ -183,23 +183,25 @@ fn nothing_is_told_while_it_is_off() {
     let sent = bench.service.seen().len();
     bench.report(started(1));
     block_on(bench.api.count_playlist_play(PlaylistId(12))).expect("nothing");
-    sleep(A_WHILE);
     assert_eq!(bench.service.seen().len(), sent);
 
     // What waits is thrown away, and the numbers go on.
     bench.service.say(PATH, Say::Goodbye);
     block_on(bench.api.set_reporting(true)).expect("on");
-    bench.report(started(1));
-    eventually("an attempt", || bench.service.count(PATH) > 0);
-    block_on(bench.api.set_reporting(false)).expect("off");
-    let count = bench.settled();
+    bench.report(started(2));
+    bench.round();
+    bench.stop_reporting();
     bench.service.usual(PATH);
     block_on(bench.api.set_reporting(true)).expect("on again");
-    bench.report(started(2));
-    bench.wait_for_uploads(count + 1);
-    let files = uploads(&bench.service.last(PATH));
-    assert_eq!((files.len(), files[0].first), (1, 1));
-    assert_eq!(files[0].reports[0].1["id"], "2");
+    bench.report(started(3));
+    bench.round();
+    let files = bench.uploaded();
+    let told = files
+        .iter()
+        .map(|file| (file.first, &file.reports[0].1["id"]));
+    // The first was not even written down.
+    let told: Vec<_> = told.collect();
+    assert_eq!(told, [(0, &json!("2")), (1, &json!("3"))]);
 }
 
 #[test]
@@ -219,7 +221,11 @@ fn a_file_is_sent_until_it_is_taken() {
         }
     });
     bench.report(started(1));
-    bench.wait_for_uploads(3);
+    // The last one finds nothing left to send.
+    for _ in 0..4 {
+        bench.round();
+    }
+    assert_eq!(bench.attempts(), 3);
     let names = names.lock().expect("no panic");
     assert!(names[0] == names[1] && names[1] == names[2]);
     let status = ReportsStatus {
@@ -233,9 +239,7 @@ fn a_file_is_sent_until_it_is_taken() {
 
 #[test]
 fn what_was_not_sent_waits_for_the_next_run() {
-    let mut bench = Bench::tuned(|tuning| tuning.report_pause = PATIENCE);
-    bench.sign_in();
-    block_on(bench.api.set_reporting(true)).expect("on");
+    let mut bench = Bench::reporting();
     bench.report(started(1));
     assert_eq!(bench.api.reports_status().waiting, 1);
     let raw = std::fs::read(bench.dir.path().join("reports.dat")).expect("the file");
@@ -243,26 +247,25 @@ fn what_was_not_sent_waits_for_the_next_run() {
 
     bench.reopen(SignerConfig::default(), STILL);
     block_on(bench.api.set_reporting(true)).expect("on");
-    let files = bench.wait_for_uploads(1);
+    bench.round();
+    let files = bench.uploaded();
     assert_eq!((files[0].first, files[0].reports.len()), (0, 1));
 }
 
 #[test]
 fn reports_go_out_as_those_of_who_listened() {
-    let bench = Bench::tuned(|tuning| tuning.report_pause = A_WHILE / 2);
-    bench.sign_in();
-    block_on(bench.api.set_reporting(true)).expect("on");
+    let bench = Bench::reporting();
     bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
-    eventually("an attempt", || bench.service.count(PATH) > 0);
+    bench.round();
     // One is in a file by now, the other is not.
     bench.report(started(2));
     block_on(bench.api.sign_out()).expect("signed out");
-    let count = bench.settled();
     bench.service.usual(PATH);
     bench.report(started(3));
-
-    bench.wait_for_uploads(count + 1);
+    let sent = bench.uploaded().len();
+    bench.round();
+    assert_eq!(bench.uploaded().len(), sent + 1);
     let files = uploads(&bench.service.last(PATH));
     assert_eq!((files.len(), files[0].reports.len()), (1, 1));
     let report = &files[0].reports[0].1;
@@ -272,40 +275,53 @@ fn reports_go_out_as_those_of_who_listened() {
     );
     assert!(files[0].cookies.get("MUSIC_U").is_none());
 
-    let sent = bench.uploaded().len();
+    // What was heard before follows once its listener is back.
     bench.sign_in();
-    eventually("what was heard before", || {
-        let files = bench.uploaded();
-        let songs = files[sent..].iter().flat_map(|file| &file.reports);
-        let songs: Vec<_> = songs.map(|(_, report)| &report["id"]).collect();
-        songs == ["1", "2"]
-    });
+    bench.round();
+    let files = bench.uploaded();
+    let songs = files[sent + 1..].iter().flat_map(|file| &file.reports);
+    let songs: Vec<_> = songs.map(|(_, report)| &report["id"]).collect();
+    assert_eq!(songs, ["1", "2"]);
 }
 
 #[test]
 fn a_service_that_wants_no_reports_is_left_alone() {
-    let mut bench = Bench::reporting();
-    let count = |bench: &Bench, least| {
-        eventually("the attempts", || bench.service.count(PATH) >= least);
-        bench.settled()
+    let mut bench = Bench::signed_in();
+    // Lets the last round happen that there should be.
+    let last_round = |bench: &Bench, with_sender: usize| {
+        bench.clock.pass(PAUSE);
+        // Nobody tells that the sender has ended, but it lets go of the client.
+        let has_ended = || Arc::strong_count(&bench.api.client) < with_sender;
+        let goes_on = || bench.clock.is_asleep(PAUSE);
+        poll_until("the round ends", || has_ended() || goes_on());
+        assert!(!goes_on());
     };
+    let begin = |bench: &Bench| {
+        block_on(bench.api.set_reporting(true)).expect("on");
+        eventually("the sender waits", || bench.clock.is_asleep(PAUSE));
+        Arc::strong_count(&bench.api.client)
+    };
+    let sender = begin(&bench);
     bench.service.say(PATH, Say::Status(500));
     bench.report(started(1));
-    assert_eq!(count(&bench, 3), 3);
+    bench.round();
+    bench.round();
+    last_round(&bench, sender);
+    assert_eq!(bench.attempts(), 3);
     // Written down for later all the same.
     bench.report(started(2));
 
     // From then on one attempt a run.
-    let again = |bench: &mut Bench| {
-        bench.reopen(SignerConfig::default(), STILL);
-        block_on(bench.api.set_reporting(true)).expect("on");
-    };
-    again(&mut bench);
-    assert_eq!(count(&bench, 4), 4);
+    bench.reopen(SignerConfig::default(), STILL);
+    let sender = begin(&bench);
+    last_round(&bench, sender);
+    assert_eq!(bench.attempts(), 4);
 
     bench.service.usual(PATH);
-    again(&mut bench);
-    eventually("everything", || bench.api.reports_status().taken == 2);
+    bench.reopen(SignerConfig::default(), STILL);
+    begin(&bench);
+    bench.round();
+    assert_eq!(bench.api.reports_status().taken, 2);
 }
 
 #[test]
@@ -323,6 +339,7 @@ fn what_was_chosen_counts_where_the_file_is_the_lossless_one() {
         quality: Quality::Lossless,
         ..started(6)
     });
-    let files = bench.wait_for_uploads(1);
+    bench.round();
+    let files = bench.uploaded();
     assert_eq!(files[0].reports[0].1["bitrate_level"], "jyeffect");
 }

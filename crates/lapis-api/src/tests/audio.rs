@@ -1,10 +1,6 @@
 //! Fetching files from pretend hosts.
 
-use std::{
-    ops::Range,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use lapis_model::{
@@ -12,7 +8,7 @@ use lapis_model::{
 };
 
 use super::{
-    LOG, PATIENCE, block_on, config, eventually,
+    LOG, block_on, config, eventually,
     server::{Listener, Say, Seen},
     tuning,
 };
@@ -56,7 +52,6 @@ pub fn part(range: Range<u64>, size: u64) -> Say {
         range: format!("bytes {}-{}/{size}", range.start, range.end - 1),
         length: (range.end - range.start) as usize,
         pieces: vec![file(range)],
-        pause: Duration::ZERO,
     }
 }
 
@@ -68,19 +63,10 @@ struct Hosts {
 
 impl Hosts {
     fn start(handler: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> Self {
-        Self::with_silence(PATIENCE, handler)
-    }
-
-    /// Given up after so much silence.
-    fn with_silence(
-        silence: Duration,
-        handler: impl Fn(&Seen) -> Say + Send + Sync + 'static,
-    ) -> Self {
         let listener = Arc::new(Listener::start(handler));
         let port = listener.base.rsplit(':').next().expect("a port");
-        let mut tuning = tuning("http://127.0.0.1:1");
+        let mut tuning = tuning("http://127.0.0.1:1", &Default::default());
         tuning.files = Some(port.parse().expect("a number"));
-        tuning.silence = silence;
         let dir = tempfile::tempdir().expect("a directory");
         Self {
             api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
@@ -147,7 +133,6 @@ fn another_host_takes_over_until_the_first_byte() {
             range: "bytes 0-9/1000".to_owned(),
             length: 10,
             pieces: Vec::new(),
-            pause: Duration::ZERO,
         },
         _ => part(0..10, SIZE),
     });
@@ -176,7 +161,6 @@ fn less_and_more_than_promised_are_errors() {
         range: "bytes 0-99/1000".to_owned(),
         length,
         pieces: vec![file(pieces)],
-        pause: Duration::ZERO,
     };
     for (say, good, kind) in [
         // The connection breaks. Going on is up to the player.
@@ -195,39 +179,6 @@ fn less_and_more_than_promised_are_errors() {
 }
 
 const BIG: u64 = 16 << 20;
-/// Longer than a busy machine keeps still.
-const SILENCE: Duration = Duration::from_millis(800);
-
-#[test]
-fn a_slow_reader_is_not_a_slow_network() {
-    let hosts = Hosts::with_silence(SILENCE, |_| part(0..BIG, BIG));
-    let mut stream = block_on(hosts.api.audio(request(BIG, 0..BIG))).expect("a stream");
-    let mut bytes = 0;
-    let mut paused = false;
-    while let Some(piece) = block_on(stream.next()) {
-        bytes += piece.expect("no error").len() as u64;
-        // Longer than a network may take.
-        if bytes > BIG / 5 && !paused {
-            paused = true;
-            std::thread::sleep(SILENCE + SILENCE / 2);
-        }
-    }
-    assert_eq!((bytes, paused), (BIG, true));
-}
-
-#[test]
-fn silence_is_given_up() {
-    let hosts = Hosts::with_silence(SILENCE, |_| Say::Part {
-        range: "bytes 0-9/1000".to_owned(),
-        length: 10,
-        pieces: vec![file(0..1)],
-        pause: PATIENCE,
-    });
-    let mut stream = block_on(hosts.api.audio(request(SIZE, 0..10))).expect("a stream");
-    let start = Instant::now();
-    assert_eq!(read(&mut stream), (file(0..1), Some(ErrorKind::Offline)));
-    assert!(start.elapsed() < PATIENCE / 2, "the host had to end it");
-}
 
 #[test]
 fn a_dropped_stream_ends_the_transfer() {
@@ -235,7 +186,6 @@ fn a_dropped_stream_ends_the_transfer() {
         range: format!("bytes 0-{}/{BIG}", BIG - 1),
         length: BIG as usize,
         pieces: file(0..BIG).chunks(1 << 16).map(<[u8]>::to_vec).collect(),
-        pause: Duration::from_millis(1),
     });
     let mut stream = block_on(hosts.api.audio(request(BIG, 0..BIG))).expect("a stream");
     block_on(stream.next()).expect("a piece").expect("no error");

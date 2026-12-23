@@ -22,7 +22,7 @@ fn the_tools_change_nothing_and_stop_at_an_alarm() {
     }
 
     let bench = Bench::signed_in();
-    bench.api.careful(Duration::from_millis(1));
+    bench.api.careful(Duration::ZERO);
     let alarm = Say::json(json!({"code": 301}));
     bench.service.say("/api/user/playlist", alarm);
     block_on(bench.api.my_playlists()).expect_err("a refusal");

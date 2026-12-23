@@ -1,11 +1,6 @@
 //! Signing in and out.
 
-use std::{
-    collections::VecDeque,
-    sync::Mutex,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{collections::VecDeque, sync::Mutex, thread, time::Duration};
 
 use futures_util::StreamExt;
 use lapis_model::{
@@ -15,13 +10,14 @@ use lapis_model::{
 use serde_json::json;
 
 use super::{
-    Bench, SECRET, STILL, block_on, config, eventually, glance, identity, open,
+    Bench, SECRET, STILL, block_on, config, eventually, glance, identity,
     server::{Say, Service},
-    tuning,
+    tuning, wait_for,
 };
 use crate::{Api, Config, Connection, SignerConfig, Upkeep};
 
 const ACCOUNT: &str = "/api/w/nuser/account/get";
+const LOGIN: &str = "/api/login/qrcode/client/login";
 const MEMBERSHIP: &str = "/api/music-vip-membership/client/vip/info";
 const CHECK: &str = "/api/middle/account/token/refresh";
 
@@ -137,18 +133,20 @@ fn a_membership_can_begin() {
 
 #[test]
 fn the_service_is_asked_about_a_code_only_now_and_then() {
-    let bench = Bench::new();
-    bench.service.login([801, 801, 801, 801, 803]);
+    let pause = Duration::from_secs(1);
+    let bench = Bench::tuned(|tuning| tuning.poll_interval = pause);
+    bench.service.login([801, 801, 803]);
     let refused = Say::json(json!({"code": 500}));
     bench.service.say(ACCOUNT, refused);
     let code = block_on(bench.api.login_code()).expect("a code");
     // First how it goes, then who has confirmed it.
-    for _ in 0..2 {
-        let start = Instant::now();
-        for _ in 0..4 {
-            let _ = block_on(bench.api.login_step(&code));
-        }
-        assert!(start.elapsed() >= Duration::from_millis(3 * 20));
+    for asked in [1, 2, 3, 4, 5] {
+        let step = bench.api.login_step(&code);
+        bench.clock.pass(pause);
+        let _ = block_on(step);
+        let count = |path| bench.service.count(path);
+        assert_eq!(count(LOGIN), asked.min(3));
+        assert_eq!(count(ACCOUNT), asked.saturating_sub(2));
     }
 }
 
@@ -181,17 +179,16 @@ fn a_lost_answer_about_a_code_still_counts() {
     let bench = Bench::new();
     bench.service.login([803]);
     let code = block_on(bench.api.login_code()).expect("a code");
-    let path = "/api/login/qrcode/client/login";
     // It is answered after nobody waits for it any more.
-    let held = bench.service.hold(path);
+    let held = bench.service.hold(LOGIN);
     let step = bench.api.login_step(&code);
-    eventually("the question is asked", || bench.service.count(path) == 1);
+    eventually("the question is asked", || bench.service.count(LOGIN) == 1);
     drop(step);
     drop(held);
     // Another question would be told that the code is used up.
     let step = block_on(bench.api.login_step(&code)).expect("a step");
     assert!(matches!(step, LoginStep::Done(_)));
-    assert_eq!(bench.service.count(path), 1);
+    assert_eq!(bench.service.count(LOGIN), 1);
 }
 
 #[test]
@@ -232,14 +229,20 @@ fn a_second_sign_in_is_a_visitors_until_it_succeeds() {
 #[test]
 fn a_session_stays_with_its_device() {
     let bench = Bench::signed_in();
-    let Bench { api, service, dir } = bench;
+    let Bench {
+        api, service, dir, ..
+    } = bench;
     drop(api);
-    // The setting was changed by hand.
-    let other = Config {
-        random_device: true,
-        ..config(dir.path())
+    let open = |random_device| {
+        let config = Config {
+            random_device,
+            ..config(dir.path())
+        };
+        let tuning = tuning(&service.base, &Default::default());
+        Api::with_tuning(config, tuning).expect("an API")
     };
-    let api = Api::with_tuning(other, tuning(&service.base)).expect("an API");
+    // The setting was changed by hand.
+    let api = open(true);
     assert_eq!(block_on(api.account()), Ok(None));
     let end = block_on(api.session_ends().next()).expect("the news");
     assert_eq!(end.cause, SessionEndCause::OtherDevice);
@@ -250,7 +253,7 @@ fn a_session_stays_with_its_device() {
 
     // It does not come back with the first device either.
     drop(api);
-    let api = open(dir.path(), &service.base, SignerConfig::default(), STILL);
+    let api = open(false);
     assert_eq!(block_on(api.account()), Ok(None));
 }
 
@@ -395,7 +398,7 @@ fn whoever_waits_hears_of_the_end() {
     assert!(glance(&mut ends.next()).is_none());
 
     drop(bench);
-    assert!(block_on(ends.next()).is_none(), "not left waiting forever");
+    assert!(wait_for("the end of the news", ends.next()).is_none());
 }
 
 #[test]

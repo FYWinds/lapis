@@ -7,13 +7,14 @@ use std::{
     ops::Deref,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
-    time::Duration,
 };
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value};
 
-use super::{accounts, catalog, cloud, discovery, library, playback, reports, signing, social};
+use super::{
+    accounts, catalog, cloud, discovery, library, playback, reports, signing, social, tell,
+};
 use crate::crypto::server::{open_body, seal_answer};
 
 /// What to do with a request.
@@ -29,13 +30,12 @@ pub enum Say {
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
     },
-    /// Part of a file, piece by piece with a pause behind each; then the
+    /// Part of a file, piece by piece; then the
     /// connection is closed, whether or not that was all of `length`.
     Part {
         range: String,
         length: usize,
         pieces: Vec<Vec<u8>>,
-        pause: Duration,
     },
 }
 
@@ -210,11 +210,13 @@ fn converse(
         request.body = body;
         request.understand();
         lock(log).push(request.clone());
+        tell();
 
         let (status, headers, body) = match handler(&request) {
             Say::Nothing => {
                 let _ = input.read(&mut [0]);
                 *lock(hangs) += 1;
+                tell();
                 return Ok(());
             }
             Say::Goodbye => return Ok(()),
@@ -225,7 +227,6 @@ fn converse(
                 range,
                 length,
                 pieces,
-                pause,
             } => {
                 let head = format!(
                     "HTTP/1.1 206 x\r\ncontent-length: {length}\r\ncontent-range: {range}\r\n\r\n"
@@ -234,9 +235,9 @@ fn converse(
                 for piece in pieces {
                     if let Err(error) = out.write_all(&piece) {
                         *lock(hangs) += 1;
+                        tell();
                         return Err(error);
                     }
-                    thread::sleep(pause);
                 }
                 return Ok(());
             }

@@ -79,11 +79,15 @@ fn every_secret_goes_only_where_it_belongs() {
         bench.service.count(refresh) == 1
     });
     assert!(has(&bench.service.last(refresh), "MUSIC_R_U"));
-    let lists = "/api/user/playlist";
-    eventually("the new token is used", || {
-        block_on(bench.api.my_playlists()).expect("playlists");
-        bench.service.last(lists).cookie().contains("refreshed")
+    eventually("there is a new token", || {
+        let state = bench.api.client.state();
+        state
+            .token()
+            .is_some_and(|token| token.contains("refreshed"))
     });
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let lists = "/api/user/playlist";
+    assert!(bench.service.last(lists).cookie().contains("refreshed"));
 
     let log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(log.contains(lists));
@@ -156,13 +160,12 @@ fn a_refused_visitor_registers_again_but_not_forever() {
 }
 
 #[test]
-fn a_silent_service_is_offline_after_three_attempts() {
-    let mut bench = Bench::signed_in();
-    bench.lose_patience();
+fn a_service_without_answers_is_offline_after_three_attempts() {
+    let bench = Bench::signed_in();
     let path = "/api/song/enhance/player/url/v1";
-    bench.service.say(path, Say::Nothing);
+    bench.service.say(path, Say::Goodbye);
     let wanted = sound(1, Quality::Standard, Scene::Elsewhere);
-    let error = block_on(bench.api.media(wanted)).expect_err("silence");
+    let error = block_on(bench.api.media(wanted)).expect_err("no answer");
     assert_eq!(error.kind, ErrorKind::Offline);
     assert!(!error.detail.contains("127.0.0.1") && !error.detail.contains(SECRET));
     assert_eq!(bench.service.count(path), 3);

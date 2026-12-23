@@ -7,6 +7,7 @@ mod accounts;
 mod audio;
 mod catalog;
 mod client;
+pub mod clock;
 mod cloud;
 mod discovery;
 mod library;
@@ -22,12 +23,12 @@ mod social;
 
 use std::{
     path::Path,
-    sync::{Mutex, Once, PoisonError},
+    sync::{Arc, Mutex, Once, PoisonError},
     task::{Context, Poll, Waker},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use clock::{TestClock, eventually, poll_until, tell, wait_for};
 // Not tokio's: answers have to work without it.
 use futures_lite::future::block_on;
 use lapis_device::Identity;
@@ -44,14 +45,6 @@ const SECRET: &str = "5EC2E7";
 /// What does happen may take this long on a machine that has a lot else to do.
 /// Only a failing test waits for it.
 const PATIENCE: Duration = Duration::from_secs(60);
-
-fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let limit = Instant::now() + PATIENCE;
-    while !done() {
-        assert!(Instant::now() < limit, "never happened: {what}");
-        thread::sleep(Duration::from_millis(5));
-    }
-}
 
 static LOG: Mutex<String> = Mutex::new(String::new());
 
@@ -82,8 +75,13 @@ fn identity() -> Identity {
     }
 }
 
-fn tuning(base: &str) -> Tuning {
+/// Between two rounds of telling the service what was played.
+const PAUSE: Duration = Duration::from_secs(10);
+
+/// What takes real time never gets to the end of it.
+fn tuning(base: &str, clock: &Arc<TestClock>) -> Tuning {
     Tuning {
+        clock: clock.clone(),
         base: base.to_owned(),
         machine: identity,
         connect_timeout: PATIENCE,
@@ -94,14 +92,14 @@ fn tuning(base: &str) -> Tuning {
             call: PATIENCE,
         },
         membership_limit: PATIENCE,
-        gathering: Duration::from_millis(20),
-        poll_interval: Duration::from_millis(20),
+        gathering: Duration::ZERO,
+        poll_interval: Duration::ZERO,
         refresh_delay: Duration::ZERO,
         silence: PATIENCE,
-        host_pause: Duration::from_millis(1),
+        host_pause: Duration::ZERO,
         logs: base.to_owned(),
         logs_connect: PATIENCE,
-        report_pause: Duration::from_millis(20),
+        report_pause: PAUSE,
         files: None,
     }
 }
@@ -129,15 +127,6 @@ fn config(dir: &Path) -> Config {
     }
 }
 
-fn open(dir: &Path, base: &str, signer: SignerConfig, upkeep: Upkeep) -> Api {
-    let config = Config {
-        signer,
-        upkeep,
-        ..config(dir)
-    };
-    Api::with_tuning(config, tuning(base)).expect("an API")
-}
-
 fn sound(song: u64, quality: Quality, scene: Scene) -> MediaRequest {
     MediaRequest {
         track: Track::Song(SongId(song)),
@@ -147,7 +136,7 @@ fn sound(song: u64, quality: Quality, scene: Scene) -> MediaRequest {
 }
 
 /// Looks at an answer once, without waiting for it.
-fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
+pub fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
     match std::pin::Pin::new(answer).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => Some(value),
         Poll::Pending => None,
@@ -162,6 +151,7 @@ const STILL: Upkeep = Upkeep {
 
 struct Bench {
     api: Api,
+    clock: Arc<TestClock>,
     service: Service,
     dir: tempfile::TempDir,
 }
@@ -174,10 +164,15 @@ impl Bench {
     fn tuned(change: impl FnOnce(&mut Tuning)) -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
-        let mut tuning = tuning(&service.base);
+        let clock = Arc::default();
+        let mut tuning = tuning(&service.base, &clock);
         change(&mut tuning);
-        let api = Api::with_tuning(config(dir.path()), tuning).expect("an API");
-        Self { api, service, dir }
+        Self {
+            api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
+            clock,
+            service,
+            dir,
+        }
     }
 
     /// With somebody else in the place of the hosts files go to and come from.
@@ -185,15 +180,6 @@ impl Bench {
         let port = files.base.rsplit(':').next().expect("a port");
         let port = port.parse().expect("a number");
         Self::tuned(|tuning| tuning.files = Some(port))
-    }
-
-    /// Goes on as somebody who soon gives up a service that is silent.
-    fn lose_patience(&mut self) {
-        let tuning = Tuning {
-            read_timeout: Duration::from_millis(300),
-            ..tuning(&self.service.base)
-        };
-        self.api = Api::with_tuning(config(self.dir.path()), tuning).expect("an API");
     }
 
     fn signed_in() -> Self {
@@ -210,6 +196,15 @@ impl Bench {
     }
 
     fn reopen(&mut self, signer: SignerConfig, upkeep: Upkeep) {
-        self.api = open(self.dir.path(), &self.service.base, signer, upkeep);
+        // The threads of the last run may take a moment to end. For them the time
+        // stands still.
+        self.clock = Arc::default();
+        let config = Config {
+            signer,
+            upkeep,
+            ..config(self.dir.path())
+        };
+        let tuning = tuning(&self.service.base, &self.clock);
+        self.api = Api::with_tuning(config, tuning).expect("an API");
     }
 }

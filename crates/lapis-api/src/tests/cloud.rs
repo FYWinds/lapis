@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::{
     Bench, LOG, SECRET, block_on, eventually,
     server::{Listener, Say, Seen, Service},
+    tell,
 };
 use crate::crypto::server::open_body;
 
@@ -180,6 +181,8 @@ impl Uploads {
         let hosts = Arc::new(Listener::start(handler));
         let bench = Bench::with_files(&hosts);
         bench.sign_in();
+        // Between two looks at whether the service is done with a file.
+        bench.clock.skip(Duration::from_millis(500));
         Self {
             bench,
             hosts,
@@ -411,6 +414,7 @@ fn parts_the_storage_has_are_not_sent_again() {
         match step {
             Ok(UploadStep::Sent(sent)) if sent >= 2 * MIB as u64 => {
                 others_arrived.store(true, Relaxed);
+                tell();
             }
             Ok(_) => {}
             Err(_) => is_refused = true,

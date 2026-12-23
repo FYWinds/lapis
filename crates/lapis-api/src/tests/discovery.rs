@@ -1,12 +1,12 @@
 //! What the service suggests.
 
-use std::{thread::sleep, time::Duration};
+use std::time::Duration;
 
-use lapis_model::{Discovery, ErrorKind, HomeContent, HomeKind, PlaylistId};
+use lapis_model::{ErrorKind, HomeContent, HomeKind, PlaylistId};
 use serde_json::{Value, json};
 
 use super::{
-    Bench, block_on, eventually, glance,
+    Bench, block_on, glance,
     server::{Say, Seen, Service},
 };
 
@@ -50,22 +50,22 @@ fn block(code: &str) -> Option<Value> {
 
 #[test]
 fn sections_wanted_together_come_together_and_fail_apart() {
-    // Time for a busy machine to ask for all of them.
-    let bench = Bench::tuned(|tuning| tuning.gathering = Duration::from_millis(500));
-    let given_up = bench.api.home_section(HomeKind::StyleSongs);
-    // So that it is the first.
-    sleep(Duration::from_millis(50));
-    let mut good = bench.api.home_section(HomeKind::Playlists);
-    let bad = bench.api.home_section(HomeKind::SimilarSongs);
-    let missing = bench.api.home_section(HomeKind::MemberSongs);
+    let gathering = Duration::from_secs(1);
+    let bench = Bench::tuned(|tuning| tuning.gathering = gathering);
+    let _inside = bench.api.runtime().enter();
+    let ask = |kind| {
+        let mut answer = Box::pin(bench.api.client.clone().home_section(kind));
+        assert!(glance(&mut answer).is_none());
+        answer
+    };
+    let given_up = ask(HomeKind::StyleSongs);
+    let good = ask(HomeKind::Playlists);
+    let bad = ask(HomeKind::SimilarSongs);
+    let missing = ask(HomeKind::MemberSongs);
     // Giving the first one up does not take the others along.
     drop(given_up);
-    let mut answer = None;
-    eventually("an answer", || {
-        answer = glance(&mut good);
-        answer.is_some()
-    });
-    let section = answer.expect("an answer").expect("no error");
+    bench.clock.pass(gathering);
+    let section = block_on(good).expect("no error");
     // Without what this client does not know.
     let HomeContent::Playlists(cards) = section.expect("a section").content else {
         panic!("not playlists");

@@ -7,8 +7,9 @@ use lapis_signer_api::{API_VERSION, KeyRequestIn, KeyRequestOut, SealKey, SealRe
 use serde_json::{Value, json};
 
 use super::{
-    Bench, STILL, block_on, eventually,
+    Bench, STILL, block_on, eventually, poll_until,
     server::{Listener, Say, Service},
+    wait_for,
 };
 use crate::{Connection, SignServer, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
 
@@ -132,6 +133,16 @@ impl Bench {
         block_on(self.api.songs(vec![SongId(1)])).expect("songs");
         self.service.last(SONG).target.starts_with("/xeapi/")
     }
+
+    /// Requests go out signed once there is a key, which the first one asks for.
+    fn wait_for_key(&self) {
+        let mut watch = self.api.watch_signing();
+        self.is_signed();
+        while !matches!(self.api.signing(), SigningStatus::Working(_)) {
+            assert!(wait_for("a key", watch.changed()));
+        }
+        assert!(self.is_signed());
+    }
 }
 
 /// What is wrong, and whether it can end by itself.
@@ -149,7 +160,7 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
     bench.reopen(signer.config(), STILL);
-    eventually("requests are signed", || bench.is_signed());
+    bench.wait_for_key();
     let key = bench.service.last("/api/key");
     assert!(key.target.starts_with("/eapi/"));
     assert_eq!(key.header("x-degrade-reason"), "EncryptFailed");
@@ -184,7 +195,7 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
     assert_eq!(trouble(), Some((SigningTrouble::Unreachable, false)));
     signer.revive();
     block_on(bench.api.retry_signing()).expect("a status");
-    eventually("requests are signed again", || bench.is_signed());
+    bench.wait_for_key();
     assert_eq!(bench.api.signing(), working);
 }
 
@@ -204,12 +215,12 @@ fn another_signer_takes_over_at_once() {
     };
     // Pasted with the end of its line.
     set(None, "token\n");
-    eventually("it works", || bench.is_signed());
+    bench.wait_for_key();
 
     // A device of its own gets a key of its own.
     let keys = bench.service.count("/api/key");
     block_on(bench.api.set_random_device(true)).expect("another device");
-    eventually("it works for the other device", || bench.is_signed());
+    bench.wait_for_key();
     let seen = bench.service.seen();
     let mut asked = seen.iter().filter(|request| request.path == "/api/key");
     let key = asked.nth(keys).expect("another key");
@@ -242,7 +253,7 @@ fn the_next_signer_starts_without_the_key_of_the_last() {
     eventually("the next one is found", || next.calls("describe") == 1);
     assert_eq!(bench.api.signing(), SigningStatus::Connecting);
     last.hold(None);
-    eventually("the last one still signs", || bench.is_signed());
+    poll_until("the last one still signs", || bench.is_signed());
 
     next.hold(None);
     block_on(answer).expect("a status");
@@ -252,9 +263,8 @@ fn the_next_signer_starts_without_the_key_of_the_last() {
     assert_eq!(bench.service.last("/api/key").params["known"], "false");
 
     // Nor does it leave its own to another.
-    eventually("the next one signs", || {
-        bench.is_signed() && next.calls("open-key-response") == 1
-    });
+    bench.wait_for_key();
+    assert_eq!(next.calls("open-key-response"), 1);
     block_on(bench.api.set_signer(last.config())).expect("a status");
     eventually("a third key is asked for", || {
         bench.service.count("/api/key") == 3
@@ -267,7 +277,7 @@ fn a_kept_key_signs_from_the_first_request() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
     bench.reopen(signer.config(), STILL);
-    eventually("requests are signed", || bench.is_signed());
+    bench.wait_for_key();
 
     bench.reopen(signer.config(), STILL);
     assert!(bench.is_signed());
@@ -291,7 +301,7 @@ fn turned_down_signatures_cost_no_answer() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
     bench.reopen(signer.config(), STILL);
-    eventually("requests are signed", || bench.is_signed());
+    bench.wait_for_key();
 
     bench.service.turn_down_signatures(20_000, Vec::new());
     let sent = bench.service.seen().len();
@@ -323,10 +333,9 @@ fn a_change_somebody_answered_is_not_sent_again() {
     bench.service.say(path, Say::json(json!({"code": 200})));
     let like = || block_on(bench.api.set_liked(SongId(1), true));
     let last = || bench.service.last(path).target.starts_with("/xeapi/");
-    eventually("requests are signed", || {
-        like().expect("done");
-        last()
-    });
+    bench.wait_for_key();
+    like().expect("done");
+    assert!(last());
 
     // Nobody took it in.
     let sent = bench.service.count(path);

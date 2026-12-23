@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use lapis_model::{Error, ErrorKind, Membership, Result, UserRef};
 use serde::Deserialize;
-use tokio::time::timeout;
 
 use crate::{
+    clock::{Clock, timeout},
     cookies,
     params::Params,
     records::json::lax,
@@ -61,12 +61,13 @@ pub fn request(user: &UserRef) -> Request {
 
 /// `None` when it cannot be found out, which is no reason to fail.
 pub async fn read(
+    clock: &dyn Clock,
     answer: impl Future<Output = Result<Reply>>,
     limit: Duration,
 ) -> Option<Membership> {
-    let reply = timeout(limit, answer)
+    let reply = timeout(clock, limit, answer)
         .await
-        .unwrap_or_else(|_| Err(Error::new(ErrorKind::Offline, "no answer in time")))
+        .unwrap_or_else(|| Err(Error::new(ErrorKind::Offline, "no answer in time")))
         .and_then(Reply::accept)
         .and_then(|reply| reply.read::<MembershipReply>());
     match reply {

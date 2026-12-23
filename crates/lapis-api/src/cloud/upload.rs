@@ -24,7 +24,6 @@ use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
     task::block_in_place,
-    time::sleep,
 };
 
 use super::{
@@ -726,7 +725,7 @@ impl Client {
         let mut wait = first;
         let mut silent = 0;
         loop {
-            sleep(wait).await;
+            self.tuning.clock.sleep(wait).await;
             let request = Request::new(
                 "/api/v1/cloud/music/status",
                 Params::default().with("songIds", vec![song.0]),

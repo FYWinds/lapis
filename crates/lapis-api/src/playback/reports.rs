@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     sync::Notify,
     task::{AbortHandle, block_in_place},
-    time::sleep,
 };
 
 use super::{
@@ -391,7 +390,7 @@ impl Client {
         };
         loop {
             let doublings = failures.saturating_sub(PATIENCE).min(DOUBLINGS);
-            sleep(pause * (1 << doublings)).await;
+            self.tuning.clock.sleep(pause * (1 << doublings)).await;
             match self.send_round(at_once).await {
                 Ok(Round::Idle) => {
                     self.reports.news.notified().await;
