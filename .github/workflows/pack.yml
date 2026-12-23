@@ -28,6 +28,8 @@ jobs:
       - name: Get the version before
         run: packaging/fetch-before.ps1 -Version $env:VERSION
       - name: Pack
-        run: packaging/pack.ps1 -Version $env:VERSION
+        run: |
+          packaging/pack.ps1 -Version $env:VERSION
+          echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
       - name: Release
         run: packaging/publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA

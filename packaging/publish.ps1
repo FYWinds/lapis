@@ -34,7 +34,7 @@ if ($releases | Where-Object { $_.isDraft -and $_.tagName -eq $tag }) {
     # From a try that did not get to its end.
     gh release delete $tag --yes
 }
-$kind = if ($isPreview) { @('--prerelease') } else { @() }
+$kind = @(if ($isPreview) { '--prerelease' })
 gh release create $tag @files --draft @kind --title "$Version" --notes-file "$place/notes.md" --target $Commit
 gh release edit $tag --draft=false
 
