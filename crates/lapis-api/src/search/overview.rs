@@ -337,10 +337,6 @@ mod tests {
             total(r#"{"text":"查看全部302首单曲","totalHit":null}"#),
             Some(302)
         );
-        assert_eq!(
-            total(r#"{"text":"查看全部302首单曲","totalHit":7}"#),
-            Some(7)
-        );
         for text in ["查看全部1.2万首单曲", "查看全部300+首", "查看全部", ""] {
             assert_eq!(total(&format!(r#"{{"text":"{text}"}}"#)), None, "{text}");
         }

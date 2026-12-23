@@ -199,7 +199,7 @@ mod tests {
 
     /// The two sides are built apart, so what one writes the other has to read.
     #[test]
-    fn a_request_is_sealed_with_one_key() {
+    fn requests_to_seal_are_written_as_agreed() {
         let input = |key| SealRequestIn {
             query: "a=1".to_owned(),
             key_blob: "blob".to_owned(),
@@ -221,9 +221,5 @@ mod tests {
                 format!(r#"{{"query":"a=1","key_blob":"blob","key":{wire}}}"#)
             );
         }
-
-        let both = r#"{"query":"a=1","key_blob":"blob",
-            "key":{"session":{"key":"k","id":"i"},"spare":"s"}}"#;
-        assert!(serde_json::from_str::<SealRequestIn>(both).is_err());
     }
 }

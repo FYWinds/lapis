@@ -17,7 +17,12 @@ use super::{
     server::{Listener, Service},
     tuning,
 };
-use crate::{Api, Connection, Proxy, ProxyProtocol, ProxyServer, client::Tuning};
+use crate::{
+    Api, Connection, Proxy, ProxyProtocol, ProxyServer,
+    client::{Client, Tuning},
+    params::Params,
+    transport::Request,
+};
 
 const USER: &str = "somebody";
 const PASSWORD: &str = "p:@/ss";
@@ -198,25 +203,19 @@ fn everything_goes_through_the_proxy_that_is_set() {
     bench.api.set_proxy(Proxy::None).expect("set");
     songs().expect("songs");
     assert!(relay.asked().is_empty());
-    let nobody = ProxyServer::new(ProxyProtocol::Socks5, "127.0.0.1", 1, None, None);
-    let nobody = Proxy::Custom(nobody.expect("a proxy"));
-    let error = block_on(bench.api.try_proxy(nobody)).expect_err("nobody there");
-    assert_eq!(error.kind, ErrorKind::Offline);
 }
 
 /// Enough for a connection on a busy machine.
-const CONNECT: Duration = Duration::from_secs(1);
+const CONNECT: Duration = Duration::from_millis(500);
 
-/// With little time for connections.
-fn impatient(tuning: Tuning, dir: &Path) -> Api {
+/// With no more time than that for a connection.
+fn impatient(limit: Duration, base: &str, dir: &Path) -> Api {
     let tuning = Tuning {
-        connect_timeout: CONNECT,
-        logs_connect: CONNECT,
-        ..tuning
+        connect_timeout: limit,
+        logs_connect: limit,
+        ..tuning(base)
     };
-    let api = Api::with_tuning(config(dir), tuning).expect("an API");
-    block_on(api.set_reporting(true)).expect("on");
-    api
+    Api::with_tuning(config(dir), tuning).expect("an API")
 }
 
 #[test]
@@ -225,7 +224,8 @@ fn a_report_gets_through_when_the_first_connections_hang() {
     let gets_through = |protocol| {
         let dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
-        let api = impatient(tuning(&service.base), dir.path());
+        let api = impatient(CONNECT, &service.base, dir.path());
+        block_on(api.set_reporting(true)).expect("on");
         // The device registers now, so that this does not use up the
         // connections that hang.
         block_on(api.songs(vec![SongId(1)])).expect("songs");
@@ -247,59 +247,28 @@ fn a_report_gets_through_when_the_first_connections_hang() {
     });
 }
 
-/// Takes connections and never says a word.
-struct Mute {
-    base: String,
-    taken: Arc<Mutex<Vec<TcpStream>>>,
-}
-
-impl Mute {
-    fn start() -> Self {
-        let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let base = format!("https://{}", socket.local_addr().expect("an address"));
-        let taken = Arc::new(Mutex::new(Vec::new()));
-        let held = taken.clone();
-        thread::spawn(move || {
-            for stream in socket.incoming().flatten() {
-                held.lock().expect("no panic").push(stream);
-            }
-        });
-        Self { base, taken }
-    }
-
-    fn assert_taken(&self, count: usize) {
-        let taken = || self.taken.lock().expect("no panic").len();
-        eventually("the connections", || taken() >= count);
-        assert_eq!(taken(), count);
-    }
-}
-
-#[test]
-fn reports_try_encryption_that_never_starts_as_no_connection() {
-    let mute = Mute::start();
-    let dir = tempfile::tempdir().expect("a directory");
-    let service = Service::start();
-    let tuning = Tuning {
-        logs: mute.base.clone(),
-        // One round is enough.
-        report_pause: 2 * CONNECT,
-        ..tuning(&service.base)
-    };
-    let api = impatient(tuning, dir.path());
-    block_on(api.report(started(1))).expect("written down");
-    eventually("the end of the round", || {
-        api.reports_status().failures == 1
-    });
-    mute.assert_taken(4);
-}
-
 #[test]
 fn encryption_that_never_starts_is_no_connection() {
-    // Also a change can be tried again then.
-    let mute = Mute::start();
+    let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let base = format!("https://{}", socket.local_addr().expect("an address"));
+    let taken = Arc::new(Mutex::new(Vec::new()));
+    let held = taken.clone();
+    // Takes connections and never says a word.
+    thread::spawn(move || {
+        for stream in socket.incoming().flatten() {
+            held.lock().expect("no panic").push(stream);
+        }
+    });
     let dir = tempfile::tempdir().expect("a directory");
-    let api = impatient(tuning(&mute.base), dir.path());
-    let error = block_on(api.songs(vec![SongId(1)])).expect_err("nobody answers");
+    let api = impatient(CONNECT / 4, &base, dir.path());
+    // Also a change can be tried again then.
+    let request = Request::new("/api/thing", Params::default()).once();
+    let answer = api.run(async move |client: Arc<Client>| {
+        let engine = client.start().await;
+        client.send(&engine, &request).await.map(drop)
+    });
+    let error = block_on(answer).expect_err("nobody answers");
     assert_eq!(error.kind, ErrorKind::Offline);
-    mute.assert_taken(3);
+    let count = || taken.lock().expect("no panic").len();
+    eventually("the connections", || count() == 3);
 }

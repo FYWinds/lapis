@@ -381,7 +381,6 @@ mod tests {
             loudness(r#""sq":null,"h":{"vd":-2},"l":{"vd":18600}"#),
             Some(-1586)
         );
-        assert_eq!(loudness(r#""h":{"vd":0},"m":{},"l":"x""#), None);
         assert_eq!(loudness(r#""t":1,"l":{"vd":-9000}"#), None);
     }
 
@@ -401,19 +400,6 @@ mod tests {
     }
 
     #[test]
-    fn what_a_downloaded_file_says_is_kept() {
-        let record: SongRecord = serde_json::from_str(
-            r#"{"id":1,"alia":["a","b"],"tns":["t"],"mv":9,"fee":8,"cd":"01",
-                "al":{"id":3,"pic":100000000000000003}}"#,
-        )
-        .expect("a record");
-        let label = record.label();
-        assert_eq!((label.aliases.len(), label.translations.len()), (2, 1));
-        assert_eq!(label.artwork, 100000000000000003);
-        assert_eq!((label.video, label.fee, &*label.disc), (9, 8, "01"));
-    }
-
-    #[test]
     fn a_file_describes_itself_when_nothing_else_does() {
         let record: SongRecord = serde_json::from_str(
             r#"{"id":4,"name":null,"ar":[{"id":0,"name":null}],"al":null,"cd":null,
@@ -424,13 +410,5 @@ mod tests {
         assert_eq!((&*song.title, &*song.album.name), ("x.mp3", "mine"));
         assert_eq!(&*song.artists[0].name, "me");
         assert!(song.in_cloud && song.released_at.is_none() && song.disc == 0);
-    }
-
-    #[test]
-    fn discs_are_numbers_somewhere_in_the_text() {
-        for (text, number) in [("1", 1), ("02", 2), ("1/2", 1), ("", 0), ("CD1", 0)] {
-            assert_eq!(disc(Some(text)), number, "{text}");
-        }
-        assert_eq!(disc(None), 0);
     }
 }

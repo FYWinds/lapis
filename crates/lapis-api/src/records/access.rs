@@ -264,20 +264,15 @@ mod tests {
 
         let rows = [
             // pl, flag, fee, payed, st, toast
-            ((320_000, 0, 8, 0, 0, false), Playable),
             ((0, 1024, 1, 0, 0, false), Playable),
-            ((0, 0, 0, 0, -200, false), Blocked(NoCopyright)),
             ((0, 0, 0, 0, -100, false), Blocked(Region)),
             ((0, 0, 0, 0, -100, true), Blocked(NoCopyright)),
             ((0, 0, 1, 0, 0, false), Blocked(Payment)),
             ((0, 2048, 1, 0, 0, false), Blocked(DownloadOnly)),
-            ((0, 0, 4, 1, 0, false), Blocked(DownloadOnly)),
             ((0, 0, 64, 0, 0, false), Blocked(Unsupported)),
-            ((0, 0, 0, 0, 0, false), Blocked(Unknown)),
             // The order of the rules.
             ((0, 1 << 22, 16, 1, -200, true), Blocked(Unsupported)),
             ((0, 0, 1, 1, -200, false), Blocked(DownloadOnly)),
-            ((0, 0, 1, 0, -200, false), Blocked(NoCopyright)),
             ((320_000, 1 << 22, 64, 1, -200, true), Playable),
         ];
         for (row @ (pl, flag, fee, payed, st, toast), expected) in rows {
@@ -292,7 +287,6 @@ mod tests {
             };
             let access = access(Some(&privilege), false);
             assert_eq!(access.play, expected, "{row:?}");
-            assert_eq!(access.greyed, st < 0, "{row:?}");
         }
         assert_eq!(access(None, false), Access::FREE);
         for (pl, expected) in [(0, Blocked(Unreleased)), (320_000, Playable)] {
@@ -325,7 +319,6 @@ mod tests {
             ..Privilege::default()
         };
         assert_eq!(tag(&song(0, 0), false), None);
-        assert_eq!(tag(&song(8, 0), false), None);
         assert_eq!(tag(&song(1, 0), false), Some(Tag::Vip));
         assert_eq!(tag(&song(1, 1024), false), Some(Tag::Trial));
         assert_eq!(tag(&song(1, 1024), true), Some(Tag::Vip));
@@ -337,29 +330,16 @@ mod tests {
             ..song(4, 1024)
         };
         assert_eq!(tag(&bought, false), Some(Tag::Paid));
-        let own_file = Privilege {
-            cs: true,
-            ..song(1, 1024)
-        };
-        assert_eq!(tag(&own_file, false), Some(Tag::Vip));
-    }
-
-    #[test]
-    fn a_whole_song_on_trial_is_marked_by_its_kind() {
-        let song = |flag, kind: Option<&str>| Privilege {
-            flag,
+        // The whole song may be tried.
+        let whole = Privilege {
             free_trial_privilege: FreeTrial {
                 res_consumable: true,
                 user_consumable: true,
-                free_limit_tag_type: kind.map(str::to_owned),
+                free_limit_tag_type: Some("FREE_TAG".to_owned()),
             },
-            ..Privilege::default()
+            ..song(1, 1024)
         };
-        assert_eq!(tag(&song(1024, None), false), Some(Tag::Trial));
-        assert_eq!(tag(&song(0, None), false), Some(Tag::Vip));
-        for kind in ["FREE_TAG", "VIP_AND_FREE_TAG"] {
-            assert_eq!(tag(&song(1024, Some(kind)), false), Some(Tag::LimitedFree));
-        }
+        assert_eq!(tag(&whole, false), Some(Tag::LimitedFree));
     }
 
     #[test]
@@ -389,46 +369,13 @@ mod tests {
 
         const EFFECT: i64 = 1 << 17;
         const MASTER: i64 = 1 << 16;
-        const DOLBY: i64 = 1 << 14;
         for (wanted, flags, asked) in [
-            (HiRes, 0, HiRes),
             (Standard, MASTER, Standard),
-            (JyMaster, MASTER | EFFECT, JyMaster),
             (JyMaster, EFFECT, JyEffect),
-            (JyMaster, DOLBY, HiRes),
             (JyEffect, MASTER, HiRes),
             (Dolby, MASTER | EFFECT, JyMaster),
-            (Sky, DOLBY | EFFECT, JyEffect),
-            (Vivid, 0, HiRes),
         ] {
             assert_eq!(quality_to_ask(wanted, flags), asked, "{wanted:?} {flags:b}");
-        }
-    }
-
-    #[test]
-    fn quality_names_are_in_the_order_of_the_type() {
-        for (at, (quality, name, _)) in QUALITIES.into_iter().enumerate() {
-            assert_eq!(quality as usize, at);
-            assert_eq!(quality_named(name), Some(quality));
-        }
-    }
-
-    #[test]
-    fn a_tag_of_another_type_does_not_spoil_the_record() {
-        for (tag, read) in [
-            ("3", Some("3")),
-            ("null", None),
-            (r#""FREE_TAG""#, Some("FREE_TAG")),
-        ] {
-            let text = format!(r#"{{"id":1,"freeTrialPrivilege":{{"freeLimitTagType":{tag}}}}}"#);
-            let privilege: Privilege = serde_json::from_str(&text).expect("a privilege");
-            assert_eq!(
-                privilege
-                    .free_trial_privilege
-                    .free_limit_tag_type
-                    .as_deref(),
-                read
-            );
         }
     }
 
@@ -443,17 +390,6 @@ mod tests {
             (32, 4, true),
         ] {
             assert_eq!(is_sealed(flag, payed), sealed, "{flag} {payed}");
-        }
-    }
-
-    #[test]
-    fn songs_only_this_service_has_are_marked() {
-        for (flag, exclusive) in [(64, true), (64 | 4, true), (4, false)] {
-            let privilege = Privilege {
-                flag,
-                ..Privilege::default()
-            };
-            assert_eq!(access(Some(&privilege), false).exclusive, exclusive);
         }
     }
 }

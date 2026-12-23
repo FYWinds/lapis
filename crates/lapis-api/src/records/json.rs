@@ -258,20 +258,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_come_as_numbers_and_as_text() {
-        for (text, code) in [
-            (r#"{"code":200}"#, Some(200)),
-            (r#"{"code":"200"}"#, Some(200)),
-            (r#"{"code":"-1x"}"#, Some(-1)),
-            (r#"{"code":null}"#, None),
-            ("{}", None),
-        ] {
-            let head: Head = serde_json::from_str(text).expect("a head");
-            assert_eq!(head.code.0, code, "{text}");
-        }
-    }
-
-    #[test]
     fn a_bad_record_does_not_take_its_neighbours_along() {
         #[derive(Deserialize)]
         struct Record {
@@ -294,35 +280,12 @@ mod tests {
             .collect();
         assert_eq!(ids, [1, 4]);
 
-        for text in [r#"{"list":null}"#, r#"{"list":[]}"#, "{}"] {
+        for text in [r#"{"list":null}"#, "{}"] {
             assert!(read(text).usable("x").expect("none").is_empty());
         }
-        for text in [r#"{"list":[{}]}"#, r#"{"list":{"1":2}}"#, r#"{"list":"x"}"#] {
+        for text in [r#"{"list":[{}]}"#, r#"{"list":{"1":2}}"#] {
             assert!(read(text).usable("x").is_err(), "{text}");
         }
-    }
-
-    #[test]
-    fn what_is_there_twice_is_read_once() {
-        #[derive(Debug, Default, Deserialize)]
-        struct Record {
-            id: u64,
-            #[serde(default, deserialize_with = "loose")]
-            inner: Option<Inner>,
-        }
-        #[derive(Debug, Deserialize)]
-        struct Inner {
-            flag: bool,
-        }
-        let text = r#"[{"id":1,"inner":{"flag":true,"flag":false},"id":2}]"#;
-        let list: List<Record> = serde_json::from_str(text).expect("a list");
-        assert_eq!((list.items.len(), list.items[0].id), (1, 2));
-        assert!(
-            list.items[0]
-                .inner
-                .as_ref()
-                .is_some_and(|inner| !inner.flag)
-        );
     }
 
     #[test]

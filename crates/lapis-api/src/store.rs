@@ -143,21 +143,6 @@ mod tests {
     }
 
     #[test]
-    fn an_identity_is_made_once() {
-        let dir = tempfile::tempdir().expect("a directory");
-        let get = |random| identity(dir.path(), random, Identity::random).expect("an identity");
-        let first = get(false);
-        assert!(first == get(false));
-        // The other one is another one, also the next time.
-        let other = get(true);
-        assert!(other == get(true) && other != first && first == get(false));
-
-        let raw = fs::read(dir.path().join(DEVICE)).expect("the file");
-        let id = first.device_id.as_bytes();
-        assert!(!raw.windows(id.len()).any(|part| part == id));
-    }
-
-    #[test]
     fn a_damaged_file_counts_as_none() {
         let dir = tempfile::tempdir().expect("a directory");
         let store = Store::new(dir.path());

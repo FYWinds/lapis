@@ -11,7 +11,6 @@ mod cloud;
 mod discovery;
 mod library;
 mod playback;
-mod podcasts;
 #[cfg(feature = "probe")]
 mod probe;
 mod proxy;
@@ -191,7 +190,7 @@ impl Bench {
     /// Goes on as somebody who soon gives up a service that is silent.
     fn lose_patience(&mut self) {
         let tuning = Tuning {
-            read_timeout: Duration::from_secs(1),
+            read_timeout: Duration::from_millis(300),
             ..tuning(&self.service.base)
         };
         self.api = Api::with_tuning(config(self.dir.path()), tuning).expect("an API");

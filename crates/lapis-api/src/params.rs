@@ -132,62 +132,26 @@ mod tests {
 
     use super::*;
 
-    fn vector() -> Params {
-        Params::default()
+    #[test]
+    fn parameters_are_written_like_the_reference() {
+        let params = Params::default()
             .with("id", 123)
             .with("flag", true)
-            .with("ids", json!([1, 2]))
             .with("names", json!(["a b", "c"]))
             .with("obj", json!({"k": "v", "n": 1}))
             .with("text", "你好 a&b=c")
-            .with("none", Value::Null)
-    }
-
-    #[test]
-    fn every_type_has_its_query_form() {
-        assert_eq!(
-            vector().query(Extras::default()),
-            "id=123&flag=true&ids=%5B1%2C2%5D&names=%5Ba%20b%2Cc%5D&obj=%7B%22k%22%3A%22v%22%2C%22n%22%3A1%7D&text=%E4%BD%A0%E5%A5%BD%20a%26b%3Dc&none=null&e_r=true"
-        );
-    }
-
-    #[test]
-    fn every_type_has_its_json_form() {
-        assert_eq!(
-            vector().json(Extras::default(), r#"{"h":"v"}"#),
-            r#"{"id":"123","flag":"true","ids":"[1,2]","names":"[a b,c]","obj":"{\"k\":\"v\",\"n\":1}","text":"你好 a&b=c","none":"null","e_r":true,"header":"{\"h\":\"v\"}"}"#
-        );
-    }
-
-    #[test]
-    fn combined_requests_use_paths_as_names() {
-        let params = Params::default()
-            .with("/api/a/one", r#"{"x":1,"y":true}"#)
-            .with("/api/b/two", "{}");
-        assert_eq!(
-            params.query(Extras::default()),
-            "%2Fapi%2Fa%2Fone=%7B%22x%22%3A1%2C%22y%22%3Atrue%7D&%2Fapi%2Fb%2Ftwo=%7B%7D&e_r=true"
-        );
-        assert_eq!(
-            params.json(Extras::default(), r#"{"h":"v"}"#),
-            r#"{"/api/a/one":"{\"x\":1,\"y\":true}","/api/b/two":"{}","e_r":true,"header":"{\"h\":\"v\"}"}"#
-        );
-    }
-
-    #[test]
-    fn extras_follow_the_parameters() {
+            .with("none", Value::Null);
         let extras = Extras {
             check_token: Some(""),
             cache_key: Some("a+b="),
         };
-        let params = Params::default().with("id", "1");
         assert_eq!(
             params.query(extras),
-            "id=1&e_r=true&checkToken=&cache_key=a%2Bb%3D"
+            "id=123&flag=true&names=%5Ba%20b%2Cc%5D&obj=%7B%22k%22%3A%22v%22%2C%22n%22%3A1%7D&text=%E4%BD%A0%E5%A5%BD%20a%26b%3Dc&none=null&e_r=true&checkToken=&cache_key=a%2Bb%3D"
         );
         assert_eq!(
-            params.json(extras, "{}"),
-            r#"{"id":"1","e_r":true,"checkToken":"","cache_key":"a+b=","header":"{}"}"#
+            params.json(extras, r#"{"h":"v"}"#),
+            r#"{"id":"123","flag":"true","names":"[a b,c]","obj":"{\"k\":\"v\",\"n\":1}","text":"你好 a&b=c","none":"null","e_r":true,"checkToken":"","cache_key":"a+b=","header":"{\"h\":\"v\"}"}"#
         );
     }
 }

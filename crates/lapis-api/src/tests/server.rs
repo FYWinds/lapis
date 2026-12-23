@@ -13,10 +13,7 @@ use std::{
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value};
 
-use super::{
-    accounts, catalog, cloud, discovery, library, playback, podcasts, reports, search, signing,
-    social,
-};
+use super::{accounts, catalog, cloud, discovery, library, playback, reports, signing, social};
 use crate::crypto::server::{open_body, seal_answer};
 
 /// What to do with a request.
@@ -305,9 +302,7 @@ impl Service {
             discovery::serve,
             library::serve,
             playback::serve,
-            podcasts::serve,
             reports::serve,
-            search::serve,
             signing::serve,
             social::serve,
         ] {

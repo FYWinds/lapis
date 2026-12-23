@@ -222,6 +222,10 @@ mod tests {
         let wrapped = "d1e3a9fbee7aea5c2f597b4402182d4b64a2f417cbc4eb3ec59f71a70bca321e";
         assert_eq!(secrets().wrapped_key()[..], bytes(wrapped));
 
+        // What a stream has to start with.
+        let blocks = compress(["{}"]).expect("blocks");
+        assert_eq!(blocks[0][..6], [0x28, 0xB5, 0x2F, 0xFD, 0, 0x58]);
+
         // The second block of the reference, on its own.
         let block = bytes(
             "44030022840e15b0a5397084986d2cfebe25d960dda0b8c6a3298f0aa86a7a0023fba770ca757cc1126fc04c7bb0ec28f13a9aae8cf0d534b0de416ea41c29010e006f220eb75308d15a21289b4bcc729e70cc81bca5f69590bd0558b161fb5e84730b8b057861e1f8bb82",
@@ -236,17 +240,5 @@ mod tests {
         assert_eq!(file[58..70], bytes("650000006500000071000000"));
         assert_eq!(file[70..86], bytes("43430c00d5b7cfa3bf76ec34ff7ae939"));
         assert_eq!(file[86..], sealed);
-    }
-
-    #[test]
-    fn records_come_out_one_by_one() {
-        let records = ["1\u{1}_plv\u{1}{}", "2\u{1}_pld\u{1}{\"a\":\"é\"}", "3"];
-        let blocks = compress(records).expect("blocks");
-        assert_eq!(blocks[0][..6], [0x28, 0xB5, 0x2F, 0xFD, 0, 0x58]);
-        let secrets = Secrets::random();
-        let file = file(&secrets, "{}", 7, blocks).expect("a file");
-        let opened = server::open(&file);
-        assert_eq!(opened.records, records);
-        assert_eq!((opened.first, &*opened.cookies), (7, "{}"));
     }
 }

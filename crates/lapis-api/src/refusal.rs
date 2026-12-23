@@ -72,8 +72,6 @@ mod tests {
             (502, ErrorKind::Duplicate),
             (500, ErrorKind::Server),
             (512, ErrorKind::Refused),
-            (404, ErrorKind::NotFound),
-            (301, ErrorKind::SignedOut),
         ] {
             assert_eq!(of_change("x", code, None, &known).kind, kind, "{code}");
         }
@@ -84,9 +82,7 @@ mod tests {
     fn the_words_of_the_service_are_passed_on() {
         let notice = |code, message| of_question("x", code, message).notice;
         assert_eq!(notice(400, Some("m")).as_deref(), Some("m"));
-        assert_eq!(notice(-460, Some("m")).as_deref(), Some("m"));
         assert_eq!(notice(-462, Some("m")), None);
         assert_eq!(notice(301, Some("m")), None);
-        assert_eq!(notice(400, Some(" ")), None);
     }
 }

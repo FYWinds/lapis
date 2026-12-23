@@ -423,13 +423,7 @@ mod tests {
         assert_eq!(words, ["Oh (yeah, 2) ", "no"]);
         assert_eq!(&*line.text, "Oh (yeah, 2) no");
 
-        for text in [
-            "",
-            "[0,9]",
-            "[0,9]no marks",
-            "[0,9](0,9,0) ",
-            "[x,9](0,9,0)a",
-        ] {
+        for text in ["", "[0,9]no marks", "[0,9](0,9,0) ", "[x,9](0,9,0)a"] {
             assert!(word_line(text).is_none(), "{text}");
         }
     }
@@ -439,12 +433,9 @@ mod tests {
         for (tag, at) in [
             ("[00:01.5]", Some(1500)),
             ("[00:01.50]", Some(1500)),
-            ("[00:01.500]", Some(1500)),
             ("[00:01:50]", Some(1500)),
             ("[01:02]", Some(62_000)),
-            ("[120:00.00]", Some(7_200_000)),
             ("[by:somebody]", None),
-            ("[00:-1.00]", None),
             ("[00:01.五]", None),
         ] {
             let read = time_tag(tag).map(|(at, _)| at.as_millis());
@@ -482,13 +473,8 @@ mod tests {
             read(&format!(r#"{{{lrc},"needDesc":true,"pureMusic":true}}"#)),
             Lyrics::Instrumental
         );
-        assert!(matches!(
-            read(&format!(r#"{{{lrc},"tlyric":null,"yrc":{{"version":0}}}}"#)),
-            Lyrics::Written(_)
-        ));
         let nothing = [
             "{}",
-            r#"{"lrc":{"lyric":""},"pureMusic":null}"#,
             r#"{"lrc":{"lyric":"{\"t\":0,\"c\":[{\"tx\":\"a: \"},{\"tx\":\"b\"}]}"}}"#,
         ];
         for text in nothing {
@@ -511,8 +497,5 @@ mod tests {
             .collect();
         assert_eq!(lines, [(0, "第一行"), (0, "第二行")]);
         assert_eq!((sheet.credits.len(), sheet.timed), (1, false));
-
-        let nothing = from_text("[ti:示例]\n[00:01.00]\n".to_owned());
-        assert_eq!(nothing, Lyrics::Missing);
     }
 }

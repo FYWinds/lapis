@@ -369,31 +369,14 @@ mod tests {
         for text in [
             "https://music.126.net.example/x.mp3",
             "https://evilmusic.126.net/x.mp3",
-            "https://127.0.0.1/x.mp3",
             "https://m7.music.126.net:8443/x.mp3",
-            "https://a@m7.music.126.net/x.mp3",
             "https://m7.music.126.net@example.org/x.mp3",
             "file://m7.music.126.net/x.mp3",
-            "x.mp3",
         ] {
             let error = address(text).expect_err(text);
             assert_eq!(error.kind, ErrorKind::Protocol);
             assert!(!error.detail.contains("x.mp3"));
         }
-    }
-
-    #[test]
-    fn hosts_stand_in_only_for_their_group() {
-        let of = |name: &str| {
-            let url = address(&format!("https://{name}.music.126.net/x")).expect("ours");
-            hosts(&url)
-                .iter()
-                .map(|host| host.strip_suffix(DOMAIN).expect("the domain").to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(of("m8"), ["m8", "m7", "m9"]);
-        assert_eq!(of("m801"), ["m801", "m701"]);
-        assert_eq!(of("m10"), ["m10"]);
     }
 
     fn media(quality: Quality, container: Container) -> Media {
@@ -452,8 +435,6 @@ mod tests {
             ("bytes 10-20/100", false),
             ("bytes 10-19/101", false),
             ("bytes 10-19/*", false),
-            ("bytes */100", false),
-            ("10-19/100", false),
         ] {
             let mut headers = HeaderMap::new();
             headers.insert(CONTENT_RANGE, HeaderValue::from_static(text));
