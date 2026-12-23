@@ -34,14 +34,8 @@ settings-about-release-page = 查看发布页面
 # At the mark beside the section.
 settings-about-new-version = 有新版本
 
-# Above what is new, by what it is about. The first two are in red.
-settings-about-notice = 注意
-settings-about-data = 数据变动
-settings-about-new = 新增
-settings-about-better = 改进
-settings-about-fixed = 修复
-# For a version that has nothing to say.
-settings-about-nothing-told = 没有明显的变化
+# When neither the version nor those between say what is new.
+settings-about-nothing-told = 暂无更新说明
 
 # Which versions are offered. The second hint is for a preview that is not to be
 # followed by others.

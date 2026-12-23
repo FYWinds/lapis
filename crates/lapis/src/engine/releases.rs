@@ -80,7 +80,8 @@ pub enum Found {
 
 pub struct Release {
     pub news: News,
-    /// Of the versions that are passed over, the newest first.
+    /// Of the versions that are passed over and have something to tell, the
+    /// newest first.
     pub before: Vec<News>,
     /// Where one can read about it, and get it.
     pub page: String,
@@ -180,21 +181,15 @@ impl Published {
         self.prerelease || !version.pre.is_empty()
     }
 
-    /// Without what is `known` already.
-    fn news(&self, version: &Version, known: &[String]) -> News {
+    fn news(&self, version: &Version) -> News {
         let published = self.published_at.as_ref().and_then(|at| {
             let at: Timestamp = at.parse().ok()?;
             Some(TimeZone::system().to_datetime(at).date().to_string())
         });
-        let mut sections = sections(self.body.as_deref().unwrap_or_default());
-        for section in &mut sections {
-            section.changes.retain(|change| !known.contains(change));
-        }
-        sections.retain(|section| !section.changes.is_empty());
         News {
             version: version.to_string(),
             published_on: published.unwrap_or_default(),
-            sections,
+            sections: sections(self.body.as_deref().unwrap_or_default()),
         }
     }
 }
@@ -239,21 +234,18 @@ impl Releases {
         at == *to
     }
 
-    /// A version, for somebody who has another one. The text of a preview has
-    /// all that is new since the last version that was none, so those between
-    /// have nothing to add.
+    /// A version, for somebody who has another one. A version that is no preview
+    /// tells all that its previews have told.
     fn describe(&self, to: &Version, from: &Version, package: Option<Package>) -> Option<Release> {
-        let find = |version| self.0.iter().find(|(it, _)| it == version);
-        let (_, release) = find(to)?;
-        let known = find(from).and_then(|(_, it)| it.body.as_deref());
-        let known = sections(known.unwrap_or_default()).into_iter();
-        let known: Vec<String> = known.flat_map(|section| section.changes).collect();
-        let between = self.offered(false).filter(|(it, _)| from < it && it < to);
+        let (_, release) = self.0.iter().find(|(it, _)| it == to)?;
+        let told = self.offered(false).map(|(it, _)| it).find(|it| *it <= to);
+        let between = self.0.iter().filter(|(it, release)| {
+            from < it && it < to && (told < Some(it) || !release.is_preview(it))
+        });
+        let before = between.map(|(it, release)| release.news(it));
         Some(Release {
-            news: release.news(to, &known),
-            before: between
-                .map(|(it, release)| release.news(it, &known))
-                .collect(),
+            news: release.news(to),
+            before: before.filter(|it| !it.sections.is_empty()).collect(),
             page: format!("{REPOSITORY}/releases/tag/{}", release.tag_name),
             package,
         })
@@ -656,18 +648,18 @@ mod tests {
         server.put(LIST, 200, r#"[{"tag_name": "v0.0.1"}]"#);
         assert!(matches!(ask(), Ok(Found::Newest)));
 
-        let releases = r##"[
+        let releases = r####"[
             {"tag_name": "v990.0.0", "draft": true},
             {"tag_name": "v980.0.0", "prerelease": true},
             {"tag_name": "canary"},
             {"tag_name": "v900.9.0", "published_at": "2026-12-19T12:00:00Z",
-             "body": "New\r\n- **One** thing\r\n* `Another`\r\n\r\nmore: …"},
-            {"tag_name": "v900.10.0", "body": "Only words"}
-        ]"##;
+             "body": "### New\r\n- One"},
+            {"tag_name": "v900.10.0", "body": "### New\r\n- Another"}
+        ]"####;
         server.put(LIST, 200, releases);
         let release = newer(ask().map_err(|it| format!("{it:?}"))?).ok_or("a new one")?;
         assert_eq!(release.news.version, "900.10.0");
-        assert_eq!(told(&release.news), ["Only words"]);
+        assert_eq!(told(&release.news), ["Another"]);
         let before: Vec<_> = release.before.iter().map(|it| &*it.version).collect();
         assert_eq!(before, ["900.9.0"]);
         assert!(release.page.ends_with("/releases/tag/v900.10.0"));
@@ -738,12 +730,13 @@ mod tests {
     #[test]
     fn what_is_new_is_told_once() {
         let releases = published(&[
-            ("0.1.0", "- Zero"),
-            ("0.2.0-n.1", "- One"),
-            ("0.2.0-n.2", "- One\n- Two"),
-            ("0.2.0", "- One\n- Two\n- Three"),
-            ("0.3.0-n.1", "- Four"),
-            ("0.3.0-n.2", "- Four\n- Five"),
+            ("0.1.0", "### New\n- Zero"),
+            ("0.2.0-n.1", "### New\n- One"),
+            ("0.2.0-n.2", ""),
+            ("0.2.0-n.3", "### New\n- Two"),
+            ("0.2.0", "### New\n- One\n- Two"),
+            ("0.3.0-n.1", "### New\n- Three"),
+            ("0.3.0-n.2", "### New\n- Four"),
         ]);
         let tell = |from: &str, to: &str| {
             let release = releases.describe(&version(to), &version(from), None);
@@ -752,14 +745,17 @@ mod tests {
             news.map(|it| format!("{}: {}", it.version, told(it).join(" ")))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(tell("0.1.0", "0.2.0"), ["0.2.0: One Two Three"]);
-        assert_eq!(tell("0.2.0-n.1", "0.2.0-n.2"), ["0.2.0-n.2: Two"]);
-        assert_eq!(tell("0.2.0-n.2", "0.2.0"), ["0.2.0: Three"]);
+        assert_eq!(tell("0.1.0", "0.2.0"), ["0.2.0: One Two"], "no previews");
         assert_eq!(
-            tell("0.2.0-n.2", "0.3.0-n.2"),
-            ["0.3.0-n.2: Four Five", "0.2.0: Three"]
+            tell("0.1.0", "0.2.0-n.3"),
+            ["0.2.0-n.3: Two", "0.2.0-n.1: One"],
+            "one has nothing to tell"
         );
-        assert_eq!(tell("0.3.0-n.2", "0.3.0-n.2"), ["0.3.0-n.2: "]);
+        assert_eq!(tell("0.2.0-n.1", "0.2.0-n.2"), ["0.2.0-n.2: "]);
+        assert_eq!(
+            tell("0.1.0", "0.3.0-n.2"),
+            ["0.3.0-n.2: Four", "0.3.0-n.1: Three", "0.2.0: One Two"]
+        );
     }
 
     #[test]

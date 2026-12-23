@@ -3,7 +3,7 @@
 Gets the full package that what has changed in a version is counted from.
 
 .DESCRIPTION
-It is put where pack.ps1 looks for it. Which version that is stands there. Uses
+It is put where pack.ps1 looks for it, and which version it is comes out. Uses
 gh, and is for a computer that has not packed the version before.
 #>
 #Requires -Version 7.4
@@ -32,3 +32,4 @@ if (-not $before) {
 Write-Host "The version before is $before."
 $null = New-Item dist/updates -ItemType Directory -Force
 gh release download "v$before" --pattern '*-full.nupkg' --dir dist/updates --clobber
+"$before"

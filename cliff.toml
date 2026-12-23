@@ -1,0 +1,69 @@
+# What a release says has changed, made of the titles of the pull requests by
+# git-cliff: https://git-cliff.org/docs/configuration
+
+[remote.github]
+owner = "FYWinds"
+repo = "lapis"
+
+[changelog]
+body = """
+{%- macro url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% macro change(commit) -%}
+  - {% if commit.breaking %}**不兼容** {% endif %}\
+    {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+    {{ commit.message | split(pat="\n") | first | upper_first | trim }}\
+    {% if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}\
+    {% if commit.remote.pr_number %} in [#{{ commit.remote.pr_number }}]({{ self::url() }}/pull/{{ commit.remote.pr_number }})\
+    {% else %} in [{{ commit.id | truncate(length=7, end="") }}]({{ self::url() }}/commit/{{ commit.id }}){% endif %}
+{% endmacro -%}
+
+## 更新内容
+{%- set_global main = 0 %}
+{%- for commit in commits %}{% if commit.group is matching("^<!-- [0-3]") %}{% set_global main = main + 1 %}{% endif %}{% endfor %}
+{%- set_global folded = false %}
+{% for group, commits in commits | group_by(attribute="group") %}
+{%- if main > 0 and not folded and group is matching("^<!-- [4-9]") %}{% set_global folded = true %}
+<details>
+<summary>其他改动</summary>
+{% endif %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits %}{{ self::change(commit=commit) }}{% endfor %}
+{%- endfor %}
+{%- if folded %}
+</details>
+{% endif %}
+{%- set newcomers = github.contributors | filter(attribute="is_first_time", value=true) %}
+{%- if newcomers | length > 0 %}
+## 新贡献者
+
+{% for it in newcomers -%}
+  - @{{ it.username }} 的第一个贡献{% if it.pr_number %}：[#{{ it.pr_number }}]({{ self::url() }}/pull/{{ it.pr_number }}){% endif %}
+{% endfor %}
+{%- endif %}
+{%- if previous.version %}
+**完整对比**：[{{ previous.version }}...{{ version }}]({{ self::url() }}/compare/{{ previous.commit_id }}...{{ commit_id }})
+{% endif -%}
+"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+# The number stands at the end already.
+commit_preprocessors = [{ pattern = ' \(#[0-9]+\)', replace = "" }]
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->新功能" },
+  { message = "^fix", group = "<!-- 1 -->修复" },
+  { message = "^perf", group = "<!-- 2 -->性能" },
+  { message = "^refactor", group = "<!-- 3 -->重构" },
+  { message = "^docs", group = "<!-- 4 -->文档" },
+  { message = "^test", group = "<!-- 5 -->测试" },
+  { message = "^(ci|build)", group = "<!-- 6 -->构建和 CI" },
+  { message = ".*", group = "<!-- 7 -->其他" },
+]
+tag_pattern = "^v[0-9]"
+sort_commits = "oldest"
