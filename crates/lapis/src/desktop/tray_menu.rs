@@ -79,14 +79,23 @@ fn items(cx: &App) -> &'static [Item] {
     }
 }
 
-fn height(cx: &App) -> f32 {
-    let rows = items(cx).len() as f32 * ROW;
-    2. * EDGE + HEAD + TRANSPORT + VOLUME + 2. * LINE + rows
+/// `drawn` says how long that is drawn which is to be so long.
+fn height(drawn: impl Fn(f32) -> f32, cx: &App) -> f32 {
+    let rows = items(cx).len() as f32 * drawn(ROW);
+    drawn(2. * EDGE) + drawn(HEAD) + drawn(TRANSPORT) + drawn(VOLUME) + 2. * drawn(LINE) + rows
 }
 
 /// With what is around the menu.
-fn window_size(cx: &App) -> gpui::Size<gpui::Pixels> {
-    size(px(WIDTH + 2. * SHADE), px(SHADE + height(cx) + GAP))
+fn window_size(drawn: impl Fn(f32) -> f32, cx: &App) -> gpui::Size<gpui::Pixels> {
+    size(
+        px(WIDTH + 2. * SHADE),
+        px(drawn(SHADE + GAP) + height(&drawn, cx)),
+    )
+}
+
+/// The same once there is a window, which knows the pixels.
+fn drawn_size(window: &Window, cx: &App) -> gpui::Size<gpui::Pixels> {
+    window_size(|length| window.box_length(px(length)).as_f32(), cx)
 }
 
 pub fn open(cx: &mut App) {
@@ -108,7 +117,7 @@ pub fn open(cx: &mut App) {
     let scale = scale::now(cx);
     let options = WindowOptions {
         focus: !seams::is_in_background(),
-        ..popup(scale.outside(window_size(cx)))
+        ..popup(scale.outside(window_size(|length| length, cx)))
     };
     let menu = cx.open_window(options, move |window, cx| {
         window.set_content_scale(scale.factor(), cx);
@@ -126,13 +135,18 @@ pub fn open(cx: &mut App) {
             if let Some(running) = &mut cx.global_mut::<Desktop>().running {
                 running.menu = Some(window.window_handle());
             }
-            let around = [SHADE, GAP].map(|it| physical(it, window.scale_factor()));
-            Some((Handle::of(window)?, around))
+            let scale = window.scale_factor();
+            let around = [SHADE, GAP].map(|it| physical(it, scale));
+            let size = drawn_size(window, cx).map(|length| physical(length.as_f32(), scale));
+            let size = POINT {
+                x: size.width,
+                y: size.height,
+            };
+            Some((Handle::of(window)?, size, around))
         });
-        let Ok(Some((handle, [shade, gap]))) = handle else {
+        let Ok(Some((handle, size, [shade, gap]))) = handle else {
             return;
         };
-        let size = size_of_rect(handle.rect());
         let work = work_area(POINT {
             x: icon.left,
             y: icon.top,
@@ -185,7 +199,7 @@ impl TrayMenu {
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             mini::observe(cx),
             cx.observe_in(&settings, window, |_, _, window, cx| {
-                fit(window_size(cx).height, window, cx);
+                fit(drawn_size(window, cx).height, window, cx);
                 cx.notify();
             }),
         ];
@@ -632,5 +646,32 @@ mod tests {
         assert_eq!(cx.read(volume), clicked);
         cx.simulate_keystrokes("left");
         assert_eq!(cx.read(volume), clicked - VOLUME_STEP as u8);
+    }
+
+    #[gpui::test]
+    fn the_rows_fill_the_window_at_every_scale(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (_menu, cx) = cx.add_window_view(|window, cx| {
+            lapis_ui::center_exactly(window);
+            TrayMenu::new(window, cx)
+        });
+        for scale in [1., 1.25, 1.5, 1.875, 2.25] {
+            let room = cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                drawn_size(window, cx)
+            });
+            cx.simulate_resize(room);
+            cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                window.draw(cx).clear(cx);
+                let boxes = window.layout_boxes();
+                let rows = boxes.iter().filter(|it| it.size.height == px(ROW).into());
+                let last = rows.map(|row| row.bounds.bottom().as_f32());
+                let last = last.fold(0., f32::max);
+                let below = (room.height.as_f32() - last - EDGE - GAP) * scale;
+                assert!(below.abs() <= 1.5, "{below} pixels are left at {scale}");
+                assert_eq!(lapis_devtools::uneven(window), Default::default());
+            });
+        }
     }
 }
