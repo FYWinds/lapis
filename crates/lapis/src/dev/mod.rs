@@ -197,10 +197,11 @@ fn offer_scenes(cx: &mut App) {
 }
 
 /// What a script that works the window wants to know about it.
-fn report(_: &mut Window, cx: &mut App) -> String {
+fn report(window: &mut Window, cx: &mut App) -> String {
     if !has_services(cx) {
         return "starting".to_owned();
     }
+    let gpu = window.gpu_specs();
     let services = services(cx);
     let playback = services.playback.read(cx);
     let snapshot = playback.snapshot();
@@ -220,9 +221,10 @@ fn report(_: &mut Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     let downloads = services.engine.downloads().state();
     format!(
-        "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
+        "gpu={}\ntrack={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
          line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
          downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
+        gpu.map_or_else(|| "none".to_owned(), |gpu| gpu.device_name),
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),

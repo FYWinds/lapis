@@ -1,6 +1,7 @@
 //! What the program has once: its window, its keys, its log, who is signed in,
 //! and the ways out of it.
 
+pub mod graphics;
 pub mod keys;
 pub mod logs;
 pub mod looks;

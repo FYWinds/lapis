@@ -108,6 +108,8 @@ impl Log for Logger {
         // all that comes over the network.
         target.starts_with("lapis")
             || (target.starts_with("gpui") && metadata.level() <= Level::Warn)
+            // Which graphics card there is, and how it came back.
+            || (target.starts_with("gpui_renderer_d3d11") && metadata.level() <= Level::Info)
     }
 
     fn log(&self, record: &Record<'_>) {

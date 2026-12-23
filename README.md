@@ -30,8 +30,9 @@ cargo test --workspace --features lapis/devtools
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`. gpui comes from a fork that
-adds effect layers, glass and shaders of the application, pinned to one commit
-through `[patch.crates-io]` in `Cargo.toml`.
+adds effect layers, glass and shaders of the application and gets over a lost
+graphics device, pinned to one commit through `[patch.crates-io]` in
+`Cargo.toml`.
 
 The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
 crates on the terminal. With `--live` they talk to the real service with the

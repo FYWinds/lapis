@@ -134,8 +134,8 @@ libsqlite3-sys.opt-level = 3
 # Velopack brings an HTTP client that lapis does not use.
 ureq = { path = "crates/no-ureq" }
 
-# gpui comes from a fork that adds effect layers, glass and application shaders
-# to a commit of the upstream main branch. gpui-base 1.0.0 requires gpui =0.3.0;
+# gpui comes from a fork that adds effect layers, glass, application shaders
+# and recovery from a lost graphics device to a commit of the upstream main branch. gpui-base 1.0.0 requires gpui =0.3.0;
 # the fork still carries that version number, so patching the whole group moves
 # both to the pinned commit.
 gpui = { git = "https://github.com/FYWinds/gpui-lapis", rev = "7a9a51d23fc4952a49f82fe07555143f9c2b0763" }
