@@ -379,10 +379,11 @@ impl Shelves {
         let covers = covers.into_iter().enumerate().rev().map(|(at, cover)| {
             let part = 1. - 0.14 * at as f32;
             let small = px((side.as_f32() * part).round());
+            let inset = metrics::centering(side, small, window);
             div()
                 .absolute()
-                .left(px(step * at as f32) + (side - small) / 2.)
-                .top((side - small) / 2.)
+                .left(px(step * at as f32) + inset)
+                .top(inset)
                 .child(Cover::new(cover, small))
         });
         let covers = div()

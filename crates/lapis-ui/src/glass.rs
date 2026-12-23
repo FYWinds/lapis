@@ -6,9 +6,9 @@
 
 use gpui::{
     App, Backdrop, BackdropShadow, Bleed, Corners, DispatchPhase, Effect, Entity, Hsla,
-    IntoElement, LinearMask, MouseDownEvent, MouseUpEvent, Outline, Pixels, Point, Radians,
-    Refraction, RenderOnce, Rim, Surroundings, Touch, Window, canvas, div, hsla, linear_color_stop,
-    linear_gradient, mask_stop, point, prelude::*, px, with_effect,
+    IntoElement, LightTrail, LinearMask, Mirror, MouseDownEvent, MouseUpEvent, Outline, Pixels,
+    Point, Radians, Refraction, RenderOnce, Rim, Surroundings, Touch, Window, canvas, div, hsla,
+    linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, with_effect,
 };
 use gpui_base::transition;
 
@@ -31,9 +31,14 @@ pub struct GlassBody {
     /// How much light it takes from what is light behind it, so that dark glass
     /// stays dark over a white cover. From 0 to 0.5.
     pub compression: f32,
-    /// Width of the bevel, and how far it shifts what is behind the edge.
+    /// Width of the bevel, and how far it shifts what is behind the edge. Much
+    /// more than a quarter of the width draws letters out.
     pub bevel: Pixels,
     pub bend: Pixels,
+    /// Width of the strip along the edge that mirrors what is further inside,
+    /// and from how far inside.
+    pub mirror: Pixels,
+    pub mirrored: Pixels,
 }
 
 /// The light on the edge of a piece of glass, from above and from below.
@@ -45,6 +50,24 @@ pub struct GlassLight {
     /// behind it.
     pub line: f32,
     pub glow: f32,
+}
+
+/// How the light of the progress shines into the glass of the player bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassTrail {
+    /// How white the line is, and what it turns into at its head.
+    pub white: f32,
+    pub tip: f32,
+    /// The part that has not been played.
+    pub groove: Hsla,
+    /// How bright the glow is right next to it on both sides of the edge.
+    pub halo: f32,
+    /// How bright the wide glow in the glass is, what it adds to what is dark
+    /// up to which brightness, and how much it colours what is light.
+    pub glow: f32,
+    pub lift: f32,
+    pub ceiling: f32,
+    pub shade: f32,
 }
 
 /// What glass is made of in one appearance.
@@ -63,6 +86,7 @@ pub struct GlassTheme {
     /// What glass looks like over the empty window, for [`Glass::backing`].
     pub ground: Hsla,
     pub light: GlassLight,
+    pub trail: GlassTrail,
     /// The dark line around it, where the edge faces the light and elsewhere.
     pub outline_lit: f32,
     pub outline: f32,
@@ -81,7 +105,9 @@ impl GlassTheme {
             white: 0.44,
             compression: 0.45,
             bevel: px(10.),
-            bend: px(18.),
+            bend: px(2.2),
+            mirror: px(3.),
+            mirrored: px(18.),
         };
         let large = GlassBody {
             blur: px(0.8),
@@ -91,7 +117,9 @@ impl GlassTheme {
             white: 0.6,
             compression: 0.45,
             bevel: px(16.),
-            bend: px(32.),
+            bend: px(3.6),
+            mirror: px(5.),
+            mirrored: px(32.),
         };
         match appearance {
             Appearance::Dark => Self {
@@ -106,6 +134,16 @@ impl GlassTheme {
                     below: 0.62,
                     line: 0.29,
                     glow: 0.2,
+                },
+                trail: GlassTrail {
+                    white: 0.1,
+                    tip: 0.95,
+                    groove: hsla(0., 0., 1., 0.1),
+                    halo: 0.23,
+                    glow: 0.62,
+                    lift: 1.,
+                    ceiling: 0.5,
+                    shade: 0.,
                 },
                 outline_lit: 0.,
                 outline: 0.6,
@@ -135,6 +173,16 @@ impl GlassTheme {
                     below: 0.8,
                     line: 0.15,
                     glow: 0.6,
+                },
+                trail: GlassTrail {
+                    white: 0.,
+                    tip: 0.15,
+                    groove: hsla(0., 0., 0., 0.05),
+                    halo: 0.13,
+                    glow: 0.36,
+                    lift: 0.,
+                    ceiling: 1.,
+                    shade: 0.8,
                 },
                 outline_lit: 0.07,
                 outline: 0.25,
@@ -169,6 +217,16 @@ impl GlassTheme {
                 line: mix(from.light.line, to.light.line),
                 glow: mix(from.light.glow, to.light.glow),
             },
+            trail: GlassTrail {
+                white: mix(from.trail.white, to.trail.white),
+                tip: mix(from.trail.tip, to.trail.tip),
+                groove: crate::theme::mix(from.trail.groove, to.trail.groove, amount),
+                halo: mix(from.trail.halo, to.trail.halo),
+                glow: mix(from.trail.glow, to.trail.glow),
+                lift: mix(from.trail.lift, to.trail.lift),
+                ceiling: mix(from.trail.ceiling, to.trail.ceiling),
+                shade: mix(from.trail.shade, to.trail.shade),
+            },
             outline_lit: mix(from.outline_lit, to.outline_lit),
             outline: mix(from.outline, to.outline),
             spill: mix(from.spill, to.spill),
@@ -197,6 +255,7 @@ pub struct Glass {
     /// How much darker its shadow is than that of other glass.
     shade: f32,
     touch: Option<Touch>,
+    trail: Option<LightTrail>,
 }
 
 impl Glass {
@@ -210,6 +269,7 @@ impl Glass {
             lift: 0.,
             shade: 0.,
             touch: None,
+            trail: None,
         }
     }
 
@@ -220,6 +280,12 @@ impl Glass {
     /// For what lies on something with text, from 0 to 1.
     pub fn shaded(mut self, amount: f32) -> Self {
         self.shade = amount;
+        self
+    }
+
+    /// A line of light along its upper edge.
+    pub(crate) fn lit(mut self, trail: Option<LightTrail>) -> Self {
+        self.trail = trail;
         self
     }
 
@@ -272,6 +338,11 @@ impl Glass {
                 depth: body.bevel,
                 distance: body.bend,
             }),
+            mirror: Some(Mirror {
+                width: body.mirror,
+                depth: body.bevel,
+                distance: body.mirrored,
+            }),
             rim: Some(Rim {
                 key_angle: Radians(0.),
                 key: glass.light.above,
@@ -304,6 +375,7 @@ impl Glass {
                 opacity: glass.shadow + self.shade,
             }),
             touch: self.touch,
+            trail: self.trail,
             // Keeps wide, flat blurs from banding.
             noise: 0.003,
             ..Backdrop::default()
@@ -573,5 +645,38 @@ impl RenderOnce for ScrollEdge {
                     .bottom_0()
                     .bg(tint(middle, 0.)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far inside a bevel that shifts the edge by `shift` shows what is at
+    /// `depth`.
+    fn shown(depth: f32, bevel: f32, shift: f32) -> f32 {
+        let x = (depth / bevel).min(1.);
+        depth + shift * (1. - ((2. - x) * x).sqrt())
+    }
+
+    #[test]
+    fn letters_behind_the_edge_are_not_drawn_out() {
+        let theme = GlassTheme::new(Appearance::Dark);
+        for body in [theme.small, theme.large] {
+            let [bevel, bend, mirror, mirrored] =
+                [body.bevel, body.bend, body.mirror, body.mirrored].map(Pixels::as_f32);
+            let stretch = |depth: f32, shift| {
+                let step = 0.01;
+                let way = shown(depth + step, bevel, shift) - shown(depth, bevel, shift);
+                (step / way).abs()
+            };
+            for part in 1..100 {
+                let part = part as f32 / 100.;
+                assert!(stretch(mirror * part, mirrored) < 1.5, "{body:?}, {part}");
+                // Up to there the mirror image is all there is.
+                let inside = mirror * 0.6 + (bevel - mirror * 0.6) * part;
+                assert!(stretch(inside, bend) < 1.5, "{body:?}, {part}");
+            }
+        }
     }
 }

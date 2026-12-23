@@ -97,11 +97,12 @@ pub fn cache_limit(gigabytes: u32) -> u64 {
     }
 }
 
-fn volume(settings: &settings::Remembered) -> f32 {
-    if settings.muted {
+fn volume(settings: &Settings) -> f32 {
+    let remembered = &settings.remembered;
+    if remembered.muted {
         0.0
     } else {
-        f32::from(settings.volume) / 100.0
+        settings.sound.volume_curve.gain(remembered.volume)
     }
 }
 
@@ -139,7 +140,7 @@ fn fade(settings: &settings::Crossfade) -> Fade {
 
 pub fn player(settings: &Settings) -> PlayerSettings {
     PlayerSettings {
-        volume: volume(&settings.remembered),
+        volume: volume(settings),
         quality: settings.sound.quality,
         normalize: settings.sound.normalize,
         equalizer: equalizer(&settings.equalizer),

@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
-    Transformation, Window, div, prelude::*, px, size, svg,
+    Transformation, Window, div, point, prelude::*, px, size, svg,
 };
+use gpui_base::spring;
 
 use crate::press::{Manner, Under, manner};
 use crate::text::parts as text;
@@ -222,10 +223,28 @@ impl RenderOnce for BarButton {
             (self.color.unwrap_or(theme.text_on_glass), theme.text)
         };
         let face = match self.face {
-            Face::Icon(icon, size) => svg()
-                .path(icon.path())
-                .flex_none()
-                .size(size)
+            Face::Icon(
+                icon @ (IconName::VolumeX | IconName::Volume1 | IconName::Volume2),
+                size,
+            ) => {
+                // The loudspeaker stays and its waves come and go, so it would
+                // jump to make room for them.
+                let way = window.pixel_snap(icon.centering(size).x);
+                let id = (self.id.clone(), "centering");
+                let way = spring(id, way, motion::quick(), window, cx);
+                svg()
+                    .path(icon.path())
+                    .flex_none()
+                    .size(size)
+                    .text_color(color)
+                    .when(live, |icon| {
+                        icon.group_hover(GROUP, move |style| style.text_color(clear))
+                    })
+                    .with_transformation(Transformation::translate(point(way, px(0.))))
+                    .into_any_element()
+            }
+            Face::Icon(icon, size) => icon
+                .drawing(size)
                 .text_color(color)
                 .when(live, |icon| {
                     icon.group_hover(GROUP, move |style| style.text_color(clear))
@@ -352,10 +371,8 @@ impl RenderOnce for LikeButton {
             let color = self.color.unwrap_or(theme.text_on_glass);
             (IconName::Heart, color, theme.text)
         };
-        let heart = svg()
-            .path(icon.path())
-            .flex_none()
-            .size(self.icon_size)
+        let heart = icon
+            .drawing(self.icon_size)
             .text_color(color)
             .when(self.manner.is_live(), |heart| {
                 heart.group_hover(GROUP, move |style| style.text_color(clear))

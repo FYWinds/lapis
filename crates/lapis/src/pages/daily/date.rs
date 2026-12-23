@@ -13,7 +13,7 @@ use gpui::{
     SharedString, Styled as _, SvgSize, TextRun, Window, div, img, prelude::*, px, size,
 };
 use lapis_model::{Artwork, Song};
-use lapis_ui::{ActiveTheme, format};
+use lapis_ui::{ActiveTheme, format, metrics};
 
 use crate::data::artwork;
 
@@ -40,17 +40,14 @@ pub struct Number {
 impl Number {
     /// Laid out in a box as high as the font is large.
     pub fn new(day: i8, size: f32, window: &Window, cx: &App) -> Self {
+        // The picture of it is made in the size it is drawn in.
+        let size = window.box_length(px(size)).as_f32();
         let font = gpui::Font {
             weight: FontWeight::BOLD,
             features: format::tabular(),
             ..cx.theme().font()
         };
         let text_system = window.text_system();
-        let id = text_system.resolve_font(&font);
-        let (ascent, descent) = (
-            text_system.ascent(id, px(size)).as_f32(),
-            text_system.descent(id, px(size)).as_f32().abs(),
-        );
         let mut at = 0.;
         let written = day.to_string();
         let digits = written.chars().map(|digit| {
@@ -73,8 +70,8 @@ impl Number {
             day,
             size,
             digits,
-            width: at,
-            baseline: (size - ascent - descent) / 2. + ascent,
+            width: window.box_length(px(at)).as_f32(),
+            baseline: size * (0.5 + metrics::MIDDLE),
             family: cx.theme().font().family,
         }
     }

@@ -24,6 +24,8 @@ mod component;
 mod cover;
 mod dialog;
 mod episode_row;
+#[cfg(test)]
+mod even;
 mod experiments;
 mod fading;
 mod field;
@@ -128,7 +130,7 @@ pub use floating::{
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
-pub use glass::{Glass, GlassBody, GlassButton, GlassLight, GlassTheme, ScrollEdge};
+pub use glass::{Glass, GlassBody, GlassButton, GlassLight, GlassTheme, GlassTrail, ScrollEdge};
 pub use ground::{Ground, Grounded};
 pub use heard_mark::HeardMark;
 pub use icon::{Assets, Icon, IconName};
@@ -202,12 +204,19 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
     floating::init(cx);
 }
 
+/// Call while building a window: what is in the middle of something is there to
+/// the pixel, whatever the scale.
+pub fn center_exactly(window: &mut gpui::Window) {
+    window.set_even_boxes(true);
+    window.text_system().set_middle(Some(metrics::MIDDLE));
+}
+
 /// Call while building a window that shows the shell: compiles its shaders in
 /// the background, so the first frame does not wait for them.
-pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
+pub fn prepare_window(window: &mut gpui::Window, cx: &gpui::App) {
+    center_exactly(window);
     ambient::prepare(window, cx);
     flow::prepare(window, cx);
-    rim::prepare(window, cx);
     scrim::prepare(window, cx);
     seek_bar::prepare(window, cx);
     progress_line::prepare(window, cx);

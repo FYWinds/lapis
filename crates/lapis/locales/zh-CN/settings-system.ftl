@@ -15,6 +15,12 @@ settings-system-close-button = 点击关闭按钮时
     .to-tray = 最小化到托盘
     .words = 最小化 后台
 
+settings-system-taskbar = 任务栏
+
+settings-system-taskbar-progress = 在图标上显示播放进度
+    .hint = 暂停时显示为黄色
+    .words = 任务栏 进度条
+
 # When there is a notification.
 settings-system-notices = 通知
 

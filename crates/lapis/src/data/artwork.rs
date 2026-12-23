@@ -5,12 +5,14 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::io::Cursor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use async_lock::Semaphore;
 use bytes::Bytes;
 use gpui::{App, AppContext as _, Context, EntityId, Pixels, RenderImage, Task, Window};
-use image::imageops::FilterType;
+use image::{ImageReader, imageops::FilterType};
 use lapis_model::{AlbumRef, Answer, Artwork, Error, ErrorKind, FileId};
 use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 
@@ -27,6 +29,12 @@ const FEW: usize = 4;
 const LARGER: usize = 2;
 /// Files of this machine that are read at the same time.
 const READ_AT_ONCE: usize = 32;
+/// More pixels than any size the service is asked for has. In the files of a
+/// music library there are covers that take a hundred times the memory of what
+/// is shown of them.
+const LARGE: u64 = 1600 * 1600;
+/// So many of those are decoded at the same time.
+static LARGE_AT_ONCE: Semaphore = Semaphore::new(3);
 /// When a view was drawn again for so long without a picture, it no longer
 /// shows it.
 const GONE: Duration = Duration::from_millis(400);
@@ -148,7 +156,14 @@ struct Decoded {
     palette: Palette,
 }
 
-fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
+async fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
+    let reader = ImageReader::new(Cursor::new(file));
+    let (width, height) = reader.with_guessed_format().ok()?.into_dimensions().ok()?;
+    let _turn = if u64::from(width) * u64::from(height) > LARGE {
+        Some(LARGE_AT_ONCE.acquire().await)
+    } else {
+        None
+    };
     let picture = image::load_from_memory(file).ok()?.into_rgba8();
     // Not every picture is square; the middle of it is shown.
     let side = picture.width().min(picture.height());
@@ -163,8 +178,9 @@ fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
     })
 }
 
-fn decoded(file: &[u8], pixels: u32) -> Result<Decoded, Error> {
-    decode(file, pixels).ok_or_else(|| Error::new(ErrorKind::Protocol, "not a picture"))
+async fn decoded(file: &[u8], pixels: u32) -> Result<Decoded, Error> {
+    let decoded = decode(file, pixels).await;
+    decoded.ok_or_else(|| Error::new(ErrorKind::Protocol, "not a picture"))
 }
 
 /// A task must not be dropped by itself while it runs. One that is over does
@@ -187,7 +203,7 @@ fn near(artwork: &Artwork, pixels: u32, above: u32, cx: &App) -> Answer<Option<(
                     return Ok(None);
                 };
                 let pixels = if kept.is_enough { pixels } else { kept.side };
-                let decoded = decode(&kept.file, pixels);
+                let decoded = decode(&kept.file, pixels).await;
                 if decoded.is_none() {
                     // It is damaged, which says nothing about the one in the
                     // network.
@@ -198,7 +214,7 @@ fn near(artwork: &Artwork, pixels: u32, above: u32, cx: &App) -> Answer<Option<(
         }
         Artwork::None | Artwork::File(_) => {
             let file = file(artwork, pixels, cx);
-            Box::pin(async move { Ok(Some((pixels, decoded(&file.await?, pixels)?))) })
+            Box::pin(async move { Ok(Some((pixels, decoded(&file.await?, pixels).await?))) })
         }
     }
 }
@@ -243,8 +259,8 @@ pub fn whole(artwork: &Artwork, cx: &App) -> Answer<Bytes> {
 }
 
 /// A picture for something that is not in the cache. It takes a while.
-pub fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
-    Some(decode(file, pixels)?.picture)
+pub async fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
+    Some(decode(file, pixels).await?.picture)
 }
 
 /// The middle of a picture as the service takes it for a cover.
@@ -531,7 +547,7 @@ impl ArtworkCache {
             let near = match self.given_file(&key.0) {
                 Some(file) => {
                     let pixels = key.1;
-                    Box::pin(async move { Ok(Some((pixels, decoded(&file, pixels)?))) })
+                    Box::pin(async move { Ok(Some((pixels, decoded(&file, pixels).await?))) })
                 }
                 None => near(&key.0, key.1, above, cx),
             };
@@ -563,7 +579,8 @@ impl ArtworkCache {
             let file = file(&key.0, key.1, cx);
             let loading = cx.spawn(async move |this, cx| {
                 let pixels = asked.1;
-                let decoded = cx.background_spawn(async move { decoded(&file.await?, pixels) });
+                let decoded =
+                    cx.background_spawn(async move { decoded(&file.await?, pixels).await });
                 let decoded = decoded.await;
                 let _ = this.update(cx, |this, cx| this.finish(asked, decoded, cx));
             });
@@ -738,7 +755,8 @@ pub fn cover(
     if *artwork == Artwork::None {
         return without;
     }
-    let pixels = (size.as_f32() * window.scale_factor()).round() as u32;
+    let drawn = window.box_length(size).as_f32();
+    let pixels = (drawn * window.scale_factor()).round() as u32;
     let view = window.current_view();
     let cache = services(cx).artwork.clone();
     cache

@@ -335,13 +335,15 @@ fn picture(
     };
     cx.background_spawn(async move {
         let inside = inside.await;
-        if let Some(picture) = inside.and_then(|file| artwork::picture(&file, pixels)) {
+        if let Some(file) = inside
+            && let Some(picture) = artwork::picture(&file, pixels).await
+        {
             return Some(picture);
         }
         let Artwork::Remote(address) = artwork else {
             return None;
         };
-        artwork::picture(&pictures.get(&address, pixels).await.ok()?, pixels)
+        artwork::picture(&pictures.get(&address, pixels).await.ok()?, pixels).await
     })
 }
 

@@ -11,6 +11,7 @@ use gpui_base::transition;
 use crate::floating;
 use crate::focus::{PRESSED, focus_of, is_reached};
 use crate::measure::{at_most, text_width};
+use crate::metrics::centering;
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
     IconName, LinkText, Menu, PlayButton, Skeleton, Wording, component_meta, focus_ring, motion,
@@ -259,10 +260,14 @@ impl RenderOnce for Card {
         let is_from = self.playing.is_some();
         let shown = is_hovered || is_reached || (is_from && self.shape != CardShape::Round);
         let play = self.on_play.clone().map(|on_play| {
-            let (size, inset) = match self.shape {
-                CardShape::Row => (32., 14.),
-                CardShape::Round => (38., (side.as_f32() - 38.) / 2.),
-                _ => (38., 8.),
+            let size = if self.shape == CardShape::Row {
+                32.
+            } else {
+                38.
+            };
+            let inset = match self.shape {
+                CardShape::Row | CardShape::Round => centering(side, px(size), window),
+                _ => px(8.),
             };
             let id = ElementId::from((self.id.clone(), "play"));
             let button = PlayButton::new(id, size, move |event, window, cx| {
@@ -274,11 +279,7 @@ impl RenderOnce for Card {
             } else {
                 button
             };
-            div()
-                .absolute()
-                .right(px(inset))
-                .top(side - px(inset + size))
-                .child(button)
+            div().absolute().right(inset).bottom(inset).child(button)
         });
         let veil = veil(&self.id, is_hovered, radius, window, cx);
         let ring = focus_ring(&focus, radius, window, cx);

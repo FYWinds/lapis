@@ -9,6 +9,7 @@
 //!   and restart comes back to the same place.
 
 mod capture;
+mod even;
 mod frame_log;
 mod panel;
 mod picker;
@@ -29,6 +30,7 @@ use gpui_base::Root;
 use lapis_experiments::{Experiments, registry};
 use lapis_ui::{ActiveExperiments, ActiveTheme, ComponentFrame, IconName, NavItem};
 
+pub use even::uneven;
 pub use remote::Report;
 pub use state::DevState;
 

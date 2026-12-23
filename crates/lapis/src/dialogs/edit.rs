@@ -250,10 +250,11 @@ impl EditPlaylist {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let pixels = (COVER * window.scale_factor()).round() as u32;
+        let drawn = window.box_length(px(COVER)).as_f32();
+        let pixels = (drawn * window.scale_factor()).round() as u32;
         let made = cx.background_spawn(async move {
             let file = artwork::square_jpeg(&file.await?)?;
-            let preview = artwork::picture(&file, pixels)?;
+            let preview = artwork::picture(&file, pixels).await?;
             Some(NewCover { file, preview })
         });
         cx.spawn(async move |this, cx| {

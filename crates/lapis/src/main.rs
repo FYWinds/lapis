@@ -9,6 +9,8 @@ mod dev;
 mod dialogs;
 mod elsewhere;
 mod engine;
+#[cfg(all(test, feature = "devtools"))]
+mod even;
 mod login;
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]

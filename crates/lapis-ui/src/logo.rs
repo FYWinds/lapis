@@ -157,7 +157,7 @@ impl RenderOnce for Logo {
         let theme = cx.theme();
         let mark = self.mark.unwrap_or(theme.logo_style.mark);
         let scale = window.scale_factor();
-        let pixels = (self.side.as_f32() * scale).round();
+        let pixels = (window.box_length(self.side).as_f32() * scale).round();
         // As far from both edges, in whole pixels.
         let around = ((pixels - pixels * growth(pixels)) / 2.).round() / scale;
         let logo = div()

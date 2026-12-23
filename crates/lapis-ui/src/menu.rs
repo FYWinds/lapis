@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
     MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Stateful, Task, Window,
-    div, point, prelude::*, px,
+    div, point, prelude::*, px, size,
 };
 use gpui_base::{spring, transition};
 
@@ -822,9 +822,10 @@ pub(crate) fn menu_panel(
         .tag(root);
     let submenu = menu.submenu.as_ref().and_then(|submenu| {
         let item = menu.scroll.bounds_for_item(submenu.index)?;
+        // Beside the menu, which reaches further than its items.
         let item = Bounds {
-            origin: item.origin + menu.scroll.offset(),
-            ..item
+            origin: item.origin + menu.scroll.offset() - point(px(PADDING), px(0.)),
+            size: size(item.size.width + px(PADDING * 2.), item.size.height),
         };
         let panel = level_panel(menu, Level::Sub, live, max_height, theme);
         Some(OpenSubmenu {

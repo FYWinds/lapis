@@ -738,6 +738,7 @@ async fn open_windows(
     let text = text.await?;
     let tools = cx.update(|cx| {
         cx.open_window(options(), move |window, cx| {
+            lapis_ui::center_exactly(window);
             seams::name_window("lyrics-tools", window, cx);
             cx.new(|cx| ToolsView::new(&desk, cx))
         })

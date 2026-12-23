@@ -13,7 +13,8 @@ use gpui_base::{Input, InputBase, SliderIndicator, SliderThumb, SliderTrack, Tex
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconButton, IconName, clipboard,
-    component_meta, metrics::CAPSULE,
+    component_meta,
+    metrics::{CAPSULE, centering},
 };
 
 static SEARCH: ComponentMeta = component_meta!("SearchField");
@@ -432,27 +433,21 @@ impl RenderOnce for Slider {
         let ring = focus_ring(&focus, px(7.), window, cx);
         let theme = cx.theme();
         let (height, thumb) = if self.large { (24., 14.) } else { (16., 12.) };
-        let (rail, halo) = ((height - 4.) / 2., theme.accent_soft);
+        let rail = centering(px(height), px(4.), window);
+        let halo = theme.accent_soft;
         // The value is where the pointer is, so the ends are those of the track.
         let marks = self.marks.iter().map(|mark| {
             div()
                 .absolute()
-                .top(px(rail - 3.))
+                .top(centering(px(height), px(10.), window))
                 .left(relative((mark - min) / (max - min)))
-                .ml(px(-1.))
+                .ml(-window.box_length(px(2.)) / 2.)
                 .w(px(2.))
                 .h(px(10.))
                 .rounded(px(1.))
                 .bg(theme.track)
         });
-        let line = || {
-            div()
-                .absolute()
-                .top(px(rail))
-                .left_0()
-                .h(px(4.))
-                .rounded_full()
-        };
+        let line = || div().absolute().top(rail).left_0().h(px(4.)).rounded_full();
 
         let slider = gpui_base::Slider::new(&self.state)
             .track_focus(&focus)
@@ -469,7 +464,7 @@ impl RenderOnce for Slider {
                     .child(
                         SliderIndicator::new(&self.state)
                             .absolute()
-                            .top(px(rail))
+                            .top(rail)
                             .left_0()
                             .w_full()
                             .h(px(4.))
@@ -483,9 +478,9 @@ impl RenderOnce for Slider {
                     .child(
                         SliderThumb::new(&self.state)
                             .absolute()
-                            .top(px((height - thumb) / 2.))
+                            .top(centering(px(height), px(thumb), window))
                             .left(relative(fraction))
-                            .ml(px(-thumb / 2.))
+                            .ml(-window.box_length(px(thumb)) / 2.)
                             .size(px(thumb))
                             .rounded_full()
                             .when(self.large, |thumb| {

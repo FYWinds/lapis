@@ -2,8 +2,8 @@
 //! which goes as soon as something else is used.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    ScrollDelta, ScrollEvent, Subscription, Window, WindowBackgroundAppearance, WindowOptions, div,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    MouseButton, Render, ScrollDelta, ScrollEvent, Subscription, Window, WindowOptions, div,
     prelude::*, px, size,
 };
 use gpui_base::Root;
@@ -16,7 +16,7 @@ use windows::Win32::Foundation::POINT;
 
 use super::{
     Desktop,
-    geometry::size_of_rect,
+    geometry::{physical, size_of_rect},
     mini,
     system::menu_place,
     window::{Handle, later, popup, work_area},
@@ -40,8 +40,11 @@ const TRANSPORT: f32 = 52.;
 const VOLUME: f32 = 44.;
 const LINE: f32 = 9.;
 const ROW: f32 = 32.;
-/// Between the menu and the taskbar, besides the frame the system adds.
+/// Between the menu and the taskbar. The window ends there: beyond, it would
+/// lie over the icons.
 const GAP: f32 = 6.;
+/// Around the other sides of the menu, for its shadow.
+const SHADE: f32 = 36.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
@@ -76,9 +79,23 @@ fn items(cx: &App) -> &'static [Item] {
     }
 }
 
-fn height(cx: &App) -> f32 {
-    let rows = items(cx).len() as f32 * ROW;
-    2. * EDGE + HEAD + TRANSPORT + VOLUME + 2. * LINE + rows
+/// `drawn` says how long that is drawn which is to be so long.
+fn height(drawn: impl Fn(f32) -> f32, cx: &App) -> f32 {
+    let rows = items(cx).len() as f32 * drawn(ROW);
+    drawn(2. * EDGE) + drawn(HEAD) + drawn(TRANSPORT) + drawn(VOLUME) + 2. * drawn(LINE) + rows
+}
+
+/// With what is around the menu.
+fn window_size(drawn: impl Fn(f32) -> f32, cx: &App) -> gpui::Size<gpui::Pixels> {
+    size(
+        px(WIDTH + 2. * SHADE),
+        px(drawn(SHADE + GAP) + height(&drawn, cx)),
+    )
+}
+
+/// The same once there is a window, which knows the pixels.
+fn drawn_size(window: &Window, cx: &App) -> gpui::Size<gpui::Pixels> {
+    window_size(|length| window.box_length(px(length)).as_f32(), cx)
 }
 
 pub fn open(cx: &mut App) {
@@ -100,8 +117,7 @@ pub fn open(cx: &mut App) {
     let scale = scale::now(cx);
     let options = WindowOptions {
         focus: !seams::is_in_background(),
-        window_background: WindowBackgroundAppearance::Blurred,
-        ..popup(scale.outside(size(px(WIDTH), px(height(cx)))))
+        ..popup(scale.outside(window_size(|length| length, cx)))
     };
     let menu = cx.open_window(options, move |window, cx| {
         window.set_content_scale(scale.factor(), cx);
@@ -119,17 +135,30 @@ pub fn open(cx: &mut App) {
             if let Some(running) = &mut cx.global_mut::<Desktop>().running {
                 running.menu = Some(window.window_handle());
             }
-            Some((Handle::of(window)?, (GAP * window.scale_factor()) as i32))
+            let scale = window.scale_factor();
+            let around = [SHADE, GAP].map(|it| physical(it, scale));
+            let size = drawn_size(window, cx).map(|length| physical(length.as_f32(), scale));
+            let size = POINT {
+                x: size.width,
+                y: size.height,
+            };
+            Some((Handle::of(window)?, size, around))
         });
-        let Ok(Some((handle, gap))) = handle else {
+        let Ok(Some((handle, size, [shade, gap]))) = handle else {
             return;
         };
-        let size = size_of_rect(handle.rect());
         let work = work_area(POINT {
             x: icon.left,
             y: icon.top,
         });
-        if let Err(error) = handle.place(menu_place(icon, size, gap, work), size) {
+        let menu = POINT {
+            x: size.x - 2 * shade,
+            y: size.y - shade - gap,
+        };
+        let mut at = menu_place(icon, menu, gap, work);
+        at.x -= shade;
+        at.y -= shade;
+        if let Err(error) = handle.place(at, size) {
             log::warn!("the menu of the icon is in the wrong place: {error}");
         }
         handle.show(!seams::is_in_background());
@@ -170,7 +199,7 @@ impl TrayMenu {
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             mini::observe(cx),
             cx.observe_in(&settings, window, |_, _, window, cx| {
-                fit(px(height(cx)), window, cx);
+                fit(drawn_size(window, cx).height, window, cx);
                 cx.notify();
             }),
         ];
@@ -554,19 +583,15 @@ impl Render for TrayMenu {
             rows.push(self.row(item, cx).into_any_element());
         }
         let theme = cx.theme();
-        div()
-            .track_focus(&self.focus)
-            // Before the slider and the buttons, which are focused once clicked.
-            .capture_key_down(cx.listener(Self::on_key))
+        let menu = div()
             .size_full()
             .p(px(EDGE))
             .flex()
             .flex_col()
-            // What is behind the window shows through, blurred by the system.
-            // What is behind shows more through a light one.
-            .bg(theme
-                .window
-                .opacity(if theme.is_dark() { 0.86 } else { 0.94 }))
+            .occlude()
+            .rounded(theme.radius_lg)
+            .bg(theme.raised)
+            .shadow(theme.shadow_floating())
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
@@ -574,6 +599,28 @@ impl Render for TrayMenu {
             .child(self.transport(cx))
             .child(self.volume(cx))
             .children(rows)
+            // On top, so that it takes no room.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border_strong),
+            );
+        div()
+            .id("around")
+            .track_focus(&self.focus)
+            // Before the slider and the buttons, which are focused once clicked.
+            .capture_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .pt(px(SHADE))
+            .px(px(SHADE))
+            .pb(px(GAP))
+            // The shadow looks like what is behind it, which is beside the menu.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| close(window, cx))
+            .on_mouse_down(MouseButton::Right, |_, window, cx| close(window, cx))
+            .child(menu.relative())
     }
 }
 
@@ -589,8 +636,9 @@ mod tests {
         let _world = made_up::start(cx);
         let (menu, cx) = cx.add_window_view(TrayMenu::new);
         let volume = |cx: &App| services(cx).settings.read(cx).remembered.volume;
-        cx.simulate_resize(size(px(WIDTH), px(400.)));
-        let at = point(px(150.), px(EDGE + HEAD + TRANSPORT + VOLUME / 2.));
+        cx.simulate_resize(size(px(WIDTH + 2. * SHADE), px(450.)));
+        let down = SHADE + EDGE + HEAD + TRANSPORT + VOLUME / 2.;
+        let at = point(px(SHADE + 150.), px(down));
         cx.simulate_click(at, Modifiers::none());
         let clicked = cx.read(volume);
         assert!((30..70).contains(&clicked), "the slider is there");
@@ -600,5 +648,32 @@ mod tests {
         assert_eq!(cx.read(volume), clicked);
         cx.simulate_keystrokes("left");
         assert_eq!(cx.read(volume), clicked - VOLUME_STEP as u8);
+    }
+
+    #[gpui::test]
+    fn the_rows_fill_the_window_at_every_scale(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (_menu, cx) = cx.add_window_view(|window, cx| {
+            lapis_ui::center_exactly(window);
+            TrayMenu::new(window, cx)
+        });
+        for scale in [1., 1.25, 1.5, 1.875, 2.25] {
+            let room = cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                drawn_size(window, cx)
+            });
+            cx.simulate_resize(room);
+            cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                window.draw(cx).clear(cx);
+                let boxes = window.layout_boxes();
+                let rows = boxes.iter().filter(|it| it.size.height == px(ROW).into());
+                let last = rows.map(|row| row.bounds.bottom().as_f32());
+                let last = last.fold(0., f32::max);
+                let below = (room.height.as_f32() - last - EDGE - GAP) * scale;
+                assert!(below.abs() <= 1.5, "{below} pixels are left at {scale}");
+                assert_eq!(lapis_devtools::uneven(window), Default::default());
+            });
+        }
     }
 }

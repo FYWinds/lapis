@@ -308,7 +308,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             .children(line.map(|(left, width)| {
                 div()
                     .absolute()
-                    .bottom(px(if self.divider && !tight { -1. } else { 0. }))
+                    .bottom_0()
                     .left(left)
                     .w(width)
                     .h(px(2.))
@@ -322,8 +322,11 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             .items_center()
             .justify_between()
             .gap(px(16.))
+            .relative()
+            // Not a border: that would leave the tabs a room of an odd height.
             .when(self.divider, |control| {
-                control.border_b_1().border_color(theme.divider)
+                let line = div().absolute().left_0().right_0().bottom_0().h(px(1.));
+                control.child(line.bg(theme.divider))
             })
             .child(if tight {
                 div()

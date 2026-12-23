@@ -112,7 +112,6 @@ impl TopBar {
             return None;
         }
         let headline = (page.headline)(window, cx)?;
-        let theme = cx.theme();
         let scroll = page.scroll.clone();
         let (icon, tip) = if headline.playing {
             (IconName::PauseFilled, common::pause())
@@ -129,8 +128,10 @@ impl TopBar {
         });
         // Many pages have none, and never get one.
         let bare = matches!(headline.cover, CoverArt::Loading);
-        let cover =
-            (!bare).then(|| Cover::new(headline.cover, px(HEADLINE_COVER)).radius(theme.radius_sm));
+        // Round like the end of the capsule that it stands in.
+        let cover = (!bare).then(|| {
+            Cover::new(headline.cover, px(HEADLINE_COVER)).radius(px(HEADLINE_COVER / 2.))
+        });
         let capsule = div()
             .relative()
             .top(px(8. * (1. - raised)))
@@ -139,8 +140,7 @@ impl TopBar {
             .min_w_0()
             .max_w(px(340.))
             .h(px(CAPSULE))
-            .pl(px(6.))
-            .pr(px(5.))
+            .px(px(5.))
             .flex()
             .items_center()
             .gap(px(8.))

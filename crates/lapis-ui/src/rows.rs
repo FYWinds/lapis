@@ -41,6 +41,15 @@ impl Headings {
         }
     }
 
+    /// As high as they are drawn. Counted with any other height, the rows below
+    /// would lie over each other or apart.
+    pub(crate) fn fitted(&self, window: &Window) -> Self {
+        Self {
+            before: self.before.clone(),
+            height: window.box_length(px(self.height)).as_f32(),
+        }
+    }
+
     /// Where a row begins, from the top of the list.
     pub(crate) fn top(&self, row: usize, height: f32) -> f32 {
         let above = self.before.partition_point(|&at| at <= row);
@@ -188,8 +197,9 @@ impl Element for Rows {
         };
         style.size.width = relative(1.).into();
         let headings = self.headings.as_ref();
-        let headings = headings.map_or(0., |(headings, _)| headings.total());
-        style.size.height = (self.height * self.count as f32 + px(headings)).into();
+        let headings = headings.map_or(0., |(headings, _)| headings.fitted(window).total());
+        let rows = window.box_length(self.height) * self.count as f32;
+        style.size.height = (rows + px(headings)).into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -202,13 +212,14 @@ impl Element for Rows {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
+        let pitch = window.box_length(self.height);
         let headings = match &self.headings {
-            Some((headings, _)) => headings.clone(),
+            Some((headings, _)) => headings.fitted(window),
             None => Headings::default(),
         };
         let moved = self
             .scroll
-            .note_rows(bounds, self.head, self.height, self.count, &headings);
+            .note_rows(bounds, self.head, pitch, self.count, &headings);
         if moved != px(0.) || self.scroll.is_seeking() {
             // The page itself follows in the next frame.
             window.request_animation_frame();
@@ -224,15 +235,15 @@ impl Element for Rows {
         let range = rows_between(
             mask.top() - top - farthest,
             mask.bottom() - top + farthest,
-            self.height,
+            pitch,
             self.count,
             &headings,
         );
-        let height = self.height.as_f32();
+        let height = pitch.as_f32();
         let first = range.start;
         let available = size(
             AvailableSpace::Definite(bounds.size.width),
-            AvailableSpace::Definite(self.height),
+            AvailableSpace::Definite(pitch),
         );
         let mut drawn = Vec::with_capacity(range.len());
         let mouse = window.mouse_position();
