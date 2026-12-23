@@ -659,7 +659,7 @@ mod tests {
         let releases = r##"[
             {"tag_name": "v990.0.0", "draft": true},
             {"tag_name": "v980.0.0", "prerelease": true},
-            {"tag_name": "nightly"},
+            {"tag_name": "canary"},
             {"tag_name": "v900.9.0", "published_at": "2026-12-19T12:00:00Z",
              "body": "New\r\n- **One** thing\r\n* `Another`\r\n\r\nmore: …"},
             {"tag_name": "v900.10.0", "body": "Only words"}

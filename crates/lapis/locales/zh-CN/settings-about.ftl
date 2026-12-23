@@ -47,10 +47,10 @@ settings-about-nothing-told = 没有明显的变化
 # followed by others.
 settings-about-channel = 更新渠道
     .stable = 正式版
-    .nightly = 每日构建
-    .hint = 每日构建最早用上新功能，但可能不稳定
-    .waits = 正在使用每日构建，下一个正式版发布后会更新过去
-    .words = 版本 测试版 预览 nightly beta stable
+    .canary = Canary
+    .hint = Canary 在每次改动后发布，最早用上新功能，但可能不稳定
+    .waits = 正在使用 Canary，下一个正式版发布后会更新过去
+    .words = 版本 测试版 预览 canary nightly beta stable
 
 settings-about-auto-check = 自动检查更新
     .hint = 每次启动时检查一次

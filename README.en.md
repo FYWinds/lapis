@@ -9,7 +9,7 @@
 Native, light, and only about listening.
 
 [![Download](https://img.shields.io/github/v/release/FYWinds/lapis?include_prereleases&label=download&color=ef5468)](https://github.com/FYWinds/lapis/releases)
-[![Check](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/check.yml?branch=main&label=check)](https://github.com/FYWinds/lapis/actions/workflows/check.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/canary.yml?branch=main&label=build)](https://github.com/FYWinds/lapis/actions/workflows/canary.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 [Download](#download) · [Features](#features) · [Sign backend](#sign-backend) · [简体中文](README.md)
@@ -58,6 +58,8 @@ Get it from [Releases](https://github.com/FYWinds/lapis/releases). It needs 64-b
 
 - **Installer** `…-setup.exe`: for most people.
 - **Portable** `…-portable.zip`: unpack and run; the data stays beside the program.
+
+A Canary version is released after every change, for those who want what is new at once. It may be unstable. Switch between the two in Settings → 关于.
 
 The installer is not code signed. If Windows warns about it, choose "More info", then "Run anyway".
 

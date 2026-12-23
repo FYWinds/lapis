@@ -9,7 +9,7 @@
 原生、轻快，只做听歌这件事。
 
 [![下载](https://img.shields.io/github/v/release/FYWinds/lapis?include_prereleases&label=%E4%B8%8B%E8%BD%BD&color=ef5468)](https://github.com/FYWinds/lapis/releases)
-[![检查](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/check.yml?branch=main&label=%E6%A3%80%E6%9F%A5)](https://github.com/FYWinds/lapis/actions/workflows/check.yml)
+[![构建](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/canary.yml?branch=main&label=%E6%9E%84%E5%BB%BA)](https://github.com/FYWinds/lapis/actions/workflows/canary.yml)
 [![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-blue)](LICENSE)
 
 [下载](#下载) · [功能](#功能) · [签名服务](#签名服务) · [English](README.en.md)
@@ -56,6 +56,8 @@
 
 - **安装版** `…-setup.exe`：适合大多数人。
 - **便携版** `…-portable.zip`：解压即用，数据放在程序旁边。
+
+想最早用上新功能，可以装 Canary：每次改动后自动发布，可能不稳定。两者可以在“设置 → 关于”里切换。
 
 安装包没有代码签名。如果 Windows 弹出提示，点“更多信息”，再点“仍要运行”。
 

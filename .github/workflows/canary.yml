@@ -1,0 +1,43 @@
+# Every commit of main is released for those who want what is new at once.
+name: canary
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  # One after the other, as each is packed as what has changed since the last.
+  queue: max
+
+jobs:
+  decide:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: decide
+        run: |
+          next=$(sed -n '/^\[workspace\.package\]/,/^$/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          version="$next-canary.$GITHUB_RUN_NUMBER"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$version" >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    needs: decide
+    uses: ./.github/workflows/check.yml
+
+  release:
+    needs: [decide, check]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/pack.yml
+    with:
+      version: ${{ needs.decide.outputs.version }}

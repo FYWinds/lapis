@@ -17,7 +17,7 @@ How many previews stay. lapis looks at no more than 50 releases.
 param(
     [Parameter(Mandatory)] [semver] $Version,
     [Parameter(Mandatory)] [string] $Commit,
-    [int] $Keep = 7
+    [int] $Keep = 20
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +39,7 @@ gh release create $tag @files --draft @kind --title "$Version" --notes-file "$pl
 gh release edit $tag --draft=false
 
 if ($isPreview) {
-    $previews = $releases | Where-Object { -not $_.isDraft -and $_.tagName -match '^v.+-nightly\.' } | ForEach-Object {
+    $previews = $releases | Where-Object { -not $_.isDraft -and $_.tagName -match '^v.+-canary\.' } | ForEach-Object {
         [semver] $_.tagName.TrimStart('v')
     }
     # The new one is not among them.

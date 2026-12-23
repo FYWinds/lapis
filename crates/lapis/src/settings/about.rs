@@ -609,7 +609,7 @@ impl Shows for Content {
             CHANNEL,
             &[
                 (UpdateChannel::Stable, text::channel_stable()),
-                (UpdateChannel::Nightly, text::channel_nightly()),
+                (UpdateChannel::Canary, text::channel_canary()),
             ],
         )
         .hint(if IS_PREVIEW && is_stable {
