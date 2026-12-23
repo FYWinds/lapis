@@ -19,6 +19,10 @@ pub(super) struct Mp4 {
     pub timescale: u32,
     pub skip: u64,
     pub length: Option<u64>,
+    /// All that is decoded, with what is skipped and the padding.
+    pub decoded: Option<u64>,
+    /// `skip` is only what the encoder has added, and not what a decoder does.
+    pub skips_encoder_only: bool,
 }
 
 pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
@@ -46,7 +50,8 @@ pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
         .and_then(total_duration)
         // A file in fragments has its tables elsewhere.
         .filter(|&decoded| decoded > 0);
-    let (skip, length) = itunes_gaps(&moov)
+    let noted = itunes_gaps(&moov);
+    let (skip, length) = noted
         .or_else(|| {
             let edits = path(track, &[b"edts", b"elst"])?;
             first_edit(edits, timescale, movie_timescale?, decoded)
@@ -56,11 +61,17 @@ pub(super) fn read(mut file: impl Read + Seek) -> Result<Mp4> {
             skip < decoded.unwrap_or(MAX_LENGTH) && length.unwrap_or(0) < MAX_LENGTH
         })
         .unwrap_or((0, None));
+    // iTunes leaves the delay of the decoder to the decoder, and so do others who
+    // write its note. Not all, but then there is not enough sound after it.
+    // Edit lists come from ffmpeg, mostly, which counts everything.
+    let skips_encoder_only = noted == Some((skip, length));
     Ok(Mp4 {
         codec,
         timescale,
         skip,
         length: length.or(decoded.map(|decoded| decoded.saturating_sub(skip))),
+        decoded,
+        skips_encoder_only,
     })
 }
 

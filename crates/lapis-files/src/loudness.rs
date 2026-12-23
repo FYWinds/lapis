@@ -45,7 +45,7 @@ pub const SCHEMA: Schema = Schema {
 
 /// To be counted up when files would get other values than before, or some that
 /// could not be measured now can. All are measured again then.
-const METHOD: u32 = 1;
+const METHOD: u32 = 2;
 
 /// The files change often while a folder is looked through. They are gone
 /// through no more often than this.
