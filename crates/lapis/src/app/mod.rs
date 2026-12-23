@@ -8,5 +8,7 @@ pub mod looks;
 pub mod main_window;
 pub mod network;
 pub mod outside;
+pub mod place;
+pub mod scale;
 pub mod session;
 pub mod updates;

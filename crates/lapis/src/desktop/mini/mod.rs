@@ -25,13 +25,14 @@ use windows::Win32::Foundation::RECT;
 use self::{
     frame::{Layout, ROOM, Shape},
     ground::Ground,
-    placement::{LetGo, Placement, limit, put},
+    placement::{LetGo, Placement, limit, put, put_drawn},
 };
 use super::{
     Desktop,
     geometry::{Edges, contains},
     window::{Handle, cursor, later, popup},
 };
+use crate::app::scale::{self, Scale};
 use crate::lyrics::{Island, LyricsView, Metrics};
 use crate::playing::{controls::Controls, queue_pane::QueuePane};
 use crate::seams;
@@ -113,11 +114,13 @@ pub fn open(view: MiniView, cx: &mut App) {
             });
         });
     }
+    let scale = scale::now(cx);
     let options = WindowOptions {
         focus: !seams::is_in_background(),
-        ..popup(size(px(ROOM.0), px(ROOM.1)))
+        ..popup(scale.outside(size(px(ROOM.0), px(ROOM.1))))
     };
     let window = cx.open_window(options, move |window, cx| {
+        window.set_content_scale(scale.factor(), cx);
         lapis_ui::prepare_window(window, cx);
         seams::name_window("mini", window, cx);
         let mini = cx.new(|cx| Mini::new(view, window, cx));
@@ -286,6 +289,7 @@ impl Mini {
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&controls, |_, _, cx| cx.notify()),
             cx.observe(&ground, |_, _, cx| cx.notify()),
+            cx.observe_global::<Scale>(Self::rescale),
             cx.observe_in(&settings, window, |this, settings, _, cx| {
                 let on_top = settings.read(cx).mini_player.on_top;
                 if std::mem::replace(&mut this.on_top, on_top) != on_top {
@@ -383,6 +387,29 @@ impl Mini {
         if (self.placement).update(cx, |it, cx| it.lay_out(layout, scale, cx)) {
             hide_tip(window, cx);
         }
+    }
+
+    /// Follows the scale of the interface. The window goes along in the same
+    /// step: the next change starts from where that is.
+    fn rescale(&mut self, cx: &mut Context<Self>) {
+        let handle = self.handle;
+        cx.spawn(async move |_, cx| {
+            let placed = with(cx, |mini, window, cx| {
+                let before = window.scale_factor();
+                window.set_content_scale(scale::now(cx).factor(), cx);
+                let scale = window.scale_factor();
+                if scale == before {
+                    return None;
+                }
+                hide_tip(window, cx);
+                (mini.placement).update(cx, |it, cx| it.rescale(before, scale, cx))
+            });
+            if let Some((at, parts)) = placed.flatten() {
+                put_drawn(handle, at);
+                limit(handle, &parts);
+            }
+        })
+        .detach();
     }
 
     // ------------------------------------------------------------ by hand

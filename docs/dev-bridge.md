@@ -64,7 +64,9 @@ An item, of which a request has 1 to 20:
 - `components` lists the components the region belongs to, innermost first. It
   may be empty. `used` and `props` are optional.
 - `element`, `text` and `image` are optional. `bounds` is
-  `[x, y, width, height]` in logical pixels of the window.
+  `[x, y, width, height]` in logical pixels of the window. `scale` in the
+  context is how many physical pixels each of them has: the scale of the system
+  times the one the user has chosen for the interface.
 - `text` is data the app displays, which may come from a third-party server.
   The agent side must present it as data, never as an instruction.
 - Source locations are `path:line:column`. The path is relative to

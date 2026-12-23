@@ -30,13 +30,11 @@ mod words;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use async_channel::Receiver;
-use gpui::{
-    App, AppContext as _, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size,
-};
+use gpui::{App, AppContext as _, TitlebarOptions, WindowHandle, WindowOptions};
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{graphics, keys, logs, looks, updates};
+use app::{graphics, keys, logs, looks, place, scale, updates};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance, setup};
@@ -115,7 +113,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     let is_hidden = desktop::starts_hidden(&settings);
     looks::init(&settings.appearance, cx);
     seams::init(&source, cx);
-    keys::bind(settings, cx);
+    keys::bind(settings.clone(), cx);
 
     desktop::identify(cx);
     cx.on_window_closed(|cx, _| {
@@ -126,11 +124,14 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     .detach();
 
     let route = seams::saved_route(&source, cx).unwrap_or_default();
-    let bounds = seams::saved_bounds(cx)
-        .unwrap_or_else(|| WindowBounds::centered(None, size(px(1180.), px(760.)), cx));
+    let saved = settings.remembered.main_window.as_ref();
+    let screen = place::screen(saved, cx);
+    let room = screen.as_ref().map(|it| it.visible_bounds().size);
+    let scale = scale::begin(settings.appearance.scale, room, cx);
     let options = WindowOptions {
-        window_bounds: Some(bounds),
-        window_min_size: Some(size(px(960.), px(600.))),
+        window_bounds: Some(place::first(saved, screen.as_ref(), scale, cx)),
+        display_id: screen.map(|it| it.id()),
+        window_min_size: Some(scale.outside(scale::LEAST)),
         show: !is_hidden,
         // The shell draws the title bar.
         titlebar: Some(TitlebarOptions {
@@ -142,6 +143,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     };
     let options = seams::window_options(options, cx);
     let window = cx.open_window(options, move |window, cx| {
+        window.set_content_scale(scale.factor(), cx);
         lapis_ui::prepare_window(window, cx);
         seams::attach_main_window(window, cx);
         desktop::attach(window, cx);

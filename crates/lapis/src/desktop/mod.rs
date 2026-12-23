@@ -41,7 +41,7 @@ use self::{
     toast::Press,
     window::Handle,
 };
-use crate::app::looks;
+use crate::app::{looks, place, scale};
 use crate::data::artwork;
 use crate::playing::{
     now::{self, Now},
@@ -49,6 +49,7 @@ use crate::playing::{
 };
 use crate::seams;
 use crate::services::services;
+use crate::shell::navigator;
 use crate::text::{common, desktop as text};
 
 /// What the system reports, from wherever.
@@ -156,7 +157,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     };
     let events = async_channel::unbounded();
     let buttons = buttons(&Shown::default(), cx);
-    let scale = window.scale_factor();
+    let scale = window.display_scale_factor();
     let mut icons = WindowIcons::default();
     icons.begin(handle, looks::logo(cx), scale);
     let taskbar = Taskbar::new(handle.hwnd(), buttons, events.0.clone());
@@ -171,7 +172,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
-        seams::keep_frame(window, cx);
+        place::keep(window, cx);
         let hides = hides_on_close(cx);
         if hides {
             hide(cx);
@@ -396,6 +397,7 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::Screens) => {
             lyrics::surroundings_changed(cx);
             logo::follow(cx);
+            navigator::in_window(cx, scale::follow);
         }
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),

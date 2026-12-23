@@ -223,7 +223,7 @@ fn report(window: &mut Window, cx: &mut App) -> String {
     format!(
         "gpu={}\ntrack={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
          line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
-         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
+         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\nwindow={:?} at={:?} pixels={}\n{}\n{}",
         gpu.map_or_else(|| "none".to_owned(), |gpu| gpu.device_name),
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
@@ -254,6 +254,9 @@ fn report(window: &mut Window, cx: &mut App) -> String {
         downloads.held,
         snapshot.settings,
         snapshot.output.as_ref().map(|output| &output.name),
+        window.viewport_size(),
+        window.bounds(),
+        window.scale_factor(),
         song_list::report(cx),
         crate::desktop::lyrics::report(cx),
     )

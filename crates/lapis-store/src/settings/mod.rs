@@ -98,6 +98,9 @@ group! {
         theme: Theme = Theme::System;
         accent: Accent = Accent::Coral;
         text_size: TextSize = TextSize::Standard;
+        /// Of the whole interface, in percent of what the system asks for. The
+        /// screen may have no room for it.
+        scale: u8 = 100, within 75..=150;
         song_rows: SongRows = SongRows::Comfortable;
         motion: Motion = Motion::System;
         home: Home = Home::Cover;
@@ -617,8 +620,9 @@ group! {
 }
 
 record! {
-    /// In the units of the window system. The screen it was on may be gone, or
-    /// smaller now: whoever opens the window has to see to that.
+    /// In the units of the window system, which are of another length on every
+    /// screen. That may be gone, or smaller now: whoever opens the window has to
+    /// see to that.
     MainWindow {
         x: f32,
         y: f32,
@@ -626,6 +630,8 @@ record! {
         height: f32,
         /// The numbers are what it goes back to then.
         maximized: bool,
+        /// The system's name for it.
+        screen: Arc<str>,
     }
 }
 

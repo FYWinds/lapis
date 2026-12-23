@@ -3,12 +3,13 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use gpui::{App, AppContext as _, Task, WindowBounds};
+use async_channel::Receiver;
+use gpui::{App, AppContext as _, Task};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
 
 pub use lapis_devtools::{
-    attach_main_window, begin_frame, count_frame, cursor, is_in_background, keep_frame,
+    added_width, attach_main_window, begin_frame, count_frame, cursor, is_in_background,
     name_window, overlay, watches_components as draws_all, window_options,
 };
 
@@ -33,10 +34,6 @@ pub fn saved_route(source: &Source, cx: &App) -> Option<Route> {
     let is_made_up = matches!(source, Source::MadeUp { .. });
     let saved = lapis_devtools::saved_route(cx).filter(|_| is_made_up)?;
     Route::from_id(&saved)
-}
-
-pub fn saved_bounds(cx: &App) -> Option<WindowBounds> {
-    lapis_devtools::saved_window_bounds(cx)
 }
 
 pub fn set_route(route: Route, cx: &mut App) {

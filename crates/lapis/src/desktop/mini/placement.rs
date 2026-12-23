@@ -327,6 +327,36 @@ impl Placement {
         true
     }
 
+    /// Everything in the window has another scale now. The card stays in the
+    /// corner of the screen that it is nearest to. Says where the window goes
+    /// for that, and what is seen of it.
+    pub fn rescale(
+        &mut self,
+        before: f32,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<(RECT, Vec<RECT>)> {
+        // [`first`](Self::first) does it.
+        if !self.is_shown {
+            return None;
+        }
+        let card = self.on_desktop(before, cx);
+        let work = work_around(card);
+        self.moving = Task::ready(());
+        self.grip = None;
+        self.morph = None;
+        self.second = None;
+        self.layout = self.next.take().unwrap_or(self.layout);
+        let size = Self::wanted(self.layout.shape, work, scale, cx);
+        self.frame = Frame::new(self.layout, size);
+        let to = frame::resized(card, size, work, scale);
+        self.slot = Slot::nearest(to, work);
+        self.parts = vec![self.around_card(scale)];
+        self.placed(to, cx);
+        cx.notify();
+        Some((self.slot.window(to, scale), self.parts.clone()))
+    }
+
     /// Whether the window is there.
     fn hangs(&self, at: RECT) -> bool {
         let now = self.handle.rect();
@@ -541,7 +571,7 @@ pub fn put(handle: Handle, at: RECT) {
     }
 }
 
-fn put_drawn(handle: Handle, at: RECT) {
+pub fn put_drawn(handle: Handle, at: RECT) {
     let place = POINT {
         x: at.left,
         y: at.top,

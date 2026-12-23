@@ -95,7 +95,8 @@ pub struct DownloadSettings {
     pub subfolders: Subfolders,
     /// Write the lyrics into a file beside the song.
     pub lyrics: bool,
-    /// Pixels of the screen for one of the interface. Covers are made for it.
+    /// Pixels of the screen for a logical one of the system, without the scale
+    /// of the interface. Covers are made for it.
     pub display_scale: f32,
 }
 
