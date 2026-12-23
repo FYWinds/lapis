@@ -496,6 +496,8 @@ pub fn guess_size(quality: Quality, length: Duration) -> u64 {
         Quality::Higher => 24_000,
         Quality::ExHigh => 40_000,
         Quality::Lossless => 110_000,
+        Quality::JyEffect => 375_000,
+        Quality::JyMaster => 650_000,
         _ => 260_000,
     };
     length.as_secs() * per_second

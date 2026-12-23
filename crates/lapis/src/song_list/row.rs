@@ -9,6 +9,7 @@ use lapis_ui::{Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, Tra
 
 use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::data::artwork;
+use crate::data::own_files::{blocked, on_disk};
 use crate::data::stock::Known;
 use crate::services::services;
 use crate::text::{common, song_list as text};
@@ -173,11 +174,11 @@ fn of_song(
             Some(hosts) => row.cell(TrackColumn::Guests, guests(song, &hosts)),
             None => row.artists(song_marks::artists(&song.artists)),
         };
-        for (mark, tip) in marks(song, is_free) {
+        for (mark, tip) in marks(song, is_free, cx) {
             row = row.mark(mark, tip);
         }
     }
-    if let Playability::Blocked(why) = song.access.play {
+    if let Some(why) = blocked(track, song, cx) {
         row = row.blocked(words::blocked(why));
     }
 
@@ -200,10 +201,11 @@ fn of_song(
         return kind.dress(row, &drawn, cx);
     }
 
-    let plays = song.access.play == Playability::Playable;
     if let Track::Song(id) = track {
         row = drawn.keep(drawn.heart(row, id, cx), id, cx);
-        if plays {
+        let file = on_disk(track, cx);
+        row = row.on_disk(file);
+        if file.is_none() && song.access.play == Playability::Playable {
             let song = song.clone();
             row = row.act(
                 "download",

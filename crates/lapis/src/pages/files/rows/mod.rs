@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use gpui::{App, SharedString, Window};
 use lapis_files::LocalSong;
-use lapis_model::{Answer, Error};
+use lapis_model::{Answer, Error, SongId};
 use lapis_player::queue::Source;
 use lapis_ui::format::Calendar;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, toast};
 
+use super::upgrade;
 use crate::song_list::Start;
-use crate::text::{common, files_rows as text};
+use crate::text::{common, files_rows as text, files_upgrade};
 use crate::things::song_actions::{self, Pick};
 use crate::words;
 
@@ -32,7 +33,7 @@ fn icon_item(label: impl Into<SharedString>, icon: IconName) -> MenuItem {
 /// Playing, keeping, and where it leads to: what a menu of files has in common
 /// with one of songs.
 fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
-    let is_blocked = !picks.iter().any(Pick::is_playable);
+    let is_blocked = !picks.iter().any(|pick| pick.is_playable(cx));
     let (icon, label) = song_actions::next_words(cx);
     let next = picks.to_vec();
     let menu = Menu::new()
@@ -52,6 +53,29 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
         [one] if one.id().is_some() => song_actions::leads(menu, &one.song),
         _ => menu,
     }
+}
+
+/// Having better files of these songs. There is no such item where there is
+/// nothing it could be about.
+fn upgrade_item<'a>(
+    menu: Menu,
+    songs: impl Iterator<Item = (SongId, &'a Arc<str>)>,
+    cx: &App,
+) -> Menu {
+    let (ids, titles): (Vec<_>, Vec<_>) = songs.unzip();
+    if ids.is_empty() {
+        return menu;
+    }
+    let title = match &*titles {
+        [one] => Some(Arc::clone(one)),
+        _ => None,
+    };
+    let is_low = upgrade::is_low(ids.iter().copied(), cx);
+    menu.item(
+        icon_item(files_upgrade::title(), IconName::ArrowUp)
+            .disabled(!is_low)
+            .on_select(move |_, cx| upgrade::upgrade(ids.clone(), title.clone(), cx)),
+    )
 }
 
 fn day(at: i64) -> SharedString {

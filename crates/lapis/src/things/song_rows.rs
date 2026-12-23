@@ -5,12 +5,13 @@ use std::sync::Arc;
 
 use gpui::{App, ElementId, Window};
 use lapis_files::LocalSong;
-use lapis_model::{LastRank, Playability, Song, Track};
+use lapis_model::{LastRank, Song, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::clock;
 use lapis_ui::{IconName, Move, SongRow, Toast, toast};
 
 use crate::data::artwork;
+use crate::data::own_files::{blocked, on_disk};
 use crate::services::services;
 use crate::things::song_actions::{self, Pick};
 use crate::things::song_marks;
@@ -83,7 +84,7 @@ impl Group {
         if playback.track() == Some(*track) {
             return playback.toggle(cx);
         }
-        if let Playability::Blocked(why) = song.access.play {
+        if let Some(why) = blocked(*track, song, cx) {
             return toast(cx, Toast::new(words::blocked(why)).icon(IconName::Ban));
         }
         self.play(Some(at), cx);
@@ -120,19 +121,17 @@ impl Group {
             cx,
         );
         let playing = services(cx).playback.read(cx).plays(*track);
-        let blocked = match song.access.play {
-            Playability::Blocked(why) => Some(words::blocked(why).into()),
-            Playability::Playable => None,
-        };
+        let blocked = blocked(*track, song, cx).map(|why| words::blocked(why).into());
         let mut row = SongRow::new(id, song.title.clone())
             .cover(cover)
             .artists(song_marks::artists(&song.artists))
             .in_cloud(song.in_cloud)
+            .on_disk(on_disk(*track, cx))
             .blocked(blocked)
             .playing(playing)
             .end(clock(song.duration));
         // Their quality is for lists with more room.
-        for (mark, tip) in song_marks::marks_without_quality(song) {
+        for (mark, tip) in song_marks::marks_without_quality(song, cx) {
             row = row.mark(mark, tip);
         }
         let (played, menu) = (self.clone(), self.clone());

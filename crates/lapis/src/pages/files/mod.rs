@@ -11,11 +11,13 @@ mod halves;
 mod list;
 mod local;
 mod matching;
+pub mod official;
 mod part;
 mod rows;
 mod shelf;
 mod transfers;
 mod trouble;
+mod upgrade;
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
@@ -23,16 +25,17 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_ui::{ActiveTheme, Icon, IconName, ListHeader, MenuTrigger};
+use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, ListHeader, MenuTrigger};
 
 pub use self::cloud::CloudPage;
 pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
+pub use self::shelf::guess_size;
 use crate::app::outside::{self, Wanted};
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::text::files;
+use crate::text::{files, files_upgrade};
 
 /// The last part of a path, or all of it for the root of a disk.
 pub fn name_of(path: &Path) -> String {
@@ -82,6 +85,13 @@ fn choose_paths(
 
 fn go_to_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
+}
+
+/// Beside the buttons for a whole list of files.
+fn upgrade_button(act: fn(&mut App)) -> IconButton {
+    IconButton::new("upgrade-all", IconName::ArrowUp)
+        .tooltip(files_upgrade::all())
+        .on_click(move |_, _, cx| act(cx))
 }
 
 /// A square with an icon, for what has no picture.

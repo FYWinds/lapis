@@ -1,7 +1,5 @@
 //! The current track, and the one after it.
 
-use std::mem;
-
 use super::{
     load::{Found, Load, Stage, Turn, Wish},
     *,
@@ -9,7 +7,7 @@ use super::{
 use crate::{
     cache::length,
     download::{Download, Loader, storage},
-    fetch::{Bad, Question},
+    fetch::{Bad, Order, Question},
 };
 
 /// How long a failure is shown before the next track starts.
@@ -194,18 +192,21 @@ impl Core {
         let number = self.number();
         let wish = self.wish(track);
         let scene = self.queue.scene(track);
-        let duration = self.knowledge.detail(track).map(|detail| detail.duration);
+        let detail = self.knowledge.detail(track);
         let fetcher = self.fetcher.clone();
         let request = MediaRequest {
             track: self.knowledge.sound_of(track),
             quality: wish.quality,
             scene,
         };
-        let question = Question {
-            request,
-            by: wish.by,
+        let by = wish.by;
+        let order = Order {
+            track,
+            question: Question { request, by },
+            worth: self.knowledge.worth(track, wish.quality),
+            duration: detail.map(|detail| detail.duration),
         };
-        let work = async move { fetcher.open(question, duration, bad).await };
+        let work = async move { fetcher.open(order, bad).await };
         let _asking = self.spawn(work, move |core, result| core.opened(number, result));
         Load::new(number, wish, Stage::Opening { _asking })
     }
@@ -285,6 +286,7 @@ impl Core {
             found.measuring = measuring;
         }
         if self.load().is_some_and(|load| load.number == number) {
+            self.tell_better();
             self.plan();
         }
     }
@@ -322,6 +324,22 @@ impl Core {
         }
         for id in given {
             self.engine.set_loudness(id, Some(loudness));
+        }
+    }
+
+    /// The current track is all there, and better than the file of it.
+    fn tell_better(&mut self) {
+        let Now::Track { load, .. } = &mut self.now else {
+            return;
+        };
+        if !load.has_started() || !load.is_complete() {
+            return;
+        }
+        let track = load.wish.track;
+        if let Some(found) = load.found_mut()
+            && let Some(file) = found.sound.over.take()
+        {
+            self.better.push(Better::new(track, file, &found.sound));
         }
     }
 
@@ -474,6 +492,7 @@ impl Core {
         };
         if given.id == id {
             given.turn = Turn::Started;
+            self.tell_better();
             self.hear();
             self.plan();
         } else if given.turn == Turn::ComesByItself {
@@ -489,9 +508,9 @@ impl Core {
         let is_unknown = matches!(error, audio::Error::Unsupported(_));
         let bad = |load: &Load| match &load.sound()?.kind {
             Kind::Cached(entry) if !is_unknown => Some(Bad::Cached(entry.clone())),
-            Kind::File(_) if !matches!(load.wish.track, Track::File(_)) => {
-                Some(Bad::Downloaded(load.wish.track))
-            }
+            Kind::File(_) if !matches!(load.wish.track, Track::File(_)) => Some(Bad::File),
+            // It is worse, but plays without the network.
+            Kind::Download(_) if load.sound()?.over.is_some() => Some(Bad::Online),
             _ => None,
         };
         let is_it = |load: &&Load| load.id() == Some(id);
@@ -501,7 +520,7 @@ impl Core {
             if bad.is_none() {
                 return self.fail(translate(error));
             }
-            log::warn!("a file on this machine does not play: {error}");
+            log::warn!("another file of the track has to play: {error}");
             self.reporter.ended(PlayEnd::Failed);
             self.next = None;
             let load = self.open(track, bad);

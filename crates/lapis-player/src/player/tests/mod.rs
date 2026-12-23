@@ -38,6 +38,7 @@ struct Setup {
     listener: Option<Listener>,
     cache: Option<CacheConfig>,
     files: Option<Arc<dyn LocalFiles>>,
+    on_better: Option<OnBetter>,
     queue: Paused,
     settings: Settings,
     devices: Vec<&'static str>,
@@ -50,6 +51,7 @@ impl Default for Setup {
             listener: None,
             cache: None,
             files: None,
+            on_better: None,
             queue: Queue::new(1).into(),
             // Songs are told apart by how loud they are.
             settings: Settings {
@@ -80,6 +82,7 @@ impl Setup {
             listener: self.listener,
             cache: self.cache,
             files: self.files,
+            on_better: self.on_better,
             on_heard: Some(Box::new(move |heard| told.lock().unwrap().push(heard))),
             queue: self.queue,
             settings: self.settings,

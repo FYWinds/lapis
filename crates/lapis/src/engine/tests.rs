@@ -455,3 +455,55 @@ fn another_signer_is_connected_only_once() -> Outcome {
     assert!(matches!(status, lapis_api::SigningStatus::Working(_)));
     Ok(())
 }
+
+#[test]
+fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
+    let songs = lapis_fixtures::picks(SongId(100_000), 30).songs;
+    let is_given = |song: &&Song| song.access.keeps >= Some(Quality::ExHigh);
+    let mut songs = songs.iter().filter(is_given);
+    let quality = |song: &Song| {
+        let file = engine.file_of(Track::Song(song.id));
+        file.map(|file| file.quality())
+    };
+    // With whether the user wants it, and whether the service still gives it.
+    for (is_wanted, is_given) in [(false, true), (true, false), (true, true)] {
+        let mut song = songs.next().ok_or("no such song")?.clone();
+        let track = Track::Song(song.id);
+        let items = vec![Item::Song(song.clone())];
+        let added = block_on(engine.download(items, Quality::Standard))?;
+        assert_eq!(added.jobs.len(), 1);
+        until("a file", || quality(&song) == Some(Quality::Standard));
+
+        engine
+            .preferences()
+            .update(|settings| settings.downloads.upgrade_played = is_wanted);
+        let source = List {
+            origin: PLAYLIST,
+            name: "通勤路上".into(),
+            scene: Scene::Elsewhere,
+        };
+        let played = engine
+            .player()
+            .play([Candidate::from(&song)], Some(0), source);
+        played.map_err(|why| format!("{why:?}"))?;
+        let better = block_on(engine.better().recv())?;
+        assert_eq!((better.track, better.file), (track, Quality::Standard));
+        assert_eq!(better.quality, Quality::ExHigh);
+        if !is_given {
+            song.access.keeps = None;
+        }
+        engine.keep_better(better, song.clone());
+        // Everything it was told before this is done then.
+        block_on(engine.downloads().add(Vec::new(), Quality::Standard))?;
+        if is_wanted && is_given {
+            until("a better file", || quality(&song) == Some(Quality::ExHigh));
+        } else {
+            thread::sleep(Duration::from_millis(500));
+            assert_eq!(quality(&song), Some(Quality::Standard));
+        }
+        assert!(engine.downloads().state().jobs.is_empty());
+    }
+    Ok(())
+}

@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use lapis_model::Quality;
 use lofty::{
     TextEncoding,
     aac::AacFile,
@@ -124,6 +125,12 @@ pub struct FileInfo {
     pub duration: Option<Duration>,
     /// Bits per second; zero when unknown.
     pub bitrate: u32,
+    /// Samples per second, and bits in each of them where they are kept as they
+    /// are. Zero when unknown.
+    #[serde(default)]
+    pub sample_rate: u32,
+    #[serde(default)]
+    pub bit_depth: u8,
     /// Loudness correction in dB, and the loudest sample, 1 being full scale.
     #[serde(default)]
     pub gain: Option<f32>,
@@ -201,10 +208,42 @@ impl FileInfo {
             tags: Tags::default(),
             duration: None,
             bitrate: 0,
+            sample_rate: 0,
+            bit_depth: 0,
             gain: None,
             peak: None,
             note: None,
             problem: Some(Problem::Damaged),
+        }
+    }
+
+    /// What the service would call it, going by the sound itself. The note is
+    /// only asked about the qualities that cannot be told apart that way.
+    pub fn quality(&self) -> Quality {
+        /// The most samples per second, and bits in each, below Hi-Res.
+        const PLAIN: (u32, u8) = (48_000, 16);
+        let by_rate = Quality::of_rate(self.bitrate);
+        let is_lossless =
+            self.bit_depth > 0 || matches!(self.format, Format::Flac | Format::Wav | Format::Ape);
+        if !is_lossless {
+            return by_rate.unwrap_or(Quality::Standard);
+        }
+        let quality = if self.sample_rate == 0 {
+            by_rate.unwrap_or(Quality::Lossless).max(Quality::Lossless)
+        } else if self.sample_rate > PLAIN.0 || self.bit_depth > PLAIN.1 {
+            Quality::HiRes
+        } else {
+            Quality::Lossless
+        };
+        if quality < Quality::HiRes {
+            return quality;
+        }
+        let note = self.note.as_deref().and_then(Note::parse);
+        match note.and_then(|note| note.song()?.quality) {
+            // The service gives files with more bits in this quality, too.
+            Some(Quality::Lossless) if self.sample_rate <= PLAIN.0 => Quality::Lossless,
+            Some(noted) => noted.max(quality),
+            None => quality,
         }
     }
 }
@@ -282,6 +321,8 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
                 tags: found.tags,
                 duration,
                 bitrate,
+                sample_rate: properties.sample_rate().unwrap_or(0),
+                bit_depth: properties.bit_depth().unwrap_or(0),
                 gain: found.gain,
                 peak: found.peak,
                 note: found.note.map(Into::into),

@@ -22,15 +22,23 @@ use async_io::Timer;
 use blocking::unblock;
 use lapis_disk::Watch;
 use lapis_model::{
-    Answer, Catalog, Error, ErrorKind, FileId, FolderId, LyricSheet, Result, SongId,
+    Answer, Catalog, Error, ErrorKind, FileId, FolderId, LyricSheet, Quality, Result, SongId,
 };
 use lapis_store::{Database, Opened, Preferences, Schema};
 
 pub use song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong};
 pub use state::{Folder, Group, LibraryState, Scan, Songs, find_groups};
 
+pub(crate) use scan::is_listed;
+
 use self::core::{Core, Message};
-use crate::{ncm::AudioFile, paths, records, signal::Shown, stamp::Stamp, tags};
+use crate::{
+    ncm::AudioFile,
+    paths, records,
+    signal::Shown,
+    tags,
+    walk::{SETTLE, Stamp},
+};
 
 /// The tables of [`Library`].
 pub const SCHEMA: Schema = Schema {
@@ -71,9 +79,6 @@ pub const SCHEMA: Schema = Schema {
     ],
 };
 
-/// How long a file has to be left alone before it is read: whoever writes it
-/// should be done.
-const SETTLE: Duration = Duration::from_secs(3);
 /// Until the service is asked about more songs.
 const GAP: Duration = Duration::from_secs(1);
 /// How many songs the service is asked about at once.
@@ -97,6 +102,19 @@ pub struct LibraryOptions {
     pub watch: bool,
     /// Places that belong to somebody else, like the folder of the downloads.
     pub excluded: Vec<PathBuf>,
+    /// Files that do, wherever they are.
+    pub taken: Vec<Arc<Path>>,
+    /// Files in an excluded place that are the library's all the same. `None`
+    /// as long as nobody knows: then they are the ones of the last time.
+    pub loose: Option<Loose>,
+}
+
+/// See [`LibraryOptions::loose`]. Whoever tells of them looks for them, too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+    /// All of them are in here. It is not one of the [`LibraryState::folders`].
+    pub folder: PathBuf,
+    pub files: Arc<[Arc<Path>]>,
 }
 
 impl Default for LibraryOptions {
@@ -105,6 +123,8 @@ impl Default for LibraryOptions {
             min_duration: Duration::from_secs(30),
             watch: true,
             excluded: Vec::new(),
+            taken: Vec::new(),
+            loose: None,
         }
     }
 }
@@ -123,6 +143,7 @@ pub struct LocalSound {
     pub duration: Option<Duration>,
     /// Bits per second; zero when unknown.
     pub bitrate: u32,
+    pub quality: Quality,
     /// Loudness correction in dB, and the loudest sample; as in
     /// [`Media`](lapis_model::Media).
     pub gain: Option<f32>,
@@ -166,6 +187,7 @@ impl Library {
         let shown = Arc::new(Shown::new(LibraryState {
             loaded: false,
             opened: Opened::AsLeft,
+            loose: None,
             folders: Arc::default(),
             songs: Arc::default(),
             scan: None,
@@ -318,6 +340,7 @@ impl Library {
                 online: song.online.song().map(|online| online.id),
                 duration: song.duration,
                 bitrate: song.bitrate,
+                quality: song.quality,
                 gain: song.gain,
                 peak: song.peak,
             })

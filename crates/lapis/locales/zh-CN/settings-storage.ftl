@@ -71,6 +71,10 @@ settings-storage-at-once = 同时下载数
 settings-storage-lyrics = 同时保存歌词
     .words = lrc 歌词文件
 
+settings-storage-upgrade = 播放时升级音质
+    .hint = 播放的音质高于本机文件时，加载完成后保存，并替换下载文件夹中的原文件
+    .words = 音质 替换 自动 无损
+
 # How much the cache may take. The first is one of the limits to choose from.
 settings-storage-no-limit = 不限
 settings-storage-songs-limit = 歌曲缓存上限

@@ -22,9 +22,10 @@ use super::folders::{self, Covers};
 use super::groups::{self, GroupKind};
 use super::halves::{Elsewhere, View};
 use super::list::{self, LIBRARY};
-use super::name_of;
 use super::shelf::{Renewed, Shelf, shelf};
 use super::trouble::{self, Part, Trouble};
+use super::upgrade::upgrade_library;
+use super::{name_of, upgrade_button};
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
 use crate::playing::playback::Turned;
@@ -241,7 +242,8 @@ impl Local {
             header = header.line(self.scanning(name.into(), songs.len(), cx));
         } else if is_ready {
             header = header.fact(common::songs(songs.len()));
-            let here = state.folders.iter().filter(|folder| folder.here);
+            let folders = state.folders.iter().chain(&state.loose);
+            let here = folders.filter(|folder| folder.here);
             let (time, bytes) = here.fold((std::time::Duration::ZERO, 0), |(time, bytes), it| {
                 (time + it.duration, bytes + it.size)
             });
@@ -277,6 +279,7 @@ impl Local {
                 pick_button(cx.listener(|this, _, _, cx| this.start_picking(cx)))
                     .disabled(is_empty),
             )
+            .action(upgrade_button(upgrade_library).disabled(is_empty))
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -433,7 +436,10 @@ impl Local {
         cx: &mut Context<Self>,
     ) -> View {
         let state = self.shelf.read(cx).local().clone();
-        let is_bare = state.loaded && state.folders.is_empty();
+        let is_bare = state.loaded
+            && state.folders.is_empty()
+            && state.loose.is_none()
+            && self.trouble.count() == 0;
         let header = self.header(is_bare, cx);
         if is_bare {
             let message = Message::new(IconName::FolderPlus, files_local::no_folders())

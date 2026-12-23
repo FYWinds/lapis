@@ -2,18 +2,19 @@ use std::{fs, path::PathBuf};
 
 use lapis_audio::{ByteSource, FileSource, Loudness, Part};
 use lapis_model::{
-    Block, Error, FileId, Membership, PlayEnd, PlayEvent, Playability, Result, UserId,
+    Block, Error, FileId, Membership, PlayEnd, PlayEvent, Playability, Result, Trial, UserId,
 };
 
 use super::*;
-use crate::LocalFile;
+use crate::{LocalFile, testing::Shop};
 
 /// A music library that is a folder. Songs are numbered; several may be in one
 /// file.
 struct Folder {
     dir: TempDir,
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
-    downloads: Mutex<Vec<(u64, &'static str)>>,
+    /// Of songs of the service.
+    copies: Mutex<Vec<(u64, &'static str, Quality)>>,
 }
 
 impl Folder {
@@ -21,7 +22,7 @@ impl Folder {
         Self {
             dir: tempfile::tempdir().unwrap(),
             songs,
-            downloads: Mutex::default(),
+            copies: Mutex::default(),
         }
     }
 
@@ -60,17 +61,17 @@ impl LocalFiles for Folder {
         })
     }
 
-    fn has_download(&self, track: Track) -> bool {
-        let downloads = self.downloads.lock().unwrap();
-        downloads.iter().any(|(id, _)| *id == number(track))
+    fn has_file(&self, track: Track) -> bool {
+        let copies = self.copies.lock().unwrap();
+        copies.iter().any(|(id, ..)| *id == number(track))
     }
 
-    fn open_download(&self, track: Track) -> Result<LocalFile> {
-        let downloads = self.downloads.lock().unwrap();
-        let download = downloads.iter().find(|(id, _)| *id == number(track));
-        let (_, name) = *download.ok_or_else(gone)?;
+    fn open_file(&self, track: Track) -> Result<LocalFile> {
+        let copies = self.copies.lock().unwrap();
+        let copy = copies.iter().find(|(id, ..)| *id == number(track));
+        let (_, name, quality) = *copy.ok_or_else(gone)?;
         Ok(LocalFile {
-            quality: Some(Quality::Higher),
+            quality: Some(quality),
             ..self.load(name)?
         })
     }
@@ -173,7 +174,12 @@ fn files_of_the_user_play_without_the_service() {
 #[test]
 fn what_was_downloaded_plays_from_there() {
     let folder = Folder {
-        downloads: vec![(1, "1.wav"), (2, "spoilt.wav"), (3, "gone.wav")].into(),
+        copies: vec![
+            (1, "1.wav", Quality::Higher),
+            (2, "spoilt.wav", Quality::ExHigh),
+            (3, "gone.wav", Quality::ExHigh),
+        ]
+        .into(),
         ..Folder::new(Vec::new())
     };
     fs::write(folder.path("1.wav"), wav(level(7), RATE, 1.0)).unwrap();
@@ -190,11 +196,14 @@ fn what_was_downloaded_plays_from_there() {
         },
         podcast: None,
     });
+    let mut song = details(1, 0);
+    song.access.play = Playability::Blocked(Block::DownloadOnly);
+    rig.player.learn([&song]);
     rig.player.play(list, Some(0), source()).unwrap();
     rig.until_playing();
     let stream = rig.player.snapshot().stream.unwrap();
     assert_eq!(stream.quality, Quality::Higher);
-    // There is nothing better on this machine, and no reason to say so.
+    // The service has nothing at all of it, and there is no reason to say so.
     rig.player.set_quality(Quality::HiRes);
     rig.until("the same file", |core| !core.is_switching());
 
@@ -234,12 +243,143 @@ fn a_song_comes_up_once_it_is_downloaded() {
     song.access.play = Playability::Blocked(Block::DownloadOnly);
     rig.player.learn([&song]);
     rig.until_next_is(3);
-    folder.downloads.lock().unwrap().push((2, "2.wav"));
-    rig.player.downloads_changed();
+    let copy = (2, "2.wav", Quality::Standard);
+    folder.copies.lock().unwrap().push(copy);
+    rig.player.files_changed();
     rig.until_next_is(2);
-    folder.downloads.lock().unwrap().clear();
-    rig.player.downloads_changed();
+    folder.copies.lock().unwrap().clear();
+    rig.player.files_changed();
     rig.until_next_is(3);
+}
+
+/// Song 1 is on this machine and sounds like 7 there.
+fn with_a_copy(quality: Quality, setup: Setup) -> Rig {
+    let folder = Folder {
+        copies: vec![(1, "1.wav", quality)].into(),
+        ..Folder::new(Vec::new())
+    };
+    fs::write(folder.path("1.wav"), wav(level(7), RATE, 2.0)).unwrap();
+    let rig = Setup {
+        files: Some(Arc::new(folder)),
+        ..setup
+    }
+    .start();
+    rig.sell(1..=2, 2.0);
+    rig
+}
+
+fn plays_in(rig: &Rig) -> Quality {
+    rig.until_playing();
+    rig.player.snapshot().stream.unwrap().quality
+}
+
+#[test]
+fn a_file_that_is_good_enough_plays_without_a_question() {
+    let rig = with_a_copy(Quality::ExHigh, Setup::default());
+    rig.play([1]);
+    assert_eq!(plays_in(&rig), Quality::ExHigh);
+    assert!(rig.backend.0.get().media().is_empty());
+
+    // Nor is there one when the service has nothing better for this account.
+    let mut song = details(1, 0);
+    song.access.hears = Some(Quality::ExHigh);
+    rig.player.learn([&song]);
+    rig.player.set_quality(Quality::HiRes);
+    rig.until("the same file", |core| !core.is_switching());
+    rig.play([1]);
+    assert_eq!(plays_in(&rig), Quality::ExHigh);
+    assert!(rig.backend.0.get().media().is_empty());
+}
+
+#[test]
+fn a_better_quality_plays_in_place_of_the_file() {
+    let better = Arc::new(Mutex::new(Vec::new()));
+    let told = better.clone();
+    let setup = Setup {
+        on_better: Some(Box::new(move |better| told.lock().unwrap().push(better))),
+        ..Setup::default()
+    };
+    let rig = with_a_copy(Quality::Standard, setup);
+    // The other number is that of the sound, not of the file.
+    let mut song = details(1, 0);
+    song.access.stand_in = Some(SongId(2));
+    rig.player.learn([&song]);
+    rig.play([1]);
+    assert_eq!(plays_in(&rig), Quality::ExHigh);
+    assert_eq!(rig.backend.0.get().media(), [2]);
+    rig.until("all of it", |_| !better.lock().unwrap().is_empty());
+    rig.player.pause();
+    rig.player.resume();
+    rig.hear(0.5);
+    assert_eq!(songs(&rig.desk.heard()), [2]);
+    let better = better.lock().unwrap();
+    let [better] = &better[..] else {
+        panic!("it was told more than once");
+    };
+    let qualities = (better.file, better.quality);
+    assert_eq!(qualities, (Quality::Standard, Quality::ExHigh));
+    let sound = wav(level(2), RATE, 2.0);
+    assert_eq!(better.track, track(1));
+    assert_eq!(better.md5.as_deref(), Some(&*md5(&sound)));
+    let mut bytes = vec![0; 1000];
+    let count = better.read_at(500, &mut bytes).unwrap();
+    assert_eq!(bytes[..count], sound[500..500 + count]);
+}
+
+#[test]
+fn a_file_plays_when_nothing_better_comes() {
+    let offline = |shop: &mut Shop| shop.offline = true;
+    let trial = |shop: &mut Shop| {
+        shop.trial = Some(Trial {
+            start: Duration::ZERO,
+            end: Duration::from_secs(1),
+        });
+    };
+    let nothing = |_: &mut Shop| {};
+    type Change = fn(&mut Shop);
+    let cases: [(Quality, Change); 3] = [
+        (Quality::Standard, offline),
+        (Quality::Standard, trial),
+        (Quality::ExHigh, nothing),
+    ];
+    for (quality, change) in cases {
+        let mut setup = Setup::default();
+        setup.settings.quality = Quality::HiRes;
+        let rig = with_a_copy(quality, setup);
+        rig.backend.change(change);
+        rig.play([1]);
+        assert_eq!(plays_in(&rig), quality);
+        rig.hear(0.5);
+        assert_eq!(songs(&rig.desk.heard()), [7]);
+        assert_eq!(rig.backend.0.get().media(), [1]);
+    }
+}
+
+#[test]
+fn a_file_takes_over_when_the_network_does_not_do() {
+    // It does not even answer.
+    let rig = with_a_copy(Quality::Standard, Setup::default());
+    rig.backend.change(|shop| shop.held.insert(1));
+    rig.play([1]);
+    rig.clock.sleep_over(Duration::from_secs(4));
+    assert_eq!(plays_in(&rig), Quality::Standard);
+
+    // Or stops in the middle.
+    let rig = with_a_copy(Quality::Standard, Setup::default());
+    rig.backend.change(|shop| shop.stop_at.insert(1, SECOND));
+    rig.player.set_mode(PlayMode::Sequence);
+    rig.play([1]);
+    assert_eq!(plays_in(&rig), Quality::ExHigh);
+    rig.backend.change(|shop| shop.offline = true);
+    rig.desk.allow(Duration::from_secs(60));
+    rig.clock.sleep_over(Duration::from_millis(500));
+    rig.until_state(PlayState::Paused);
+    rig.desk.until_silent();
+    let heard = rig.desk.heard();
+    assert_eq!(songs(&heard), [1, 7]);
+    // From there on.
+    let seconds = heard.iter().filter(|sample| **sample != 0.0).count() as f64 / f64::from(RATE);
+    assert!((seconds - 2.0).abs() < 0.1, "{seconds}");
 }
 
 #[test]
@@ -361,11 +501,11 @@ impl LocalFiles for Measuring {
         })
     }
 
-    fn has_download(&self, _: Track) -> bool {
+    fn has_file(&self, _: Track) -> bool {
         false
     }
 
-    fn open_download(&self, _: Track) -> Result<LocalFile> {
+    fn open_file(&self, _: Track) -> Result<LocalFile> {
         Err(gone())
     }
 

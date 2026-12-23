@@ -75,7 +75,7 @@ impl Asked {
 pub(crate) struct Meta {
     pub track: Track,
     pub quality: Quality,
-    md5: Arc<str>,
+    pub md5: Arc<str>,
     size: u64,
     pub bitrate: u32,
     pub gain: Option<f32>,

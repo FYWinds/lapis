@@ -8,6 +8,7 @@ use lapis_model::Error;
 use lapis_ui::{ActiveTheme, Button, IconName, Message, WindowControls, metrics::TOP_BAR};
 
 use crate::engine::{Engine, Ground, Source};
+use crate::pages::files::official;
 use crate::shell::{Shell, route::Route};
 use crate::text::{app as text, common};
 use crate::{desktop, services, words};
@@ -73,7 +74,9 @@ impl MainWindow {
                                 crate::app::looks::apply_motion(cx);
                             }
                         });
-                        State::Open(cx.new(|cx| Shell::new(this.route, window, cx)))
+                        let shell = cx.new(|cx| Shell::new(this.route, window, cx));
+                        official::ask_once(cx);
+                        State::Open(shell)
                     }
                     Err(error) => {
                         log::error!("cannot start: {error}");

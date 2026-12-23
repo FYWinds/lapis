@@ -337,6 +337,7 @@ impl Done {
         let newest = files.iter().map(|file| file.id).max_by_key(|id| id.0);
         if let Some(last) = self.last {
             let fresh = files.iter().filter(|file| file.id.0 > last.0);
+            let fresh = fresh.filter(|file| file.is_asked_for());
             self.fresh.extend(fresh.map(|file| file.item.clone()));
         }
         let last = self.last.map_or(0, |last| last.0);

@@ -4,8 +4,8 @@ use async_channel::Receiver;
 use lapis_audio::{ByteSource, Loudness, Part};
 use lapis_model::{FileId, Quality, Result, SongId, Track};
 
-/// The files on this machine, as far as playing needs them: the user's own, and
-/// what was downloaded.
+/// The files on this machine, as far as playing needs them: what was downloaded,
+/// and the user's own.
 pub trait LocalFiles: Send + Sync + 'static {
     /// Opens a file of the music library each time it is about to play. May
     /// wait for the disk. Fails with
@@ -13,15 +13,15 @@ pub trait LocalFiles: Send + Sync + 'static {
     /// longer there; the player goes on with the next track then.
     fn open(&self, id: FileId) -> Result<LocalFile>;
 
-    /// Whether a song or an episode was downloaded. It can be played then even
-    /// if the service would not give it. Has to answer at once, and must not
-    /// call the player: it is asked about every track of a list.
-    fn has_download(&self, track: Track) -> bool;
+    /// Whether there is a file of a song or an episode of the service. It can be
+    /// played then even if the service would not give it. Has to answer at once,
+    /// and must not call the player: it is asked about every track of a list.
+    fn has_file(&self, track: Track) -> bool;
 
-    /// Opens a downloaded file each time it is about to play. May wait for the
-    /// disk. When it fails, or the file turns out not to play, the service is
-    /// asked instead.
-    fn open_download(&self, track: Track) -> Result<LocalFile>;
+    /// Opens that file each time it is about to play. May wait for the disk.
+    /// When it fails, or the file turns out not to play, the service is asked
+    /// instead. It is asked as well when the user wants a better quality.
+    fn open_file(&self, track: Track) -> Result<LocalFile>;
 
     /// Finds out how loud something is that the service says nothing about, once
     /// all of it is there. Nothing comes when it cannot be told, and nobody
@@ -41,7 +41,7 @@ pub struct LocalFile {
     pub duration: Option<Duration>,
     /// Bits per second; zero when unknown.
     pub bitrate: u32,
-    /// What the service called it. Otherwise the bitrate tells.
+    /// If that is known. Otherwise the bitrate tells.
     pub quality: Option<Quality>,
     /// The correction in dB that brings it to -18 LUFS, which is what ReplayGain
     /// tags have. Without it the file is taken for a loud one.

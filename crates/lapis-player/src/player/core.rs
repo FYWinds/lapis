@@ -7,7 +7,7 @@
 
 use std::{
     collections::HashMap,
-    io,
+    io, mem,
     ops::Range,
     sync::{Arc, Weak},
     time::Duration,
@@ -35,7 +35,7 @@ use super::{Fade, Heard, Paused, Position, Setback, Settings, Shared, Snapshot, 
 use crate::{
     Listener, LocalFiles,
     clock::Clock,
-    fetch::{Fetcher, Kind, Sound},
+    fetch::{Better, Fetcher, Kind, Sound},
     queue::{Adding, Candidate, Queue, Refused, Source, Step},
 };
 
@@ -88,6 +88,8 @@ pub(super) struct Core {
     disliked: Vec<Disliked>,
 
     pub reporter: Reporter,
+    /// Not told yet.
+    better: Vec<Better>,
 
     last_number: u64,
     /// What everybody was told last.
@@ -159,6 +161,7 @@ impl Core {
             setback: None,
             disliked: Vec::new(),
             reporter,
+            better: Vec::new(),
             last_number: 0,
             told: None,
         }
@@ -380,7 +383,11 @@ impl Core {
         self.plan();
     }
 
-    pub fn downloads_changed(&mut self) {
+    pub fn take_better(&mut self) -> Vec<Better> {
+        mem::take(&mut self.better)
+    }
+
+    pub fn files_changed(&mut self) {
         let knowledge = &self.knowledge;
         let queue = Arc::make_mut(&mut self.queue);
         // Those there are no details of can only have become playable.

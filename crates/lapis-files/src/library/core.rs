@@ -16,7 +16,7 @@ use std::{
 use futures_lite::future::block_on;
 use lapis_model::{Error, ErrorKind, FileId, FolderId, Result};
 use lapis_store::{Database, Opened, Preferences, rusqlite};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -30,16 +30,12 @@ use crate::{
     paths,
     records::{self, Records},
     signal::Shown,
-    stamp::Stamp,
     tags::{FileInfo, Tags},
+    walk::{self, Change, LOOK, PATIENCE, Stamp},
 };
 
 /// The lists are renewed this often while songs are found.
 const SHOW: Duration = Duration::from_millis(250);
-/// How often to look whether folders came or went.
-const LOOK: Duration = Duration::from_secs(15);
-/// Files that change all the time are read after this many times `settle`.
-const PATIENCE: u32 = 5;
 /// Songs written in one go.
 const PORTION: usize = 500;
 /// Two lengths that differ by less are of the same song.
@@ -53,14 +49,12 @@ pub(super) enum Message {
     ToRead(usize),
     Found(FolderId, Found),
     Scanned(FolderId, Listing),
-    /// With a true if it was made or renamed: then it can be a whole tree.
-    Changed(PathBuf, bool),
-    /// Changes were missed.
-    Overflow,
+    Changed(Change),
     Here(Vec<(FolderId, bool)>),
 }
 
 /// What a file is, or a part of it.
+#[expect(clippy::large_enum_variant, reason = "nearly all of them are songs")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) enum Content {
     Song {
@@ -135,6 +129,13 @@ struct FolderRow {
     /// No longer used. It stays until the next start, for the user to change
     /// their mind.
     removed: bool,
+    /// It is not the user's choice but there for [`LibraryOptions::loose`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    loose: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl FolderRow {
@@ -143,7 +144,12 @@ impl FolderRow {
             path: path.into(),
             scanned_at: None,
             removed: false,
+            loose: false,
         }
+    }
+
+    fn is_used(&self) -> bool {
+        !self.removed && !self.loose
     }
 }
 
@@ -162,11 +168,39 @@ struct Scanning {
     found: usize,
 }
 
+/// What belongs to somebody else, by keys.
+#[derive(Default)]
+struct Others {
+    places: Vec<String>,
+    files: HashSet<String>,
+}
+
+impl Others {
+    fn new(options: &LibraryOptions) -> Self {
+        let key = |path: &Path| paths::tidy(path).ok().map(|path| paths::key(&path));
+        let places = options.excluded.iter().filter_map(|path| key(path));
+        Self {
+            places: places.collect(),
+            files: options.taken.iter().filter_map(|path| key(path)).collect(),
+        }
+    }
+
+    fn have(&self, key: &str) -> bool {
+        self.has_place(key) || self.files.contains(key)
+    }
+
+    fn has_place(&self, key: &str) -> bool {
+        let mut places = self.places.iter();
+        places.any(|root| paths::is_within(key, root))
+    }
+}
+
 pub(super) struct Core {
     database: Database,
     preferences: Arc<Preferences>,
     shown: Arc<Shown<LibraryState>>,
     options: LibraryOptions,
+    others: Others,
     /// How long files have to be left alone before they are read.
     settle: Duration,
     inbox: Inbox,
@@ -223,6 +257,7 @@ impl Core {
             database,
             preferences,
             shown,
+            others: Others::new(&options),
             options,
             settle,
             inbox,
@@ -254,6 +289,7 @@ impl Core {
         self.show();
         self.watch_folders();
         self.scan_folders(self.used_folders());
+        self.take_loose();
         while !self.closed {
             let now = Instant::now();
             let shows = self.stale.map(|since| since + SHOW);
@@ -316,19 +352,22 @@ impl Core {
                 self.touch();
             }
             Message::Scanned(folder, listing) => self.finish_scan(folder, &listing),
-            Message::Changed(path, whole) => {
+            Message::Changed(Change::Missed) => self.scan_folders(self.used_folders()),
+            Message::Changed(Change::At(path, whole)) => {
                 *self.changed.entry(path).or_default() |= whole;
                 let now = Instant::now();
                 let latest = self.due.map(|(_, latest)| latest);
                 let latest = latest.unwrap_or(now + self.settle * PATIENCE);
                 self.due = Some((now + self.settle, latest));
             }
-            Message::Overflow => self.scan_folders(self.used_folders()),
             Message::Here(found) => {
                 self.looking = false;
                 for (id, here) in found {
                     let entry = self.folders.get(&id).filter(|folder| !folder.row.removed);
-                    if entry.is_some_and(|folder| folder.here != here || here && !folder.watched) {
+                    let is_other = |folder: &FolderEntry| {
+                        folder.here != here || here && !folder.watched && !folder.row.loose
+                    };
+                    if entry.is_some_and(is_other) {
                         self.scan_folders([id]);
                     }
                 }
@@ -405,6 +444,10 @@ impl Core {
                 unread.insert(FolderId(id));
                 continue;
             };
+            if row.loose {
+                self.folders.insert(FolderId(id), FolderEntry::new(row));
+                continue;
+            }
             let key = paths::key(&row.path);
             let is_listed = listed.remove(&key).is_some();
             if !is_listed && row.removed || !known.insert(key) {
@@ -546,10 +589,13 @@ impl Core {
         if mem::take(&mut self.songs_stale) {
             self.songs = Arc::new(self.list());
         }
+        // One in an excluded place has nothing, until that is elsewhere.
         let mut folders: Vec<_> = self
             .folders
             .iter()
-            .filter(|(_, folder)| !folder.row.removed)
+            .filter(|(_, folder)| {
+                folder.row.loose || folder.row.is_used() && !self.others.has_place(&folder.key)
+            })
             .map(|(id, folder)| Folder {
                 id: *id,
                 path: folder.row.path.clone(),
@@ -571,8 +617,12 @@ impl Core {
                 folder.size += song.size;
             }
         }
+        let loose = self.loose_folder();
+        let loose = folders.extract_if(.., |folder| Some(folder.id) == loose);
+        let loose = loose.last().filter(|folder| folder.songs > 0);
         self.shown.set(LibraryState {
             loaded: true,
+            loose,
             opened: self.opened.clone(),
             folders: folders.into(),
             songs: self.songs.clone(),
@@ -592,7 +642,6 @@ impl Core {
         // A file that a sheet cuts into songs is not a song itself.
         let in_sheets = self.entries.values().filter(|entry| !entry.row.missing);
         let cut: HashSet<String> = in_sheets.filter_map(|entry| entry.audio.clone()).collect();
-        let excluded = self.excluded();
         let gone: HashSet<FileId> = {
             let entries = self.entries.iter();
             let gone = entries.filter(|(_, entry)| {
@@ -612,9 +661,8 @@ impl Core {
                 continue;
             };
             let short = info.duration.is_some_and(|d| d < self.options.min_duration);
-            let out = |key: &String| excluded.iter().any(|root| paths::is_within(key, root));
-            if row.hidden || cue.is_none() && (short || cut.contains(&entry.key)) || out(&entry.key)
-            {
+            let is_out = !folder.row.loose && self.others.have(&entry.key);
+            if row.hidden || cue.is_none() && (short || cut.contains(&entry.key)) || is_out {
                 entry.song = None;
                 continue;
             }
@@ -656,17 +704,11 @@ impl Core {
             .any(|entry| entry.row.missing)
     }
 
-    fn excluded(&self) -> Vec<String> {
-        let excluded = self.options.excluded.iter();
-        let tidy = excluded.filter_map(|path| paths::tidy(path).ok());
-        tidy.map(|path| paths::key(&path)).collect()
-    }
-
     // Folders.
 
     fn used_folders(&self) -> Vec<FolderId> {
         let folders = self.folders.iter();
-        let used = folders.filter(|(_, folder)| !folder.row.removed);
+        let used = folders.filter(|(_, folder)| folder.row.is_used());
         used.map(|(id, _)| *id).collect()
     }
 
@@ -675,11 +717,60 @@ impl Core {
         if old.watch != self.options.watch {
             self.watch_folders();
         }
+        if old.excluded != self.options.excluded || old.taken != self.options.taken {
+            self.others = Others::new(&self.options);
+        }
         if old.excluded != self.options.excluded {
             // What is no longer left out was never read.
             self.scan_folders(self.used_folders());
         }
+        if old.loose != self.options.loose {
+            self.take_loose();
+        }
         self.show_now();
+    }
+
+    fn loose_folder(&self) -> Option<FolderId> {
+        let mut folders = self.folders.iter();
+        let loose = folders.find(|(_, folder)| folder.row.loose);
+        loose.map(|(id, _)| *id)
+    }
+
+    /// Has the loose files read that are told of now.
+    fn take_loose(&mut self) {
+        let Some(loose) = &self.options.loose else {
+            return;
+        };
+        let row = FolderRow {
+            loose: true,
+            ..FolderRow::new(loose.folder.clone())
+        };
+        let id = match self.loose_folder() {
+            Some(id) => id,
+            None if loose.files.is_empty() => return,
+            None => FolderId(self.next_id()),
+        };
+        let is_same = |folder: &FolderEntry| folder.row.path == row.path;
+        if !self.folders.get(&id).is_some_and(is_same) {
+            self.folders.insert(id, FolderEntry::new(row));
+            self.save_folders();
+        }
+        self.scan_folders([id]);
+    }
+
+    /// The ones that are gone, or are somebody else's now. One that was taken
+    /// off the list may still be put back.
+    fn drop_loose(&mut self) {
+        let Some(folder) = self.loose_folder() else {
+            return;
+        };
+        let entries = self.entries.iter();
+        let gone = entries.filter(|(_, entry)| {
+            entry.row.folder == folder && entry.row.missing && !entry.row.hidden
+        });
+        for id in gone.map(|(id, _)| *id).collect::<Vec<_>>() {
+            self.drop_entry(id);
+        }
     }
 
     pub fn add_folder(&mut self, path: &Path) -> Result<FolderId> {
@@ -688,11 +779,7 @@ impl Core {
             return Err(Error::new(ErrorKind::Refused, "not a name in Unicode"));
         }
         let key = paths::key(&path);
-        if self
-            .excluded()
-            .iter()
-            .any(|root| paths::is_within(&key, root))
-        {
+        if self.others.has_place(&key) {
             return Err(Error::new(
                 ErrorKind::Refused,
                 "songs are kept there by somebody else",
@@ -760,7 +847,7 @@ impl Core {
     /// The folder that a file belongs to.
     fn innermost(&self, key: &str) -> Option<FolderId> {
         let folders = self.folders.iter();
-        let around = folders.filter(|(_, f)| !f.row.removed && paths::is_within(key, &f.key));
+        let around = folders.filter(|(_, f)| f.row.is_used() && paths::is_within(key, &f.key));
         around.max_by_key(|(_, f)| f.key.len()).map(|(id, _)| *id)
     }
 
@@ -774,32 +861,15 @@ impl Core {
         }
         if self.watcher.is_none() {
             let to = self.inbox.clone();
-            let tell = move |event: notify::Result<notify::Event>| {
-                let event = match event {
-                    Ok(event) if !event.need_rescan() => event,
-                    _ => {
-                        let _ = to.send(Message::Overflow);
-                        return;
-                    }
-                };
-                let whole = match event.kind {
-                    EventKind::Access(_) => return,
-                    EventKind::Modify(kind) => matches!(kind, ModifyKind::Name(_)),
-                    _ => true,
-                };
-                for path in event.paths {
-                    let _ = to.send(Message::Changed(path, whole));
-                }
-            };
-            self.watcher = notify::recommended_watcher(tell)
-                .inspect_err(|error| log::warn!("folders are not watched: {error}"))
-                .ok();
+            self.watcher = walk::watcher(move |change| {
+                let _ = to.send(Message::Changed(change));
+            });
         }
         let Some(watcher) = &mut self.watcher else {
             return;
         };
         for folder in self.folders.values_mut() {
-            if folder.watched || folder.row.removed || !folder.here {
+            if folder.watched || !folder.row.is_used() || !folder.here {
                 continue;
             }
             match watcher.watch(&folder.row.path, RecursiveMode::Recursive) {
@@ -817,6 +887,7 @@ impl Core {
         let folders: Vec<_> = self
             .used_folders()
             .into_iter()
+            .chain(self.loose_folder())
             .map(|id| (id, self.folders[&id].row.path.clone()))
             .collect();
         let to = self.inbox.clone();
@@ -866,6 +937,13 @@ impl Core {
         let Some(folder) = self.folders.get(&id).filter(|folder| !folder.row.removed) else {
             return;
         };
+        if folder.row.loose {
+            let Some(loose) = &self.options.loose else {
+                return;
+            };
+            let files = loose.files.iter();
+            what = What::Paths(files.map(|path| (path.to_path_buf(), false)).collect());
+        }
         let again = match &mut what {
             What::All => HashSet::new(),
             What::Paths(paths) => self.add_sheets(id, paths),
@@ -879,8 +957,8 @@ impl Core {
         let others = self
             .folders
             .iter()
-            .filter(|(other, folder)| **other != id && !folder.row.removed);
-        let mut skip = self.excluded();
+            .filter(|(other, folder)| **other != id && folder.row.is_used());
+        let mut skip = self.others.places.clone();
         skip.extend(others.map(|(_, folder)| folder.key.clone()));
         let stop = Arc::new(AtomicBool::new(false));
         let whole = matches!(what, What::All);
@@ -943,10 +1021,9 @@ impl Core {
     fn read_changed(&mut self) {
         self.due = None;
         let mut by_folder: HashMap<FolderId, Vec<_>> = HashMap::new();
-        let excluded = self.excluded();
         for (path, whole) in mem::take(&mut self.changed) {
             let key = paths::key(&path);
-            if !excluded.iter().any(|root| paths::is_within(&key, root))
+            if !self.others.has_place(&key)
                 && let Some(folder) = self.innermost(&key)
             {
                 by_folder.entry(folder).or_default().push((path, whole));
@@ -1059,6 +1136,7 @@ impl Core {
         self.scan_next();
         if self.scanning.is_none() {
             self.follow_moved();
+            self.drop_loose();
             self.save();
             self.show();
         }
@@ -1070,6 +1148,8 @@ impl Core {
             // Often there are many, and nearly all of them files.
             roots.iter().any(|root| paths::is_within(key, root))
         };
+        // Of the loose ones, these are all there are.
+        let is_loose = self.loose_folder() == Some(folder);
         let changes: Vec<_> = self
             .entries
             .iter()
@@ -1081,7 +1161,7 @@ impl Core {
                 }
                 let gone = row.folder == folder
                     && !row.missing
-                    && within(&entry.key, &listing.covered)
+                    && (is_loose || within(&entry.key, &listing.covered))
                     && !within(&entry.key, &listing.unread);
                 gone.then_some((*id, true))
             })
@@ -1170,6 +1250,7 @@ impl Core {
         // The files may have been away meanwhile.
         self.changed.extend(paths);
         self.due = Some((Instant::now(), Instant::now()));
+        self.take_loose();
         self.show_now();
     }
 
@@ -1298,6 +1379,7 @@ fn shown(
         unnamed,
         duration: info.duration,
         bitrate: info.bitrate,
+        quality: info.quality(),
         gain: info.gain,
         peak: info.peak,
         size: cue.map_or(row.size, |(.., size)| *size),

@@ -1,11 +1,12 @@
-//! The files on this machine, for the player.
+//! The files on this machine, for the player and for whoever wants to know
+//! whether there is one.
 
 use std::{io, path::Path, sync::Arc};
 
 use async_channel::Receiver;
 use futures_lite::future::block_on;
-use lapis_files::{AudioFile, Downloads, Known, Library, Meter};
-use lapis_model::{Error, ErrorKind, FileId, Result, Track};
+use lapis_files::{AudioFile, Downloaded, Downloads, Known, Library, LocalSong, Meter};
+use lapis_model::{Error, ErrorKind, FileId, Quality, Result, Track};
 use lapis_player::{ByteSource, LocalFile, LocalFiles, Loudness, Part};
 
 use super::{Engine, Metered, lock};
@@ -16,29 +17,36 @@ pub struct Files {
     pub meter: Arc<Meter>,
 }
 
-impl Files {
-    /// Puts in how loud a file is. What was measured is right, whatever the file
-    /// says about itself.
-    pub fn measured(&self, path: &Path, file: LocalFile) -> LocalFile {
-        /// What the gain is meant to bring a song to, in LUFS.
-        const REFERENCE: f32 = -18.0;
-        match self.meter.loudness(path) {
-            Known::Loudness(Some(loudness)) => LocalFile {
-                gain: Some(REFERENCE - loudness.integrated),
-                peak: loudness.peak,
-                ..file
-            },
-            Known::Loudness(None) => file,
-            Known::Soon(measuring) => LocalFile {
-                measuring: Some(measuring),
-                ..file
-            },
+/// The file of a song or an episode of the service.
+pub enum OwnFile {
+    Download(Arc<Downloaded>),
+    /// In another folder of the user's.
+    Library(Arc<LocalSong>),
+}
+
+impl OwnFile {
+    pub fn quality(&self) -> Quality {
+        match self {
+            Self::Download(file) => file.quality,
+            Self::Library(song) => song.quality,
         }
     }
 }
 
-impl LocalFiles for Files {
-    fn open(&self, id: FileId) -> Result<LocalFile> {
+impl Files {
+    /// Downloads go first. Can be asked for every row of a long list.
+    pub fn of(&self, track: Track) -> Option<OwnFile> {
+        if let Some(file) = self.downloads.state().file_of(track) {
+            return Some(OwnFile::Download(file.clone()));
+        }
+        let Track::Song(id) = track else {
+            return None;
+        };
+        let song = self.library.state().songs.of_online(id).cloned();
+        song.map(OwnFile::Library)
+    }
+
+    fn open_song(&self, id: FileId) -> Result<LocalFile> {
         let sound = block_on(self.library.sound(id))?;
         let file = LocalFile {
             source: Arc::new(sound.file),
@@ -48,7 +56,7 @@ impl LocalFiles for Files {
             },
             duration: sound.duration,
             bitrate: sound.bitrate,
-            quality: None,
+            quality: Some(sound.quality),
             gain: sound.gain,
             peak: sound.peak,
             measuring: None,
@@ -57,15 +65,7 @@ impl LocalFiles for Files {
         Ok(self.measured(&sound.path, file))
     }
 
-    fn has_download(&self, track: Track) -> bool {
-        self.downloads.state().file_of(track).is_some()
-    }
-
-    fn open_download(&self, track: Track) -> Result<LocalFile> {
-        let state = self.downloads.state();
-        let download = state
-            .file_of(track)
-            .ok_or_else(|| Error::new(ErrorKind::NotFound, "it was not downloaded"))?;
+    fn open_download(&self, download: &Downloaded) -> Result<LocalFile> {
         let file = AudioFile::open(&download.path).map_err(|error| {
             let kind = match error.kind() {
                 io::ErrorKind::NotFound => ErrorKind::NotFound,
@@ -89,6 +89,43 @@ impl LocalFiles for Files {
             return Ok(file);
         }
         Ok(self.measured(&download.path, file))
+    }
+
+    /// Puts in how loud a file is. What was measured is right, whatever the file
+    /// says about itself.
+    pub fn measured(&self, path: &Path, file: LocalFile) -> LocalFile {
+        /// What the gain is meant to bring a song to, in LUFS.
+        const REFERENCE: f32 = -18.0;
+        match self.meter.loudness(path) {
+            Known::Loudness(Some(loudness)) => LocalFile {
+                gain: Some(REFERENCE - loudness.integrated),
+                peak: loudness.peak,
+                ..file
+            },
+            Known::Loudness(None) => file,
+            Known::Soon(measuring) => LocalFile {
+                measuring: Some(measuring),
+                ..file
+            },
+        }
+    }
+}
+
+impl LocalFiles for Files {
+    fn open(&self, id: FileId) -> Result<LocalFile> {
+        self.open_song(id)
+    }
+
+    fn has_file(&self, track: Track) -> bool {
+        self.of(track).is_some()
+    }
+
+    fn open_file(&self, track: Track) -> Result<LocalFile> {
+        match self.of(track) {
+            Some(OwnFile::Download(file)) => self.open_download(&file),
+            Some(OwnFile::Library(song)) => self.open_song(song.id),
+            None => Err(Error::new(ErrorKind::NotFound, "there is no file of it")),
+        }
     }
 
     fn measure(&self, source: Arc<dyn ByteSource>) -> Option<Receiver<Loudness>> {

@@ -28,6 +28,7 @@ use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::{Answered, Asked, DAY};
+use crate::data::own_files::blocked;
 use crate::data::{artists, artwork, collection};
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -292,7 +293,7 @@ impl AlbumPage {
             .collect();
         let there = wanted
             .iter()
-            .filter(|track| state.file_of(**track).is_some_and(|file| !file.missing))
+            .filter(|track| services(cx).engine.file_of(**track).is_some())
             .count();
         let (mut open, mut come) = (0, 0.);
         let progress = downloads.progress();
@@ -521,7 +522,7 @@ impl AlbumPage {
     fn disc(&self, group: Group, cx: &App) -> AnyElement {
         let songs = self.album.as_ref().map_or(&[][..], |album| &album.songs);
         let songs = songs.get(group.row..group.row + group.count).unwrap_or(&[]);
-        let plays = |song: &Song| song.access.play == Playability::Playable;
+        let plays = |song: &Song| blocked(Track::Song(song.id), song, cx).is_none();
         let first = group.row + songs.iter().position(plays).unwrap_or(0);
         let list = self.listing.songs().cloned();
         let theme = cx.theme();

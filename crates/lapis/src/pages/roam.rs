@@ -402,7 +402,7 @@ impl RoamPage {
             motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
         });
         let theme = cx.theme();
-        let marks = song_marks::marks(song, false).enumerate();
+        let marks = song_marks::marks(song, false, cx).enumerate();
         let marks = marks.map(|(at, (mark, tip))| match tip {
             Some(tip) => tipped(("mark", at), tip, mark).into_any_element(),
             None => mark.into_any_element(),

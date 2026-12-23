@@ -11,6 +11,7 @@ use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
 use crate::data::asked::Asked;
+use crate::data::own_files::blocked;
 use crate::data::{artwork, days};
 use crate::pages::part::Stand;
 use crate::playing::roaming;
@@ -122,15 +123,12 @@ fn facts(parts: impl IntoIterator<Item = String>) -> LinkText {
     LinkText::new("about").text(parts.join(" · "))
 }
 
-fn song_line(song: &Song) -> Line {
-    let blocked = match song.access.play {
-        lapis_model::Playability::Blocked(why) => {
-            Some((song_marks::block(why).into(), words::blocked(why).into()))
-        }
-        lapis_model::Playability::Playable => None,
-    };
+fn song_line(song: &Song, cx: &App) -> Line {
+    let track = Track::Song(song.id);
+    let blocked = blocked(track, song, cx)
+        .map(|why| (song_marks::block(why).into(), words::blocked(why).into()));
     Line {
-        track: Track::Song(song.id),
+        track,
         title: song.title.clone().into(),
         by: song_marks::artists(&song.artists),
         end: End::Text(clock(song.duration).into()),
@@ -182,7 +180,7 @@ pub fn item(
         Slot::Playlist => playlist(near, data, cx),
         Slot::Chart => chart(near, data, cx),
         Slot::Podcast => podcast(near, data, cx),
-        Slot::Downloads => downloads(data),
+        Slot::Downloads => downloads(data, cx),
         Slot::Local => local(data, cx),
     }
 }
@@ -204,7 +202,10 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         common::songs(count),
         total(songs.iter().map(|daily| &daily.song)),
     ]);
-    let lines = songs.iter().map(|daily| song_line(&daily.song)).collect();
+    let lines = songs
+        .iter()
+        .map(|daily| song_line(&daily.song, cx))
+        .collect();
     let songs = songs.iter().map(|daily| Arc::new(daily.song.clone()));
     Some(Item {
         slot: Slot::Daily,
@@ -288,7 +289,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
             .iter()
             .map(|song| Line {
                 by: LinkText::new("artists"),
-                ..song_line(song)
+                ..song_line(song, cx)
             })
             .collect();
     }
@@ -350,7 +351,12 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
             common::songs(whole.entries.len()),
             common::plays(count(whole.summary.play_count)),
         ));
-        lines = whole.songs.iter().take(12).map(song_line).collect();
+        lines = whole
+            .songs
+            .iter()
+            .take(12)
+            .map(|song| song_line(song, cx))
+            .collect();
     }
     Some(Item {
         slot: Slot::Playlist,
@@ -386,7 +392,7 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
             .take(12)
             .map(|(rank, last, song)| Line {
                 end: End::Moved(crate::things::song_rows::moved(rank, last)),
-                ..song_line(song)
+                ..song_line(song, cx)
             })
             .collect();
     }
@@ -498,7 +504,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     })
 }
 
-fn downloads(data: &HomeData) -> Option<Item> {
+fn downloads(data: &HomeData, cx: &App) -> Option<Item> {
     let group = data.downloads();
     let songs = || group.picks.iter().map(|pick| &*pick.song);
     let first = songs().find(|song| song.album.artwork != Artwork::None);
@@ -510,7 +516,7 @@ fn downloads(data: &HomeData) -> Option<Item> {
         about: facts([common::songs(group.picks.len()), total(songs())]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
-        body: Body::Lines(songs().take(12).map(song_line).collect()),
+        body: Body::Lines(songs().take(12).map(|song| song_line(song, cx)).collect()),
         label: common::play(),
         more: text::see_downloads().into(),
         route: Route::Downloads,
@@ -527,7 +533,7 @@ fn local(data: &HomeData, cx: &App) -> Option<Item> {
     let folders = services(cx).engine.local().state().folders.len();
     let lines = group.picks.iter().take(12).map(|pick| Line {
         track: pick.track,
-        ..song_line(&pick.song)
+        ..song_line(&pick.song, cx)
     });
     Some(Item {
         slot: Slot::Local,

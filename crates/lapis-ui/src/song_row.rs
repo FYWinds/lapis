@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::floating;
-use crate::marks::{self, Marks};
+use crate::marks::{self, Kept, Marks, OnDisk};
 use crate::play_cover::PlayCover;
 use crate::text::parts as text;
 use crate::{
@@ -82,7 +82,7 @@ pub struct SongRow {
     title: SharedString,
     artists: LinkText,
     marks: Marks,
-    cloud: bool,
+    kept: Kept,
     blocked: Option<SharedString>,
     playing: Option<bool>,
     moved: Option<Move>,
@@ -107,7 +107,7 @@ impl SongRow {
             title: title.into(),
             artists: LinkText::new("artists"),
             marks: Vec::new(),
-            cloud: false,
+            kept: Kept::default(),
             blocked: None,
             playing: None,
             moved: None,
@@ -165,7 +165,13 @@ impl SongRow {
     }
 
     pub fn in_cloud(mut self, cloud: bool) -> Self {
-        self.cloud = cloud;
+        self.kept.in_cloud = cloud;
+        self
+    }
+
+    /// There is a file of it on this machine.
+    pub fn on_disk(mut self, file: Option<OnDisk>) -> Self {
+        self.kept.on_disk = file;
         self
     }
 
@@ -302,7 +308,7 @@ impl RenderOnce for SongRow {
                     .gap(px(5.))
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .children(marks::draw(self.marks, self.cloud, cx))
+                    .children(marks::draw(self.marks, self.kept, cx))
                     .child(div().min_w_0().child(self.artists)),
             );
         let end = (!self.end.is_empty()).then(|| {

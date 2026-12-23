@@ -12,6 +12,8 @@ pub(super) struct Detail {
     pub duration: Duration,
     play: Playability,
     stand_in: Option<SongId>,
+    /// The best quality that the service gives this account.
+    hears: Option<Quality>,
 }
 
 impl Knowledge {
@@ -28,6 +30,7 @@ impl Knowledge {
             duration: song.duration,
             play: song.access.play,
             stand_in: song.access.stand_in,
+            hears: song.access.hears,
         };
         self.details.insert(track, detail);
     }
@@ -36,12 +39,12 @@ impl Knowledge {
         self.details.get(&track)
     }
 
-    /// Adds to a candidate whether it plays, as far as that is known. What was
-    /// downloaded does, whatever the service says about it.
+    /// Adds to a candidate whether it plays, as far as that is known. What is on
+    /// this machine does, whatever the service says about it.
     pub fn judge(&self, mut candidate: Candidate) -> Candidate {
         let track = candidate.track;
         let files = self.files.as_ref();
-        if files.is_some_and(|files| files.has_download(track)) {
+        if files.is_some_and(|files| files.has_file(track)) {
             candidate.play = Some(Playability::Playable);
         } else if candidate.play.is_none() {
             candidate.play = self.detail(track).map(|detail| detail.play);
@@ -52,12 +55,20 @@ impl Knowledge {
     /// What the service is asked for to hear a track: the same recording under
     /// another number, if it does not give this one.
     pub fn sound_of(&self, track: Track) -> Track {
-        let files = self.files.as_ref();
-        if files.is_some_and(|files| files.has_download(track)) {
-            return track;
-        }
         let stand_in = self.detail(track).and_then(|detail| detail.stand_in);
         stand_in.map_or(track, Track::Song)
+    }
+
+    /// The quality from which on a file on this machine is as good as what the
+    /// service gives. `None` if it gives nothing.
+    pub fn worth(&self, track: Track, wanted: Quality) -> Option<Quality> {
+        let Some(detail) = self.detail(track) else {
+            return Some(wanted);
+        };
+        match detail.play {
+            Playability::Playable => Some(detail.hears.map_or(wanted, |hears| hears.min(wanted))),
+            Playability::Blocked(_) => None,
+        }
     }
 
     /// Judges anew all that there are details of.

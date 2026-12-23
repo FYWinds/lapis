@@ -35,12 +35,15 @@ use futures_lite::future::block_on;
 use lapis_api::{Api, Connection, Upkeep};
 use lapis_disk::{InstanceLock, Locked, Watch};
 use lapis_files::{
-    DOWNLOADS_SCHEMA, Downloaded, Downloads, DownloadsConfig, LIBRARY_SCHEMA, LOUDNESS_SCHEMA,
-    Library, LibraryOptions, Meter, Songs, UPLOADS_SCHEMA, Uploads, UploadsConfig,
+    Added, DOWNLOADS_SCHEMA, Downloaded, Downloads, DownloadsConfig, DownloadsState, Item,
+    LIBRARY_SCHEMA, LOUDNESS_SCHEMA, Library, LibraryOptions, Loaded, Loose, Meter, OfficialFolder,
+    Songs, UPLOADS_SCHEMA, Upgrade, Uploads, UploadsConfig, official_folder,
 };
-use lapis_model::{Account, Backend, Error, ErrorKind, FileId, Result, Song, UserId};
+use lapis_model::{
+    Account, Answer, Backend, Error, ErrorKind, FileId, Quality, Result, Song, Track, UserId,
+};
 use lapis_player::{
-    CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
+    Better, CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
 };
 use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 
@@ -48,6 +51,7 @@ use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 use lapis_fixtures::FakeBackend;
 
 pub use around::{Cached, is_proxy};
+pub use local::OwnFile;
 pub use network::Reach;
 pub use pictures::Pictures;
 pub use queue::EpisodeSpot;
@@ -182,8 +186,13 @@ pub struct Engine {
     kept: Mutex<Option<Arc<Queue>>>,
     line: Arc<Line>,
     applied: Mutex<Applied>,
-    /// Where the downloads are, which the music library leaves alone.
-    excluded: Mutex<Vec<PathBuf>>,
+    files: Arc<Files>,
+    /// What the music library goes by.
+    library_options: Mutex<LibraryOptions>,
+    /// Songs that are all there in a better quality than their files have.
+    better: Receiver<Better>,
+    /// Looks up where the service's own client puts its downloads.
+    official: Official,
     notices: Sender<Notice>,
     store: Store,
     ground: Arc<Ground>,
@@ -200,19 +209,62 @@ fn listener(account: &Account) -> Listener {
     }
 }
 
-/// What was downloaded is not the user's own music as well.
-fn library_options(downloads: Vec<PathBuf>) -> LibraryOptions {
+/// What was downloaded is not the user's own music as well. All else in the
+/// folder of the downloads is.
+fn library_options(downloads: &DownloadsState) -> LibraryOptions {
+    let folder = &downloads.folder;
     LibraryOptions {
-        excluded: downloads,
+        excluded: vec![folder.clone()],
+        taken: downloads.paths_elsewhere(),
+        loose: downloads.others.clone().map(|files| Loose {
+            folder: folder.clone(),
+            files,
+        }),
         ..LibraryOptions::default()
     }
 }
 
-/// Where downloads are, once their records are read.
-async fn download_folders(downloads: &Downloads) -> Vec<PathBuf> {
+/// The downloads, once their records are read.
+async fn loaded(downloads: &Downloads) -> Arc<DownloadsState> {
     let mut watch = downloads.watch();
     while !downloads.state().loaded && watch.changed().await {}
-    downloads.state().folders()
+    downloads.state()
+}
+
+#[derive(Clone)]
+enum Official {
+    OfThisMachine,
+    /// A folder that is as good as that of the client, if it is there.
+    #[cfg(any(test, feature = "devtools"))]
+    MadeUp(PathBuf),
+}
+
+impl From<&Source> for Official {
+    fn from(source: &Source) -> Self {
+        match source {
+            #[cfg(any(test, feature = "devtools"))]
+            Source::MadeUp { dir, .. } => Self::MadeUp(dir.join("official")),
+            _ => Self::OfThisMachine,
+        }
+    }
+}
+
+impl Official {
+    async fn find(self) -> Option<OfficialFolder> {
+        match self {
+            Self::OfThisMachine => official_folder().await,
+            #[cfg(any(test, feature = "devtools"))]
+            Self::MadeUp(path) => {
+                let files = path.read_dir().ok()?.flatten();
+                let is_song = |file: &std::fs::DirEntry| {
+                    let path = file.path();
+                    path.is_file() && path.extension().is_some_and(|it| it != "lrc")
+                };
+                let songs = files.filter(is_song).count();
+                (songs > 0).then_some(OfficialFolder { path, songs })
+            }
+        }
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {
@@ -324,14 +376,19 @@ impl Engine {
             pictures: pictures.fetch(),
             settings: settings::downloads(&settings.downloads, &ground.music, display_scale),
         }));
-        let excluded = download_folders(&downloads).await;
+        let library_options = library_options(&*loaded(&downloads).await);
         let local = Arc::new(Library::open(
             database.clone(),
             ground.preferences.clone(),
-            library_options(excluded.clone()),
+            library_options.clone(),
         ));
-
         let meter = Arc::new(Meter::open(database.clone()));
+        let files = Arc::new(Files {
+            library: local.clone(),
+            downloads: downloads.clone(),
+            meter: meter.clone(),
+        });
+        let (better, has_better) = async_channel::unbounded();
 
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
@@ -341,10 +398,10 @@ impl Engine {
                 dir: dir.join("audio"),
                 limit: settings::cache_limit(settings.cache.limit_gb),
             }),
-            files: Some(Arc::new(Files {
-                library: local.clone(),
-                downloads: downloads.clone(),
-                meter: meter.clone(),
+            files: Some(files.clone()),
+            on_better: Some(Box::new(move |song| {
+                // Fails only when the engine is about to be gone.
+                let _ = better.try_send(song);
             })),
             on_heard: Some(note_plays(profile.clone())),
             queue,
@@ -371,7 +428,10 @@ impl Engine {
                 backup,
                 display_scale,
             }),
-            excluded: Mutex::new(excluded),
+            files,
+            library_options: Mutex::new(library_options),
+            better: has_better,
+            official: Official::from(&source),
             notices,
             store,
             ground,
@@ -441,17 +501,78 @@ impl Engine {
         &self.downloads
     }
 
-    /// Has the player know what was downloaded, and the music library leave
-    /// alone what the downloads are in now. To be called when those tell about
-    /// a change. Goes through all of them.
+    /// Has the player know what was downloaded, and the music library leave that
+    /// alone. To be called when the downloads tell about a change. Goes through
+    /// all of them.
     pub fn follow_downloads(&self) {
-        self.player.downloads_changed();
-        let folders = self.downloads.state().folders();
-        let mut excluded = lock(&self.excluded);
-        if *excluded != folders {
-            *excluded = folders.clone();
-            self.local.set_options(library_options(folders));
+        self.follow_files();
+        let options = library_options(&self.downloads.state());
+        let mut last = lock(&self.library_options);
+        if *last != options {
+            *last = options.clone();
+            self.local.set_options(options);
         }
+    }
+
+    /// Has the player know which songs there are files of. To be called when
+    /// the music library tells about a change.
+    pub fn follow_files(&self) {
+        self.player.files_changed();
+    }
+
+    /// The file that plays for a song or an episode of the service. Can be
+    /// asked for every row of a long list.
+    pub fn file_of(&self, track: Track) -> Option<OwnFile> {
+        self.files.of(track)
+    }
+
+    /// Downloads what there is no file of yet.
+    pub fn download(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
+        let is_there = |item: &Item| {
+            let file = self.file_of(item.track());
+            matches!(file, Some(OwnFile::Library(_)))
+        };
+        let (there, items): (Vec<_>, Vec<_>) = items.into_iter().partition(is_there);
+        let answer = self.downloads.add(items, quality);
+        Box::pin(async move {
+            let mut added = answer.await?;
+            added.already += there.len();
+            Ok(added)
+        })
+    }
+
+    /// Where the service's own client puts its downloads; `None` if that cannot
+    /// be told.
+    pub fn official_folder(&self) -> impl Future<Output = Option<OfficialFolder>> + use<> {
+        self.official.clone().find()
+    }
+
+    /// Songs that play in a better quality than their files have. For
+    /// [`Self::keep_better`].
+    pub fn better(&self) -> Receiver<Better> {
+        self.better.clone()
+    }
+
+    /// Puts a song that was loaded to be played in the place of its file, if
+    /// the user wants that and the service lets them have it. `song` is what
+    /// that says about it now.
+    pub fn keep_better(&self, better: Better, song: Song) {
+        let is_wanted = self.preferences().get().downloads.upgrade_played;
+        let is_given = song.access.keeps.is_some_and(|keeps| keeps > better.file);
+        if !is_wanted || !is_given {
+            return;
+        }
+        let quality = better.quality;
+        let upgrade = Upgrade {
+            item: Item::Song(song),
+            from: better.file,
+        };
+        let loaded = better.md5.clone().map(|md5| Loaded {
+            size: better.size,
+            md5,
+            read: Box::new(move |at, buffer| better.read_at(at, buffer)),
+        });
+        self.downloads.upgrade_quietly(upgrade, quality, loaded);
     }
 
     /// The uploads of who is signed in.

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
@@ -21,14 +21,11 @@ use super::{
 use crate::{
     cue::CueSheet,
     paths,
-    stamp::Stamp,
     tags::{self, FileInfo, Problem, Tags},
+    walk::{self, Stamp},
 };
 
 const SHEET: &str = "cue";
-
-/// Files are read this many at a time: more helps no disk.
-const READERS: usize = 4;
 
 /// Something to look through.
 pub(super) struct Job {
@@ -125,59 +122,28 @@ fn run(job: &Job) -> Listing {
     files.retain(|(path, stamp)| job.known.get(&paths::key(path)) != Some(stamp));
     let _ = job.to.send(Message::ToRead(files.len()));
 
-    let next = AtomicUsize::new(0);
-    thread::scope(|scope| {
-        for _ in 0..READERS.min(files.len()) {
-            scope.spawn(|| {
-                while !job.stop.load(Ordering::Relaxed)
-                    && let Some((path, stamp)) = files.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    let found = Found {
-                        path: path.clone(),
-                        stamp: *stamp,
-                        contents: read(path),
-                    };
-                    if job.to.send(Message::Found(job.folder, found)).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
+    walk::each(&files, &job.stop, |(path, stamp)| {
+        let found = Found {
+            path: path.clone(),
+            stamp: *stamp,
+            contents: read(path),
+        };
+        // Fails only when the library is closed.
+        let _ = job.to.send(Message::Found(job.folder, found));
     });
     listing.complete = !job.stop.load(Ordering::Relaxed);
     listing
 }
 
 fn walk(job: &Job, from: PathBuf, listing: &mut Listing, files: &mut Vec<(PathBuf, Stamp)>) {
-    let mut dirs = vec![from];
-    while let Some(dir) = dirs.pop() {
-        if job.stop.load(Ordering::Relaxed) {
-            return;
-        }
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                log::warn!("a directory cannot be read: {error}");
-                listing.unread.push(paths::key(&dir));
-                continue;
-            }
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let path = entry.path();
-            if kind.is_dir() {
-                // Links to directories are not followed: they can lead in
-                // circles.
-                if !job.skip.contains(&paths::key(&path)) {
-                    dirs.push(path);
-                }
-            } else if let Ok(meta) = entry.metadata() {
-                take(path, &meta, listing, files);
-            }
-        }
-    }
+    let mut unread = Vec::new();
+    walk::walk(
+        from,
+        |dir| !job.stop.load(Ordering::Relaxed) && !job.skip.contains(&paths::key(dir)),
+        |dir| unread.push(paths::key(dir)),
+        |path, meta| take(path, meta, listing, files),
+    );
+    listing.unread.extend(unread);
 }
 
 fn take(
@@ -186,16 +152,18 @@ fn take(
     listing: &mut Listing,
     files: &mut Vec<(PathBuf, Stamp)>,
 ) {
-    let extension = path.extension().and_then(|extension| extension.to_str());
-    let wanted = extension.is_some_and(|extension| {
-        extension.eq_ignore_ascii_case(SHEET) || tags::is_music(extension)
-    });
     // It is written down as text.
-    if !wanted || !meta.is_file() || path.to_str().is_none() {
+    if !is_listed(&path) || !meta.is_file() || path.to_str().is_none() {
         return;
     }
     listing.seen.insert(paths::key(&path));
     files.push((path, Stamp::of(meta)));
+}
+
+/// Whether the library has a use for such a file.
+pub(crate) fn is_listed(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(tags::is_music) || is_sheet(path)
 }
 
 pub(super) fn is_sheet(path: &Path) -> bool {

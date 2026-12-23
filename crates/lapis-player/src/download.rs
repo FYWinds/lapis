@@ -395,7 +395,10 @@ impl Loader {
 }
 
 /// `None` if `stop` is ready before `work` is.
-async fn unless<T>(stop: impl Future<Output = ()>, work: impl Future<Output = T>) -> Option<T> {
+pub(crate) async fn unless<T>(
+    stop: impl Future<Output = ()>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
     let work = async { Some(work.await) };
     let stop = async {
         stop.await;

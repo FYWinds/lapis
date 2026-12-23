@@ -21,7 +21,7 @@ use windows_sys::Win32::System::Threading::{
     THREAD_PRIORITY_BELOW_NORMAL,
 };
 
-use crate::{ncm::AudioFile, paths, stamp::Stamp};
+use crate::{ncm::AudioFile, paths, walk::Stamp};
 
 /// The table of [`Meter`]. A file without a loudness was tried, and it cannot be
 /// told. Its course is a byte for every tenth of a second; see [`packed`].

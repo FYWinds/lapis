@@ -7,8 +7,8 @@ use std::{sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use lapis_model::{
-    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Episode, EpisodeLabel, Label, Quality, Song,
-    SongId,
+    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Episode, EpisodeId, EpisodeLabel, Label,
+    PodcastId, PodcastRef, Quality, Song, SongId, UserId, UserRef,
 };
 use serde::{Serialize, Serializer};
 use serde_json::{Number, Value};
@@ -171,12 +171,51 @@ impl Note {
                 },
             },
             duration: Duration::from_millis(number(&json["duration"]).unwrap_or(0)),
+            quality: number(&json["bitrate"]).and_then(nominal_quality),
             md5: json["mp3DocId"].as_str().map(Into::into),
             // Zero says that it is not known.
             gain: json["volumeDelta"]
                 .as_f64()
                 .filter(|gain| *gain != 0.0)
                 .map(|gain| gain as f32),
+        })
+    }
+
+    /// The episode that is meant.
+    pub fn episode(&self) -> Option<Episode> {
+        if self.kind != NoteKind::Episode {
+            return None;
+        }
+        let json: Value = serde_json::from_str(&self.json).ok()?;
+        let text = |key: &str| json[key].as_str().unwrap_or("");
+        let picture = |value: &Value| match value.as_str() {
+            None | Some("") => Artwork::None,
+            Some(address) => Artwork::Remote(address.into()),
+        };
+        let sound = &json["mainMusic"];
+        let host = number(&json["djId"]).filter(|id| *id > 0);
+        let positive = |key: &str| number(&json[key]).filter(|number| *number > 0);
+        Some(Episode {
+            id: EpisodeId(positive("programId")?),
+            title: text("programName").into(),
+            artwork: picture(&sound["albumPic"]),
+            podcast: PodcastRef {
+                id: PodcastId(positive("radioId").unwrap_or(0)),
+                title: text("radioName").into(),
+                artwork: Artwork::None,
+            },
+            host: host.map(|id| UserRef {
+                id: UserId(id),
+                name: text("djName").into(),
+                avatar: picture(&json["djAvatarUrl"]),
+            }),
+            play_count: 0,
+            mark: None,
+            number: positive("serial").and_then(|serial| serial.try_into().ok()),
+            published_at: positive("createTime").and_then(|time| time.try_into().ok()),
+            duration: Duration::from_millis(number(&sound["duration"]).unwrap_or(0)),
+            description: json["programDesc"].as_str().map(Into::into),
+            songs: Vec::new(),
         })
     }
 }
@@ -189,6 +228,8 @@ pub struct NotedSong {
     pub artists: Arc<[ArtistRef]>,
     pub album: AlbumRef,
     pub duration: Duration,
+    /// What the service called it, if that was written down.
+    pub quality: Option<Quality>,
     /// Of the file as the service sent it, before anything was written into it.
     pub md5: Option<Arc<str>>,
     /// Loudness correction in dB.
@@ -208,20 +249,29 @@ pub struct FileFacts<'a> {
     pub gain: Option<f32>,
 }
 
-/// The number the service uses for a quality, not the real bit rate.
+/// The numbers the service uses for the qualities, in their order. They are not
+/// the real bit rates.
+const NOMINAL: [(Quality, u32); 10] = [
+    (Quality::Standard, 128_000),
+    (Quality::Higher, 192_000),
+    (Quality::ExHigh, 320_000),
+    (Quality::Lossless, 999_000),
+    (Quality::HiRes, 1_999_000),
+    (Quality::Dolby, 2_999_000),
+    (Quality::JyEffect, 3_999_000),
+    (Quality::JyMaster, 4_999_000),
+    (Quality::Sky, 5_999_000),
+    (Quality::Vivid, 6_999_000),
+];
+
 pub fn nominal_bitrate(quality: Quality) -> u32 {
-    match quality {
-        Quality::Standard => 128_000,
-        Quality::Higher => 192_000,
-        Quality::ExHigh => 320_000,
-        Quality::Lossless => 999_000,
-        Quality::HiRes => 1_999_000,
-        Quality::Dolby => 2_999_000,
-        Quality::JyEffect => 3_999_000,
-        Quality::JyMaster => 4_999_000,
-        Quality::Sky => 5_999_000,
-        Quality::Vivid => 6_999_000,
-    }
+    NOMINAL[quality as usize].1
+}
+
+fn nominal_quality(bitrate: u64) -> Option<Quality> {
+    let mut all = NOMINAL.iter();
+    let found = all.find(|(_, nominal)| u64::from(*nominal) == bitrate);
+    found.map(|(quality, _)| *quality)
 }
 
 fn number(value: &Value) -> Option<u64> {

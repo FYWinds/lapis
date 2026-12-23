@@ -23,6 +23,7 @@ use md5::{Digest, Md5};
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 
 use super::{
+    Loaded,
     hub::{self, Entry, Hub},
     job::{DownloadId, Downloaded, FailureKind, Item, JobId},
     naming::{self, Names},
@@ -283,7 +284,13 @@ impl Transfer<'_> {
                 let detail = format!("{needed} bytes are needed and {free} are free");
                 return Err(Failure::new(FailureKind::DiskFull, detail));
             }
-            match self.load(media).await {
+            let is_here = self.take_over(media).await?;
+            let known = if is_here { media.size } else { known };
+            let loaded = match is_here {
+                true => Ok(()),
+                false => self.load(media).await,
+            };
+            match loaded {
                 Ok(()) => {}
                 Err(Trouble::Expired) => {
                     let done = self.entry(|entry| {
@@ -316,6 +323,28 @@ impl Transfer<'_> {
         }
     }
 
+    /// Takes the sound from whoever has it, if it is the same.
+    async fn take_over(&self, media: &Media) -> Outcome<bool> {
+        let loaded = self.entry(|entry| entry.now.loaded.take())?;
+        let is_same = |loaded: &Loaded| {
+            let md5 = media.md5.as_ref();
+            loaded.size == media.size
+                && md5.is_some_and(|md5| md5.eq_ignore_ascii_case(&loaded.md5))
+        };
+        let Some(loaded) = loaded.filter(is_same) else {
+            return Ok(false);
+        };
+        let path = self.parts.0.clone();
+        let copied = unblock(move || copy_loaded(&loaded, &path)).await;
+        if let Err(error) = copied {
+            log::warn!("a song is loaded once more: {error}");
+            return Ok(false);
+        }
+        self.entry(|entry| entry.row.what.done = entry.row.size)?;
+        self.save();
+        Ok(true)
+    }
+
     fn start_over(&self) -> Outcome<()> {
         self.entry(|entry| entry.row.what.done = 0)?;
         self.save();
@@ -323,12 +352,12 @@ impl Transfer<'_> {
     }
 
     async fn address(&self) -> Outcome<Download> {
-        let (item, quality, known) = self.entry(|entry| {
+        let (item, quality, above, known) = self.entry(|entry| {
             let known = entry.now.address.as_ref();
             let known = known
                 .filter(|(download, since)| since.elapsed() + MARGIN < download.media.valid_for);
             let what = &entry.row.what;
-            (what.item.clone(), what.quality, known.cloned())
+            (what.item.clone(), what.quality, what.above, known.cloned())
         })?;
         if let Some((download, _)) = known {
             return Ok(download);
@@ -341,6 +370,10 @@ impl Transfer<'_> {
         if download.media.trial.is_some() {
             let detail = "only an excerpt is offered";
             return Err(Failure::new(FailureKind::NotOffered, detail));
+        }
+        if above.is_some_and(|above| download.media.quality <= above) {
+            let detail = format!("{:?} is no better", download.media.quality);
+            return Err(Failure::new(FailureKind::NotBetter, detail));
         }
         if !(1..=LARGEST).contains(&download.media.size) {
             let detail = format!("a file of {} bytes", download.media.size);
@@ -463,9 +496,10 @@ impl Transfer<'_> {
 
     async fn finish(&self, download: Download) -> Outcome<Downloaded> {
         let settings = self.hub.settings();
-        let (item, replaces) = self.entry(|entry| {
+        let (item, replaces, quiet) = self.entry(|entry| {
             entry.now.finishing = true;
-            (entry.row.what.item.clone(), entry.row.what.replaces)
+            let what = &entry.row.what;
+            (what.item.clone(), what.replaces, what.quiet)
         })?;
         let extras = extras(self.hub, &item).await;
         let lyrics = extras.lyrics.clone();
@@ -508,6 +542,9 @@ impl Transfer<'_> {
             lyrics: false,
             root: Some(self.folder.into()),
             moving: None,
+            found: None,
+            old: None,
+            quiet,
             missing: false,
         };
         let place = Place {
@@ -543,8 +580,19 @@ impl Transfer<'_> {
         let Some(old) = self.hub.file(old) else {
             return;
         };
-        for (_, error) in unblock(move || paths::recycle(hub::all_files(&[old]))).await {
+        let is_upgrade = self.entry(|entry| entry.row.what.above.is_some());
+        let is_here = paths::is_within(&paths::key(&old.path), &paths::key(self.folder));
+        if is_upgrade.unwrap_or(false) && !is_here {
+            // The user has it in a place of its own.
+            return;
+        }
+        let path = old.path.clone();
+        for (song, error) in unblock(move || paths::recycle(hub::all_files(&[old]))).await {
             log::warn!("the old file stays beside the new one: {error}");
+            if song.is_some() {
+                // Somebody has it open. It goes later.
+                file.old = Some(path.clone());
+            }
         }
         // Its name may be free now.
         let now = file.path.clone();
@@ -593,6 +641,21 @@ impl Transfer<'_> {
         }
         Ok(None)
     }
+}
+
+fn copy_loaded(loaded: &Loaded, path: &Path) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    let mut buffer = vec![0; 256 * 1024];
+    let mut at = 0;
+    while at < loaded.size {
+        let count = (loaded.read)(at, &mut buffer)?;
+        if count == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        file.write_all(&buffer[..count])?;
+        at += count as u64;
+    }
+    file.sync_all()
 }
 
 pub(super) fn digest(path: &Path) -> io::Result<String> {

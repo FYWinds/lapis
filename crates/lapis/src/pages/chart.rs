@@ -11,8 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_model::{
-    Artwork, ChartGroup, LastRank, Phase, Playability, Playlist, PlaylistId, PlaylistKind, SongId,
-    Thread, Track,
+    Artwork, ChartGroup, LastRank, Phase, Playlist, PlaylistId, PlaylistKind, SongId, Thread, Track,
 };
 use lapis_ui::format::{self, thousands};
 use lapis_ui::{
@@ -26,6 +25,7 @@ use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::Asked;
 use crate::data::library::LibraryEvent;
+use crate::data::own_files::blocked;
 use crate::data::{ahead, artwork, days};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
@@ -443,10 +443,7 @@ impl ChartPage {
             let playback = services(cx).playback.read(cx);
             let track = Track::Song(id);
             let playing = (playback.track() == Some(track)).then(|| playback.is_playing());
-            let blocked = match song.access.play {
-                Playability::Blocked(why) => Some(words::blocked(why).into()),
-                Playability::Playable => None,
-            };
+            let blocked = blocked(track, &song, cx).map(|why| words::blocked(why).into());
             let liked = services(cx).library.read(cx).is_liked(id);
             let (list, of_menu) = (songs.clone(), thing.clone());
             let card = PlaceCard::new(
@@ -467,7 +464,7 @@ impl ChartPage {
             .on_play(move |_, _, cx| {
                 list.update(cx, |list, cx| list.play_track(track, cx));
             });
-            song_marks::marks_without_quality(&song)
+            song_marks::marks_without_quality(&song, cx)
                 .fold(card, |card, (mark, tip)| card.mark(mark, tip))
         });
         places(sizes, cards.collect::<Vec<_>>())

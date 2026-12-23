@@ -464,6 +464,9 @@ group! {
         at_once: u8 = 3, within 1..=5;
         /// Next to the song.
         lyrics: bool = true;
+        /// A song that is loaded to be played in a better quality than its file
+        /// has takes the place of that.
+        upgrade_played: bool = false;
     }
 }
 
@@ -593,6 +596,9 @@ group! {
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
         /// Of what is being downloaded or uploaded only the sum shows.
         transfers_folded: bool = false;
+        /// The user was asked whether to go on in the folder that the service's
+        /// own client downloads into.
+        asked_for_folder: bool = false;
         /// What closing the window, or the mini player, leaves behind was
         /// explained once.
         told_of_tray: bool = false;

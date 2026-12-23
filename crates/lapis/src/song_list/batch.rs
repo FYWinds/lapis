@@ -40,10 +40,11 @@ pub(super) fn bar(
     let this = list.read(cx);
     let count = this.batched;
     // One can be all it takes, of thousands.
-    let has = |fits: fn(&Pick) -> bool| this.picks_of(&this.picked, cx).any(|pick| fits(&pick));
+    let has =
+        |fits: &dyn Fn(&Pick) -> bool| this.picks_of(&this.picked, cx).any(|pick| fits(&pick));
     let is_idle = count == 0;
-    let is_blocked = !has(Pick::is_playable);
-    let is_kept = has(|pick| pick.id().is_some());
+    let is_blocked = !has(&|pick| pick.is_playable(cx));
+    let is_kept = has(&|pick| pick.id().is_some());
     let taking_out = this.spec.taking_out.clone();
     let (acts, noun) = (this.spec.batch.clone(), this.spec.noun);
     let room = PageRoom::get(cx);

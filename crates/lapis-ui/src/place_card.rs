@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::floating;
-use crate::marks::{self, Marks};
+use crate::marks::{self, Kept, Marks};
 use crate::play_cover::PlayCover;
 use crate::text::parts as text;
 use crate::{
@@ -306,7 +306,7 @@ impl RenderOnce for PlaceCard {
                     .gap(px(5.))
                     .text_size(theme.text_small)
                     .text_color(theme.text_secondary)
-                    .children(marks::draw(self.marks, false, cx))
+                    .children(marks::draw(self.marks, Kept::default(), cx))
                     .child(div().min_w_0().truncate().child(self.artists)),
             );
         let hover = theme.ink(0.07);

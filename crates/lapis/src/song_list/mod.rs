@@ -40,6 +40,7 @@ pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
 pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
 use crate::data::artwork;
+use crate::data::own_files::blocked;
 use crate::data::stock::Known;
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -309,7 +310,7 @@ pub struct SongList {
     /// The page shows it now, and not another of its tabs.
     is_shown: bool,
     following: Option<Subscription>,
-    _watching: [Subscription; 4],
+    _watching: [Subscription; 5],
 }
 
 /// What a line over the rows says about songs that are not there yet.
@@ -340,12 +341,13 @@ impl SongList {
         scroll: PageScroll,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (songs, library, playback) = {
+        let (songs, library, playback, own_files) = {
             let services = services(cx);
             (
                 services.songs.clone(),
                 services.library.clone(),
                 services.playback.clone(),
+                services.own_files.clone(),
             )
         };
         let mut this = Self {
@@ -386,6 +388,10 @@ impl SongList {
             _watching: [
                 cx.observe(&songs, |this, _, cx| this.songs_came(cx)),
                 cx.observe(&library, |_, _, cx| cx.notify()),
+                cx.observe(&own_files, |this, _, cx| {
+                    this.count(cx);
+                    cx.notify();
+                }),
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 cx.on_release(|this, cx| {
                     if this.has_bar {
@@ -583,7 +589,8 @@ impl SongList {
             let song = match (looked_up, &entry.song) {
                 (Some(Known::Here(song)), _) | (_, Some(song)) => song,
                 (Some(Known::Gone), _) => {
-                    known.blocked += 1;
+                    let file = services(cx).engine.file_of(entry.track);
+                    known.blocked += usize::from(file.is_none());
                     continue;
                 }
                 (Some(Known::Failed), _) => {
@@ -596,7 +603,7 @@ impl SongList {
                 }
             };
             known.length += song.duration;
-            known.blocked += usize::from(song.access.play != Playability::Playable);
+            known.blocked += usize::from(blocked(entry.track, song, cx).is_some());
         }
         self.known = known;
     }
@@ -1005,8 +1012,14 @@ impl SongList {
             },
             _ => track.into(),
         };
+        let is_blocked = matches!(candidate.play, Some(Playability::Blocked(_)));
+        let has_file = || services(cx).engine.file_of(track).is_some();
         Candidate {
             podcast,
+            play: match is_blocked && has_file() {
+                true => Some(Playability::Playable),
+                false => candidate.play,
+            },
             ..candidate
         }
     }

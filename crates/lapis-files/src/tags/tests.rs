@@ -318,3 +318,40 @@ fn any_bytes_can_be_read() {
         }
     }
 }
+
+#[test]
+fn quality_goes_by_the_sound() {
+    use Quality::*;
+
+    let quality = |format, (sample_rate, bit_depth), bitrate, noted: Option<u32>| {
+        let note = noted.map(|noted| {
+            let json = format!(r#"{{"musicId":1,"bitrate":{noted}}}"#);
+            let kind = crate::note::NoteKind::Song;
+            Note { kind, json }.text().into()
+        });
+        let info = FileInfo {
+            format,
+            sample_rate,
+            bit_depth,
+            bitrate,
+            note,
+            ..FileInfo::damaged(Path::new(""))
+        };
+        info.quality()
+    };
+    let (mp3, flac) = (Format::Mp3, Format::Flac);
+    assert_eq!(quality(mp3, (44_100, 0), 320_000, None), ExHigh);
+    assert_eq!(quality(mp3, (44_100, 0), 128_000, Some(999_000)), Standard);
+    // However little there is to hear.
+    assert_eq!(quality(flac, (44_100, 16), 300_000, None), Lossless);
+    assert_eq!(quality(flac, (96_000, 24), 1_500_000, None), HiRes);
+    assert_eq!(quality(flac, (96_000, 24), 1_500_000, Some(999_000)), HiRes);
+    assert_eq!(
+        quality(flac, (44_100, 24), 1_500_000, Some(999_000)),
+        Lossless
+    );
+    let master = quality(flac, (192_000, 24), 4_000_000, Some(4_999_000));
+    assert_eq!(master, JyMaster);
+    // Records from before do not have the rest.
+    assert_eq!(quality(flac, (0, 0), 900_000, None), Lossless);
+}

@@ -1,6 +1,7 @@
 use std::{
     fs,
     path::Path,
+    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -12,6 +13,7 @@ use lapis_model::{
 
 use super::*;
 use crate::{
+    label::{NewTags, label},
     ncm::NcmFile,
     note::{Note, NoteKind},
     tags,
@@ -22,6 +24,7 @@ const QUICK: Pace = Pace {
     retry: Duration::from_millis(1),
     outage: Duration::from_millis(100),
     regret: Duration::from_millis(100),
+    settle: Duration::from_millis(50),
 };
 
 const COVER: &[u8] = b"\xFF\xD8\xFFcover";
@@ -1324,4 +1327,291 @@ fn what_is_on_its_way_ends_up_in_the_new_folder() {
     });
     assert_eq!(fs::read_dir(old).unwrap().count(), 0);
     assert!(home.downloads().state().elsewhere().is_empty());
+}
+
+// Files that somebody else put into the folder.
+
+impl Home {
+    /// A file as the service's client leaves it.
+    fn put_noted(&self, name: &str, id: u64, sound: &[u8]) -> PathBuf {
+        let json = format!(
+            r#"{{"musicId":{id},"musicName":"歌{id}","artist":[["歌手",20]],"album":"专辑"}}"#
+        );
+        let kind = NoteKind::Song;
+        self.put(name, sound, &Note { kind, json }.text())
+    }
+
+    fn put(&self, name: &str, sound: &[u8], comment: &str) -> PathBuf {
+        let bare = self.dir.path().join("bare");
+        fs::write(&bare, sound).unwrap();
+        let path = self.settings.folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // It is not there before all of it is.
+        let ready = self.dir.path().join("ready");
+        let tags = NewTags {
+            title: "标签",
+            note: Some(comment),
+            ..NewTags::default()
+        };
+        label(&bare, &ready, &tags).unwrap();
+        fs::rename(ready, &path).unwrap();
+        path
+    }
+
+    #[track_caller]
+    fn listed(&self, names: &[&str]) -> Arc<DownloadsState> {
+        let name = |path: &Path| {
+            let below = path.strip_prefix(&self.settings.folder);
+            let below = below.unwrap_or(path);
+            below.to_string_lossy().replace('\\', "/")
+        };
+        self.until("these files", |state| {
+            let mut listed: Vec<_> = state.files().iter().map(|file| name(&file.path)).collect();
+            listed.sort();
+            listed == names
+        })
+    }
+
+    #[track_caller]
+    fn others(&self, names: &[&str]) {
+        self.until("the others", |state| {
+            state.others.as_ref().is_some_and(|others| {
+                let others = others.iter().map(|path| path.file_name().unwrap());
+                others.eq(names.iter().map(|name| std::ffi::OsStr::new(*name)))
+            })
+        });
+    }
+
+    fn upgrade(&self, id: u64, from: Quality, to: Quality) -> Vec<JobId> {
+        let item = Item::Song(song(id, &format!("歌{id}")));
+        block_on(self.downloads().upgrade(vec![Upgrade { item, from }], to)).unwrap()
+    }
+}
+
+#[test]
+fn files_of_the_services_client_are_downloads() {
+    let mut home = Home::new();
+    home.put_noted("a.mp3", 1, &testing::mp3(60));
+    home.put_noted("VipSongsDownload/b.flac", 2, &testing::flac(60));
+    home.put(
+        "cut.mp3",
+        &testing::mp3(60),
+        "163 key(Don't modify):L64FU3W4YxX3ZFTmbZ",
+    );
+    home.put("mine.mp3", &testing::mp3(60), "");
+    fs::write(home.settings.folder.join("mine.ogg"), "?").unwrap();
+    fs::write(home.settings.folder.join("video.mp4"), "?").unwrap();
+    home.open();
+    let state = home.listed(&["VipSongsDownload/b.flac", "a.mp3"]);
+    home.others(&["cut.mp3", "mine.mp3", "mine.ogg"]);
+    let file = state.file_of(track(1)).unwrap();
+    assert_eq!(
+        (&**file.item.title(), file.quality),
+        ("歌1", Quality::Standard)
+    );
+    assert!(file.is_found());
+    let flac = state.file_of(track(2)).unwrap();
+    assert_eq!(flac.quality, Quality::Lossless);
+    // It is here already.
+    let again = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((again.jobs.len(), again.already), (0, 1));
+
+    // The same ones at the next start, without a second look into them.
+    let (path, id) = (file.path.clone(), file.id);
+    let before = fs::metadata(&path).unwrap();
+    let nonsense = vec![1; before.len() as usize];
+    fs::write(&path, nonsense).unwrap();
+    let written = fs::File::options().write(true).open(&path).unwrap();
+    written.set_modified(before.modified().unwrap()).unwrap();
+    drop(written);
+    home.open();
+    home.others(&["cut.mp3", "mine.mp3", "mine.ogg"]);
+    let state = home.listed(&["VipSongsDownload/b.flac", "a.mp3"]);
+    assert_eq!(state.file_of(track(1)).unwrap().id, id);
+
+    // Those that others take away or change are followed.
+    fs::remove_file(&path).unwrap();
+    home.listed(&["VipSongsDownload/b.flac"]);
+    home.put_noted("mine.mp3", 3, &testing::mp3(61));
+    home.listed(&["VipSongsDownload/b.flac", "mine.mp3"]);
+    home.others(&["cut.mp3", "mine.ogg"]);
+}
+
+#[test]
+fn the_best_file_of_a_song_is_the_one() {
+    let home = Home::new();
+    home.sell(1);
+    home.add([1]);
+    let own = home.done(1).files()[0].clone();
+    // ExHigh by what the service called it.
+    home.put_noted("low.mp3", 1, &testing::mp3(60));
+    home.others(&["low.mp3"]);
+    assert_eq!(home.downloads().state().files()[0].id, own.id);
+    let better = home.put_noted("better.flac", 1, &testing::flac(60));
+    home.listed(&["better.flac"]);
+    // Then the next best. By the sound itself the other two are the same.
+    fs::remove_file(better).unwrap();
+    home.listed(&["low.mp3"]);
+    home.others(&["歌手 - 歌1.mp3"]);
+}
+
+#[test]
+fn what_was_taken_off_the_list_does_not_come_up_again() {
+    let mut home = Home::new();
+    home.sell(2);
+    home.add([2]);
+    home.done(1);
+    let path = home.put_noted("a.mp3", 1, &testing::mp3(60));
+    let state = home.listed(&["a.mp3", "歌手 - 歌2.mp3"]);
+    let ids: Vec<_> = state.files().iter().map(|file| file.id).collect();
+    block_on(home.downloads().remove(ids.clone(), false)).unwrap();
+    home.listed(&[]);
+    // Nor under another name.
+    fs::rename(&path, path.with_file_name("b.mp3")).unwrap();
+    home.put_noted("c.mp3", 3, &testing::mp3(60));
+    home.listed(&["c.mp3"]);
+    home.open();
+    home.put_noted("d.mp3", 4, &testing::mp3(60));
+    home.listed(&["c.mp3", "d.mp3"]);
+    home.others(&[]);
+
+    // Until the user wants it again.
+    let again = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((again.jobs.len(), again.already), (0, 1));
+    home.listed(&["b.mp3", "c.mp3", "d.mp3"]);
+}
+
+#[test]
+fn a_found_file_can_be_deleted_and_put_back() {
+    let home = Home::new();
+    home.put_noted("a.mp3", 1, &testing::mp3(60));
+    let id = home.listed(&["a.mp3"]).files()[0].id;
+    let kept = block_on(home.downloads().remove(vec![id], true)).unwrap();
+    assert!(kept.is_empty() && home.files().is_empty());
+    let failed = block_on(home.downloads().restore(vec![id])).unwrap();
+    assert!(failed.is_empty());
+    let state = home.listed(&["a.mp3"]);
+    assert_eq!(state.files()[0].id, id);
+}
+
+#[test]
+fn an_upgrade_takes_the_place_of_the_old_file() {
+    let home = Home::new();
+    home.sell(1);
+    let path = home.put_noted("official.mp3", 1, &testing::mp3(60));
+    fs::write(path.with_extension("lrc"), "[00:01]x").unwrap();
+    home.listed(&["official.mp3"]);
+    // It plays at the moment.
+    let playing = crate::AudioFile::open(&path).unwrap();
+    assert_eq!(
+        home.upgrade(1, Quality::Standard, Quality::Lossless).len(),
+        1
+    );
+    let state = home.listed(&["歌手 - 歌1.mp3"]);
+    assert!(state.jobs.is_empty());
+    assert_eq!(state.files()[0].quality, Quality::Lossless);
+    home.until("the end of the old file", |_| !path.exists());
+    assert_eq!(home.files(), ["歌手 - 歌1.mp3"]);
+    drop(playing);
+    // There is nothing to do any more.
+    assert!(
+        home.upgrade(1, Quality::Standard, Quality::Lossless)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_file_in_another_place_stays_when_there_is_a_better_one() {
+    let mut home = Home::new();
+    home.sell(1);
+    let old = home.put_noted("a.mp3", 1, &testing::mp3(60));
+    home.listed(&["a.mp3"]);
+    home.settings.folder = home.dir.path().join("other");
+    home.downloads().set_settings(home.settings.clone());
+    home.until("the other folder", |state| {
+        state.folder == home.settings.folder
+    });
+    home.upgrade(1, Quality::Standard, Quality::Lossless);
+    let state = home.listed(&["歌手 - 歌1.mp3"]);
+    assert_eq!(state.file_of(track(1)).unwrap().quality, Quality::Lossless);
+    assert!(old.exists());
+}
+
+#[test]
+fn an_upgrade_that_is_none_changes_nothing() {
+    let home = Home::new();
+    home.sell(1);
+    home.service
+        .change(|shop| shop.most = Some(Quality::Standard));
+    home.put_noted("a.mp3", 1, &testing::mp3(60));
+    home.listed(&["a.mp3"]);
+    let job = home.upgrade(1, Quality::Standard, Quality::Lossless)[0];
+    assert_eq!(home.failed(job).kind, FailureKind::NotBetter);
+    // Nobody is told if they did not ask.
+    home.downloads().cancel(vec![job]);
+    home.quietly(1, None);
+    let asked = |count| move |shop: &mut testing::Shop| shop.asked(track(1)) == count;
+    home.until("the question", |_| home.service.change(asked(2)));
+    home.until("the end", |state| state.jobs.is_empty());
+    // And it is not tried again and again.
+    home.quietly(1, None);
+    block_on(home.downloads().add(Vec::new(), Quality::Standard)).unwrap();
+    assert!(home.service.change(asked(2)));
+    home.until("nothing left of it", |_| home.files() == ["a.mp3"]);
+}
+
+impl Home {
+    fn quietly(&self, id: u64, loaded: Option<Loaded>) {
+        let song = Upgrade {
+            item: Item::Song(song(id, &format!("歌{id}"))),
+            from: Quality::Standard,
+        };
+        self.downloads()
+            .upgrade_quietly(song, Quality::Lossless, loaded);
+    }
+}
+
+#[test]
+fn nobody_sees_a_quiet_upgrade() {
+    let home = Home::new();
+    let sound = home.sell(1);
+    home.put_noted("a.mp3", 1, &testing::mp3(60));
+    home.listed(&["a.mp3"]);
+    let bytes = sound.clone();
+    let loaded = Loaded {
+        size: sound.len() as u64,
+        md5: md5(&sound).into(),
+        read: Box::new(move |at, buffer| {
+            let rest = &bytes[at as usize..];
+            let count = rest.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&rest[..count]);
+            Ok(count)
+        }),
+    };
+    let (saw, mut watch) = (Arc::new(Mutex::new(0)), home.downloads().watch());
+    let shown = home.downloads().shown.clone();
+    let count = saw.clone();
+    let look = thread::spawn(move || {
+        while block_on(watch.changed()) {
+            *count.lock().unwrap() += shown.get().jobs.len();
+        }
+    });
+    home.quietly(1, Some(loaded));
+    let state = home.listed(&["歌手 - 歌1.mp3"]);
+    assert_eq!(state.files()[0].quality, Quality::Lossless);
+    // What was there was not loaded again.
+    assert!(home.service.change(|shop| shop.ranges(track(1)).is_empty()));
+    let bytes = fs::read(&state.files()[0].path).unwrap();
+    assert!(bytes.windows(sound.len()).any(|window| window == sound));
+    drop(home);
+    look.join().unwrap();
+    assert_eq!(*saw.lock().unwrap(), 0);
+}
+
+/// `LAPIS_FOLDER=… cargo test -p lapis-files --release -- --ignored --nocapture a_real_folder`
+#[test]
+#[ignore = "only tells what is in a folder of this machine"]
+fn a_real_folder() {
+    let folder = PathBuf::from(std::env::var_os("LAPIS_FOLDER").unwrap());
+    super::found::tell(&folder);
 }

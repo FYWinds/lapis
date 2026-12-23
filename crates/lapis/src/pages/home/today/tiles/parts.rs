@@ -212,7 +212,7 @@ pub(super) fn dim(text: impl Into<SharedString>, cx: &App) -> Div {
 
 /// Who sings it, after what there is to know about playing it.
 pub(super) fn about(song: &Song, cx: &App) -> Div {
-    let marks = song_marks::marks_without_quality(song).enumerate();
+    let marks = song_marks::marks_without_quality(song, cx).enumerate();
     let marks = marks.map(|(at, (mark, tip))| {
         let mark = mark.small();
         match tip {

@@ -114,12 +114,14 @@ pub enum FailureKind {
     InUse,
     /// Something else is wrong with the disk.
     Disk,
+    /// The service has nothing better than the file that is there.
+    NotBetter,
 }
 
 impl FailureKind {
     /// Whether the same can end well another time.
     pub fn can_retry(self) -> bool {
-        self != Self::NotOffered
+        !matches!(self, Self::NotOffered | Self::NotBetter)
     }
 }
 
@@ -219,6 +221,16 @@ pub struct Downloaded {
     /// It is to go into the folder of today.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) moving: Option<Step>,
+    /// Somebody else put it there. When it was changed last, then. It is
+    /// forgotten once its file is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) found: Option<i64>,
+    /// It came since the start, and the user is not told of it.
+    #[serde(skip)]
+    pub(super) quiet: bool,
+    /// The file it took the place of, if that could not go yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) old: Option<Arc<Path>>,
     /// Somebody took the file away.
     #[serde(skip)]
     pub missing: bool,

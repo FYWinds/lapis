@@ -90,6 +90,7 @@ fn unusual() -> Settings {
             subfolders: Subfolders::ArtistAlbum,
             at_once: 5,
             lyrics: false,
+            upgrade_played: true,
         },
         cache: Cache {
             limit_gb: 0,
@@ -136,6 +137,7 @@ fn unusual() -> Settings {
             transfers_folded: true,
             told_of_tray: true,
             told_of_mini: true,
+            asked_for_folder: true,
             main_window: Some(MainWindow {
                 x: -1919.5,
                 y: 0.0,

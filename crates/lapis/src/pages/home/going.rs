@@ -155,8 +155,7 @@ impl Left {
             What::List { track, .. } => *track,
             What::Episode(episode) => Track::Episode(episode.id),
         };
-        let downloads = services(cx).engine.downloads().state();
-        downloads.file_of(track).is_some()
+        services(cx).engine.file_of(track).is_some()
     }
 
     /// Goes on where it was left, or pauses.

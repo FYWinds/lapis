@@ -16,6 +16,7 @@ const QUICK: Pace = Pace {
     retry: Duration::from_millis(1),
     outage: Duration::from_millis(100),
     regret: Duration::from_millis(100),
+    settle: Duration::from_millis(50),
 };
 
 struct Home {

@@ -95,6 +95,7 @@ files-transfers-not-offered =
     .episode = 此节目不提供下载
 files-transfers-limit = 本月下载次数已用完
     .stuck = 本月下载次数已用完，下载已中断
+files-transfers-not-better = 没有可下载的更高音质
 files-transfers-incomplete = 接收到的文件不完整
 files-transfers-disk-full = { $disk }空间不足
     .stuck = { $disk }空间不足，下载已中断

@@ -180,6 +180,8 @@ pub struct Shop {
     pub sizes: HashMap<Track, u64>,
     pub labels: HashMap<Track, Label>,
     pub trial: bool,
+    /// The best quality that there is, if not everything.
+    pub most: Option<Quality>,
     pub lyrics: HashMap<SongId, String>,
     /// What [`Catalog::identify`] knows, by title.
     pub known: HashMap<Arc<str>, Song>,
@@ -230,7 +232,7 @@ impl Shop {
         Ok(Media {
             track,
             url: self.addresses.len().to_string().into(),
-            quality,
+            quality: self.most.map_or(quality, |most| most.min(quality)),
             container: None,
             size: size_told.unwrap_or(file.len() as u64),
             bitrate: 128_000,

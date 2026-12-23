@@ -26,6 +26,8 @@ parts-resize-panel = 拖动调整宽度，双击恢复默认
 
 # Said of songs and episodes.
 parts-in-cloud = 在你的云盘里
+parts-downloaded = 已下载
+parts-in-folder = 本机已有文件
 parts-heard = 已听完
 parts-heard-to-end = 已听完
 

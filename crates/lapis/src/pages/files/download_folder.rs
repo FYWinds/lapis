@@ -1,7 +1,7 @@
 //! Another folder for the downloads, and the files that go there from the one
 //! before.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, SharedString, Task};
 use lapis_files::{DownloadId, Failure, FailureKind, MoveState, check_folder};
@@ -25,21 +25,41 @@ pub struct Choice {
 /// Has the user choose, and says why it cannot be that one.
 pub fn choose(cx: &App) -> Task<Result<(), SharedString>> {
     let chosen = outside::choose(Wanted::Folder, files_downloads::choose_folder_use(), cx);
+    cx.spawn(async move |cx| match chosen.await.pop() {
+        Some(folder) => cx.update(|cx| try_folder(folder, cx)).await,
+        None => Ok(()),
+    })
+}
+
+/// Has the downloads go into a folder, unless that cannot be. Then it says why.
+pub fn try_folder(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
     cx.spawn(async move |cx| {
-        let Some(folder) = chosen.await.pop() else {
-            return Ok(());
-        };
-        let refused = |why: &str| Err(files_downloads::refused_folder(shown(&folder), why).into());
-        if folder.parent().is_none() {
-            return refused(files_downloads::root_of_disk());
-        }
-        if let Err(failure) = check_folder(folder.clone()).await {
-            log::warn!("a folder is no good for downloads: {}", failure.detail);
-            return refused(trouble(&failure));
-        }
+        check(&folder).await?;
         cx.update(|cx| take(folder, cx));
         Ok(())
     })
+}
+
+/// The same without a word about it, for where it shows by itself. Files stay
+/// where they are.
+pub fn try_quietly(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
+    cx.spawn(async move |cx| {
+        check(&folder).await?;
+        cx.update(|cx| switch(folder, Vec::new(), cx));
+        Ok(())
+    })
+}
+
+async fn check(folder: &Path) -> Result<(), SharedString> {
+    let refused = |why: &str| Err(files_downloads::refused_folder(shown(folder), why).into());
+    if folder.parent().is_none() {
+        return refused(files_downloads::root_of_disk());
+    }
+    if let Err(failure) = check_folder(folder.to_path_buf()).await {
+        log::warn!("a folder is no good for downloads: {}", failure.detail);
+        return refused(trouble(&failure));
+    }
+    Ok(())
 }
 
 fn take(folder: PathBuf, cx: &mut App) {
@@ -47,14 +67,17 @@ fn take(folder: PathBuf, cx: &mut App) {
     if folder == engine.download_folder() {
         return;
     }
-    let files = engine.downloads().state().outside(&folder);
+    let state = engine.downloads().state();
+    let files = state.outside(&folder);
     if files.is_empty() {
         return go(folder, files, cx);
     }
+    // Another program may still look for those where they are.
+    let has_found = state.files().iter().any(|file| file.is_found());
     let choice = Choice {
         folder,
         files,
-        takes_along: true,
+        takes_along: !has_found,
     };
     dialogs::take_along(choice, cx);
 }

@@ -9,7 +9,7 @@ use gpui::{
 
 use super::columns::{GAP, PADDING, TrackColumn, TrackColumns};
 use super::table::{Picked, is_dense, tick};
-use crate::marks::{self, Marks};
+use crate::marks::{self, Kept, Marks, OnDisk};
 use crate::measure::text_width;
 use crate::play_cover::{PlayCover, play_look};
 use crate::text::parts as text;
@@ -149,7 +149,7 @@ pub struct TrackRow {
     under: Option<AnyElement>,
     reason: Option<SharedString>,
     marks: Marks,
-    cloud: bool,
+    kept: Kept,
     blocked: Option<SharedString>,
     selected: bool,
     ticked: Option<bool>,
@@ -198,7 +198,7 @@ impl TrackRow {
             under: None,
             reason: None,
             marks: Vec::new(),
-            cloud: false,
+            kept: Kept::default(),
             blocked: None,
             selected: false,
             ticked: None,
@@ -337,7 +337,13 @@ impl TrackRow {
 
     /// The user keeps a file of it in the cloud drive.
     pub fn in_cloud(mut self, cloud: bool) -> Self {
-        self.cloud = cloud;
+        self.kept.in_cloud = cloud;
+        self
+    }
+
+    /// There is a file of it on this machine.
+    pub fn on_disk(mut self, file: Option<OnDisk>) -> Self {
+        self.kept.on_disk = file;
         self
     }
 
@@ -704,11 +710,11 @@ impl TrackRow {
         let marks: f32 = (self.marks.iter())
             .map(|(mark, _)| mark.width(window, cx) + 6.)
             .sum();
-        let marks = marks + if self.cloud { 19. } else { 0. };
+        let marks = marks + self.kept.width();
         let taken = if one_line { natural + 6. } else { 0. };
         if taken + marks + by > room {
             self.marks.clear();
-            self.cloud = false;
+            self.kept = Kept::default();
         }
         let artists_fit = is_alone || !one_line || room - least - 6. >= LEAST_BY.min(by.max(1.));
         let ink = match self.playing {
@@ -746,7 +752,7 @@ impl TrackRow {
                 .text_color(theme.text_tertiary)
                 .child(alias)
         });
-        let marks: Vec<_> = marks::draw(std::mem::take(&mut self.marks), self.cloud, cx).collect();
+        let marks: Vec<_> = marks::draw(std::mem::take(&mut self.marks), self.kept, cx).collect();
         let reason = (self.reason.clone()).filter(|_| !columns.has(TrackColumn::Reason));
         let note = self
             .note

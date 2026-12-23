@@ -28,6 +28,7 @@ use crate::data::{
     collection::{self, Collection},
     library::Library,
     listened::Listened,
+    own_files::OwnFiles,
     songs::Songs,
     thumbs::Thumbs,
 };
@@ -73,6 +74,8 @@ pub struct Services {
     pub episodes: Entity<Episodes>,
     /// The episodes the account likes.
     pub thumbs: Entity<Thumbs>,
+    /// See [`Engine::file_of`].
+    pub own_files: Entity<OwnFiles>,
     /// How far the episodes were heard.
     pub listened: Entity<Listened>,
     pub artwork: Entity<ArtworkCache>,
@@ -138,6 +141,10 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     });
     let network = cx.new(|_| Network::new());
     follow(&network, engine.watch_network(), cx, Network::follow);
+    let own_files = cx.new(|_| OwnFiles);
+    for watch in [engine.downloads().watch(), engine.local().watch()] {
+        follow(&own_files, watch, cx, |_, cx| cx.notify());
+    }
     let lyrics = cx.new(|_| CurrentLyrics::new());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
@@ -148,6 +155,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         songs: cx.new(|_| Songs::new()),
         episodes: cx.new(|_| Episodes::new()),
         thumbs: cx.new(|_| Thumbs::default()),
+        own_files,
         listened: cx.new(|_| Listened::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
@@ -280,6 +288,7 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
     let ways = [
         (engine.player().watch(), Engine::keep_queue as fn(&Engine)),
         (engine.downloads().watch(), Engine::follow_downloads),
+        (engine.local().watch(), Engine::follow_files),
         (engine.downloads().watch(), Engine::measure_files),
         (engine.local().watch(), Engine::measure_files),
     ];
@@ -297,6 +306,35 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
         })
         .detach();
     }
+    let better = engine.better();
+    let for_better = Arc::downgrade(engine);
+    cx.background_spawn(async move {
+        while let Ok(better) = better.recv().await {
+            let Track::Song(id) = better.track else {
+                continue;
+            };
+            let Some(engine) = for_better.upgrade() else {
+                return;
+            };
+            if !engine.preferences().get().downloads.upgrade_played {
+                continue;
+            }
+            // What the account may do with it can be another thing by now.
+            let songs = engine.backend().songs(vec![id]);
+            drop(engine);
+            let song = match songs.await {
+                Ok(songs) => songs.into_iter().find(|song| song.id == id),
+                Err(error) => {
+                    log::warn!("a song stays in the quality it has: {error}");
+                    None
+                }
+            };
+            if let (Some(song), Some(engine)) = (song, for_better.upgrade()) {
+                engine.keep_better(better, song);
+            }
+        }
+    })
+    .detach();
     let mut settings = engine.preferences().watch();
     let for_settings = Arc::downgrade(engine);
     let executor = cx.background_executor().clone();

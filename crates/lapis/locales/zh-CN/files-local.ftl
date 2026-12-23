@@ -67,7 +67,7 @@ files-local-folder-empty = 没有歌曲
 
 # Goes on after the path of the folder for the downloads, which is in stronger
 # letters.
-files-local-in-downloads = 中的歌曲在「下载」中
+files-local-in-downloads = 中已下载的歌曲在「下载」中
 
 # Albums and artists.
 files-local-unknown-album = 未知专辑

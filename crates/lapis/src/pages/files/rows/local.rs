@@ -15,7 +15,9 @@ use lapis_ui::{Badge, Cell, IconName, Menu, Toast, TrackColumn, TrackRow, toast}
 use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{choose_paths, matching, name_of, shown};
-use super::{Off, bitrate, day, first_items, icon_item, named, no_match, sealed_note};
+use super::{
+    Off, bitrate, day, first_items, icon_item, named, no_match, sealed_note, upgrade_item,
+};
 use crate::app::outside::{Wanted, reveal};
 use crate::dialogs::{Question, ask};
 use crate::services::services;
@@ -275,6 +277,9 @@ impl Kind for LocalKind {
             [one] if one.state == FileState::Missing => Menu::new(),
             _ => first_items(&picks, self.source.clone(), start, cx).separator(),
         };
+        let online = songs.iter().filter(|song| song.state == FileState::Here);
+        let online = online.filter_map(|song| song.online.song());
+        let menu = upgrade_item(menu, online.map(|song| (song.id, &song.title)), cx);
         let [song] = &*songs else {
             return menu;
         };

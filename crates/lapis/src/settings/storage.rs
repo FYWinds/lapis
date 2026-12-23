@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, Hsla, SharedString, Subscription, Task, Window, div, prelude::*, px,
     relative,
 };
-use lapis_files::{Downloaded, Item as Kept, MoveState, Moving, Space, name_of};
+use lapis_files::{Downloaded, Item as Kept, MoveState, Moving, OfficialFolder, Space, name_of};
 use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, Quality, Song, SongId};
 use lapis_store::settings::{Downloads, FileName, Subfolders};
 use lapis_ui::format::size;
@@ -20,10 +20,10 @@ use super::{Shows, is_open};
 use crate::app::outside;
 use crate::dialogs::{Question, ask};
 use crate::engine::Cached;
-use crate::pages::files::{disk, download_folder};
+use crate::pages::files::{disk, download_folder, official};
 use crate::seams;
 use crate::services::services;
-use crate::text::{common, settings_storage as text};
+use crate::text::{common, files_official, settings_storage as text};
 
 /// A disk with less than this is about to be full.
 const LITTLE: u64 = 2 << 30;
@@ -44,8 +44,11 @@ pub struct Content {
     elsewhere: usize,
     /// Why a folder cannot be used.
     refused: Option<SharedString>,
+    /// Of the service's own client, if downloads do not go there already.
+    official: Option<OfficialFolder>,
     measuring: Task<()>,
     asking: Task<()>,
+    finding: Task<()>,
     looking: Option<Task<()>>,
     _following: (Task<()>, Subscription),
 }
@@ -78,8 +81,10 @@ impl Content {
             stayed: None,
             elsewhere: 0,
             refused: None,
+            official: None,
             measuring: Task::ready(()),
             asking: Task::ready(()),
+            finding: Task::ready(()),
             looking: None,
             _following: (following, watching),
         }
@@ -140,9 +145,14 @@ impl Content {
 
     /// Has the user choose another folder.
     fn choose(&mut self, cx: &mut Context<Self>) {
+        let chosen = download_folder::choose(cx);
+        self.go_to(chosen, cx);
+    }
+
+    /// Waits for whether the folder will do.
+    fn go_to(&mut self, chosen: Task<Result<(), SharedString>>, cx: &mut Context<Self>) {
         self.refused = None;
         cx.notify();
-        let chosen = download_folder::choose(cx);
         self.asking = cx.spawn(async move |this, cx| {
             let refused = chosen.await.err();
             let _ = this.update(cx, |this, cx| {
@@ -150,6 +160,36 @@ impl Content {
                 cx.notify();
             });
         });
+    }
+
+    /// Looks for the folder of the service's own client.
+    fn find_official(&mut self, cx: &mut Context<Self>) {
+        let found = services(cx).engine.official_folder();
+        self.finding = cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.official = found;
+                cx.notify();
+            });
+        });
+    }
+
+    /// Going over to that folder.
+    fn official(&self, cx: &mut Context<Self>) -> Option<Item> {
+        let folder = self.official.as_ref()?;
+        if official::is_used(&folder.path, cx) {
+            return None;
+        }
+        let (this, path) = (cx.weak_entity(), folder.path.clone());
+        let hint = files_official::folder_hint(folder.path.display(), folder.songs);
+        let item = Item::row("official-folder", files_official::folder(), move |_, _| {
+            let label = files_official::folder_use();
+            button("use-official", label, move |_, cx| {
+                let used = official::use_it(path.clone(), cx);
+                let _ = this.update(cx, |this, cx| this.go_to(used, cx));
+            })
+        });
+        Some(item.hint(hint).words(files_official::folder_words()))
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -510,6 +550,7 @@ impl Shows for Content {
     fn entered(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.refused = None;
         self.follow(cx);
+        self.find_official(cx);
     }
 
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
@@ -554,6 +595,14 @@ impl Shows for Content {
             setting!(downloads.lyrics),
         )
         .words(text::lyrics_words());
+
+        let upgrade = Item::switch(
+            "upgrade-played",
+            text::upgrade(),
+            setting!(downloads.upgrade_played),
+        )
+        .hint(text::upgrade_hint())
+        .words(text::upgrade_words());
 
         let choice = |limit: u32| {
             let label = match limit {
@@ -616,6 +665,7 @@ impl Shows for Content {
         .words(text::clear_words());
 
         let mut downloads = Group::titled(text::group_downloads()).item(self.folder(cx));
+        downloads.items.extend(self.official(cx));
         downloads.items.extend(self.others(cx));
         vec![
             Group::new().item(used),
@@ -623,7 +673,8 @@ impl Shows for Content {
                 .item(names)
                 .item(subfolders)
                 .item(at_once)
-                .item(lyrics),
+                .item(lyrics)
+                .item(upgrade),
             Group::titled(text::cache())
                 .item(songs)
                 .item(pictures)

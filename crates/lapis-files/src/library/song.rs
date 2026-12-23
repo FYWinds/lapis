@@ -1,6 +1,8 @@
 use std::{cmp::Ordering, path::Path, sync::Arc, time::Duration};
 
-use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, FolderId, Song, SongId};
+use lapis_model::{
+    Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, FolderId, Quality, Song, SongId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -25,6 +27,8 @@ pub struct LocalSong {
     pub duration: Option<Duration>,
     /// Bits per second; zero when unknown.
     pub bitrate: u32,
+    /// What the service would call it.
+    pub quality: Quality,
     /// Loudness correction in dB, and the loudest sample; as in
     /// [`Media`](lapis_model::Media).
     pub gain: Option<f32>,

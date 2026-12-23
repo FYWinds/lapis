@@ -1,5 +1,6 @@
 //! Downloading songs and episodes into a folder.
 
+mod found;
 mod hub;
 mod job;
 mod mover;
@@ -10,6 +11,7 @@ mod transfer;
 
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, PoisonError},
 };
@@ -56,6 +58,14 @@ pub const SCHEMA: Schema = Schema {
         |file| {
             records::without_zeros(file, "download_jobs")?;
             records::without_zeros(file, "download_files")
+        },
+        |file| {
+            file.execute_batch(
+                "CREATE TABLE download_found (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );",
+            )
         },
     ],
 };
@@ -122,6 +132,9 @@ pub struct DownloadsState {
     /// By [`Downloads::hold`].
     pub held: bool,
     pub folder: PathBuf,
+    /// Music in the folder that is no download: it does not say which song it
+    /// is, or there is a better file of that. `None` before anybody has looked.
+    pub others: Option<Arc<[Arc<Path>]>>,
 }
 
 impl DownloadsState {
@@ -149,16 +162,11 @@ impl DownloadsState {
         outside.map(|file| file.id).collect()
     }
 
-    /// Every folder with files of these: the one of today, and those used
-    /// before that still have some.
-    pub fn folders(&self) -> Vec<PathBuf> {
-        let mut folders = vec![self.folder.clone()];
-        for file in self.files().iter().filter(|file| !file.missing) {
-            if !folders.iter().any(|folder| file.is_in(folder)) {
-                folders.push(file.root().to_path_buf());
-            }
-        }
-        folders
+    /// Where those are.
+    pub fn paths_elsewhere(&self) -> Vec<Arc<Path>> {
+        let files = self.files().iter();
+        let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
+        elsewhere.map(|file| file.path.clone()).collect()
     }
 }
 
@@ -173,6 +181,25 @@ pub struct Added {
     pub coming: usize,
 }
 
+/// A song that there is a file of, to have a better one of it.
+#[derive(Debug, Clone)]
+pub struct Upgrade {
+    pub item: Item,
+    /// The quality of that file.
+    pub from: Quality,
+}
+
+/// Reads from a place on, as [`AudioFile::read_at`](crate::AudioFile::read_at).
+pub type ReadAt = Box<dyn Fn(u64, &mut [u8]) -> io::Result<usize> + Send + Sync>;
+
+/// The sound of a song that somebody has already, so that it need not be loaded
+/// again if it is what the service gives.
+pub struct Loaded {
+    pub size: u64,
+    pub md5: Arc<str>,
+    pub read: ReadAt,
+}
+
 /// In bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Space {
@@ -185,6 +212,9 @@ pub struct Space {
 
 /// Loads files, a few at a time, and puts them into a folder with everything
 /// that the service's client writes into them.
+///
+/// Files that the service's client itself has put there count as downloads as
+/// well. The folder is followed for that; nothing in it is changed.
 ///
 /// All calls return at once, and what they ask for happens in the background,
 /// whether or not anybody waits for the answer. [`Downloads::watch`] tells when
@@ -215,6 +245,7 @@ impl Downloads {
             stopped: None,
             held: false,
             folder: config.settings.folder.clone(),
+            others: None,
         }));
         let (progress, tally) = (ProgressMap::default(), SharedTally::default());
         let worker = Worker::start("lapis downloads", {
@@ -313,6 +344,20 @@ impl Downloads {
     /// into the recycle bin once the new one is there.
     pub fn redo(&self, files: Vec<DownloadId>, quality: Option<Quality>) -> Answer<Vec<JobId>> {
         self.worker.ask(move |hub| hub.redo(&files, quality))
+    }
+
+    /// Loads better files of songs, if there are any. They go into the folder
+    /// like all others. Old ones that are in there go into the recycle bin once
+    /// the new ones are there; those in other places stay.
+    pub fn upgrade(&self, songs: Vec<Upgrade>, quality: Quality) -> Answer<Vec<JobId>> {
+        self.worker.ask(move |hub| hub.upgrade(songs, quality))
+    }
+
+    /// The same for one song while nobody waits for it: it is not on the list,
+    /// and only the log tells if it comes to nothing.
+    pub fn upgrade_quietly(&self, song: Upgrade, quality: Quality, loaded: Option<Loaded>) {
+        self.worker
+            .tell(move |hub| hub.upgrade_quietly(song, quality, loaded));
     }
 
     /// Takes files off the list. With `recycle` they go into the recycle bin,

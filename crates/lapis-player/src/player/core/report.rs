@@ -265,7 +265,10 @@ impl Core {
         let report = is_known.then(|| PlayReport {
             event: PlayEvent::Started,
             // The service is told of what it gave.
-            track: self.knowledge.sound_of(track),
+            track: match from_file {
+                true => track,
+                false => self.knowledge.sound_of(track),
+            },
             origin: entry.source.map_or(Origin::Roam, |source| source.origin),
             scene: self.queue.scene(entry.track),
             whole_list: entry.whole_list,

@@ -21,6 +21,7 @@ pub(super) struct Load {
     pub from: Duration,
 }
 
+#[expect(clippy::large_enum_variant, reason = "there are two at most")]
 pub(super) enum Stage {
     Opening {
         _asking: Task<()>,

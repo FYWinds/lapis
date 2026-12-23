@@ -135,6 +135,7 @@ pub use links::LinkText;
 pub use list_header::ListHeader;
 pub use logo::{Logo, LogoPaint, LogoPicture, LogoStyle, Mark};
 pub use lyric_text::{LyricFill, LyricHalo, LyricPlace, LyricStyle, LyricText, TimedWord};
+pub use marks::OnDisk;
 pub use measure::{at_most, line_width, text_width};
 pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;

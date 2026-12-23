@@ -3,7 +3,8 @@
 //! A [`Player`] goes through a [`queue::Queue`]. For each song it gets the
 //! address from the backend, or a file from the cache, and gives the audio
 //! engine something to read that loads while it plays. Files of the user's own
-//! come from [`LocalFiles`]. What comes next is loaded ahead of time, so that
+//! come from [`LocalFiles`], also for songs of the service unless that has a
+//! better one. What comes next is loaded ahead of time, so that
 //! one song follows the other without a gap.
 
 mod cache;
@@ -18,13 +19,13 @@ pub mod queue;
 mod testing;
 
 pub use cache::{CacheConfig, Listener};
-pub use fetch::Stream;
+pub use fetch::{Better, Stream};
 pub use lapis_audio::{
     ByteSource, Curve, Device, DeviceId, Equalizer, Host, Loudness, OutputError, Part,
 };
 pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{
-    Config, Fade, Heard, OnHeard, Paused, Player, Position, Setback, SetbackKind, Settings,
-    Snapshot, Timer, Window,
+    Config, Fade, Heard, OnBetter, OnHeard, Paused, Player, Position, Setback, SetbackKind,
+    Settings, Snapshot, Timer, Window,
 };

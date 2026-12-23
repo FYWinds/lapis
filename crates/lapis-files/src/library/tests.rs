@@ -411,6 +411,87 @@ fn folders_can_be_inside_each_other_and_places_left_out() {
 }
 
 #[test]
+fn some_files_of_an_excluded_place_can_be_there() {
+    let mut home = Home::new();
+    let music = home.music();
+    home.put_song("a.mp3", &named("甲"));
+    let loose = home.put_song("downloads/b.mp3", &named("乙"));
+    let taken = home.put_song("downloads/c.mp3", &named("丙"));
+    let elsewhere = home.put_song("old/d.mp3", &named("丁"));
+    let options = |files: &[&PathBuf]| LibraryOptions {
+        excluded: vec![music.join("downloads")],
+        taken: vec![elsewhere.as_path().into()],
+        loose: Some(Loose {
+            folder: music.join("downloads"),
+            files: files.iter().map(|path| path.as_path().into()).collect(),
+        }),
+        ..quiet()
+    };
+    let library = home.open(options(&[&loose]));
+    let has =
+        |titles_wanted: &'static [&str]| move |state: &LibraryState| titles(state) == titles_wanted;
+    library.until("the loose one", has(&["乙"]));
+    // Also when the folder around it is one of the library.
+    block_on(library.add_folder(&music)).unwrap();
+    let state = library.until("each of them once", has(&["乙", "甲"]));
+    assert_eq!(state.folders.len(), 1);
+    let counts = (state.folders[0].songs, state.loose.as_ref().unwrap().songs);
+    assert_eq!(counts, (1, 1));
+    let id = by_title(&state, "乙").id;
+    library.scanned();
+
+    let library = home.open(LibraryOptions {
+        loose: None,
+        ..options(&[])
+    });
+    // Nobody has looked yet.
+    assert_eq!(titles(&library.scanned()), ["乙", "甲"]);
+    library.set_options(options(&[&loose, &taken]));
+    let state = library.until("one more", has(&["丙", "乙", "甲"]));
+    assert_eq!(by_title(&state, "乙").id, id);
+    library.set_options(options(&[&taken]));
+    library.until("one less", has(&["丙", "甲"]));
+    library.set_options(LibraryOptions {
+        taken: Vec::new(),
+        excluded: Vec::new(),
+        ..options(&[])
+    });
+    library.until("all of them", has(&["丁", "丙", "乙", "甲"]));
+}
+
+#[test]
+fn the_best_file_of_a_song_is_found_by_its_number() {
+    let mut home = Home::new();
+    let music = home.music();
+    let note = note(7, "[]");
+    let tags = NewTags {
+        note: Some(&note),
+        ..named("甲")
+    };
+    home.put_song("a.mp3", &tags);
+    let bare = home.dir.path().join("bare");
+    fs::write(&bare, testing::flac(61)).unwrap();
+    let better = home.put("b.flac", b"");
+    label(&bare, &better, &tags).unwrap();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let state = library.settled();
+    let found = state.songs.of_online(SongId(7)).unwrap();
+    assert_eq!((&*found.path, found.quality), (&*better, Quality::Lossless));
+    assert!(state.songs.of_online(SongId(8)).is_none());
+    fs::remove_file(better).unwrap();
+    let state = library.scanned();
+    assert!(
+        state
+            .songs
+            .of_online(SongId(7))
+            .unwrap()
+            .path
+            .ends_with("a.mp3")
+    );
+}
+
+#[test]
 fn changes_are_followed_as_they_happen() {
     let mut home = Home::new();
     let first = home.put_song("a.mp3", &named("甲"));

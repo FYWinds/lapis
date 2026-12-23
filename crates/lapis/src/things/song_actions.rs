@@ -11,6 +11,7 @@ use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, clipboard, toast};
 
+use crate::data::own_files::blocked;
 use crate::services::services;
 use crate::shell::account::needs_account;
 use crate::shell::navigator;
@@ -45,8 +46,8 @@ impl Pick {
         }
     }
 
-    pub fn is_playable(&self) -> bool {
-        self.song.access.play == Playability::Playable
+    pub fn is_playable(&self, cx: &App) -> bool {
+        blocked(self.track, &self.song, cx).is_none()
     }
 }
 
@@ -93,7 +94,7 @@ pub fn next_words(cx: &App) -> (IconName, &'static str) {
 
 /// Puts songs before the rest of the queue, and says so.
 pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
-    let playable: Vec<_> = picks.iter().filter(|pick| pick.is_playable()).collect();
+    let playable: Vec<_> = picks.iter().filter(|pick| pick.is_playable(cx)).collect();
     let [first, rest @ ..] = &*playable else {
         return;
     };
@@ -120,7 +121,10 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
 
 /// The same with everything that is in something of this name.
 pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
-    let blocked = |it: &Candidate| matches!(it.play, Some(Playability::Blocked(_)));
+    let blocked = |it: &Candidate| {
+        let is_blocked = matches!(it.play, Some(Playability::Blocked(_)));
+        is_blocked && services(cx).engine.file_of(it.track).is_none()
+    };
     if list.iter().all(blocked) {
         return toast(cx, Toast::new(text::nothing_plays()));
     }
@@ -155,7 +159,7 @@ pub fn download_items(items: Vec<Item>, one: Option<Arc<str>>, noun: Noun, cx: &
     }
     let services = services(cx);
     let quality = services.settings.read(cx).downloads.quality;
-    let added = services.engine.downloads().add(items, quality);
+    let added = services.engine.download(items, quality);
     cx.spawn(async move |cx| {
         let added = added.await;
         cx.update(|cx| toast(cx, downloading(added, one.as_deref(), noun)));
@@ -255,7 +259,7 @@ pub fn leads(menu: Menu, song: &Song) -> Menu {
 /// Keeping and downloading songs, and where one of them leads to.
 pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let songs: Vec<_> = (picks.iter())
-        .filter(|pick| pick.is_playable() && matches!(pick.track, Track::Song(_)))
+        .filter(|pick| pick.is_playable(cx) && matches!(pick.track, Track::Song(_)))
         .map(|pick| pick.song.clone())
         .collect();
     let menu = menu.item(keep_item(picks, None, cx)).item(
@@ -283,7 +287,7 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
 
 /// The menu of one song or of several. `play` starts them.
 pub fn menu(picks: Vec<Pick>, source: Source, play: impl Fn(&mut App) + 'static, cx: &App) -> Menu {
-    let blocked = !picks.iter().any(Pick::is_playable);
+    let blocked = !picks.iter().any(|pick| pick.is_playable(cx));
     let (icon, label) = next_words(cx);
     let menu = Menu::new().item(
         MenuItem::new(common::play())

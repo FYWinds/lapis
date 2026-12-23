@@ -9,6 +9,8 @@ use std::{
 use lapis_model::Error;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::walk::SETTLE;
+
 /// Speed is that of these last seconds.
 const SPEED_OVER: Duration = Duration::from_secs(4);
 
@@ -106,6 +108,8 @@ pub(crate) struct Pace {
     pub outage: Duration,
     /// Before what came of a cancelled transfer is thrown away.
     pub regret: Duration,
+    /// How long nothing has to change in a folder before it is looked through.
+    pub settle: Duration,
 }
 
 impl Default for Pace {
@@ -114,6 +118,7 @@ impl Default for Pace {
             retry: Duration::from_millis(500),
             outage: Duration::from_secs(30),
             regret: Duration::from_secs(30),
+            settle: SETTLE,
         }
     }
 }

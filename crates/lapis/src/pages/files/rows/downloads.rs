@@ -15,7 +15,7 @@ use lapis_ui::{
 use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{name_of, shown};
-use super::{Off, bitrate, day, first_items, icon_item, named, sealed_note};
+use super::{Off, bitrate, day, first_items, icon_item, named, sealed_note, upgrade_item};
 use crate::app::outside::reveal;
 use crate::playing::now::{self, quality_name};
 use crate::services::services;
@@ -242,6 +242,11 @@ impl Kind for DownloadKind {
                     .on_select(move |_, cx| load_again(&missing, None, cx)),
             )
         };
+        let songs = files.iter().filter_map(|file| match &*file.item {
+            Item::Song(song) => Some(song),
+            Item::Cloud(_) | Item::Episode(_) => None,
+        });
+        let menu = upgrade_item(menu, songs.map(|song| (song.id, &song.title)), cx);
         let [file] = &*files else {
             return menu;
         };

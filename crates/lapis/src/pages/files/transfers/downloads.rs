@@ -78,6 +78,7 @@ pub fn download_trouble(failure: &Failure, item: &Item, folder: &Path) -> Shared
         FailureKind::NoFolder => text::no_folder().into(),
         FailureKind::InUse => text::in_use().into(),
         FailureKind::Disk => text::disk_failed(disk_of(folder)).into(),
+        FailureKind::NotBetter => text::not_better().into(),
     }
 }
 

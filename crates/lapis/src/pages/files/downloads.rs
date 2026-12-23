@@ -23,7 +23,8 @@ use super::list::DOWNLOADED;
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
-use super::{Meter, PlaceButton, disk_of, download_folder, name_of, shown};
+use super::upgrade::upgrade_downloads;
+use super::{Meter, PlaceButton, disk_of, download_folder, name_of, shown, upgrade_button};
 use crate::app::outside::open_folder;
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
@@ -368,7 +369,8 @@ impl Downloads {
                     this.list().update(cx, SongList::toggle_picking);
                 }))
                 .disabled(is_empty),
-            );
+            )
+            .action(upgrade_button(upgrade_downloads).disabled(is_empty));
         match self.meter(window, cx) {
             Some(meter) => header.aside(meter),
             None => header,

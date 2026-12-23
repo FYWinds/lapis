@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use lapis_model::{FileId, FolderId, Origin};
+use lapis_model::{FileId, FolderId, Origin, SongId};
 use lapis_store::Opened;
 
 use super::song::{FileState, LocalSong, in_album};
@@ -19,6 +19,9 @@ pub struct LibraryState {
     /// Whether they were lost, or are not kept.
     pub opened: Opened,
     pub folders: Arc<[Folder]>,
+    /// The files of [`LibraryOptions::loose`](super::LibraryOptions::loose), if
+    /// there are any.
+    pub loose: Option<Folder>,
     pub songs: Arc<Songs>,
     pub scan: Option<Scan>,
 }
@@ -55,6 +58,9 @@ pub struct Songs {
     all: Vec<Arc<LocalSong>>,
     unplayable: Vec<Arc<LocalSong>>,
     away: Vec<Arc<LocalSong>>,
+    /// The best file there is of each song of the catalogue: where it is among
+    /// all.
+    online: HashMap<SongId, usize>,
     albums: Arc<[Group]>,
     artists: Arc<[Group]>,
 }
@@ -69,6 +75,7 @@ impl Songs {
         Self {
             albums: albums(&all),
             artists: artists(&all),
+            online: online(&all),
             all,
             unplayable,
             away,
@@ -91,6 +98,12 @@ impl Songs {
             let at = songs.binary_search_by_key(&id, |song| song.id).ok()?;
             songs.get(at)
         })
+    }
+
+    /// A file that is there of a song of the catalogue. Can be asked for every
+    /// row of a long list.
+    pub fn of_online(&self, id: SongId) -> Option<&Arc<LocalSong>> {
+        self.all.get(*self.online.get(&id)?)
     }
 
     pub fn of_folder(&self, folder: FolderId) -> Vec<Arc<LocalSong>> {
@@ -127,6 +140,24 @@ impl Songs {
     pub fn artists(&self) -> Arc<[Group]> {
         self.artists.clone()
     }
+}
+
+fn online(songs: &[Arc<LocalSong>]) -> HashMap<SongId, usize> {
+    let mut online: HashMap<SongId, usize> = HashMap::new();
+    for (at, song) in songs.iter().enumerate() {
+        let Some(known) = song.online.song().filter(|_| song.state == FileState::Here) else {
+            continue;
+        };
+        online
+            .entry(known.id)
+            .and_modify(|best| {
+                if song.quality > songs[*best].quality {
+                    *best = at;
+                }
+            })
+            .or_insert(at);
+    }
+    online
 }
 
 /// An album or an artist, with the songs of it that are here.

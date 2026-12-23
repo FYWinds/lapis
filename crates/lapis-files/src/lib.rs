@@ -1,7 +1,8 @@
 //! Music files on this computer.
 //!
 //! - [`Library`] has the songs in the folders that the user chose.
-//! - [`Downloads`] loads songs and episodes into a folder of its own.
+//! - [`Downloads`] loads songs and episodes into a folder of its own, which may
+//!   be the one of the service's client; see [`official_folder`].
 //! - [`Uploads`] puts files into the cloud drive of an account.
 //! - [`Meter`] finds out how loud the files are.
 //! - [`AudioFile`] reads the sound of any of them from any place on, also when
@@ -24,34 +25,37 @@ mod library;
 mod loudness;
 mod ncm;
 mod note;
+mod official;
 mod paths;
 mod queue;
 mod records;
 mod signal;
-mod stamp;
 mod tags;
 #[cfg(test)]
 mod testing;
 mod text;
 mod transfers;
 mod uploads;
+mod walk;
 mod worker;
 
 pub use beside::parse_lyrics;
 pub use download::{
     Added, DownloadId, DownloadSettings, Downloaded, Downloads, DownloadsConfig, DownloadsState,
-    FailureKind, Item, Job, JobId, JobState, MoveState, Moving, Pictures,
-    SCHEMA as DOWNLOADS_SCHEMA, Space, check_folder, name_of,
+    FailureKind, Item, Job, JobId, JobState, Loaded, MoveState, Moving, Pictures, ReadAt,
+    SCHEMA as DOWNLOADS_SCHEMA, Space, Upgrade, check_folder, name_of,
 };
 /// Tells when the state of one of them is another one.
 pub use lapis_disk::Watch;
 pub use library::{
     CuePart, FileState, Folder, Group, Library, LibraryOptions, LibraryState, LocalSong,
-    LocalSound, MatchedBy, Online, OnlineSong, SCHEMA as LIBRARY_SCHEMA, Scan, Songs, find_groups,
+    LocalSound, Loose, MatchedBy, Online, OnlineSong, SCHEMA as LIBRARY_SCHEMA, Scan, Songs,
+    find_groups,
 };
 pub use loudness::{Known, Meter, SCHEMA as LOUDNESS_SCHEMA};
 pub use ncm::{AudioFile, AudioReader, NcmFile};
 pub use note::{Note, NoteKind, NotedSong};
+pub use official::{OfficialFolder, official_folder};
 pub use tags::{FileInfo, Format, Problem, Tags, cover, read};
 pub use transfers::{Failure, Progress, TransferState};
 pub use uploads::{

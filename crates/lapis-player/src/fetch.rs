@@ -2,7 +2,9 @@
 
 use std::{
     collections::VecDeque,
+    io,
     sync::{Arc, Mutex, PoisonError},
+    task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
 
@@ -18,7 +20,7 @@ use crate::{
     cache::{Asked, Cache, Entry, Hit, Meta, length},
     clock::Clock,
     data::Data,
-    download::{Download, Loader, storage},
+    download::{Download, Loader, storage, unless},
 };
 
 /// How many answers are remembered.
@@ -34,6 +36,8 @@ const LIKELY: Loudness = Loudness {
 /// Far more than any song or episode has, in bytes. A larger size is a mistake
 /// of the service, and must not fill up the disk.
 const LARGEST: u64 = 2 << 30;
+/// How long a better quality may take to come up when there is a file to play.
+const PATIENCE: Duration = Duration::from_secs(4);
 
 /// The latest answers of the service, for as long as their addresses work.
 #[derive(Default)]
@@ -118,6 +122,45 @@ pub(crate) struct Sound {
     pub source: Arc<dyn ByteSource>,
     pub part: Part,
     pub kind: Kind,
+    /// As the service gives it.
+    md5: Option<Arc<str>>,
+    /// The quality of the file on this machine, if this one is better.
+    pub over: Option<Quality>,
+}
+
+/// A song that plays in a better quality than the file on this machine has. All
+/// of it is there.
+pub struct Better {
+    pub track: Track,
+    /// The quality of that file.
+    pub file: Quality,
+    /// The one it plays in.
+    pub quality: Quality,
+    pub size: u64,
+    pub md5: Option<Arc<str>>,
+    source: Arc<dyn ByteSource>,
+}
+
+impl Better {
+    pub(crate) fn new(track: Track, file: Quality, sound: &Sound) -> Self {
+        Self {
+            track,
+            file,
+            quality: sound.stream.quality,
+            size: sound.size,
+            md5: sound.md5.clone(),
+            source: sound.source.clone(),
+        }
+    }
+
+    /// Reads what there is from a place on. Waits for the disk.
+    pub fn read_at(&self, at: u64, buffer: &mut [u8]) -> io::Result<usize> {
+        let mut cx = Context::from_waker(Waker::noop());
+        match self.source.poll_read_at(&mut cx, at, buffer) {
+            Poll::Ready(result) => result,
+            Poll::Pending => Err(io::ErrorKind::WouldBlock.into()),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -128,11 +171,23 @@ pub(crate) enum Kind {
     File(Option<Track>),
 }
 
-/// A file that turned out not to play.
+/// What turned out not to play.
 pub(crate) enum Bad {
     Cached(Arc<Entry>),
     /// The user's, so it stays, but is of no use for now.
-    Downloaded(Track),
+    File,
+    /// What the service gives.
+    Online,
+}
+
+/// What is to be played.
+pub(crate) struct Order {
+    /// The service may know its sound under another number.
+    pub track: Track,
+    pub question: Question,
+    /// The quality from which on a file on this machine will do; `None` for any.
+    pub worth: Option<Quality>,
+    pub duration: Option<Duration>,
 }
 
 impl Sound {
@@ -150,6 +205,8 @@ impl Sound {
             measuring: None,
             source: Arc::new(hit.source),
             part: Part::default(),
+            md5: Some(meta.md5.clone()),
+            over: None,
             kind: Kind::Cached(hit.entry),
         }
     }
@@ -171,6 +228,8 @@ impl Sound {
             source: file.source,
             part: file.part,
             kind: Kind::File(known),
+            md5: None,
+            over: None,
         }
     }
 
@@ -212,51 +271,75 @@ impl Fetcher {
         Ok(Sound::local(file, known))
     }
 
-    async fn downloaded(&self, track: Track) -> Option<Sound> {
+    /// The file of a track of the service.
+    async fn on_this_machine(&self, track: Track) -> Option<Sound> {
         let files = self.files.clone()?;
-        if !files.has_download(track) {
+        if !files.has_file(track) {
             return None;
         }
-        match unblock(move || files.open_download(track)).await {
+        match unblock(move || files.open_file(track)).await {
             Ok(file) => Some(Sound::local(file, Some(track))),
             Err(error) => {
-                log::warn!("a downloaded file does not open: {error}");
+                log::warn!("a file of a song does not open: {error}");
                 None
             }
         }
     }
 
     /// Finds the sound of a track. With a loader, that has to run for it to be
-    /// there. `duration` is that of the track if it is known, and `bad` a file
-    /// that turned out not to play.
-    pub async fn open(
+    /// there. `bad` is what turned out not to play.
+    pub async fn open(&self, order: Order, bad: Option<Bad>) -> Result<(Sound, Option<Loader>)> {
+        if let Track::File(id) = order.track {
+            return Ok((self.file(id).await?, None));
+        }
+        let file = match bad {
+            Some(Bad::File) => None,
+            _ => self.on_this_machine(order.track).await,
+        };
+        if let Some(Bad::Cached(entry)) = bad {
+            self.disk(move |cache| {
+                cache.remove(&entry);
+                None
+            })
+            .await;
+        } else if matches!(bad, Some(Bad::Online))
+            && let Some(file) = file
+        {
+            return Ok((file, None));
+        }
+        let Some(file) = file else {
+            return self.online(order.question, order.duration).await;
+        };
+        let quality = file.stream.quality;
+        // Episodes are for listening once: whatever there is will do.
+        let is_song = matches!(order.track, Track::Song(_));
+        if !is_song || order.worth.is_none_or(|worth| quality >= worth) {
+            return Ok((file, None));
+        }
+        let online = self.online(order.question, order.duration);
+        match unless(self.clock.sleep(PATIENCE), online).await {
+            Some(Ok((mut sound, loader)))
+                if sound.stream.quality > quality && sound.stream.trial.is_none() =>
+            {
+                sound.over = Some(quality);
+                return Ok((sound, loader));
+            }
+            Some(Ok(_)) => {}
+            Some(Err(error)) => log::info!("the file of a song has to do: {error}"),
+            None => log::info!("the file of a song has to do: no answer came in time"),
+        }
+        Ok((file, None))
+    }
+
+    /// Finds the sound of a track of the service, in the cache or there.
+    async fn online(
         &self,
         question: Question,
         duration: Option<Duration>,
-        bad: Option<Bad>,
     ) -> Result<(Sound, Option<Loader>)> {
         let now = self.clock.wall();
         let Question { request, by } = question;
         let MediaRequest { track, quality, .. } = request;
-        let mut spoilt = false;
-        match bad {
-            Some(Bad::Cached(entry)) => {
-                self.disk(move |cache| {
-                    cache.remove(&entry);
-                    None
-                })
-                .await;
-            }
-            Some(Bad::Downloaded(bad)) => spoilt = bad == track,
-            None => {}
-        }
-        if let Track::File(id) = track {
-            return Ok((self.file(id).await?, None));
-        }
-        if !spoilt && let Some(sound) = self.downloaded(track).await {
-            return Ok((sound, None));
-        }
-
         let media = match self.recent.get(&question, self.clock.now()) {
             Some(media) => media,
             None => {
@@ -309,6 +392,8 @@ impl Fetcher {
             source: download.clone(),
             part: Part::default(),
             kind: Kind::Download(download.clone()),
+            md5: media.md5.clone(),
+            over: None,
         };
         let plays = match media.trial {
             Some(trial) => trial.end.checked_sub(trial.start),

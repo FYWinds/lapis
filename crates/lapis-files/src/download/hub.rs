@@ -1,10 +1,10 @@
 //! The list of downloads, on a thread of its own.
 
 use std::{
-    cell::{RefCell, RefMut},
-    collections::{HashMap, HashSet},
+    cell::{Cell, RefCell, RefMut},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::{Rc, Weak},
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
@@ -13,12 +13,15 @@ use std::{
 use async_executor::LocalExecutor;
 use async_io::Timer;
 use blocking::unblock;
+use lapis_disk::Signal;
 use lapis_model::{Album, AlbumId, Download, Error, Quality, Track};
 use lapis_store::{Database, Opened, rusqlite};
+use notify::RecommendedWatcher;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Added, DownloadSettings, DownloadsConfig, DownloadsState,
+    Added, DownloadSettings, DownloadsConfig, DownloadsState, Loaded, Upgrade,
+    found::{FOUND, Found},
     job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState},
     mover::{self, MoveState, Mover, SharedTally},
     transfer::{self, Parts},
@@ -33,7 +36,7 @@ use crate::{
 };
 
 const JOBS: &str = "download_jobs";
-const FILES: &str = "download_files";
+pub(super) const FILES: &str = "download_files";
 
 /// Written down this often in the middle of a file, in bytes: what comes after
 /// is loaded again if the power fails.
@@ -57,6 +60,12 @@ pub(super) struct Wanted {
     pub last_step: Option<Downloaded>,
     /// The file that this one is to take the place of.
     pub replaces: Option<DownloadId>,
+    /// It is of no use unless it is better than this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub above: Option<Quality>,
+    /// The user did not ask for it and is not told of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 impl Wanted {
@@ -69,6 +78,8 @@ impl Wanted {
             done: 0,
             last_step: None,
             replaces,
+            above: None,
+            quiet: false,
         }
     }
 }
@@ -77,6 +88,8 @@ impl Wanted {
 pub(super) struct Now {
     /// Where to get it from, and since when that is known.
     pub address: Option<(Download, Instant)>,
+    /// What somebody else has of it.
+    pub loaded: Option<Loaded>,
     /// All of it is here and it gets its final form. That is not interrupted.
     pub finishing: bool,
     pub cancelled: bool,
@@ -133,7 +146,10 @@ impl Files {
             let mut places = HashMap::with_capacity(self.list.len());
             for (at, file) in self.list.iter().enumerate() {
                 if !file.missing {
-                    places.entry(file.item.track()).or_insert(at);
+                    let place = places.entry(file.item.track()).or_insert(at);
+                    if file.quality > self.list[*place].quality {
+                        *place = at;
+                    }
                 }
             }
             Shelf {
@@ -149,6 +165,13 @@ pub(super) struct Lists {
     pub queue: Queue<Wanted>,
     pub files: Files,
     pub mover: Option<Mover>,
+    /// What else is in the folder.
+    pub found: BTreeMap<u64, Found>,
+    pub others: Option<Arc<[Arc<Path>]>>,
+    /// The folder that was looked through.
+    pub looked: Option<PathBuf>,
+    /// Songs that no better file is to be had of today.
+    vain: HashSet<Track>,
     /// Taken off the list, to be put back.
     removed: HashMap<DownloadId, Arc<Downloaded>>,
     pub albums: HashMap<AlbumId, Rc<Album>>,
@@ -156,7 +179,7 @@ pub(super) struct Lists {
 }
 
 impl Lists {
-    fn sort_files(&mut self) {
+    pub fn sort_files(&mut self) {
         let files = self.files.edit();
         files.sort_by_key(|file| (file.finished_at, file.id));
     }
@@ -171,11 +194,20 @@ pub(super) struct Hub {
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
     pub tally: SharedTally,
+    /// Something changed in the folder.
+    pub stirred: Arc<Signal>,
+    /// Nobody else is at it, so it need not be left alone for a while.
+    pub hurry: Cell<bool>,
+    pub watching: RefCell<Option<(PathBuf, RecommendedWatcher)>>,
     executor: Weak<LocalExecutor<'static>>,
 }
 
-fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<(Records, Records)> {
-    Ok((records::all(file, JOBS)?, records::all(file, FILES)?))
+fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<[Records; 3]> {
+    Ok([
+        records::all(file, JOBS)?,
+        records::all(file, FILES)?,
+        records::all(file, FOUND)?,
+    ])
 }
 
 impl worker::Hub for Hub {
@@ -190,7 +222,7 @@ impl worker::Hub for Hub {
     async fn open(self: &Rc<Self>) {
         self.load().await;
         self.show();
-        self.spawn(Self::check_files);
+        self.spawn(Self::follow_folder);
     }
 
     async fn write_all(self: &Rc<Self>) {
@@ -198,6 +230,11 @@ impl worker::Hub for Hub {
         self.save(&all);
         let files = self.lists().files.list.clone();
         self.save_files(&files);
+        let found = {
+            let lists = self.lists();
+            records::texts(lists.found.iter().map(|(id, found)| (*id, found)))
+        };
+        drop(records::save(&self.config.database, FOUND, found));
         let opened = self.config.database.opened().await.ok();
         self.lists().opened = opened;
         self.show();
@@ -228,6 +265,10 @@ impl Hub {
             queue: Queue::new(config.settings.at_once),
             files: Files::default(),
             mover: None,
+            found: BTreeMap::new(),
+            others: None,
+            looked: None,
+            vain: HashSet::new(),
             removed: HashMap::new(),
             albums: HashMap::new(),
             opened: None,
@@ -240,6 +281,9 @@ impl Hub {
             shown,
             progress,
             tally,
+            stirred: Arc::default(),
+            hurry: Cell::new(false),
+            watching: RefCell::new(None),
             executor: Rc::downgrade(executor),
         })
     }
@@ -256,7 +300,7 @@ impl Hub {
 
     async fn load(self: &Rc<Self>) {
         let (loaded, opened) = records::load(&self.config.database, load).await;
-        let (jobs, files) = loaded.unwrap_or_default();
+        let [jobs, files, found] = loaded.unwrap_or_default();
         let jobs = jobs.into_iter();
         let jobs = jobs.filter_map(|(id, record)| Some((id, records::parse(id, &record)?)));
         let jobs: Vec<(u64, queue::Row<Wanted>)> = jobs.collect();
@@ -285,6 +329,12 @@ impl Hub {
             // It was not brought to an end.
             lists.mover = is_moving.then(|| Mover::resting(MoveState::Paused));
             files.iter().for_each(|file| lists.queue.saw(file.id.0));
+            for (id, record) in found {
+                lists.queue.saw(id);
+                if let Some(found) = records::parse(id, &record) {
+                    lists.found.insert(id, found);
+                }
+            }
             lists.files.edit().extend(files.into_iter().map(Arc::new));
             lists.sort_files();
             for ((id, mut row), done) in jobs.into_iter().zip(done) {
@@ -299,6 +349,32 @@ impl Hub {
         }
         for (id, replaces, file) in finished {
             self.keep(id, replaces, file);
+        }
+        // Nobody waits for those: they are begun again when the song is played.
+        let quiet = self.lists().queue.which(None, |_| true);
+        let quiet = quiet.into_iter().filter(|id| self.is_quiet(*id)).collect();
+        self.give_up_quietly(quiet);
+    }
+
+    fn is_quiet(&self, id: JobId) -> bool {
+        let mut lists = self.lists();
+        let entry = lists.queue.entry(id);
+        entry.is_some_and(|entry| entry.row.what.quiet)
+    }
+
+    /// Takes those off the list, and nobody can take that back.
+    fn give_up_quietly(self: &Rc<Self>, ids: Vec<JobId>) {
+        if ids.is_empty() {
+            return;
+        }
+        let gone = self.lists().queue.cancel(&ids);
+        let numbers = gone.iter().map(|id| id.0).collect();
+        drop(records::forget(&self.config.database, JOBS, numbers));
+        let parts = self.give_up(&gone);
+        if !parts.is_empty() {
+            self.spawn(async move |_| {
+                unblock(move || parts.iter().for_each(Parts::discard)).await;
+            });
         }
     }
 
@@ -318,11 +394,12 @@ impl Hub {
     pub fn show(&self) {
         let mut lists = self.lists();
         lists.queue.sort();
-        let entries = &lists.queue.entries;
-        let progress = entries.iter().map(|entry| (entry.id, entry.progress()));
+        let entries = lists.queue.entries.iter();
+        let entries = entries.filter(|entry| !entry.row.what.quiet);
+        let progress = entries.clone().map(|entry| (entry.id, entry.progress()));
         let progress = progress.collect();
         *self.progress.lock().unwrap_or_else(PoisonError::into_inner) = progress;
-        let jobs = entries.iter().map(|entry| {
+        let jobs = entries.map(|entry| {
             Arc::new(Job {
                 id: entry.id,
                 item: entry.row.what.item.clone(),
@@ -342,6 +419,7 @@ impl Hub {
             stopped: lists.queue.stopped.clone(),
             held: lists.queue.held,
             folder: self.settings.borrow().folder.clone(),
+            others: lists.others.clone(),
         });
     }
 
@@ -356,8 +434,10 @@ impl Hub {
         entry.row.what.done += bytes;
         entry.arrived(bytes);
         let now = entry.progress();
-        let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
-        progress.insert(id, now);
+        if !entry.row.what.quiet {
+            let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+            progress.insert(id, now);
+        }
         before / CHECKPOINT != now.done / CHECKPOINT
     }
 
@@ -402,6 +482,16 @@ impl Hub {
                 drop(lists);
                 self.keep(id, replaces, file);
             }
+            Err(failure) if entry.row.what.quiet => {
+                let (kind, detail) = (failure.kind, &failure.detail);
+                log::warn!("a song stays in the quality it has: {kind:?}: {detail}");
+                let track = entry.row.what.item.track();
+                if kind != FailureKind::Network {
+                    lists.vain.insert(track);
+                }
+                drop(lists);
+                self.give_up_quietly(vec![id]);
+            }
             Err(failure) => {
                 log::warn!("a download failed: {:?}: {}", failure.kind, failure.detail);
                 let is_outage = lists.queue.fail(id, failure);
@@ -426,6 +516,7 @@ impl Hub {
     fn keep(self: &Rc<Self>, id: JobId, replaces: Option<DownloadId>, file: Downloaded) {
         let new = file.id;
         let written = records::text(new.0, &file);
+        let kept = file.clone();
         {
             let mut lists = self.lists();
             lists.queue.entries.retain(|entry| entry.id != id);
@@ -446,6 +537,7 @@ impl Hub {
             records::delete(&change, JOBS, id.0)?;
             change.commit()
         }));
+        self.set_aside_twins(&kept);
         self.take_along(new);
     }
 
@@ -486,6 +578,8 @@ impl Hub {
 
     pub fn add(self: &Rc<Self>, items: Vec<Item>, quality: Quality) -> Added {
         let mut added = Added::default();
+        self.bring_back(&items.iter().map(Item::track).collect());
+        self.speak_of(items.iter().map(Item::key).collect());
         let mut again = Vec::new();
         {
             let mut lists = self.lists();
@@ -529,6 +623,69 @@ impl Hub {
         }
         added.jobs.append(&mut again);
         added
+    }
+
+    /// The user asked for something that may be on its way without them knowing.
+    fn speak_of(&self, items: HashSet<(Track, bool)>) {
+        for entry in &mut self.lists().queue.entries {
+            if items.contains(&entry.row.what.item.key()) {
+                entry.row.what.quiet = false;
+            }
+        }
+    }
+
+    pub fn upgrade(self: &Rc<Self>, songs: Vec<Upgrade>, quality: Quality) -> Vec<JobId> {
+        self.speak_of(songs.iter().map(|song| song.item.key()).collect());
+        self.queue_upgrades(songs, quality, None)
+    }
+
+    pub fn upgrade_quietly(
+        self: &Rc<Self>,
+        song: Upgrade,
+        quality: Quality,
+        loaded: Option<Loaded>,
+    ) {
+        if !self.lists().vain.contains(&song.item.track()) {
+            self.queue_upgrades(vec![song], quality, Some(loaded));
+        }
+    }
+
+    /// Quietly with what there is of it, if anything.
+    fn queue_upgrades(
+        self: &Rc<Self>,
+        songs: Vec<Upgrade>,
+        quality: Quality,
+        mut quiet: Option<Option<Loaded>>,
+    ) -> Vec<JobId> {
+        let mut jobs = Vec::new();
+        {
+            let mut lists = self.lists();
+            let lists = &mut *lists;
+            let entries = lists.queue.entries.iter();
+            let mut coming: HashSet<_> = entries.map(|entry| entry.row.what.item.key()).collect();
+            let shelf = lists.files.shown();
+            for Upgrade { item, from } in songs {
+                let place = shelf.places.get(&item.track());
+                let old = place.map(|at| &shelf.files[*at]);
+                let above = old.map_or(from, |old| old.quality);
+                if above >= quality || !coming.insert(item.key()) {
+                    continue;
+                }
+                let wanted = Wanted {
+                    above: Some(above),
+                    quiet: quiet.is_some(),
+                    ..Wanted::new(Arc::new(item.plain()), quality, old.map(|old| old.id))
+                };
+                let id = lists.queue.add(wanted, 0, JobState::Waiting);
+                if let Some(entry) = lists.queue.entry(id) {
+                    entry.now.loaded = quiet.take().flatten();
+                }
+                jobs.push(id);
+            }
+        }
+        self.save(&jobs);
+        self.pump();
+        jobs
     }
 
     pub fn redo(self: &Rc<Self>, files: &[DownloadId], quality: Option<Quality>) -> Vec<JobId> {
@@ -678,6 +835,7 @@ impl Hub {
         let folder = settings.folder.clone();
         let old = self.settings.replace(settings);
         if old.folder != folder {
+            self.look_now();
             self.lists().queue.stopped = None;
             // They begin again in the new one, with what has come so far.
             self.stop_busy(None, &JobState::Waiting);
@@ -694,23 +852,35 @@ impl Hub {
         let there = unblock(move || {
             let there = files.into_iter().map(|file| {
                 let is_there = file.path.is_file();
-                (file.id, (file.path.clone(), is_there))
+                let is_away = !is_there && !file.root().is_dir();
+                (file.id, (file.path.clone(), is_there, is_away))
             });
             there.collect::<HashMap<_, _>>()
         });
         let there = there.await;
-        let mut changed = false;
+        let (mut changed, mut lost) = (false, Vec::new());
         for file in self.lists().files.edit() {
             // It may have been moved meanwhile.
-            let there = there.get(&file.id).filter(|(path, _)| *path == file.path);
-            let Some((_, is_there)) = there else {
+            let there = there.get(&file.id);
+            let there = there.filter(|(path, ..)| *path == file.path);
+            let Some((_, is_there, is_away)) = there else {
                 continue;
             };
             let missing = !is_there;
+            if missing && !is_away && file.is_found() && file.moving.is_none() {
+                lost.push(file.id);
+            }
             if file.missing != missing {
                 Arc::make_mut(file).missing = missing;
                 changed = true;
             }
+        }
+        if !lost.is_empty() {
+            let numbers = lost.iter().map(|id| id.0).collect();
+            drop(records::forget(&self.config.database, FILES, numbers));
+            let mut lists = self.lists();
+            let files = lists.files.edit();
+            files.retain(|file| !lost.contains(&file.id));
         }
         if changed {
             self.show();
@@ -735,12 +905,14 @@ impl Hub {
         };
         let numbers = removed.iter().map(|file| file.id.0).collect();
         drop(records::forget(&self.config.database, FILES, numbers));
+        self.hide(&removed);
         self.show();
         if !recycle {
             return Vec::new();
         }
         let files = all_files(&removed);
         let kept = of_songs(unblock(move || paths::recycle(files)).await);
+        self.unhide(&removed);
         self.put_back(kept.iter().map(|(id, _)| *id));
         kept
     }
@@ -761,11 +933,14 @@ impl Hub {
     fn put_back(&self, ids: impl Iterator<Item = DownloadId>) {
         let back: Vec<_> = {
             let mut lists = self.lists();
-            let back: Vec<_> = ids.filter_map(|id| lists.removed.remove(&id)).collect();
+            ids.filter_map(|id| lists.removed.remove(&id)).collect()
+        };
+        self.unhide(&back);
+        {
+            let mut lists = self.lists();
             lists.files.edit().extend(back.iter().cloned());
             lists.sort_files();
-            back
-        };
+        }
         self.save_files(&back);
         self.show();
     }

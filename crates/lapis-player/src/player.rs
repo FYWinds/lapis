@@ -24,7 +24,7 @@ use lapis_model::{
 
 use self::core::{Core, Reporter};
 use crate::{
-    CacheConfig, Listener, LocalFiles, Stream,
+    Better, CacheConfig, Listener, LocalFiles, Stream,
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
@@ -34,6 +34,10 @@ use crate::{
 /// Told about everything that was heard, once it is over or the account
 /// changes. Is called by whoever makes that happen, and has to return at once.
 pub type OnHeard = Box<dyn Fn(Heard) + Send + Sync>;
+
+/// Told once all of a song is there that plays in a better quality than the file
+/// on this machine has. Has to return at once.
+pub type OnBetter = Box<dyn Fn(Better) + Send + Sync>;
 
 /// Something that was heard, whether or not the service is told of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +77,7 @@ pub struct Config {
     /// Without it, a [`Track::File`] does not play, and what was downloaded is
     /// loaded again.
     pub files: Option<Arc<dyn LocalFiles>>,
+    pub on_better: Option<OnBetter>,
     /// For statistics that are kept on this machine.
     pub on_heard: Option<OnHeard>,
     pub queue: Paused,
@@ -257,6 +262,7 @@ pub struct Player {
 struct Shared {
     core: Mutex<Core>,
     on_heard: Option<OnHeard>,
+    on_better: Option<OnBetter>,
     signal: Signal,
 }
 
@@ -267,11 +273,20 @@ impl Shared {
 
     /// Does something and tells everybody if that made a difference.
     fn update<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
-        let (result, changed, heard) = {
+        let (result, changed, heard, better) = {
             let mut core = self.core();
             let result = work(&mut core);
-            (result, core.settle(), core.reporter.take_heard())
+            let changed = core.settle();
+            (
+                result,
+                changed,
+                core.reporter.take_heard(),
+                core.take_better(),
+            )
         };
+        if let Some(on_better) = &self.on_better {
+            better.into_iter().for_each(on_better);
+        }
         if let Some(on_heard) = &self.on_heard {
             heard.into_iter().for_each(on_heard);
         }
@@ -347,6 +362,7 @@ impl Player {
                 Reporter::new(clock.clone(), reports, unreported),
             )),
             on_heard: config.on_heard,
+            on_better: config.on_better,
             signal: Signal::new(),
         });
 
@@ -492,10 +508,10 @@ impl Player {
         self.shared.update(|core| core.learn(files));
     }
 
-    /// To be called when something was downloaded, or a download is gone: that
+    /// To be called when there are other files on this machine than before: that
     /// decides about songs the service does not give.
-    pub fn downloads_changed(&self) {
-        self.shared.update(Core::downloads_changed);
+    pub fn files_changed(&self) {
+        self.shared.update(Core::files_changed);
     }
 
     /// Where a track starts from now on, for episodes that were not heard to

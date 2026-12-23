@@ -1,25 +1,31 @@
 //! Dialogs about files: whether to take them off a list, what one of them is,
 //! and which song it is.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, Global, IntoElement, Render, SharedString,
-    Window, div, prelude::*, px,
+    Task, Window, div, prelude::*, px, relative,
 };
 use gpui_base::SelectableText;
-use lapis_files::LocalSong;
+use lapis_files::{LocalSong, OfficialFolder};
+use lapis_model::{Error, Quality, SongId};
 use lapis_ui::format::size;
-use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconName};
+use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconName, ProgressBar};
 
 use super::download_folder::{self, Choice};
 use super::matching::Matching;
-use super::shown;
+use super::upgrade::{self, Plan};
+use super::{official, shown};
 use crate::app::outside::reveal;
+use crate::playing::now::quality_name;
+use crate::services::services;
+use crate::settings;
 use crate::shell::navigator;
-use crate::text::{common, files, files_downloads};
+use crate::text::{common, files, files_downloads, files_official, files_upgrade as upgrade_text};
+use crate::words;
 
 type Then = Rc<dyn Fn(bool, &mut App)>;
 
@@ -50,11 +56,23 @@ enum Which {
     Removal(Removal),
     Facts(Facts),
     Folder(Choice),
+    Upgrade(Upgrading),
+    /// Whether to go on in the folder of the service's own client.
+    Official(OfficialFolder),
+}
+
+/// How far looking for better files is.
+#[derive(Clone)]
+enum Upgrading {
+    Looks { done: usize, all: usize },
+    Found(Plan),
+    Failed(Error),
 }
 
 struct FileDialogs {
     which: Option<Which>,
     is_open: bool,
+    looking: Task<()>,
     matching: Option<Entity<Matching>>,
 }
 
@@ -69,6 +87,7 @@ fn dialogs(cx: &mut App) -> Entity<FileDialogs> {
     let dialogs = cx.new(|_| FileDialogs {
         which: None,
         is_open: false,
+        looking: Task::ready(()),
         matching: None,
     });
     cx.set_global(Installed(dialogs.clone()));
@@ -101,6 +120,33 @@ pub fn take_along(choice: Choice, cx: &mut App) {
     open(Which::Folder(choice), cx);
 }
 
+/// Looks for better files of these, and asks whether to have them.
+pub fn upgrade(files: Vec<(SongId, Quality)>, cx: &mut App) {
+    let all = files.len();
+    open(Which::Upgrade(Upgrading::Looks { done: 0, all }), cx);
+    let dialogs = dialogs(cx);
+    let set = move |to: Upgrading, cx: &mut App| {
+        dialogs.update(cx, |this, cx| {
+            this.which = Some(Which::Upgrade(to));
+            cx.notify();
+        });
+    };
+    let looking = cx.spawn(async move |cx| {
+        let tell = |done, cx: &mut App| set(Upgrading::Looks { done, all }, cx);
+        let found = upgrade::look(files, tell, cx).await;
+        cx.update(|cx| {
+            let found = found.map_or_else(Upgrading::Failed, Upgrading::Found);
+            set(found, cx);
+        });
+    });
+    self::dialogs(cx).update(cx, |this, _| this.looking = looking);
+}
+
+/// Asks whether to use the folder of the service's own client.
+pub fn ask_for_official(folder: OfficialFolder, cx: &mut App) {
+    open(Which::Official(folder), cx);
+}
+
 /// Asks which song of the catalogue a file is.
 pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
     navigator::in_window(cx, move |window, cx| {
@@ -115,6 +161,10 @@ pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
 impl FileDialogs {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.is_open = false;
+        self.looking = Task::ready(());
+        if let Some(Which::Official(_)) = self.which {
+            official::was_asked(cx);
+        }
         cx.notify();
     }
 
@@ -206,21 +256,90 @@ impl FileDialogs {
         )
     }
 
-    fn folder(&self, choice: &Choice, cx: &mut Context<Self>) -> Dialog {
+    fn upgrading(&self, state: &Upgrading, cx: &mut Context<Self>) -> Dialog {
+        let dialog = Dialog::new("upgrade-all", self.is_open)
+            .title(upgrade_text::title())
+            .width(px(440.));
+        let settings = settings::now(cx);
+        let quality = quality_name(settings.downloads.quality);
         let theme = cx.theme();
-        let icon = Icon::new(IconName::Folder)
-            .size(px(16.))
-            .color(theme.text_secondary);
-        let place = div()
-            .px(px(12.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(theme.radius_md)
-            .bg(theme.ink(0.05))
-            .child(icon)
-            .child(div().min_w_0().child(shown(&choice.folder)));
+        let about = |text: SharedString| {
+            div()
+                .text_size(theme.text_small)
+                .text_color(theme.text_secondary)
+                .line_height(relative(1.6))
+                .child(text)
+        };
+        let leave = |label: &'static str| {
+            Button::new("upgrade-no", label).on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+        };
+        match state {
+            Upgrading::Looks { done, all } => {
+                let part = *done as f32 / (*all).max(1) as f32;
+                dialog
+                    .child(upgrade_text::looking(done, all))
+                    .child(ProgressBar::new("upgrade-looks", part))
+                    .button(leave(common::cancel()))
+            }
+            Upgrading::Failed(error) => dialog
+                .child(upgrade_text::failed())
+                .child(about(words::trouble(error)))
+                .button(leave(common::close())),
+            Upgrading::Found(plan) if plan.songs.is_empty() => dialog
+                .child(upgrade_text::nothing())
+                .child(about(upgrade_text::nothing_text(quality).into()))
+                .button(leave(common::close())),
+            Upgrading::Found(plan) => {
+                let folder = shown(&services(cx).engine.download_folder());
+                let count = plan.songs.len();
+                dialog
+                    .child(upgrade_text::found(count, size(plan.bytes)))
+                    .child(about(upgrade_text::found_text(quality, folder).into()))
+                    .button(leave(common::cancel()))
+                    .button(
+                        Button::new("upgrade-yes", upgrade_text::found_start())
+                            .variant(ButtonVariant::Primary)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close(cx);
+                                if let Some(Which::Upgrade(Upgrading::Found(plan))) = &this.which {
+                                    upgrade::begin(plan.clone(), None, cx);
+                                }
+                            })),
+                    )
+            }
+        }
+    }
+
+    fn official(&self, folder: &OfficialFolder, cx: &mut Context<Self>) -> Dialog {
+        Dialog::new("official-folder", self.is_open)
+            .title(files_official::ask())
+            .width(px(440.))
+            .child(place_of(&folder.path, cx))
+            .child(
+                div()
+                    .line_height(relative(1.6))
+                    .child(files_official::ask_text(folder.songs)),
+            )
+            .button(
+                Button::new("official-no", files_official::ask_leave())
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            )
+            .button(
+                Button::new("official-yes", files_official::ask_use())
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close(cx);
+                        if let Some(Which::Official(folder)) = &this.which {
+                            let folder = folder.path.clone();
+                            // It may ask something of this very layer.
+                            cx.defer(move |cx| official::start_using(folder, cx));
+                        }
+                    })),
+            )
+    }
+
+    fn folder(&self, choice: &Choice, cx: &mut Context<Self>) -> Dialog {
+        let place = place_of(&choice.folder, cx);
         let this = cx.entity();
         let along = Checkbox::new("take-along", choice.takes_along)
             .label(files_downloads::choose_folder_along(choice.files.len()))
@@ -261,6 +380,24 @@ impl FileDialogs {
     }
 }
 
+/// The path of a folder that the question is about.
+fn place_of(folder: &Path, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let icon = Icon::new(IconName::Folder)
+        .size(px(16.))
+        .color(theme.text_secondary);
+    div()
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(theme.radius_md)
+        .bg(theme.ink(0.05))
+        .child(icon)
+        .child(div().min_w_0().child(shown(folder)))
+}
+
 impl Render for FileDialogs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layer = div().absolute().children(self.matching.clone());
@@ -279,6 +416,14 @@ impl Render for FileDialogs {
             Some(Which::Folder(choice)) => {
                 let choice = choice.clone();
                 layer.child(self.folder(&choice, cx).on_close(close))
+            }
+            Some(Which::Upgrade(state)) => {
+                let state = state.clone();
+                layer.child(self.upgrading(&state, cx).on_close(close))
+            }
+            Some(Which::Official(folder)) => {
+                let folder = folder.clone();
+                layer.child(self.official(&folder, cx).on_close(close))
             }
         }
     }

@@ -272,8 +272,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lapis test.txt");
         fs::write(&path, "content").unwrap();
+        // Somebody plays it.
+        let mut playing = fs::File::open(&path).unwrap();
         real_bin::put(&path).unwrap();
         assert!(!path.exists());
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut playing, &mut text).unwrap();
+        assert_eq!(text, "content");
+        drop(playing);
         let other = dir.path().join("other");
         let failed = real_bin::take(vec![("other", other), ("it", path.clone())]);
         assert_eq!(fs::read(&path).unwrap(), b"content");

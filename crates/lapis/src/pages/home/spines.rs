@@ -19,7 +19,7 @@ use gpui::{
     ScrollEvent, SharedString, Window, canvas, div, linear_color_stop, linear_gradient, mask_stop,
     point, prelude::*, px, relative, white, with_effect,
 };
-use lapis_model::{Playability, Song, Track};
+use lapis_model::{Song, Track};
 use lapis_ui::focus::STEERED;
 use lapis_ui::{
     ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, Icon, IconButton, IconName, Menu,
@@ -28,6 +28,7 @@ use lapis_ui::{
 
 use super::spring::Spring;
 use crate::data::artwork;
+use crate::data::own_files::blocked;
 use crate::dialogs;
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -374,7 +375,7 @@ impl Spines {
                 .map(|line| at_most(if self.layout.high < 200. { 1 } else { 2 }, line))
                 .child(why)
         });
-        let marks = song_marks::marks(song, false).enumerate();
+        let marks = song_marks::marks(song, false, cx).enumerate();
         let marks: Vec<_> = marks
             .map(|(at, (mark, tip))| match tip {
                 Some(tip) => tipped(("mark", at), tip, mark).into_any_element(),
@@ -454,10 +455,7 @@ impl Spines {
         let playback = services(cx).playback.read(cx);
         let is_current = self.playing(cx).is_some() && playback.track() == Some(pick.track);
         let moves = is_current && playback.is_playing();
-        let blocked = match song.access.play {
-            Playability::Blocked(why) => Some(words::blocked(why)),
-            Playability::Playable => None,
-        };
+        let blocked = blocked(pick.track, &song, cx).map(words::blocked);
         let side = px(layout.high);
         let artwork = &song.album.artwork;
         let cover = artwork::cover(artwork, artwork::seed(&song.album), side, window, cx);

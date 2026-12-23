@@ -4,9 +4,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{App, FontWeight, HighlightStyle, SharedString, StyledText};
-use lapis_model::{AlbumRef, ArtistRef, Block, Playability, Quality, Song, Tag};
+use lapis_model::{AlbumRef, ArtistRef, Block, Quality, Song, Tag, Track};
 use lapis_ui::{ActiveTheme, Badge, BadgeTone, LinkText};
 
+use crate::data::own_files::blocked;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::song_marks as text;
@@ -70,8 +71,12 @@ pub fn block(why: Block) -> &'static str {
 
 /// What stops a song from playing first, then what it costs, then its quality,
 /// each with a word about it. `is_free`: nothing about what it costs.
-pub fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    rights(song, is_free).chain(quality(song))
+pub fn marks(
+    song: &Song,
+    is_free: bool,
+    cx: &App,
+) -> impl Iterator<Item = (Badge, Option<SharedString>)> + use<> {
+    rights(song, is_free, cx).chain(quality(song))
 }
 
 fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
@@ -85,26 +90,34 @@ fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
 }
 
 /// The same for rows with little room.
-pub fn marks_without_quality(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    rights(song, false)
+pub fn marks_without_quality(
+    song: &Song,
+    cx: &App,
+) -> impl Iterator<Item = (Badge, Option<SharedString>)> + use<> {
+    rights(song, false, cx)
 }
 
-fn rights(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+fn rights(
+    song: &Song,
+    is_free: bool,
+    cx: &App,
+) -> impl Iterator<Item = (Badge, Option<SharedString>)> + use<> {
     let access = &song.access;
-    let blocked = match access.play {
-        Playability::Blocked(Block::Payment) if is_free => None,
+    let why = blocked(Track::Song(song.id), song, cx);
+    let is_blocked = why.is_some();
+    let blocked = match why {
+        Some(Block::Payment) if is_free => None,
         // The mark of the price says that already.
-        Playability::Blocked(Block::Payment) if access.tag == Some(Tag::Paid) => None,
-        Playability::Blocked(why) => {
+        Some(Block::Payment) if access.tag == Some(Tag::Paid) => None,
+        Some(why) => {
             let mark = Badge::new(block(why)).tone(BadgeTone::Neutral);
             Some((mark, Some(words::blocked(why).into())))
         }
-        Playability::Playable => access.stand_in.map(|_| {
+        None => access.stand_in.map(|_| {
             let mark = Badge::new(text::same_recording()).tone(BadgeTone::Line);
             (mark, Some(text::same_recording_hint().into()))
         }),
     };
-    let is_blocked = access.play != Playability::Playable;
     let costs = |tag: &Tag| matches!(tag, Tag::Paid | Tag::Trial);
     let tag = access.tag.filter(|tag| !(is_free && costs(tag)));
     let tag = tag.and_then(|tag| {
