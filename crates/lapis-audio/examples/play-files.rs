@@ -1,7 +1,7 @@
 //! Plays files from disk one after the other, and does what is typed:
 //!
 //! ```text
-//! cargo run -p lapis-audio --example play -- --volume 0.05 --slow 64 a.flac b.mp3
+//! cargo run -p lapis-audio --example play-files -- --volume 0.05 --slow 64 a.flac b.mp3
 //! ```
 
 use std::{
