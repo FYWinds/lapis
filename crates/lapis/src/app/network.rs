@@ -93,51 +93,42 @@ impl Network {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
+    use std::cell::Cell;
     use std::future::ready;
+    use std::rc::Rc;
 
-    use gpui::{App, TestAppContext};
+    use gpui::TestAppContext;
     use lapis_model::{Answer, Error, ErrorKind};
 
     use super::*;
     use crate::made_up::{self, until};
 
-    fn lose(cx: &mut TestAppContext) {
-        let lost = Error::new(ErrorKind::Offline, "");
-        cx.update(|cx| services(cx).engine.heard(&lost));
-    }
-
-    /// Something gets through.
-    fn find(cx: &mut TestAppContext) {
-        let answer =
-            cx.update(|cx| services(cx).ask(|_| -> Answer<()> { Box::pin(ready(Ok(()))) }));
-        cx.foreground_executor()
-            .spawn(async move { drop(answer.await) })
-            .detach();
-    }
-
     #[gpui::test]
     fn a_network_that_comes_and_goes_is_not_taken_for_a_new_one_each_time(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
-        let library = cx.read(|cx| services(cx).library.clone());
-        let is_loading = |cx: &App| library.read(cx).playlists().is_loading();
-        until(cx, "the playlists", |cx| !is_loading(cx));
-        let mut asked = 0;
-        for _ in 0..5 {
-            lose(cx);
-            until(cx, "no network", |cx| {
-                services(cx).network.read(cx).is_offline()
-            });
-            find(cx);
-            until(cx, "a network", |cx| {
-                !services(cx).network.read(cx).is_offline()
-            });
-            asked += usize::from(cx.read(is_loading));
-            until(cx, "the playlists again", |cx| !is_loading(cx));
+        let network = cx.read(|cx| services(cx).network.clone());
+        let told = Rc::new(Cell::new(0));
+        let tells = told.clone();
+        cx.update(|cx| {
+            cx.subscribe(&network, move |_, _: &Back, _| tells.set(tells.get() + 1))
+                .detach();
+        });
+        for losses in 1..=5 {
+            let lost = Error::new(ErrorKind::Offline, "");
+            cx.update(|cx| services(cx).engine.heard(&lost));
+            // Any answer that was on its way ends it.
+            until(cx, "the loss", |cx| network.read(cx).reach.losses == losses);
+            let answer =
+                cx.update(|cx| services(cx).ask(|_| -> Answer<()> { Box::pin(ready(Ok(()))) }));
+            cx.foreground_executor()
+                .spawn(async move { drop(answer.await) })
+                .detach();
+            until(cx, "a network", |cx| !network.read(cx).is_offline());
         }
-        assert_eq!(asked, 1);
+        assert_eq!(told.get(), 1);
         // What failed meanwhile has its turn once it was quiet for a while.
         cx.executor().advance_clock(AGAIN);
         cx.run_until_parked();
-        assert!(cx.read(is_loading));
+        assert_eq!(told.get(), 2);
     }
 }

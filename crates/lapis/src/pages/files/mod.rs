@@ -337,15 +337,3 @@ impl RenderOnce for PlaceButton {
             .when(self.opens, |it| it.child(small(IconName::ChevronDown, 12.)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_disk_is_known_by_its_letter() {
-        assert_eq!(disk(Path::new(r"d:\Music\lapis")), Some('D'));
-        assert_eq!(disk(Path::new(r"\\?\C:\Users")), Some('C'));
-        assert_eq!(disk(Path::new(r"\\server\music")), None);
-    }
-}

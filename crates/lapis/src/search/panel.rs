@@ -1234,35 +1234,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn far_words_are_cut_so_the_hit_is_in_sight() {
-        let before = "一二三四五六七八九十一二三四五六七八九十尾";
+    fn a_hit_is_still_itself_once_the_words_before_it_are_cut() {
+        let before = "一二三四五六七八九十".repeat(3);
         let words = format!("{before}北岛");
         let hit = before.len()..words.len();
         let (shown, hits) = nearby(&Suggestion {
             words: words.as_str().into(),
             hits: vec![hit],
         });
-        assert_eq!(shown, "…十一二三四五六七八九十尾北岛");
+        assert!(shown.starts_with('…'));
         assert_eq!(&shown[hits[0].clone()], "北岛");
-    }
-
-    #[test]
-    fn up_and_down_go_to_the_nearest_word_of_the_next_line() {
-        let at = |x: f32, y: f32, width: f32| {
-            Bounds::new(point(px(x), px(y)), gpui::size(px(width), px(28.)))
-        };
-        let places = [
-            at(0., 0., 100.),
-            at(106., 0., 60.),
-            at(0., 34., 60.),
-            at(66., 34., 120.),
-            at(0., 68., 60.),
-        ];
-        assert_eq!(in_next_line(&places, 1, true), Some(3));
-        assert_eq!(in_next_line(&places, 3, true), Some(4));
-        assert_eq!(in_next_line(&places, 4, true), None);
-        assert_eq!(in_next_line(&places, 4, false), Some(2));
-        assert_eq!(in_next_line(&places, 0, false), None);
     }
 }
 

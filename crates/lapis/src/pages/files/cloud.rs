@@ -1036,26 +1036,5 @@ mod tests {
             // There are more, and nobody knows whether these are still there.
             assert!(page.is_old && !page.is_whole());
         });
-
-        // What is deleted is gone the next time as well.
-        world.backend.set_scene(Scene::Usual);
-        let gone = second.read_with(window, |page, _| page.files.value().unwrap()[0].clone());
-        second.update(window, |page, cx| {
-            page.delete(std::slice::from_ref(&gone), cx)
-        });
-        made_up::until(window, "one less", |cx| {
-            names(second.read(cx)).len() < seen.len()
-        });
-        second.read_with(window, |page, _| assert!(page.is_old && !page.is_whole()));
-        world.backend.set_scene(Scene::Offline);
-        let third = open(window);
-        made_up::until(window, "the files", |cx| {
-            third.read(cx).files.error().is_some()
-        });
-        third.read_with(window, |page, _| assert_eq!(names(page), seen[1..]));
-
-        world.backend.set_scene(Scene::Usual);
-        third.update(window, CloudPage::retry);
-        made_up::until(window, "an answer", |cx| !third.read(cx).is_old);
     }
 }

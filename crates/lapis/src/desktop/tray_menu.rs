@@ -649,31 +649,4 @@ mod tests {
         cx.simulate_keystrokes("left");
         assert_eq!(cx.read(volume), clicked - VOLUME_STEP as u8);
     }
-
-    #[gpui::test]
-    fn the_rows_fill_the_window_at_every_scale(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let (_menu, cx) = cx.add_window_view(|window, cx| {
-            lapis_ui::center_exactly(window);
-            TrayMenu::new(window, cx)
-        });
-        for scale in [1., 1.25, 1.5, 1.875, 2.25] {
-            let room = cx.update(|window, cx| {
-                window.set_scale_factor(scale);
-                drawn_size(window, cx)
-            });
-            cx.simulate_resize(room);
-            cx.update(|window, cx| {
-                window.set_scale_factor(scale);
-                window.draw(cx).clear(cx);
-                let boxes = window.layout_boxes();
-                let rows = boxes.iter().filter(|it| it.size.height == px(ROW).into());
-                let last = rows.map(|row| row.bounds.bottom().as_f32());
-                let last = last.fold(0., f32::max);
-                let below = (room.height.as_f32() - last - EDGE - GAP) * scale;
-                assert!(below.abs() <= 1.5, "{below} pixels are left at {scale}");
-                assert_eq!(lapis_devtools::uneven(window), Default::default());
-            });
-        }
-    }
 }

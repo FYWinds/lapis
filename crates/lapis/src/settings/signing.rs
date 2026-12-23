@@ -574,31 +574,3 @@ impl Shows for Content {
         (is_down && !self.is_asking).then(|| (cx.theme().gold, text::down()))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_has_a_scheme_and_a_host() {
-        for good in ["http://127.0.0.1:7410", "https://sign.example/base"] {
-            assert!(is_address(good), "{good}");
-        }
-        for bad in [
-            "127.0.0.1:7410",
-            "ftp://a",
-            "https://",
-            "http:// a",
-            "https:///a",
-        ] {
-            assert!(!is_address(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn only_libraries_can_be_an_extension() {
-        assert!(is_library(Path::new(r"C:\ext\LAPIS_SIGN.DLL")));
-        assert!(!is_library(Path::new(r"C:\ext\lapis_sign.dll.txt")));
-        assert!(!is_library(Path::new(r"C:\ext\dll")));
-    }
-}

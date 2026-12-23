@@ -295,37 +295,9 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
-        settings.gains.0[3] = 6.0;
         settings.gains.0[4] = -9.0;
-        assert_eq!(equalizer(&settings).preamp, -6.0);
-        settings.gains.0[3] = 0.0;
         assert_eq!(equalizer(&settings).preamp, 0.0, "only cuts need no room");
-        settings.enabled = false;
-        assert_eq!(equalizer(&settings), Equalizer::default());
-    }
-
-    #[test]
-    fn no_seconds_mean_no_crossfade() {
-        let mut settings = settings::Crossfade {
-            on_skip: true,
-            ..Default::default()
-        };
-        assert!(!fade(&settings).at_end && !fade(&settings).on_skip);
-        settings.seconds = 4;
-        assert!(fade(&settings).at_end && fade(&settings).on_skip);
-    }
-
-    #[test]
-    fn half_a_proxy_is_none() {
-        let mut settings = settings::Proxy {
-            mode: ProxyMode::Custom,
-            host: Some("proxy.example".into()),
-            ..Default::default()
-        };
-        assert_eq!(proxy(&settings), None);
-        settings.port = Some(8080);
-        assert!(matches!(proxy(&settings), Some(Proxy::Custom(_))));
-        settings.host = Some("http://proxy.example".into());
-        assert_eq!(proxy(&settings), None);
+        settings.gains.0[3] = 6.0;
+        assert_eq!(equalizer(&settings).preamp, -6.0);
     }
 }

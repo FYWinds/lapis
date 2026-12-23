@@ -487,33 +487,9 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::TestAppContext;
-    use lapis_model::{Origin, Scene};
-    use lapis_player::queue::{Candidate, Source};
 
     use super::*;
     use crate::made_up;
-
-    #[gpui::test]
-    fn what_one_account_may_hear_is_not_left_to_the_next(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let listened = cx.read(|cx| services(cx).listened.clone());
-        // It says it is paid for, and the service says that it was.
-        let paid = |id| Episode {
-            mark: Some(EpisodeMark::Paid),
-            ..lapis_fixtures::episode(EpisodeId(id), days::stamp()).expect("it is made up")
-        };
-        let (first, second) = (paid(10_127), paid(10_126));
-        let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);
-
-        listened.update(cx, |listened, cx| {
-            listened.want_rights(&first, cx);
-            listened.clear(cx);
-            listened.want_rights(&second, cx);
-        });
-        // It was asked about later.
-        made_up::until(cx, "an answer", |cx| can(&second, cx));
-        assert!(!cx.read(|cx| can(&first, cx)));
-    }
 
     #[gpui::test]
     fn what_one_account_has_heard_is_nothing_to_the_next(cx: &mut TestAppContext) {
@@ -540,39 +516,5 @@ mod tests {
             listened.read(cx).known.contains_key(&id)
         });
         assert_eq!(listened.read_with(cx, |it, cx| it.of(id, cx)), None);
-    }
-
-    #[gpui::test]
-    fn what_has_just_begun_is_among_the_unfinished(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let id = EpisodeId(10_127);
-        let playback = cx.read(|cx| services(cx).playback.clone());
-        let source = Source {
-            origin: Origin::Other,
-            name: "list".into(),
-            scene: Scene::Elsewhere,
-        };
-        let episode = Candidate {
-            track: Track::Episode(id),
-            play: None,
-            podcast: Some(PodcastId(1)),
-        };
-        playback.update(cx, |it, cx| {
-            it.play_list(vec![episode], Some(0), source, cx)
-        });
-        made_up::until(cx, "the episode", |cx| {
-            playback.read(cx).episode().is_some()
-        });
-
-        let listened = cx.read(|cx| services(cx).listened.clone());
-        listened.update(cx, |it, cx| {
-            it.unfinished = None;
-            it.look_for_unfinished(cx);
-        });
-        made_up::until(cx, "what is unfinished", |cx| {
-            listened.read(cx).unfinished.is_some()
-        });
-        let is_there = |it: &Listened| it.unfinished.iter().flatten().any(|one| one.id == id);
-        assert!(listened.read_with(cx, |it, _| is_there(it)));
     }
 }

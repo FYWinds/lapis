@@ -171,7 +171,7 @@ pub fn trouble(failure: &Failure) -> &'static str {
 mod tests {
     use gpui::TestAppContext;
     use lapis_files::Item;
-    use lapis_model::{Quality, SongId};
+    use lapis_model::{CloudFile, Quality, SongId};
 
     use super::*;
     use crate::made_up;
@@ -179,8 +179,19 @@ mod tests {
     #[gpui::test]
     fn files_go_along_and_back_to_where_they_usually_are(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
+        // A small one: the made-up service sends slowly.
+        let small = |song| {
+            Item::Cloud(CloudFile {
+                song,
+                matched: true,
+                name: "a.mp3".into(),
+                size: 100_000,
+                bitrate: 320_000,
+                added_at: None,
+            })
+        };
         let songs = lapis_fixtures::picks(SongId(100_321), 1).songs;
-        let items = songs.into_iter().map(Item::Song).collect();
+        let items = songs.into_iter().map(small).collect();
         let usual = cx.update(|cx| {
             let engine = &services(cx).engine;
             // It goes on when nobody waits.
@@ -201,7 +212,8 @@ mod tests {
         std::fs::create_dir(&other).expect("there is a place for files");
         cx.update(|cx| take(other.clone(), cx));
         cx.run_until_parked();
-        assert!(cx.read(|cx| is_in(&usual, cx)), "the user is asked first");
+        let chosen = |cx: &App| settings::now(cx).downloads.folder.clone();
+        assert_eq!(cx.read(chosen), None, "the user is asked first");
 
         for folder in [other, usual] {
             let is_usual = cx.update(|cx| {
@@ -213,8 +225,7 @@ mod tests {
             });
             made_up::until(cx, "the move", |cx| is_in(&folder, cx));
             // Then nothing is changed as far as the settings know.
-            let chosen = cx.read(|cx| settings::now(cx).downloads.folder.clone());
-            assert_eq!(chosen.is_none(), is_usual);
+            assert_eq!(cx.read(chosen).is_none(), is_usual);
         }
     }
 }

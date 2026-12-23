@@ -12,6 +12,7 @@ use std::{
 
 use bytes::Bytes;
 use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError, Stream};
+use lapis_disk::{Signal, Watch};
 
 /// Samples per second in a file.
 const RATE: u32 = 8_000;
@@ -37,8 +38,11 @@ pub fn part(size: u64, range: Range<u64>) -> Bytes {
     header.extend([2, 0, 16, 0]);
     header.extend(b"data");
     header.extend(samples.to_le_bytes());
-    let byte = |at: u64| header.get(at as usize).copied().unwrap_or(0);
-    range.map(byte).collect()
+    let mut part = vec![0; (range.end - range.start) as usize];
+    let header = header.get(range.start as usize..).unwrap_or_default();
+    let count = header.len().min(part.len());
+    part[..count].copy_from_slice(&header[..count]);
+    part.into()
 }
 
 /// Outputs that take the samples as fast as they would be heard and throw them
@@ -48,6 +52,8 @@ pub struct Silence(Arc<Mutex<Outputs>>);
 
 #[derive(Default)]
 struct Outputs {
+    /// Something more was played.
+    played: Arc<Signal>,
     is_unplugged: bool,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -55,6 +61,11 @@ struct Outputs {
 impl Silence {
     fn outputs(&self) -> MutexGuard<'_, Outputs> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells whenever a moment more was played, or nothing for as long.
+    pub fn watch(&self) -> Watch {
+        self.outputs().played.watch()
     }
 
     pub fn is_unplugged(&self) -> bool {
@@ -117,12 +128,16 @@ impl Host for Silence {
         let mut renderer = renderer(RATE);
         let running = Arc::new(AtomicBool::new(true));
         let goes_on = running.clone();
+        let played = self.outputs().played.clone();
         thread::spawn(move || {
             let mut block = [0.0; 2 * FRAMES as usize];
             let mut due = Instant::now();
             while goes_on.load(Ordering::Relaxed) {
                 renderer.render(&mut block, 2, Duration::ZERO);
-                due += Duration::from_secs(1) * FRAMES / RATE;
+                played.notify();
+                // What is late is not caught up: nothing is played faster than
+                // it would be heard.
+                due = (due + Duration::from_secs(1) * FRAMES / RATE).max(Instant::now());
                 thread::sleep(due.saturating_duration_since(Instant::now()));
             }
         });

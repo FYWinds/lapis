@@ -1,7 +1,10 @@
 use std::{
     collections::VecDeque,
     future,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -207,13 +210,29 @@ pub(super) fn now() -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
+/// Nobody looks on, so nothing has to take as long as it would.
+static AT_ONCE: AtomicBool = AtomicBool::new(false);
+
+/// Has everything here answer at once from now on, in the whole process. For
+/// tests.
+pub fn answer_at_once() {
+    AT_ONCE.store(true, Ordering::Relaxed);
+}
+
+/// Takes as long as the service would.
+pub(super) fn take(time: Duration) {
+    if !AT_ONCE.load(Ordering::Relaxed) {
+        thread::sleep(time);
+    }
+}
+
 /// Answers after so many milliseconds.
 pub(super) fn after<T: Send + 'static>(
     delay: u64,
     answer: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Answer<T> {
     Box::pin(unblock(move || {
-        thread::sleep(Duration::from_millis(delay));
+        take(Duration::from_millis(delay));
         answer()
     }))
 }

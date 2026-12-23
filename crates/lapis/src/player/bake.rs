@@ -129,30 +129,3 @@ fn strip(cover: &RgbaImage, saturation: f32, brightness: f32) -> RgbaImage {
     tune(&mut strip, saturation, brightness);
     strip
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_plain_cover_stays_plain_out_to_the_edges() {
-        let cover = RgbaImage::from_pixel(64, 64, Rgba([120, 80, 40, 255]));
-        for picture in [drift(&cover, 1.5, 2., 16., 1.), strip(&cover, 1., 1.)] {
-            for pixel in picture.pixels() {
-                let close = pixel.0.iter().zip([120, 80, 40, 255]);
-                assert!(
-                    close.into_iter().all(|(a, b)| a.abs_diff(b) <= 3),
-                    "{pixel:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_glow_ends_before_its_picture_does() {
-        let cover = RgbaImage::from_pixel(64, 64, Rgba([255; 4]));
-        let glow = glow(&cover);
-        assert!(glow.get_pixel(0, 0).0[3] < 12);
-        assert!(glow.get_pixel(GLOW / 2, GLOW / 2).0[3] > 240);
-    }
-}

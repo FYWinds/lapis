@@ -476,6 +476,8 @@ mod tests {
             let episodes = services(cx).episodes.clone();
             episodes.update(cx, |it, cx| it.want([EPISODE].into_iter(), cx));
         });
+        // Then what is wanted is asked for.
+        cx.executor().advance_clock(Duration::from_secs(1));
         made_up::until(cx, "all the failures", |cx| {
             let library = services(cx).library.read(cx);
             library.playlists().error().is_some()

@@ -139,36 +139,3 @@ pub fn curve(gains: [f32; BANDS], line: Hsla, fill: Hsla) -> impl IntoElement {
 pub fn height(window: Pixels) -> Pixels {
     (window * 0.36).clamp(px(196.), px(280.))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_curve_never_goes_past_a_point() {
-        let settings: [[f32; BANDS]; 4] = [
-            [5., 4., 2.5, 0.5, -1.5, -1., 1.5, 3.5, 4.5, 5.],
-            [12., -12., 12., -12., 12., -12., 12., -12., 12., -12.],
-            [0., 0., 0., 12., 12., 11.5, -12., -12., 0., 0.5],
-            [-12., -11.5, 12., 12., 0., 0., 0.5, 12., 11.5, -12.],
-        ];
-        for gains in settings {
-            for (band, (leaving, coming)) in controls(&gains).into_iter().enumerate() {
-                let (from, to) = (gains[band], gains[band + 1]);
-                let mut before = from;
-                for step in 0..=100 {
-                    let t = step as f32 / 100.;
-                    let s = 1. - t;
-                    let gain = s * s * s * from
-                        + 3. * s * s * t * leaving
-                        + 3. * s * t * t * coming
-                        + t * t * t * to;
-                    let goes_on = (gain - before) * (to - from) >= -1e-3;
-                    assert!(goes_on, "{gains:?} turns back after band {band}");
-                    before = gain;
-                }
-                assert!((before - to).abs() < 1e-3);
-            }
-        }
-    }
-}

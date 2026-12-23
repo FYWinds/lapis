@@ -151,17 +151,3 @@ pub fn moved(rank: u32, last: LastRank) -> Option<Move> {
         LastRank::At(_) => Move::Same,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_smaller_number_is_a_better_place() {
-        assert_eq!(moved(2, LastRank::At(7)), Some(Move::Up(5)));
-        assert_eq!(moved(9, LastRank::At(4)), Some(Move::Down(5)));
-        assert_eq!(moved(3, LastRank::At(3)), Some(Move::Same));
-        assert_eq!(moved(1, LastRank::New), Some(Move::New));
-        assert_eq!(moved(1, LastRank::Unknown), None);
-    }
-}

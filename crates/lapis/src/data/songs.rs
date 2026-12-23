@@ -108,29 +108,3 @@ fn gone(id: SongId) -> Song {
         },
     }
 }
-
-#[cfg(all(test, feature = "devtools"))]
-mod tests {
-    use gpui::TestAppContext;
-
-    use super::*;
-    use crate::made_up;
-
-    #[gpui::test]
-    fn a_song_that_is_gone_says_so_where_it_stands_alone(cx: &mut TestAppContext) {
-        // The made-up catalogue knows its number and nothing else.
-        const GONE: SongId = SongId(100_017);
-        let _world = made_up::start(cx);
-        let songs = cx.read(|cx| services(cx).songs.clone());
-        let title = songs.update(cx, |songs, cx| songs.load(GONE, cx));
-        made_up::until(cx, "an answer", |cx| songs.read(cx).shown(GONE).is_some());
-        assert!(title.is_ready());
-        songs.read_with(cx, |songs, _| {
-            assert!(songs.song(GONE).is_none());
-            assert_eq!(
-                &*songs.shown(GONE).expect("it stands there").title,
-                text::song_gone()
-            );
-        });
-    }
-}

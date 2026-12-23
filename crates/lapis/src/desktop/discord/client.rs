@@ -12,6 +12,7 @@ use bytes::{Buf as _, Bytes, BytesMut};
 use futures_lite::future::or;
 use serde_json::{Value, json};
 use tokio::{
+    io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
     net::windows::named_pipe::{ClientOptions, NamedPipeClient},
     runtime::Builder,
     sync::watch,
@@ -28,6 +29,8 @@ const PIPE: &str = r"\\.\pipe\discord-ipc-";
 const PIPES: usize = 10;
 /// Of what goes through the pipe, in bytes. Nothing Discord says is this long.
 const LONGEST: usize = 1 << 20;
+/// So much room there is for what comes next.
+const PART: usize = 4096;
 /// For the last words. The end of the program waits for them.
 const FAREWELL: Duration = Duration::from_millis(100);
 
@@ -112,11 +115,22 @@ impl Presence {
                 let _working = working;
                 let runtime = Builder::new_current_thread().enable_all().build();
                 match runtime {
-                    Ok(runtime) => runtime.block_on(run(place, pace, wished)),
+                    Ok(runtime) => {
+                        let Place { application, pipe } = place;
+                        let open = |number| open(&format!("{pipe}{number}"));
+                        runtime.block_on(run(application, open, pace, wished));
+                    }
                     Err(error) => log::warn!("there is no way to Discord: {error}"),
                 }
             })
             .expect("a thread");
+        Self { wishes, over }
+    }
+
+    /// Of which `wishes` tells everything. Nobody else hears of it.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn told_to(wishes: watch::Sender<Wish>) -> Self {
+        let (_, over) = async_channel::bounded(1);
         Self { wishes, over }
     }
 
@@ -139,12 +153,20 @@ impl Presence {
     }
 }
 
-async fn run(place: Place, pace: Pace, wishes: watch::Receiver<Wish>) {
+/// `open` opens the pipe of the Discord with a number. Ends when nobody can wish
+/// for anything any more.
+pub async fn run<P: AsyncRead + AsyncWrite + Unpin>(
+    application: String,
+    open: impl Fn(usize) -> io::Result<P>,
+    pace: Pace,
+    wishes: watch::Receiver<Wish>,
+) {
     let mut left = wishes.clone();
     let left = async move { while left.changed().await.is_ok() {} };
     let now = Instant::now();
     let mut client = Client {
-        place,
+        application,
+        open,
         pace,
         wishes,
         wish: Wish::Nothing,
@@ -158,21 +180,22 @@ async fn run(place: Place, pace: Pace, wishes: watch::Receiver<Wish>) {
         number: 0,
     };
     or(left, client.work()).await;
-    if let Some(link) = &client.link {
+    if let Some(link) = &mut client.link {
         let nothing = update(None, client.number + 1);
         // Closing the pipe does the same.
         let _ = timeout(FAREWELL, link.send(FRAME, &nothing)).await;
     }
 }
 
-struct Client {
-    place: Place,
+struct Client<O, P> {
+    application: String,
+    open: O,
     pace: Pace,
     wishes: watch::Receiver<Wish>,
     wish: Wish,
     /// How long it has been the wish.
     since: Instant,
-    link: Option<Link>,
+    link: Option<Link<P>>,
     look_from: Instant,
     /// What Discord was told last.
     shown: Option<Activity>,
@@ -198,7 +221,11 @@ enum Event {
     Due(Step),
 }
 
-impl Client {
+impl<O, P> Client<O, P>
+where
+    O: Fn(usize) -> io::Result<P>,
+    P: AsyncRead + AsyncWrite + Unpin,
+{
     async fn work(&mut self) {
         loop {
             let next = self.next();
@@ -288,7 +315,7 @@ impl Client {
 
     async fn update(&mut self) -> io::Result<()> {
         let target = self.target().0.cloned();
-        let Some(link) = &self.link else {
+        let Some(link) = &mut self.link else {
             return Ok(());
         };
         self.number += 1;
@@ -320,7 +347,7 @@ impl Client {
                 }
                 Ok(())
             }
-            PING => match &self.link {
+            PING => match &mut self.link {
                 Some(link) => timeout(self.pace.answer, link.send(PONG, content)).await?,
                 None => Ok(()),
             },
@@ -336,10 +363,9 @@ impl Client {
         self.unanswered = None;
     }
 
-    async fn look(&self) -> Option<Link> {
-        let Place { application, pipe } = &self.place;
+    async fn look(&self) -> Option<Link<P>> {
         for number in 0..PIPES {
-            let opening = Link::open(format!("{pipe}{number}"), application);
+            let opening = async { Link::open((self.open)(number)?, &self.application).await };
             let why = match timeout(self.pace.answer, opening).await {
                 Ok(Ok(link)) => return Some(link),
                 Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -374,17 +400,13 @@ fn closed(content: &[u8]) -> io::Error {
 }
 
 /// An open pipe with a Discord that has answered.
-struct Link {
-    pipe: NamedPipeClient,
+struct Link<P> {
+    pipe: P,
     received: BytesMut,
 }
 
-impl Link {
-    async fn open(name: String, application: &str) -> io::Result<Self> {
-        let pipe = ClientOptions::new().open(name)?;
-        if !is_ours(&pipe)? {
-            return Err(io::Error::other("it is of another user"));
-        }
+impl<P: AsyncRead + AsyncWrite + Unpin> Link<P> {
+    async fn open(pipe: P, application: &str) -> io::Result<Self> {
         let mut link = Self {
             pipe,
             received: BytesMut::new(),
@@ -405,19 +427,10 @@ impl Link {
         }
     }
 
-    async fn send(&self, kind: u32, content: &[u8]) -> io::Result<()> {
+    async fn send(&mut self, kind: u32, content: &[u8]) -> io::Result<()> {
         let length = content.len() as u32;
         let message = [&kind.to_le_bytes(), &length.to_le_bytes(), content].concat();
-        let mut rest = &message[..];
-        while !rest.is_empty() {
-            self.pipe.writable().await?;
-            match self.pipe.try_write(rest) {
-                Ok(count) => rest = &rest[count..],
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(())
+        self.pipe.write_all(&message).await
     }
 
     /// Nothing is lost if nobody waits for it to the end.
@@ -426,13 +439,9 @@ impl Link {
             if let Some(message) = self.take()? {
                 return Ok(message);
             }
-            self.pipe.readable().await?;
-            let mut part = [0; 4096];
-            match self.pipe.try_read(&mut part) {
-                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-                Ok(count) => self.received.extend_from_slice(&part[..count]),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error),
+            self.received.reserve(PART);
+            if self.pipe.read_buf(&mut self.received).await? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
             }
         }
     }
@@ -452,6 +461,15 @@ impl Link {
         }
         self.received.advance(8);
         Ok(Some((kind, self.received.split_to(length).freeze())))
+    }
+}
+
+fn open(name: &str) -> io::Result<NamedPipeClient> {
+    let pipe = ClientOptions::new().open(name)?;
+    if is_ours(&pipe)? {
+        Ok(pipe)
+    } else {
+        Err(io::Error::other("it is of another user"))
     }
 }
 

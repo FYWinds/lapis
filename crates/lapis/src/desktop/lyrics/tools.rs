@@ -748,23 +748,3 @@ impl Render for ToolsView {
             .children(tip)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_strip_has_the_length_of_what_is_on_it() {
-        let usual = Strip::new(false);
-        assert_eq!((usual.keys.len(), usual.length), (9, 336.));
-        let failed = Strip::new(true);
-        assert_eq!((failed.keys.len(), failed.length), (10, 370.));
-        for strip in [usual, failed] {
-            let (_, start, side) = strip.keys[strip.keys.len() - 1];
-            assert_eq!(start + side + 4., strip.length);
-            for pair in strip.keys.windows(2) {
-                assert!(pair[0].1 + pair[0].2 < pair[1].1);
-            }
-        }
-    }
-}

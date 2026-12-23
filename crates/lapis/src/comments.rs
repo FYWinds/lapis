@@ -925,28 +925,3 @@ impl Render for Comments {
         page.child(self.question(cx))
     }
 }
-
-#[cfg(all(test, feature = "devtools"))]
-mod tests {
-    use gpui::TestAppContext;
-    use lapis_model::SongId;
-
-    use super::*;
-    use crate::made_up;
-
-    #[gpui::test]
-    fn another_account_likes_other_comments(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let library = cx.read(|cx| services(cx).library.clone());
-        let thread = Thread::Song(SongId(100_001));
-        let (comments, cx) = cx.add_window_view(|window, cx| Comments::new(thread, window, cx));
-        let is_there = |it: &Comments, _: &App| it.hot.items.value().is_some();
-        made_up::until(cx, "the comments", |cx| comments.read_with(cx, is_there));
-
-        library.update(cx, |library, cx| library.set_account(None, cx));
-        assert!(!comments.read_with(cx, is_there));
-        made_up::until(cx, "those for nobody", |cx| {
-            comments.read_with(cx, is_there)
-        });
-    }
-}

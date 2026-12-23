@@ -63,8 +63,14 @@ const FRAME: u64 = 1044;
 /// A part of an MP3 file of silence at 320 kbps.
 pub fn silence(range: Range<u64>) -> Bytes {
     const HEAD: [u8; 4] = [0xFF, 0xFB, 0xE0, 0xC4];
-    let byte = |at: u64| HEAD.get((at % FRAME) as usize).copied().unwrap_or(0);
-    range.map(byte).collect()
+    let mut part = vec![0; (range.end - range.start) as usize];
+    let first = range.start / FRAME * FRAME;
+    for frame in (first..range.end).step_by(FRAME as usize) {
+        for (at, byte) in (frame..).zip(HEAD).filter(|(at, _)| range.contains(at)) {
+            part[(at - range.start) as usize] = byte;
+        }
+    }
+    part.into()
 }
 
 /// `size` is that of the file, or zero to go by how long it is.

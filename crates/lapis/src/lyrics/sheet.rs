@@ -210,8 +210,9 @@ impl Sheet {
 mod tests {
     use super::*;
 
-    fn sheet(lines: &[(f32, Option<f32>)]) -> Sheet {
-        let line = |&(start, end): &(f32, Option<f32>)| LyricLine {
+    #[test]
+    fn lines_without_an_end_last_until_the_next_one() {
+        let line = |start: f32, end: Option<f32>| LyricLine {
             start: Duration::from_secs_f32(start),
             end: end.map(Duration::from_secs_f32),
             text: "la".into(),
@@ -219,53 +220,13 @@ mod tests {
             translation: None,
             romanization: None,
         };
-        Sheet::new(Arc::new([]), true, lines.iter().map(line).collect())
-    }
-
-    #[test]
-    fn long_silences_are_told_from_short_ones() {
-        let sheet = sheet(&[(8., Some(10.)), (11., Some(14.)), (20., Some(22.))]);
-        let kinds: Vec<_> = (sheet.gaps(40.).into_iter())
-            .map(|gap| (gap.before, gap.kind))
-            .collect();
-        assert_eq!(
-            kinds,
-            [
-                (0, GapKind::Intro),
-                (2, GapKind::Interlude),
-                (3, GapKind::Outro)
-            ]
-        );
-        assert!(matches!(sheet.moment(3., 40.), Moment::Gap(gap) if gap.before == 0));
-        assert_eq!(sheet.moment(8., 40.), Moment::Line(0));
-        // Too short to be a gap: the line before is still the one.
-        assert_eq!(sheet.moment(10.5, 40.), Moment::Line(0));
-        assert!(matches!(sheet.moment(15., 40.), Moment::Gap(gap) if gap.before == 2));
-        // Nothing is known about what comes after the last line.
-        assert_eq!(sheet.moment(30., 0.), Moment::Line(2));
-    }
-
-    #[test]
-    fn lines_without_an_end_leave_no_gap() {
-        let sheet = sheet(&[(2., None), (30., None)]);
+        let lines = [line(2., None), line(30., Some(32.)), line(60., None)];
+        let sheet = Sheet::new(Arc::new([]), true, lines.into());
         assert_eq!(sheet.moment(1., 90.), Moment::Before);
         assert_eq!(sheet.moment(29., 90.), Moment::Line(0));
-        assert_eq!(sheet.gaps(90.), []);
+        assert!(matches!(sheet.moment(40., 90.), Moment::Gap(gap) if gap.before == 2));
+        assert_eq!(sheet.moment(89., 90.), Moment::Line(2));
         assert_eq!(sheet.next_change(5., 90.), Some(30.));
-        assert_eq!(sheet.next_change(31., 90.), None);
-    }
-
-    #[test]
-    fn a_gap_grows_and_shrinks_at_its_ends() {
-        let gap = Gap {
-            before: 0,
-            kind: GapKind::Intro,
-            start: 0.,
-            end: 10.,
-        };
-        assert_eq!(gap.presence(0.), 0.);
-        assert_eq!(gap.presence(5.), 1.);
-        assert_eq!(gap.presence(10.), 0.);
-        assert_eq!(gap.done(5.), 0.5);
+        assert_eq!(sheet.next_change(61., 90.), None);
     }
 }

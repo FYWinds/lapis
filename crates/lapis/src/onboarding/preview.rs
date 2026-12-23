@@ -211,8 +211,6 @@ impl Render for Pages {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use std::io::Cursor;
-    use std::thread;
-    use std::time::Instant;
 
     use gpui::{Modifiers, TestAppContext};
     use image::{ImageFormat, RgbImage};
@@ -265,12 +263,7 @@ mod tests {
                 preview.go(settings, cx);
             });
             // The way there, and a second of the song.
-            let begun = Instant::now();
-            while begun.elapsed() < Duration::from_millis(700) {
-                cx.run_until_parked();
-                cx.update(|window, _| window.refresh());
-                thread::sleep(Duration::from_millis(16));
-            }
+            cx.run_until_parked();
             cx.executor().advance_clock(Duration::from_secs(1));
             cx.run_until_parked();
             cx.simulate_click(point(px(60.), px(40.)), Modifiers::default());

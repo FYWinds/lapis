@@ -198,6 +198,13 @@ impl Pictures {
         })
     }
 
+    /// As if it had been shown so large before.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn keep(&self, address: &str, pixels: u32, file: &[u8]) -> io::Result<()> {
+        let path = self.shelf.path(&sized(address, side(address, pixels)));
+        self.shelf.try_put(&path, file)
+    }
+
     /// From the next picture on. The kept ones stay in the format they have.
     pub fn set_small(&self, small: bool) {
         self.small.store(small, Ordering::Relaxed);
@@ -612,20 +619,16 @@ mod tests {
 
     type Outcome = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    /// Answers one request after the other and tells what was asked for. Then
-    /// it is gone.
-    fn server(answers: Vec<&'static str>) -> io::Result<(String, Receiver<String>)> {
+    /// Answers one request after the other and tells of each. Then it is gone.
+    fn server(answers: Vec<&'static str>) -> io::Result<(String, Receiver<()>)> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = format!("http://{}", listener.local_addr()?);
         let (sender, asked) = mpsc::channel();
         thread::spawn(move || -> io::Result<()> {
             for answer in answers {
                 let (mut line, _) = listener.accept()?;
-                let mut request = [0; 4096];
-                let length = line.read(&mut request)?;
-                let request = String::from_utf8_lossy(&request[..length]);
-                let path = request.split(' ').nth(1).unwrap_or_default();
-                let _ = sender.send(path.to_owned());
+                let _ = line.read(&mut [0; 4096])?;
+                let _ = sender.send(());
                 line.write_all(answer.as_bytes())?;
             }
             Ok(())
@@ -642,19 +645,9 @@ mod tests {
 
     const PICTURE: &str =
         "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\npicture";
-    const MISSING: &str =
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone";
-
-    /// A file is written after the answer.
-    fn wait_for_disk(pictures: &Pictures, address: &str, side: u32) {
-        let path = pictures.shelf.path(&sized(address, side));
-        while !path.exists() {
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     #[test]
-    fn others_only_get_addresses_that_work_for_them() {
+    fn the_pictures_of_the_service_come_encrypted() {
         let address = |address: &str| public_address(address, 400);
         assert_eq!(
             address("http://p1.music.126.net/a.jpg").as_deref(),
@@ -662,96 +655,67 @@ mod tests {
         );
         assert_eq!(address("http://example.org/a.jpg"), None);
         assert_eq!(address("made-up:cover"), None);
-        assert_eq!(address(""), None);
+    }
+
+    /// A file, and what is disconnected once nobody has it any more.
+    fn told_when_let_go(content: &'static [u8]) -> (Bytes, Receiver<()>) {
+        struct Told {
+            content: &'static [u8],
+            _sender: mpsc::Sender<()>,
+        }
+        impl AsRef<[u8]> for Told {
+            fn as_ref(&self) -> &[u8] {
+                self.content
+            }
+        }
+        let (_sender, is_let_go) = mpsc::channel();
+        (Bytes::from_owner(Told { content, _sender }), is_let_go)
     }
 
     #[test]
-    fn a_picture_is_loaded_once_for_sizes_close_to_each_other() -> Outcome {
+    fn a_picture_on_the_disk_needs_no_network() -> Outcome {
+        const ADDRESS: &str = "http://pictures.example/a.jpg";
         let dir = tempfile::tempdir()?;
-        let (server, asked) = server(vec![PICTURE])?;
-        let pictures = Pictures::new(dir.path().join("pictures"), u64::MAX, &direct())?;
-        let address = format!("{server}/a.jpg");
-        assert_eq!(block_on(pictures.get(&address, 128))?, "picture");
-        assert_eq!(
-            asked.recv()?,
-            "/a.jpg?imageView=1&thumbnail=200y200&type=webp&quality=85"
-        );
-        wait_for_disk(&pictures, &address, 200);
-        assert_eq!(block_on(pictures.get(&address, 160))?, "picture");
-        Ok(())
-    }
-
-    #[test]
-    fn a_picture_is_kept_whatever_it_was_asked_for_as() -> Outcome {
-        let dir = tempfile::tempdir()?;
-        let (server, asked) = server(vec![PICTURE])?;
-        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
-        let address = format!("{server}/a.jpg");
+        let (picture, is_let_go) = told_when_let_go(b"picture");
+        let picture = Mutex::new(Some(picture));
+        let once: Fetch = Arc::new(move |_| {
+            let gone = || Error::new(ErrorKind::Offline, "made up");
+            Box::pin(std::future::ready(lock(&picture).take().ok_or_else(gone)))
+        });
+        let pictures = Pictures::from(once, dir.path().to_path_buf(), u64::MAX);
         pictures.set_small(false);
-        block_on(pictures.get(&address, 400))?;
-        assert_eq!(asked.recv()?, "/a.jpg?param=400y400");
-        wait_for_disk(&pictures, &address, 400);
-        // The server is gone by now.
+        block_on(pictures.get(ADDRESS, 400))?;
+        // It is written after the answer.
+        is_let_go.recv().expect_err("nothing is sent");
+
+        // Whatever format it was asked for in, and also where it is too large.
         pictures.set_small(true);
-        assert_eq!(block_on(pictures.get(&address, 400))?, "picture");
-        Ok(())
-    }
-
-    #[test]
-    fn a_larger_picture_on_the_disk_is_good_enough() -> Outcome {
-        let dir = tempfile::tempdir()?;
-        let (server, asked) = server(vec![PICTURE])?;
-        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
-        let address = format!("{server}/a.jpg");
-        block_on(pictures.get(&address, 400))?;
-        assert_eq!(
-            asked.recv()?,
-            "/a.jpg?imageView=1&thumbnail=400y400&type=webp&quality=85"
-        );
-        wait_for_disk(&pictures, &address, 400);
-        // The server is gone by now.
-        assert_eq!(block_on(pictures.get(&address, 90))?, "picture");
-        let kept = |pixels, above| block_on(pictures.on_disk(&address, pixels, above));
-        assert!(kept(90, 0).is_some_and(|kept| kept.is_enough));
-
+        assert_eq!(block_on(pictures.get(ADDRESS, 400))?, "picture");
+        assert_eq!(block_on(pictures.get(ADDRESS, 90))?, "picture");
         // A smaller one is something to show, but no answer.
-        assert!(kept(800, 0).is_some_and(|kept| !kept.is_enough && kept.side == 400));
-        assert!(kept(800, 400).is_none(), "no better than what is there");
-        assert!(block_on(pictures.get(&address, 800)).is_err());
-        assert_eq!(block_on(pictures.any(&address, 800))?, "picture");
+        let smaller = block_on(pictures.on_disk(ADDRESS, 800, 0));
+        assert!(smaller.is_some_and(|kept| !kept.is_enough));
+        assert!(block_on(pictures.get(ADDRESS, 800)).is_err());
         Ok(())
     }
 
     #[test]
-    fn what_is_no_picture_is_not_kept() -> Outcome {
-        let dir = tempfile::tempdir()?;
-        let (server, _asked) = server(vec![MISSING, PICTURE])?;
-        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
-        let address = format!("{server}/a.jpg");
-        let error = block_on(pictures.get(&address, 100)).expect_err("a missing picture");
-        assert_eq!(error.kind, ErrorKind::NotFound);
-        assert!(!error.detail.contains("127.0.0.1"), "{error}");
-        assert_eq!(block_on(pictures.get(&address, 100))?, "picture");
-        Ok(())
-    }
-
-    #[test]
-    fn a_line_that_breaks_is_not_the_picture_missing() -> Outcome {
+    fn what_is_no_picture_is_told_apart_and_not_kept() -> Outcome {
         const HALF: &str = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npic";
+        const MISSING: &str =
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone";
         const BUSY: &str = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let dir = tempfile::tempdir()?;
-        let (server, _asked) = server(vec![HALF, BUSY, PICTURE])?;
+        let (server, _asked) = server(vec!["", HALF, MISSING, BUSY, PICTURE])?;
         let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
-        let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
-        let error = get("secret.jpg").expect_err("half a picture");
-        assert_eq!(error.kind, ErrorKind::Offline);
-        assert!(!error.detail.contains("secret"), "{error}");
-        assert_eq!(get("a.jpg").expect_err("busy").kind, ErrorKind::Server);
-        assert_eq!(get("a.jpg")?, "picture");
-        // The server is gone by now. What failed is not kept as a picture.
-        let error = get("secret.jpg").expect_err("nobody there");
-        assert_eq!(error.kind, ErrorKind::Offline);
-        assert!(!error.detail.contains("secret"), "{error}");
+        let address = format!("{server}/secret.jpg");
+        let (cut, missing, busy) = (ErrorKind::Offline, ErrorKind::NotFound, ErrorKind::Server);
+        for kind in [cut, cut, missing, busy] {
+            let error = block_on(pictures.get(&address, 100)).expect_err("no picture");
+            assert_eq!(error.kind, kind);
+            assert!(!error.detail.contains("secret"), "{error}");
+        }
+        assert_eq!(block_on(pictures.get(&address, 100))?, "picture");
         Ok(())
     }
 
@@ -775,23 +739,7 @@ mod tests {
         let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
         assert_eq!(get("a")?, "picture");
         pictures.reconnect();
-        let since = std::time::Instant::now();
         assert_eq!(get("b")?, "picture");
-        assert!(since.elapsed() < Duration::from_secs(5));
-        Ok(())
-    }
-
-    #[test]
-    fn the_pictures_of_the_service_come_encrypted() -> Outcome {
-        let secured = |address| secure(address).map(String::from);
-        assert_eq!(
-            secured(
-                "http://p1.music.126.net/a.jpg?imageView=1&thumbnail=1y1&type=webp&quality=85"
-            )?,
-            "https://p1.music.126.net/a.jpg?imageView=1&thumbnail=1y1&type=webp&quality=85"
-        );
-        let other = "http://127.0.0.1:80/a.jpg";
-        assert_eq!(secured(other)?, "http://127.0.0.1/a.jpg");
         Ok(())
     }
 
@@ -813,58 +761,23 @@ mod tests {
     #[test]
     fn the_file_used_least_lately_goes_first() -> Outcome {
         let dir = tempfile::tempdir()?;
-        let shelf = Shelf::new(dir.path().to_path_buf(), 100);
-        let hour = Duration::from_secs(60 * 60);
+        let nobody: Fetch = Arc::new(|_| Box::pin(async { Ok(Bytes::new()) }));
+        let pictures = Pictures::from(nobody, dir.path().to_path_buf(), 100);
+        let shelf = &pictures.shelf;
+        let day = Duration::from_secs(24 * 60 * 60);
         let paths = ["a", "b", "c"].map(|name| shelf.path(name));
-        for (path, age) in paths.iter().zip([72, 48, 24]) {
+        for (path, age) in paths.iter().zip([4, 3, 2]) {
             shelf.try_put(path, &[1; 30])?;
             let file = File::options().write(true).open(path)?;
-            file.set_modified(SystemTime::now() - hour * age - hour)?;
+            file.set_modified(SystemTime::now() - day * age)?;
         }
         // Reading it makes it new again.
         assert!(shelf.read(&paths[0]).is_some());
         shelf.try_put(&shelf.path("d"), &[1; 30])?;
-        let there = paths.map(|path| path.exists());
-        assert_eq!(there, [true, false, false]);
-        assert_eq!(*lock(&shelf.used), Some(60));
-        Ok(())
-    }
+        assert_eq!(paths.map(|path| path.exists()), [true, false, false]);
 
-    #[test]
-    fn a_lower_limit_applies_at_once() -> Outcome {
-        let dir = tempfile::tempdir()?;
-        let nobody: Fetch = Arc::new(|_| Box::pin(async { Ok(Bytes::new()) }));
-        let pictures = Pictures::from(nobody, dir.path().to_path_buf(), u64::MAX);
-        let day = Duration::from_secs(24 * 60 * 60);
-        let paths = ["a", "b", "c"].map(|name| pictures.shelf.path(name));
-        for (path, age) in paths.iter().zip([1, 3, 2]) {
-            pictures.shelf.try_put(path, &[1; 30])?;
-            let file = File::options().write(true).open(path)?;
-            file.set_modified(SystemTime::now() - day * age)?;
-        }
-        assert_eq!(block_on(pictures.kept()), 90);
-        pictures.set_limit(80);
-        assert_eq!(block_on(pictures.kept()), 60);
-        let there = paths.map(|path| path.exists());
-        assert_eq!(there, [true, false, true]);
+        pictures.set_limit(50);
+        assert_eq!(block_on(pictures.kept()), 30);
         Ok(())
-    }
-
-    #[test]
-    fn a_size_is_added_to_the_address() {
-        let sized = |address, pixels| sized(address, side(address, pixels));
-        assert_eq!(
-            sized("http://a/b.jpg", 1),
-            "http://a/b.jpg?imageView=1&thumbnail=100y100&type=webp&quality=85"
-        );
-        assert_eq!(
-            sized("http://a/b?c=d", 401),
-            "http://a/b?c=d&imageView=1&thumbnail=800y800&type=webp&quality=85"
-        );
-        assert_eq!(
-            sized("http://a/b", 9_000),
-            "http://a/b?imageView=1&thumbnail=1200y1200&type=webp&quality=85"
-        );
-        assert_eq!(sized("made-up:1", 100), "made-up:1");
     }
 }

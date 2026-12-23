@@ -2,13 +2,12 @@
 
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
-    thread,
     time::Duration,
 };
 
 use lapis_model::{Answer, Error, ErrorKind};
 
-use super::backend::failed;
+use super::backend::{failed, take};
 
 /// What becomes of a request that goes through the proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,7 +63,7 @@ impl Trials {
     pub fn try_proxy(&self) -> Answer<()> {
         let way = self.state().way;
         Box::pin(blocking::unblock(move || {
-            thread::sleep(Duration::from_millis(86));
+            take(Duration::from_millis(86));
             match way {
                 Way::Open => Ok(()),
                 Way::Closed => Err(failed(ErrorKind::Offline)),

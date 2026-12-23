@@ -11,7 +11,7 @@ use lapis_api::{Connection, Proxy, SignerConfig, SignerKind, SigningStatus, Sign
 use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Error, ErrorKind};
 
-use super::backend::{FakeBackend, Scene};
+use super::backend::{FakeBackend, Scene, take};
 
 /// How long it takes to find out whether somebody is there.
 const TAKES: Duration = Duration::from_millis(900);
@@ -99,7 +99,7 @@ impl Signing {
         thread::spawn(move || {
             let found = self.found();
             if found != SigningStatus::NotSetUp {
-                thread::sleep(TAKES);
+                take(TAKES);
             }
             let mut state = self.state();
             if state.attempt == attempt {

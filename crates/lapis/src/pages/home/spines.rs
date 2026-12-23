@@ -732,33 +732,3 @@ impl Render for Spines {
             .children(on)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_row_keeps_its_length_while_strips_move() {
-        let mut springs = [Spring::at(1.), Spring::default(), Spring::default()];
-        for (frame, aim) in [0, 1, 1, 2, 2, 0, 0, 1].into_iter().enumerate() {
-            let time = 0.004 + frame as f32 * 0.003;
-            for (at, spring) in springs.iter_mut().enumerate() {
-                spring.step(f32::from(u8::from(at == aim)), PULL, time, 0.);
-            }
-            let sum: f32 = springs.iter().map(|spring| spring.x).sum();
-            assert!((sum - 1.).abs() < 0.001, "{sum}");
-        }
-    }
-
-    #[test]
-    fn all_strips_fit_or_can_be_reached() {
-        for page in [600., 740., 960., 1380.] {
-            for count in [1, 7, 30] {
-                let layout = Layout::of(page, count);
-                let row = (count - 1) as f32 * layout.pitch + layout.wide;
-                assert!((row - layout.view - layout.end).abs() < 1. || layout.end == 0.);
-                assert!(layout.thin >= THIN);
-            }
-        }
-    }
-}

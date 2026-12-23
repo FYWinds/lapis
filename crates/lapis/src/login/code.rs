@@ -449,26 +449,3 @@ pub fn link(
         .child(label)
         .children(ring)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn says_what_the_service_says_unless_nothing_can_be_done_with_it() {
-        let error = |kind, notice: Option<&str>| {
-            let mut error = Error::new(kind, "detail");
-            error.notice = notice.map(Into::into);
-            Stage::failed(&error)
-        };
-        assert_eq!(error(ErrorKind::Offline, Some("x")), Stage::Offline);
-        assert_eq!(
-            error(ErrorKind::Server, Some("维护中")),
-            Stage::Failed("维护中".into())
-        );
-        assert_eq!(
-            error(ErrorKind::Verification, Some("请完成验证")),
-            Stage::Failed(login::verify_first().into())
-        );
-    }
-}

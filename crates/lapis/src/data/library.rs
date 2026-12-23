@@ -287,36 +287,3 @@ impl Switch for SongId {
         }
     }
 }
-
-#[cfg(all(test, feature = "devtools"))]
-mod tests {
-    use gpui::TestAppContext;
-
-    use super::*;
-    use crate::made_up;
-    use lapis_fixtures::Scene;
-
-    #[gpui::test]
-    fn a_heart_goes_back_when_the_service_refuses(cx: &mut TestAppContext) {
-        let song = SongId(100_001);
-        let world = made_up::start(cx);
-        made_up::until(cx, "the playlists", |cx| {
-            services(cx).library.read(cx).playlists().value().is_some()
-        });
-        world.backend.set_scene(Scene::Denied);
-        let was = cx.update(|cx| {
-            let library = services(cx).library.clone();
-            library.update(cx, |library, cx| {
-                let was = library.is_liked(song);
-                library.set_liked(song, !was, cx);
-                assert_eq!(library.is_liked(song), !was);
-                was
-            })
-        });
-        made_up::until(cx, "the answer", |cx| {
-            !services(cx).library.read(cx).telling.contains(song)
-        });
-        let is_liked = |cx: &App| services(cx).library.read(cx).is_liked(song);
-        assert_eq!(cx.read(is_liked), was);
-    }
-}

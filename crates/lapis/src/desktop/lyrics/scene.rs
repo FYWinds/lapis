@@ -246,7 +246,8 @@ mod tests {
 
     use super::*;
 
-    fn sheet() -> Sheet {
+    #[test]
+    fn without_its_own_the_second_line_is_the_next_one() {
         let line = |start: u64, text: &str, translation: Option<&str>| LyricLine {
             start: Duration::from_secs(start),
             end: None,
@@ -260,42 +261,15 @@ mod tests {
             line(4, "two", None),
             line(9, "three", Some("drei")),
         ];
-        Sheet::new(Arc::new([]), true, lines.into())
-    }
-
-    fn second(scene: &Scene) -> Option<&str> {
-        scene.second.as_ref().map(|row| row.text.text().as_ref())
-    }
-
-    #[test]
-    fn without_its_own_the_second_line_is_the_next_one() {
-        let sheet = sheet();
-        let scene = |number, wanted| sung(&sheet, number, true, wanted);
-        let translated = scene(0, SecondLine::Translation);
-        assert_eq!(
-            (second(&translated), translated.announces),
-            (Some("eins"), None)
-        );
-        let missing = scene(1, SecondLine::Translation);
-        assert_eq!(
-            (second(&missing), missing.announces),
-            (Some("three"), Some(2))
-        );
-        assert_eq!(second(&scene(0, SecondLine::Romanization)), Some("two"));
-        assert_eq!(second(&scene(2, SecondLine::Next)), None);
-        assert_eq!(second(&scene(0, SecondLine::None)), None);
-    }
-
-    #[test]
-    fn only_an_announced_line_moves_up() {
-        let sheet = sheet();
-        let scene = |number, wanted| sung(&sheet, number, true, wanted);
-        let next = SecondLine::Next;
-        assert!(scene(1, next).follows(&scene(0, next)));
-        assert!(!scene(2, next).follows(&scene(0, next)));
-        assert!(!scene(1, next).follows(&scene(0, SecondLine::Translation)));
-        // Until the next line begins, or for ever, if nobody knows when.
-        assert_eq!(scene(0, next).first.span, Some((1., 4.)));
-        assert_eq!(scene(2, next).first.span, Some((9., 9.)));
+        let sheet = Sheet::new(Arc::new([]), true, lines.into());
+        let second = |number, wanted| {
+            let row = sung(&sheet, number, true, wanted).second?;
+            Some(row.text.text().to_string())
+        };
+        let translation = SecondLine::Translation;
+        assert_eq!(second(0, translation).as_deref(), Some("eins"));
+        assert_eq!(second(1, translation).as_deref(), Some("three"));
+        assert_eq!(second(2, SecondLine::Next), None);
+        assert_eq!(second(0, SecondLine::None), None);
     }
 }
