@@ -20,7 +20,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    LibraryOptions,
+    LibraryOptions, Pace,
     scan::{self, Found, Job, Listing, What},
     song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong},
     state::{Folder, LibraryState, Scan, Songs},
@@ -31,11 +31,9 @@ use crate::{
     records::{self, Records},
     signal::Shown,
     tags::{FileInfo, Tags},
-    walk::{self, Change, LOOK, PATIENCE, Stamp},
+    walk::{self, Change, PATIENCE, Stamp},
 };
 
-/// The lists are renewed this often while songs are found.
-const SHOW: Duration = Duration::from_millis(250);
 /// Songs written in one go.
 const PORTION: usize = 500;
 /// Two lengths that differ by less are of the same song.
@@ -201,8 +199,7 @@ pub(super) struct Core {
     shown: Arc<Shown<LibraryState>>,
     options: LibraryOptions,
     others: Others,
-    /// How long files have to be left alone before they are read.
-    settle: Duration,
+    pace: Pace,
     inbox: Inbox,
     opened: Opened,
     folders: BTreeMap<FolderId, FolderEntry>,
@@ -250,7 +247,7 @@ impl Core {
         preferences: Arc<Preferences>,
         shown: Arc<Shown<LibraryState>>,
         options: LibraryOptions,
-        settle: Duration,
+        pace: Pace,
         inbox: Inbox,
     ) -> Self {
         Self {
@@ -259,7 +256,7 @@ impl Core {
             shown,
             others: Others::new(&options),
             options,
-            settle,
+            pace,
             inbox,
             opened: Opened::AsLeft,
             folders: BTreeMap::new(),
@@ -275,7 +272,7 @@ impl Core {
             watcher: None,
             changed: HashMap::new(),
             due: None,
-            look_at: Instant::now() + LOOK,
+            look_at: Instant::now() + pace.look,
             looking: false,
             stale: None,
             songs: Arc::default(),
@@ -292,12 +289,12 @@ impl Core {
         self.take_loose();
         while !self.closed {
             let now = Instant::now();
-            let shows = self.stale.map(|since| since + SHOW);
+            let shows = self.stale.map(|since| since + self.pace.show);
             // It has to wait for the end of the scan, which is a message.
             let due = self.due.filter(|_| self.scanning.is_none());
             let due = due.map(|(quiet, latest)| quiet.min(latest));
             let next = [shows, due, Some(self.look_at)].into_iter().flatten().min();
-            let wait = next.map_or(LOOK, |next| next.saturating_duration_since(now));
+            let wait = next.map_or(self.pace.look, |next| next.saturating_duration_since(now));
             match messages.recv_timeout(wait) {
                 Ok(message) => self.take(message),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -312,11 +309,14 @@ impl Core {
                 self.read_changed();
             }
             if self.look_at <= now {
-                self.look_at = now + LOOK;
+                self.look_at = now + self.pace.look;
                 self.save();
                 self.look_for_folders();
             }
-            if self.stale.is_some_and(|since| since + SHOW <= now) {
+            if self
+                .stale
+                .is_some_and(|since| since + self.pace.show <= now)
+            {
                 self.save();
                 self.show();
             }
@@ -357,8 +357,8 @@ impl Core {
                 *self.changed.entry(path).or_default() |= whole;
                 let now = Instant::now();
                 let latest = self.due.map(|(_, latest)| latest);
-                let latest = latest.unwrap_or(now + self.settle * PATIENCE);
-                self.due = Some((now + self.settle, latest));
+                let latest = latest.unwrap_or(now + self.pace.settle * PATIENCE);
+                self.due = Some((now + self.pace.settle, latest));
             }
             Message::Here(found) => {
                 self.looking = false;

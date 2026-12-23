@@ -1,16 +1,22 @@
 //! Files made up for the tests, and a service that does what they tell it.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
+    fmt::Debug,
     ops::Range,
+    path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     task::{Context, Poll, Waker},
     time::Duration,
 };
 
+use async_channel::Sender;
+use async_io::Timer;
 use bytes::Bytes;
 use futures_core::Stream;
+use futures_lite::future::{self, block_on};
+use lapis_disk::{Signal, Watch};
 use lapis_model::{
     Access, Album, AlbumId, AlbumRef, AlbumSummary, Answer, Artist, ArtistId, ArtistRef, Artwork,
     AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor, Download,
@@ -18,7 +24,10 @@ use lapis_model::{
     PlaylistId, Purpose, Quality, Result, Song, SongId, Sound, Track, Trial, Upload, UploadStep,
     Uploading,
 };
+use lapis_store::{Database, Schema};
 use md5::{Digest, Md5};
+
+use crate::clock::Wait;
 
 pub fn unhex(text: &str) -> Vec<u8> {
     let (digits, _) = text.as_bytes().as_chunks::<2>();
@@ -71,63 +80,91 @@ pub fn tone(amplitude: f32, seconds: u32) -> Vec<u8> {
     file
 }
 
-fn atom(name: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
-    let content = parts.concat();
-    let mut atom = (content.len() as u32 + 8).to_be_bytes().to_vec();
-    atom.extend(name);
-    atom.extend(content);
-    atom
-}
-
-/// AAC as far as its description goes, with one chunk after it.
-pub fn m4a(seconds: u32) -> Vec<u8> {
-    let length = (seconds * 1000).to_be_bytes();
-    let rate = 1000_u32.to_be_bytes();
-    let times = [&[0; 12], &rate[..], &length].concat();
-    let config = [0x05, 2, 0x12, 0x10];
-    let decoder = [&[0x04, 13 + 4, 0x40, 0x15, 0, 0, 0], &[0; 8][..], &config].concat();
-    let sound = [&[0x03, 3 + 2 + 17, 0, 0, 0], &decoder[..]].concat();
-    let esds = atom(b"esds", &[&[0; 4], &sound]);
-    let entry = [
-        &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0][..],
-        &[0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0],
-        &esds,
-    ];
-    let mp4a = atom(b"mp4a", &entry);
-    let stsd = atom(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1], &mp4a]);
-    let make = |chunk: u32| {
-        let stco = [&[0, 0, 0, 0, 0, 0, 0, 1], &chunk.to_be_bytes()[..]].concat();
-        let table = atom(b"stbl", &[&stsd, &atom(b"stco", &[&stco])]);
-        let media = [
-            atom(b"mdhd", &[&times, &[0; 4]]),
-            atom(b"hdlr", &[&[0; 8], b"soun", &[0; 13]]),
-            atom(b"minf", &[&table]),
-        ];
-        let track = atom(b"trak", &[&atom(b"mdia", &[&media.concat()])]);
-        let movie = atom(b"moov", &[&atom(b"mvhd", &[&times, &[0; 80]]), &track]);
-        [atom(b"ftyp", &[b"M4A \0\0\0\0M4A "]), movie].concat()
-    };
-    let head = make(0).len() as u32;
-    let sound: Vec<u8> = (0..seconds * 100).map(|n| (n % 251) as u8).collect();
-    [make(head + 8), atom(b"mdat", &[&sound])].concat()
-}
-
 /// What becomes of a database when a page of it turns out to be damaged.
-pub fn damage(database: &lapis_store::Database) {
+pub fn damage(database: &Database) {
     use lapis_store::rusqlite::{Error, ffi};
     let before = database.generation();
     let found = database.run(|_| {
         let corrupt = ffi::Error::new(ffi::SQLITE_CORRUPT);
         Err::<(), _>(Error::SqliteFailure(corrupt, None))
     });
-    assert!(futures_lite::future::block_on(found).is_err());
-    assert!(futures_lite::future::block_on(database.replaced(before)));
+    assert!(block_on(found).is_err());
+    assert!(block_on(database.replaced(before)));
 }
 
 // The service.
 
-/// Long enough for a busy machine. Only waited for when a test fails.
-pub const PATIENCE: Duration = Duration::from_secs(20);
+/// Longer than any busy machine takes. Only a test that fails waits for it.
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Waits until there is what is looked for. `watch` is from before the first
+/// look and tells of every change since.
+#[track_caller]
+pub fn until<T, E: Debug>(
+    what: &str,
+    mut watch: Watch,
+    look: impl Fn() -> std::result::Result<T, E>,
+) -> T {
+    loop {
+        let other = match look() {
+            Ok(found) => return found,
+            Err(other) => other,
+        };
+        let late = async {
+            Timer::after(PATIENCE).await;
+            false
+        };
+        let told = block_on(future::or(watch.changed(), late));
+        assert!(told, "never came: {what}: {other:?}");
+    }
+}
+
+/// Those who wait, and for how long.
+type Waiting = Vec<(Duration, Sender<()>)>;
+
+/// Short times are over at once, and long ones when the test says so.
+#[derive(Clone, Default)]
+pub struct Clock(Arc<(Mutex<Waiting>, Condvar)>);
+
+impl Clock {
+    const SHORT: Duration = Duration::from_secs(10);
+
+    /// This much time is over for all who wait for that, once there is somebody.
+    #[track_caller]
+    pub fn pass(&self, time: Duration) {
+        let (waiting, more) = &*self.0;
+        let is_none = |waiting: &mut Waiting| {
+            waiting.retain(|(_, sender)| !sender.is_closed());
+            waiting.iter().all(|(length, _)| *length != time)
+        };
+        let waiting = waiting.lock().unwrap();
+        let waited = more.wait_timeout_while(waiting, PATIENCE, is_none);
+        let (mut waiting, late) = waited.unwrap();
+        assert!(!late.timed_out(), "nobody waits for {time:?}");
+        waiting.retain(|(length, _)| *length != time);
+    }
+}
+
+impl crate::clock::Clock for Clock {
+    fn after(&self, time: Duration) -> Wait {
+        if time < Self::SHORT {
+            return Box::pin(future::ready(()));
+        }
+        let (sender, over) = async_channel::bounded(1);
+        self.0.0.lock().unwrap().push((time, sender));
+        self.0.1.notify_all();
+        Box::pin(async move {
+            let _ = over.recv().await;
+        })
+    }
+}
+
+/// Does not wait for the disk, which only matters when the power fails.
+pub fn database(path: PathBuf, schema: Schema) -> Database {
+    let database = Database::open(path, [schema]);
+    drop(database.run(|file| file.pragma_update(None, "synchronous", "OFF")));
+    database
+}
 
 pub fn song(id: u64, title: &str) -> Song {
     Song {
@@ -154,17 +191,13 @@ pub fn song(id: u64, title: &str) -> Song {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Call {
-    /// Asked for the address, which may count for a limit.
-    Download(Track, Quality),
-    Audio(Track, Range<u64>),
-}
-
 /// What the service does.
 #[derive(Default)]
 pub struct Shop {
-    pub calls: Vec<Call>,
+    /// How often an address was asked for.
+    pub asked: HashMap<Track, usize>,
+    /// What was loaded then.
+    pub ranges: HashMap<Track, Vec<Range<u64>>>,
     pub files: HashMap<Track, Arc<[u8]>>,
     /// The next answers to a question for the address; then it works.
     pub refuse: HashMap<Track, VecDeque<Error>>,
@@ -199,27 +232,16 @@ pub struct Shop {
     pub fail_identify: VecDeque<Error>,
     /// How many songs it was asked about at a time.
     pub identified: Vec<usize>,
+    /// What has come to where it stops.
+    pub stopped: HashSet<Track>,
+    pub stopped_uploads: HashSet<Arc<str>>,
     addresses: Vec<Arc<[u8]>>,
     wakers: Vec<Waker>,
 }
 
 impl Shop {
-    pub fn asked(&self, track: Track) -> usize {
-        let calls = self.calls.iter();
-        let asked = calls.filter(|call| matches!(call, Call::Download(of, _) if *of == track));
-        asked.count()
-    }
-
-    pub fn ranges(&self, track: Track) -> Vec<Range<u64>> {
-        let calls = self.calls.iter();
-        let ranges = calls.filter_map(|call| match call {
-            Call::Audio(of, range) if *of == track => Some(range.clone()),
-            _ => None,
-        });
-        ranges.collect()
-    }
-
     fn media(&mut self, track: Track, quality: Quality) -> Result<Media> {
+        *self.asked.entry(track).or_default() += 1;
         if self.offline {
             return Err(error(ErrorKind::Offline));
         }
@@ -255,7 +277,7 @@ fn error(kind: ErrorKind) -> Error {
 }
 
 #[derive(Clone)]
-pub struct Service(Arc<Mutex<Shop>>);
+pub struct Service(Arc<(Mutex<Shop>, Signal)>);
 
 impl Service {
     pub fn new() -> Self {
@@ -263,10 +285,23 @@ impl Service {
     }
 
     pub fn change<R>(&self, change: impl FnOnce(&mut Shop) -> R) -> R {
-        let mut shop = self.0.lock().unwrap();
+        let mut shop = self.0.0.lock().unwrap();
         let result = change(&mut shop);
         shop.wakers.drain(..).for_each(Waker::wake);
+        drop(shop);
+        self.0.1.notify();
         result
+    }
+
+    pub fn see<R>(&self, look: impl FnOnce(&Shop) -> R) -> R {
+        look(&self.0.0.lock().unwrap())
+    }
+
+    /// Waits until this is so.
+    #[track_caller]
+    pub fn until(&self, what: &str, is: impl Fn(&Shop) -> bool) {
+        let watch = self.0.1.watch();
+        until(what, watch, || self.see(&is).then_some(()).ok_or("not yet"));
     }
 
     fn answer<T: Send + 'static>(&self, answer: impl FnOnce(&mut Shop) -> Result<T>) -> Answer<T> {
@@ -292,14 +327,16 @@ impl Stream for Transfer {
         if this.range.is_empty() {
             return Poll::Ready(None);
         }
-        let mut shop = this.service.0.lock().unwrap();
+        let mut shop = this.service.0.0.lock().unwrap();
         if shop.offline {
             return Poll::Ready(Some(Err(error(ErrorKind::Offline))));
         }
         let mut end = this.range.end.min(at + CHUNK);
         if let Some(stop) = shop.stop_at.get(&this.track).copied() {
             if stop <= at {
+                shop.stopped.insert(this.track);
                 shop.wakers.push(cx.waker().clone());
+                this.service.0.1.notify();
                 return Poll::Pending;
             }
             end = end.min(stop);
@@ -331,7 +368,7 @@ impl Stream for Sending {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = &mut *self;
-        let mut shop = this.service.0.lock().unwrap();
+        let mut shop = this.service.0.0.lock().unwrap();
         if shop.offline {
             return Poll::Ready(Some(Err(error(ErrorKind::Offline))));
         }
@@ -349,7 +386,9 @@ impl Stream for Sending {
             return Poll::Ready(Some(Ok(UploadStep::Processing)));
         }
         if stop.is_some() {
+            shop.stopped_uploads.insert(this.name.clone());
             shop.wakers.push(cx.waker().clone());
+            this.service.0.1.notify();
             return Poll::Pending;
         }
         let file = cloud_file(shop.drive.len() as u64 + 1, &this.name, this.size);
@@ -372,7 +411,6 @@ pub fn cloud_file(id: u64, name: &str, size: u64) -> CloudFile {
 impl Sound for Service {
     fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
         self.answer(|shop| {
-            shop.calls.push(Call::Download(track, quality));
             Ok(Download {
                 media: shop.media(track, quality)?,
                 label: shop.labels.get(&track).cloned().unwrap_or_default(),
@@ -395,7 +433,8 @@ impl Sound for Service {
         self.answer(|shop| {
             assert_eq!(request.purpose, Purpose::Download);
             let track = request.media.track;
-            shop.calls.push(Call::Audio(track, request.range.clone()));
+            let ranges = shop.ranges.entry(track).or_default();
+            ranges.push(request.range.clone());
             if shop.offline {
                 return Err(error(ErrorKind::Offline));
             }
@@ -493,7 +532,6 @@ impl Cloud for Service {
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
         let track = Track::Song(file.song.id);
         self.answer(|shop| {
-            shop.calls.push(Call::Download(track, Quality::Standard));
             let media = shop.media(track, Quality::Standard)?;
             Ok(Download {
                 media: Media { md5: None, ..media },

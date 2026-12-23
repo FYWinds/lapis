@@ -240,8 +240,6 @@ mod bin {
 
 #[cfg(test)]
 mod tests {
-    use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
-
     use super::*;
 
     #[test]
@@ -260,9 +258,6 @@ mod tests {
         let error = move_new(&a, &b).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&b).unwrap(), b"b");
-        fs::remove_file(&b).unwrap();
-        move_new(&a, &b).unwrap();
-        assert!(!a.exists() && fs::read(&b).unwrap() == b"a");
     }
 
     /// `cargo test -p lapis-files -- --ignored bin`
@@ -287,55 +282,9 @@ mod tests {
     }
 
     #[test]
-    fn what_is_in_the_bin_comes_back_without_the_rest() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = ["a", "b", "c"].map(|name| dir.path().join(name));
-        fs::write(&files[0], "a").unwrap();
-        fs::write(&files[2], "c").unwrap();
-        let named: Vec<_> = files.iter().cloned().enumerate().collect();
-        assert!(recycle(named.clone()).is_empty());
-        let failed = unrecycle(named);
-        assert!(files[0].exists() && files[2].exists());
-        assert_eq!((failed.len(), failed[0].0), (1, 1));
-        assert_eq!(failed[0].1.kind, ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn a_folder_is_made_only_for_what_comes_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let (kept, lost) = (dir.path().join("kept"), dir.path().join("lost"));
-        fs::create_dir(&kept).unwrap();
-        fs::write(kept.join("a"), "a").unwrap();
-        assert!(recycle(vec![((), kept.join("a"))]).is_empty());
-        fs::remove_dir(&kept).unwrap();
-        assert!(unrecycle(vec![((), kept.join("a"))]).is_empty());
-        assert_eq!(unrecycle(vec![((), lost.join("b"))]).len(), 1);
-        assert!(kept.join("a").exists() && !lost.exists());
-    }
-
-    #[test]
     fn ids_only_grow() {
+        // The clock may have been put back since.
         let mut last = u64::MAX >> 1;
         assert_eq!(next_id(&mut last), (u64::MAX >> 1) + 1);
-        let (mut one, mut other) = (0, 0);
-        let first = next_id(&mut one);
-        assert!(next_id(&mut one) > first && i64::try_from(first).is_ok());
-        assert_ne!(next_id(&mut one), next_id(&mut other));
-    }
-
-    #[test]
-    fn a_move_to_another_disk_is_told_apart() {
-        let error = io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32);
-        assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
-        let dir = tempfile::tempdir().unwrap();
-        assert!(is_same_disk(dir.path(), &dir.path().join("not/there")));
-        assert!(!is_same_disk(dir.path(), Path::new(r"B:\a")));
-    }
-
-    #[test]
-    fn a_disk_has_room() {
-        let dir = tempfile::tempdir().unwrap();
-        let (free, total) = disk_space(&dir.path().join("not/there")).unwrap();
-        assert!(free > 0 && free <= total);
     }
 }

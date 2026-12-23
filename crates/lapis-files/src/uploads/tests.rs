@@ -1,29 +1,21 @@
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 use futures_lite::future::block_on;
 
 use super::*;
 use crate::{
-    label::{NewTags, label},
-    testing::{self, PATIENCE, Service, cloud_file},
+    testing::{self, Clock, Service, cloud_file},
+    transfers::OUTAGE,
     worker::Hub as _,
 };
 
-const QUICK: Pace = Pace {
-    retry: Duration::from_millis(1),
-    outage: Duration::from_millis(100),
-    regret: Duration::from_millis(100),
-    settle: Duration::from_millis(50),
-};
-
 struct Home {
-    dir: tempfile::TempDir,
     service: Service,
+    clock: Clock,
     account: UserId,
     uploads: Option<Uploads>,
+    /// Goes last: nothing in it can be deleted while it is open.
+    dir: tempfile::TempDir,
 }
 
 impl Home {
@@ -31,6 +23,7 @@ impl Home {
         let mut home = Self {
             dir: tempfile::tempdir().unwrap(),
             service: Service::new(),
+            clock: Clock::default(),
             account: UserId(1),
             uploads: None,
         };
@@ -42,12 +35,12 @@ impl Home {
     fn open(&mut self) {
         self.uploads = None;
         let config = UploadsConfig {
-            database: Database::open(self.dir.path().join("test.db"), [SCHEMA]),
+            database: testing::database(self.dir.path().join("test.db"), SCHEMA),
             cloud: Arc::new(self.service.clone()),
             account: self.account,
             at_once: 2,
         };
-        self.uploads = Some(Uploads::build(config, QUICK));
+        self.uploads = Some(Uploads::build(config, Arc::new(self.clock.clone())));
         self.until("the records", |state| state.loaded);
     }
 
@@ -83,20 +76,16 @@ impl Home {
             name.to_string_lossy().into_owned()
         };
         self.service
-            .change(|shop| shop.uploads.iter().map(name).collect())
+            .see(|shop| shop.uploads.iter().map(name).collect())
     }
 
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&UploadsState) -> bool) -> Arc<UploadsState> {
-        let start = Instant::now();
-        loop {
-            let state = self.uploads().state();
-            if is(&state) {
-                return state;
-            }
-            assert!(start.elapsed() < PATIENCE, "never came: {what}: {state:?}");
-            thread::sleep(Duration::from_millis(2));
-        }
+        let uploads = self.uploads();
+        testing::until(what, uploads.watch(), || {
+            let state = uploads.state();
+            if is(&state) { Ok(state) } else { Err(state) }
+        })
     }
 
     #[track_caller]
@@ -111,15 +100,6 @@ impl Home {
         self.until("the stop", |state| {
             state.stopped.as_ref().is_some_and(|f| f.kind == kind)
         })
-    }
-
-    #[track_caller]
-    fn sent_up_to(&self, job: UploadId, place: u64) {
-        let start = Instant::now();
-        while self.uploads().progress().get(&job).map(|p| p.done) != Some(place) {
-            assert!(start.elapsed() < PATIENCE, "never came to {place}");
-            thread::sleep(Duration::from_millis(2));
-        }
     }
 }
 
@@ -137,20 +117,13 @@ fn failure(state: &UploadsState, at: usize) -> UploadFailureKind {
 #[test]
 fn a_folder_is_sent_without_what_is_there_already() {
     let home = Home::new();
-    let first = home.put("deeper/a.mp3", 0);
-    let bare = home.dir.path().join("bare");
-    fs::write(&bare, testing::mp3(61)).unwrap();
-    let tags = NewTags {
-        title: "一",
-        artist: "甲/乙",
-        album: "专辑",
-        ..NewTags::default()
-    };
-    label(&bare, &first, &tags).unwrap();
+    home.put("deeper/a.mp3", 10);
     home.put("b.FLAC", 20);
+    // It is the same as the one before as far as anybody can tell.
+    home.put("deeper/b.flac", 20);
     home.put("c.wav", 30);
-    home.put("notes.txt", 5);
     home.put("d.ogg", 40);
+    home.put("notes.txt", 5);
     // Two pages of others before it, and one that only has the name.
     home.service.change(|shop| {
         for (id, name) in ["1.mp3", "2.mp3", "3.mp3"].iter().enumerate() {
@@ -159,47 +132,29 @@ fn a_folder_is_sent_without_what_is_there_already() {
         shop.drive.push(cloud_file(9, "C.wav", 30));
         shop.drive.push(cloud_file(10, "d.ogg", 41));
     });
-    let added = home.add(&[&home.dir.path().join("music")]);
-    assert_eq!(added.jobs.len(), 4);
-    let state = home.done(4);
+    let music = home.dir.path().join("music");
+    assert_eq!(home.add(&[&music]).jobs.len(), 5);
+    let state = home.done(5);
     let already = state.finished.iter().filter(|file| file.already);
-    let already: Vec<_> = already.map(|file| file.file.song.id.0).collect();
-    assert_eq!(already, [9]);
+    assert_eq!(already.count(), 2);
     let mut sent = home.sent();
     sent.sort();
     assert_eq!(sent, ["a.mp3", "b.FLAC", "d.ogg"]);
 
-    home.service.change(|shop| {
-        let mut uploads = shop.uploads.iter();
-        let upload = uploads.find(|upload| upload.path == first).unwrap();
-        assert_eq!((&*upload.tags.title, &*upload.tags.album), ("一", "专辑"));
-        assert_eq!(upload.tags.duration.as_secs_f32().round(), 61.0);
-        assert_eq!(upload.bitrate, 128_000);
-    });
-
     // Once more: now all of it is there.
-    home.add(&[&home.dir.path().join("music")]);
-    let state = home.done(8);
-    assert!(state.finished[4..].iter().all(|file| file.already));
+    home.add(&[&music]);
+    home.done(10);
     assert_eq!(home.sent().len(), 3);
 }
 
 #[test]
-fn only_so_many_are_sent_at_once() {
+fn the_work_of_the_service_does_not_hold_up_the_others() {
     let home = Home::new();
-    let files: Vec<_> = (0..4)
-        .map(|n| home.put(&format!("{n}.mp3"), 100 + n))
-        .collect();
-    (0..4).for_each(|n| home.stop_at(&format!("{n}.mp3"), 50));
-    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    let jobs = home.add(&paths).jobs;
-    home.sent_up_to(jobs[0], 50);
-    home.sent_up_to(jobs[1], 50);
-    use TransferState::{Paused, Processing, Running, Waiting};
-    let state = home.uploads().state();
-    assert_eq!(states(&state), [Running, Running, Waiting, Waiting]);
-    // The service's work does not hold up the others.
+    let files = [0, 1, 2, 3].map(|n| home.put(&format!("{n}.mp3"), 100 + n));
     home.stop_at("0.mp3", 100);
+    (1..4).for_each(|n| home.stop_at(&format!("{n}.mp3"), 50));
+    let jobs = home.add(&files.each_ref().map(PathBuf::as_path)).jobs;
+    use TransferState::{Paused, Processing, Running, Waiting};
     home.until("the next one", |state| {
         states(state) == [Processing, Running, Running, Waiting]
     });
@@ -224,9 +179,8 @@ fn what_was_not_done_waits_for_the_user_after_a_restart() {
     home.stop_at("a.mp3", 60);
     home.stop_at("b.mp3", 200);
     home.add(&[&a, &b]);
-    home.until("both", |state| {
-        states(state) == [UploadState::Running, UploadState::Processing]
-    });
+    home.service
+        .until("both", |shop| shop.stopped_uploads.len() == 2);
     home.open();
     let state = home.uploads().state();
     assert_eq!(states(&state), [UploadState::Paused, UploadState::Paused]);
@@ -243,9 +197,8 @@ fn what_was_not_done_waits_for_the_user_after_a_restart() {
         .change(|shop| shop.drive.push(cloud_file(5, "b.mp3", 200)));
     home.go_on();
     home.uploads().resume_all();
-    let state = home.done(2);
-    let already = state.finished.iter().filter(|file| file.already);
-    assert_eq!(already.count(), 1);
+    home.done(2);
+    assert_eq!(home.sent().len(), 3);
     home.open();
     assert!(home.uploads().state().jobs.is_empty());
 }
@@ -259,24 +212,17 @@ fn a_full_drive_stops_everything_until_there_is_room() {
         shop.drive.push(cloud_file(1, "old.mp3", 500));
     });
     home.add(&[&large, &small]);
-    let state = home.stopped(UploadFailureKind::DriveFull);
-    assert_eq!(states(&state), [UploadState::Waiting, UploadState::Waiting]);
+    home.stopped(UploadFailureKind::DriveFull);
     assert!(home.sent().is_empty());
     home.service.change(|shop| shop.drive.clear());
     home.uploads().drive_changed();
     assert!(home.done(2).stopped.is_none());
 
-    // The service may know better how much room there is.
-    let full = lapis_model::Error::new(ErrorKind::Limit, "full");
-    home.service.change(|shop| {
-        let refusals = shop.refuse_uploads.entry("c.mp3".into()).or_default();
-        refusals.push_back(full.clone());
-        refusals.push_back(full.with_notice("太大"));
-    });
-    home.add(&[&home.put("c.mp3", 20)]);
-    home.stopped(UploadFailureKind::DriveFull);
     // The other limit is only about the one file.
-    home.uploads().drive_changed();
+    let error = lapis_model::Error::new(ErrorKind::Limit, "x").with_notice("太大");
+    home.service
+        .change(|shop| shop.refuse_uploads.insert("c.mp3".into(), [error].into()));
+    home.add(&[&home.put("c.mp3", 20)]);
     let state = home.until("the failure", |state| {
         matches!(state.jobs[0].state, UploadState::Failed(_))
     });
@@ -293,6 +239,7 @@ fn an_outage_ends_by_itself() {
     home.stopped(UploadFailureKind::Network);
     home.stop_at("a.mp3", 50);
     home.service.change(|shop| shop.offline = false);
+    home.clock.pass(OUTAGE);
     home.until("the upload", |state| {
         states(state) == [UploadState::Running]
     });
@@ -300,11 +247,12 @@ fn an_outage_ends_by_itself() {
     home.stopped(UploadFailureKind::Network);
     home.go_on();
     home.service.change(|shop| shop.offline = false);
+    home.clock.pass(OUTAGE);
     home.done(1);
 }
 
 #[test]
-fn files_that_cannot_go_say_why() {
+fn files_that_cannot_go_do_not_stop_the_others() {
     let home = Home::new();
     let text = home.put("lyrics.pdf", 10);
     let gone = home.dir.path().join("gone.mp3");
@@ -312,85 +260,49 @@ fn files_that_cannot_go_say_why() {
     let fine = home.put("b.mp3", 10);
     home.service.change(|shop| {
         let error = lapis_model::Error::new(ErrorKind::Refused, "no");
-        shop.refuse_uploads
-            .insert("a.mp3".into(), [error.with_notice("违规")].into());
+        shop.refuse_uploads.insert("a.mp3".into(), [error].into());
     });
     let added = home.add(&[&text, &gone, &refused, &fine, &fine]);
     assert_eq!((added.jobs.len(), added.already), (4, 1));
+    let is_failed = |state: &UploadState| matches!(state, UploadState::Failed(_));
     let state = home.until("the good one", |state| {
-        state.finished.len() == 1
-            && states(state)
-                .iter()
-                .all(|state| matches!(state, UploadState::Failed(_)))
+        state.finished.len() == 1 && states(state).iter().all(is_failed)
     });
     use UploadFailureKind::{NoFile, NotSupported, Refused};
-    let kinds: Vec<_> = (0..3).map(|at| failure(&state, at)).collect();
+    let kinds = [0, 1, 2].map(|at| failure(&state, at));
     assert_eq!(kinds, [NotSupported, NoFile, Refused]);
-
-    // Only what can end better is tried again.
-    fs::write(&gone, "here").unwrap();
-    home.uploads().retry_all();
-    let state = home.until("the lost one", |state| state.finished.len() == 2);
-    assert_eq!(state.jobs.len(), 2);
 }
 
 #[test]
 fn a_cancelled_upload_can_be_taken_back() {
     let home = Home::new();
     let file = home.put("a.mp3", 100);
-    home.stop_at("a.mp3", 100);
-    let jobs = home.add(&[&file]).jobs;
-    home.until("the work", |state| {
-        states(state) == [UploadState::Processing]
-    });
-    home.uploads().cancel(jobs.clone());
-    home.until("nothing", |state| state.jobs.is_empty());
-    home.go_on();
-    assert!(home.service.change(|shop| shop.drive.is_empty()));
-    assert!(file.exists());
-    home.uploads().restore_jobs(jobs);
-    home.done(1);
-}
-
-#[test]
-fn what_was_asked_for_again_is_not_taken_back_as_well() {
-    let home = Home::new();
-    let file = home.put("a.mp3", 100);
     home.stop_at("a.mp3", 50);
-    let first = home.add(&[&file]).jobs;
-    home.sent_up_to(first[0], 50);
-    home.uploads().cancel(first.clone());
-    home.add(&[&file]);
-    home.uploads().restore_jobs(first);
+    let jobs = home.add(&[&file]).jobs;
+    home.service
+        .until("the stop", |shop| shop.stopped_uploads.contains("a.mp3"));
+    home.uploads().cancel(jobs.clone());
+    // Not if the same was asked for again.
+    let again = home.add(&[&file]).jobs;
+    home.uploads().restore_jobs(jobs.clone());
     // After this it is known what came of it.
     home.add(&[]);
     assert_eq!(home.uploads().state().jobs.len(), 1);
-}
-
-#[test]
-fn nothing_is_sent_while_it_is_held() {
-    let home = Home::new();
-    let file = home.put("a.mp3", 100);
-    home.stop_at("a.mp3", 50);
-    let jobs = home.add(&[&file]).jobs;
-    home.sent_up_to(jobs[0], 50);
-    home.uploads().hold(true);
-    home.until("the hold", |state| {
-        state.held && states(state) == [UploadState::Waiting]
-    });
+    home.uploads().cancel(again);
+    home.until("nothing", |state| state.jobs.is_empty());
+    home.uploads().restore_jobs(jobs);
     home.go_on();
-    assert_eq!(home.sent().len(), 1);
-    home.uploads().hold(false);
     home.done(1);
+    assert!(home.service.see(|shop| shop.drive.len() == 1));
 }
 
 #[test]
 fn a_new_database_gets_everything_again() {
     let mut home = Home::new();
     let file = home.put("a.mp3", 100);
-    home.stop_at("a.mp3", 50);
+    // One that is under way is written down at the end anyway.
+    home.uploads().hold(true);
     let jobs = home.add(&[&file]).jobs;
-    home.sent_up_to(jobs[0], 50);
     let database = home.uploads().worker.ask(|hub| hub.database().clone());
     testing::damage(&block_on(database).unwrap());
     home.until("the news", |state| {

@@ -320,12 +320,14 @@ impl Worker {
             .filter(|path| keys.insert(paths::key(path)))
             .collect();
         let mut gone = Vec::new();
-        self.shared.state().known.retain(|key, _| {
-            let stays = keys.contains(key);
-            if !stays {
-                gone.push(key.clone());
-            }
-            stays
+        self.shared.change(|state| {
+            state.known.retain(|key, _| {
+                let stays = keys.contains(key);
+                if !stays {
+                    gone.push(key.clone());
+                }
+                stays
+            });
         });
         if !gone.is_empty() {
             drop(self.database.run(move |file| forget(file, &gone)));
@@ -393,7 +395,8 @@ impl Worker {
             method: METHOD,
             loudness: sound.as_ref().map(loudness),
         };
-        self.shared.state().known.insert(key.clone(), entry);
+        self.shared
+            .change(|state| _ = state.known.insert(key.clone(), entry));
         drop(
             self.database
                 .run(move |file| save(file, &key, stamp, sound)),

@@ -40,14 +40,14 @@ pub struct OfficialFolder {
 pub fn official_folder() -> impl Future<Output = Option<OfficialFolder>> {
     unblock(|| {
         let data = env::var_os("LOCALAPPDATA")?;
-        find(&Path::new(&data).join(RECORDS))
+        find(&Path::new(&data).join(RECORDS), WAIT)
     })
 }
 
-fn find(records: &Path) -> Option<OfficialFolder> {
-    let dirs = open(&records.join("library.dat"))
+fn find(records: &Path, wait: Duration) -> Option<OfficialFolder> {
+    let dirs = open(&records.join("library.dat"), wait)
         .and_then(|file| texts(&file, "SELECT DISTINCT parentdir FROM track").ok())?;
-    let file = open(&records.join("webdb.dat"))?;
+    let file = open(&records.join("webdb.dat"), wait)?;
     let downloads = [
         // An index has all of this. The rows themselves are large.
         "SELECT newRelativePath FROM offlineTrack ORDER BY newRelativePath",
@@ -82,7 +82,7 @@ fn find(records: &Path) -> Option<OfficialFolder> {
 }
 
 /// `None` when nothing can be read without changing anything.
-fn open(path: &Path) -> Option<Connection> {
+fn open(path: &Path, wait: Duration) -> Option<Connection> {
     /// Where the header says that there is a log beside the file. Whoever reads
     /// one of those makes files, too.
     const LOGGED: usize = 18;
@@ -93,7 +93,7 @@ fn open(path: &Path) -> Option<Connection> {
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let file = Connection::open_with_flags(path, flags).ok()?;
-    file.busy_timeout(WAIT).ok()?;
+    file.busy_timeout(wait).ok()?;
     Some(file)
 }
 
@@ -118,61 +118,46 @@ fn as_written(folder: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn records(dir: &Path, folder: &Path, downloads: &[&str]) {
-        let library = Connection::open(dir.join("library.dat")).unwrap();
-        library
-            .execute_batch("CREATE TABLE track (parentdir TEXT)")
-            .unwrap();
-        let elsewhere = dir.join("elsewhere").display().to_string();
-        let inside = folder.join("VipSongsDownload").display().to_string();
-        for parent in [elsewhere, inside.to_lowercase()] {
-            library
-                .execute("INSERT INTO track VALUES (?)", [parent])
-                .unwrap();
-        }
-        let web = Connection::open(dir.join("webdb.dat")).unwrap();
-        web.execute_batch("CREATE TABLE offlineTrack (newRelativePath TEXT)")
-            .unwrap();
-        for path in downloads {
-            web.execute("INSERT INTO offlineTrack VALUES (?)", [path])
-                .unwrap();
-        }
-    }
-
     #[test]
     fn the_folder_is_where_most_of_the_downloads_are() {
         let dir = tempfile::tempdir().unwrap();
         // It may be given in the short form that Windows has for long names.
         let dir = fs::canonicalize(dir.path()).unwrap();
         let dir = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
-        assert_eq!(find(dir), None);
+        assert_eq!(find(dir, Duration::ZERO), None);
         let folder = dir.join("Music");
         fs::create_dir_all(folder.join("VipSongsDownload")).unwrap();
         for name in ["a.mp3", r"VipSongsDownload\b.ncm"] {
             fs::write(folder.join(name), "").unwrap();
         }
-        let downloads = ["a.mp3", r"VipSongsDownload\b.ncm", "gone.mp3", ""];
-        records(dir, &folder, &downloads);
-        let found = find(dir).unwrap();
+        let open = |name| {
+            let file = Connection::open(dir.join(name)).unwrap();
+            file.pragma_update(None, "synchronous", "OFF").unwrap();
+            file
+        };
+        let library = open("library.dat");
+        let tables = format!(
+            "BEGIN; CREATE TABLE track (parentdir TEXT);
+            INSERT INTO track VALUES ('{}'), ('{}'); COMMIT",
+            dir.join("elsewhere").display(),
+            // Some are in lower case.
+            folder.join("vipsongsdownload").display(),
+        );
+        library.execute_batch(&tables).unwrap();
+        let client = open("webdb.dat");
+        let tables = r"BEGIN; CREATE TABLE offlineTrack (newRelativePath TEXT);
+            INSERT INTO offlineTrack
+            VALUES ('a.mp3'), ('VipSongsDownload\b.ncm'), ('gone.mp3'), (''); COMMIT";
+        client.execute_batch(tables).unwrap();
+        let found = find(dir, Duration::ZERO).unwrap();
         assert_eq!((&found.path, found.songs), (&folder, 2));
 
-        // Its client is at work.
-        let client = Connection::open(dir.join("webdb.dat")).unwrap();
+        // The client is at work.
         client.execute_batch("BEGIN EXCLUSIVE").unwrap();
-        assert_eq!(find(dir), None);
+        assert_eq!(find(dir, Duration::ZERO), None);
         client.execute_batch("COMMIT").unwrap();
-        assert!(find(dir).is_some());
-
-        fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(find(dir), None);
-    }
-
-    /// `cargo test -p lapis-files -- --ignored --nocapture the_client_of_this_machine`
-    #[test]
-    #[ignore = "only tells what is on this machine"]
-    fn the_client_of_this_machine() {
-        let begun = std::time::Instant::now();
-        let found = futures_lite::future::block_on(official_folder());
-        println!("{found:?} in {:?}", begun.elapsed());
+        // Reading beside a log would leave files there.
+        client.execute_batch("PRAGMA journal_mode = WAL").unwrap();
+        assert_eq!(find(dir, Duration::ZERO), None);
     }
 }

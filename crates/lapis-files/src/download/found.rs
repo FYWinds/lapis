@@ -8,13 +8,12 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
     time::Instant,
 };
 
-use async_io::Timer;
 use blocking::unblock;
 use futures_lite::future;
 use lapis_model::{Access, Quality, Song, Track};
@@ -32,7 +31,7 @@ use crate::{
     note::Note,
     paths, records,
     tags::{self, FileInfo},
-    walk::{self, Change, LOOK, PATIENCE, Stamp},
+    walk::{self, Change, LOOK, PATIENCE, SETTLE, Stamp},
 };
 
 pub(super) const FOUND: &str = "download_found";
@@ -245,7 +244,7 @@ impl Hub {
             loop {
                 let stirs = async { stirred.changed().await };
                 let time = async {
-                    Timer::after(LOOK).await;
+                    self.clock.after(LOOK).await;
                     false
                 };
                 if future::or(stirs, time).await || self.is_out_of_step().await {
@@ -254,10 +253,10 @@ impl Hub {
             }
             // Not while somebody is at it.
             let begun = Instant::now();
-            while !self.hurry.take() && begun.elapsed() < self.pace.settle * PATIENCE {
+            while !self.hurry.take() && begun.elapsed() < SETTLE * PATIENCE {
                 let stirs = async { stirred.changed().await };
                 let quiet = async {
-                    Timer::after(self.pace.settle).await;
+                    self.clock.after(SETTLE).await;
                     false
                 };
                 if !future::or(stirs, quiet).await {
@@ -316,11 +315,22 @@ impl Hub {
         let folder = self.settings().folder;
         // Before it is read, so that no change is missed.
         self.watch_folder(&folder);
-        let known = self.lists().known();
+        let known = self.begin_look();
         let look = {
             let folder = folder.clone();
             unblock(move || look(&folder, &known)).await
         };
+        self.end_look(folder, look);
+    }
+
+    /// Says what need not be read again.
+    pub fn begin_look(&self) -> HashMap<String, Option<Stamp>> {
+        let mut lists = self.lists();
+        lists.back.clear();
+        lists.known()
+    }
+
+    pub fn end_look(&self, folder: PathBuf, look: Look) {
         // Otherwise it is looked through again.
         if self.settings().folder != folder {
             return;
@@ -533,7 +543,7 @@ impl Lists {
                 read.remove(&key);
                 return true;
             }
-            if is_gone(&file.path) {
+            if is_gone(&file.path) && !self.back.contains(&file.id) {
                 changes.lost.push(file.id);
                 return false;
             }
@@ -670,51 +680,4 @@ type Rank = (bool, Quality);
 
 fn rank(file: &Downloaded) -> Rank {
     (!file.missing, file.quality)
-}
-
-/// Prints what there is in a folder, without changing anything.
-#[cfg(test)]
-pub(super) fn tell(folder: &Path) {
-    use std::collections::BTreeMap;
-
-    let begun = Instant::now();
-    let first = look(folder, &HashMap::new());
-    let took = begun.elapsed();
-    let mut kinds: BTreeMap<String, [usize; 2]> = BTreeMap::new();
-    let mut known = HashMap::new();
-    let mut songs = HashSet::new();
-    let mut qualities: BTreeMap<_, usize> = BTreeMap::new();
-    let mut why: BTreeMap<&str, usize> = BTreeMap::new();
-    for found in &first.found {
-        let extension = found.path.extension().unwrap_or_default();
-        let kind = kinds
-            .entry(extension.to_string_lossy().to_lowercase())
-            .or_default();
-        kind[usize::from(found.file.is_some())] += 1;
-        known.insert(paths::key(&found.path), Some(found.stamp));
-        if let Some(file) = &found.file {
-            songs.insert(file.item.track());
-            *qualities.entry(file.quality).or_default() += 1;
-            continue;
-        }
-        let reason = match tags::read(&found.path) {
-            _ if !is_noted(&found.path) => "a kind that has none",
-            Ok(info) if info.problem.is_some() => "damaged, or does not play",
-            Ok(FileInfo { note: Some(_), .. }) => "a note that is not understood",
-            Ok(_) => "no note",
-            Err(_) => "cannot be read",
-        };
-        *why.entry(reason).or_default() += 1;
-    }
-    let begun = Instant::now();
-    let second = look(folder, &known);
-    println!("{} files, {} songs", first.seen.len(), songs.len());
-    println!("without and with a note: {kinds:?}");
-    println!("{qualities:?}");
-    println!("why not: {why:?}");
-    println!(
-        "{took:?}, then {:?} for {} more",
-        begun.elapsed(),
-        second.found.len()
-    );
 }
