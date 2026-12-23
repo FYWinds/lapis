@@ -12,6 +12,8 @@ What belongs to the release of a version is in dist\<version> then:
   *.nupkg, releases.win.json         what the first two update themselves from
   notes.md                           the text of the release
 
+It takes some ten minutes: the program is built once more, to be small.
+
 An update from the version before is only small if the full .nupkg of that one
 is in dist\updates. It is there when that version was packed here; otherwise it
 has to be put there from its release.
