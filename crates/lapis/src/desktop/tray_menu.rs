@@ -147,6 +147,9 @@ pub fn open(cx: &mut App) {
         let Ok(Some((handle, size, [shade, gap]))) = handle else {
             return;
         };
+        if let Err(error) = handle.remove_frame() {
+            log::warn!("cannot remove the frame of the tray menu: {error}");
+        }
         let work = work_area(POINT {
             x: icon.left,
             y: icon.top,
