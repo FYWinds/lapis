@@ -157,6 +157,30 @@ fn leaving_the_heartbeat_mode_returns_to_the_place_in_the_old_list() {
 }
 
 #[test]
+fn a_track_can_cut_in_without_ending_the_heartbeat_mode() {
+    let mut queue = playing(PlayMode::Sequence, 1..=3, 0);
+    let seed = queue.start_heartbeat(candidates([50])).unwrap();
+    let _ = queue.finish_heartbeat(seed, picks([101, 102, 103]));
+    let cut_in = |queue: &mut Queue, id: u64| {
+        assert_eq!(queue.cut_in(song(id).into(), playlist(2)), Ok(play(id)));
+        assert_eq!((now(queue), queue.mode()), (id, PlayMode::Heartbeat));
+    };
+    cut_in(&mut queue, 7);
+    assert_eq!(upcoming(&queue)[..3], [101, 102, 103]);
+    // A recommended song is moved, and the ones before it are not skipped.
+    cut_in(&mut queue, 103);
+    assert_eq!(upcoming(&queue)[..2], [101, 102]);
+    // The songs in the line stay there.
+    line_up(&mut queue, [11, 12]);
+    cut_in(&mut queue, 8);
+    assert_eq!(line(&queue), [11, 12]);
+
+    let blocked = queue.cut_in(judged(9, BLOCKED), playlist(2));
+    assert!(matches!(blocked, Err(Refused::Blocked(_))));
+    assert_eq!(now(&queue), 8);
+}
+
+#[test]
 fn the_place_is_that_in_the_list_as_it_was_given() {
     let mut queue = Queue::new(1);
     let mut list = candidates(1..=6);

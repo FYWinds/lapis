@@ -38,7 +38,7 @@ use crate::{
     Listener, LocalFiles,
     clock::Clock,
     fetch::{Better, Fetcher, Kind, Sound},
-    queue::{Adding, Candidate, Queue, Refused, Source, Step},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Source, Step},
 };
 
 /// The target of loudness normalization, in LUFS.
@@ -346,6 +346,45 @@ impl Core {
         start: Option<usize>,
         source: Source,
     ) -> Result<(), Refused> {
+        if let Some(start) = start
+            && self.settings.picking != Picking::Replace
+            && self.queue.heartbeat().is_some()
+        {
+            let list = list.into_iter().collect();
+            return self.pick(list, start, source);
+        }
+        self.start_list(list, start, source)
+    }
+
+    /// Plays a track of a list without leaving heartbeat mode.
+    fn pick(&mut self, list: Vec<Candidate>, at: usize, source: Source) -> Result<(), Refused> {
+        let picked = *list.get(at).ok_or(Refused::Empty)?;
+        match (picked.track, self.settings.picking) {
+            (Track::Song(_), Picking::Restart) => {
+                self.start_list(list, Some(at), source)?;
+                if let Some(seed) = self.queue().restart_heartbeat() {
+                    self.ask_for_heartbeat(seed);
+                }
+                Ok(())
+            }
+            // Recommendations cannot be based on a file.
+            (Track::Song(_) | Track::File(_), _) => {
+                let picked = self.knowledge.judge(picked);
+                let step = self.queue().cut_in(picked, source)?;
+                self.obey(step, By::User);
+                self.plan();
+                Ok(())
+            }
+            (Track::Episode(_), _) => self.start_list(list, Some(at), source),
+        }
+    }
+
+    fn start_list(
+        &mut self,
+        list: impl IntoIterator<Item = Candidate>,
+        start: Option<usize>,
+        source: Source,
+    ) -> Result<(), Refused> {
         let knowledge = &self.knowledge;
         let list = list.into_iter();
         let list = list.map(|candidate| knowledge.judge(candidate));
@@ -551,6 +590,10 @@ impl Core {
 
     pub fn set_adding(&mut self, adding: Adding) {
         self.settings.adding = adding;
+    }
+
+    pub fn set_picking(&mut self, picking: Picking) {
+        self.settings.picking = picking;
     }
 
     pub fn set_podcast_speed(&mut self, speed: f32) {

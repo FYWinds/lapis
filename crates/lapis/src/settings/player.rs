@@ -6,7 +6,8 @@ use gpui::{
     canvas, div, prelude::*, px, relative,
 };
 use lapis_store::settings::{
-    Backdrop, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation, PageStyle, PlayNext,
+    Backdrop, HeartbeatPick, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation,
+    PageStyle, PlayNext,
 };
 use lapis_text::Script;
 use lapis_ui::{
@@ -372,6 +373,23 @@ impl Shows for Content {
         })
         .words(text::play_next_words());
 
+        let heartbeat = Item::segments(
+            "heartbeat-pick",
+            text::heartbeat_pick(),
+            setting!(playback.heartbeat_pick),
+            &[
+                (HeartbeatPick::Replace, text::heartbeat_pick_replace()),
+                (HeartbeatPick::CutIn, text::heartbeat_pick_cut_in()),
+                (HeartbeatPick::Restart, text::heartbeat_pick_restart()),
+            ],
+        )
+        .hint(match settings.playback.heartbeat_pick {
+            HeartbeatPick::Replace => text::heartbeat_pick_hint_replace(),
+            HeartbeatPick::CutIn => text::heartbeat_pick_hint_cut_in(),
+            HeartbeatPick::Restart => text::heartbeat_pick_hint_restart(),
+        })
+        .words(text::heartbeat_pick_words());
+
         let (animation, turns, this) = (now.mode_animation, self.turns, cx.weak_entity());
         let animations = Item::block(
             "mode-animation",
@@ -436,7 +454,7 @@ impl Shows for Content {
                 .item(words)
                 .item(translation)
                 .item(romanization),
-            Group::titled(common::queue()).item(queue),
+            Group::titled(common::queue()).item(queue).item(heartbeat),
             Group::titled(text::mode_animation()).item(animations),
         ]
     }

@@ -58,6 +58,16 @@ settings-player-play-next = { common-play-next }
     .hint-line = 按添加顺序播放，结束后回到原列表
     .words = 队列 插队 排队 加到队列 接下来
 
+# What clicking a song in a list does in 心动模式. Each option has its own hint.
+settings-player-heartbeat-pick = 心动模式中播放歌曲
+    .replace = 替换播放列表
+    .cut-in = 加入播放列表
+    .restart = 重新开始心动
+    .hint-replace = 退出心动模式，播放这首歌所在的列表
+    .hint-cut-in = 立即播放这首歌，之后继续播放心动推荐
+    .hint-restart = 播放这首歌，并根据它重新推荐
+    .words = 推荐 队列 退出 种子
+
 settings-player-mode-animation = 播放模式按钮的切换动画
     .replace = 替换
     .blur = 模糊

@@ -342,6 +342,19 @@ choice! {
 group! {
     Playback {
         play_next: PlayNext = PlayNext::Next;
+        heartbeat_pick: HeartbeatPick = HeartbeatPick::Replace;
+    }
+}
+
+choice! {
+    /// What playing a song from a list does in heartbeat mode.
+    HeartbeatPick {
+        /// Plays the list and turns off heartbeat mode.
+        Replace = "replace",
+        /// Plays only this song, then continues with the recommendations.
+        CutIn = "cut-in",
+        /// Requests new recommendations based on this song.
+        Restart = "restart",
     }
 }
 

@@ -73,13 +73,13 @@ pub enum Refused {
     Blocked(Block),
 }
 
-/// The liked song that the recommendations are based on.
+/// The song that the recommendations are based on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seed {
     pub song: SongId,
-    /// The song was playing when the mode was turned on. If false, the current
-    /// song is not a liked one, and the seed is a random liked song that is not
-    /// played.
+    /// The song was playing when the mode was turned on. If false, the seed is a
+    /// random liked song that is not played, because the current one was not
+    /// liked.
     pub was_playing: bool,
 }
 
@@ -105,6 +105,21 @@ pub enum Adding {
     /// Append tracks to the line, most recently added last; see
     /// [`Queue::line_up`].
     Line,
+}
+
+/// What picking a track from a list does in heartbeat mode. Starting a whole list
+/// always replaces the queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Picking {
+    /// Play the list and turn off heartbeat mode; see [`Queue::play`].
+    #[default]
+    Replace,
+    /// Play only that track, then continue with the recommendations; see
+    /// [`Queue::cut_in`].
+    CutIn,
+    /// Play the list and turn on heartbeat mode again with that track as the
+    /// seed; see [`Queue::restart_heartbeat`].
+    Restart,
 }
 
 /// The two parts of the upcoming tracks. The same track can be in both.
@@ -440,6 +455,26 @@ impl Queue {
         self.lineup.whole = start.is_none();
         self.lineup.origin = origin.into();
         Ok(step)
+    }
+
+    /// Plays a track right away and then continues with the queue. In the queue,
+    /// the track is placed as by [`Queue::play_next`].
+    pub fn cut_in(&mut self, candidate: Candidate, source: Source) -> Result<Step, Refused> {
+        if let Some(block) = self.judge(candidate) {
+            return Err(Refused::Blocked(block));
+        }
+        let track = candidate.track;
+        if self.track() == Some(track) {
+            return Ok(Step::Play(track));
+        }
+        if let step @ Step::Play(_) = self.play_next([candidate], source) {
+            return Ok(step);
+        }
+        let section = match self.line.find(track) {
+            Some(_) => Section::Line,
+            None => Section::List,
+        };
+        Ok(self.jump(section, track))
     }
 
     /// Call this when the current track has played to its end.
@@ -800,6 +835,19 @@ impl Queue {
             songs[self.rng.usize(..songs.len())]
         };
         self.asked = Some(Seed { song, was_playing });
+        self.asked
+    }
+
+    /// Like [`Queue::start_heartbeat`], but always uses the current song as the
+    /// seed, whether or not it is a liked one, and works if the mode is on.
+    pub fn restart_heartbeat(&mut self) -> Option<Seed> {
+        let Track::Song(song) = self.track()? else {
+            return None;
+        };
+        self.asked = Some(Seed {
+            song,
+            was_playing: true,
+        });
         self.asked
     }
 

@@ -28,7 +28,7 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Adding, Candidate, Queue, Refused, Section, Source},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Source},
 };
 
 /// Called with what was played when a track ends or the account changes. Runs on
@@ -106,6 +106,8 @@ pub struct Settings {
     pub podcast_speed: f32,
     /// Determines what [`Player::play_next`] does.
     pub adding: Adding,
+    /// Determines what [`Player::play`] does in heartbeat mode.
+    pub picking: Picking,
 }
 
 impl Default for Settings {
@@ -119,6 +121,7 @@ impl Default for Settings {
             device: None,
             podcast_speed: 1.0,
             adding: Adding::default(),
+            picking: Picking::default(),
         }
     }
 }
@@ -418,7 +421,8 @@ impl Player {
 
     // Navigation.
 
-    /// Starts playing a list; see [`Queue::play`].
+    /// Starts playing a list; see [`Queue::play`]. Picking a track in heartbeat
+    /// mode does what [`Settings::picking`] says.
     pub fn play(
         &self,
         list: impl IntoIterator<Item = Candidate>,
@@ -679,6 +683,10 @@ impl Player {
 
     pub fn set_adding(&self, adding: Adding) {
         self.shared.update(|core| core.set_adding(adding));
+    }
+
+    pub fn set_picking(&self, picking: Picking) {
+        self.shared.update(|core| core.set_picking(picking));
     }
 
     /// Sets the speed for the current and future episodes; see
