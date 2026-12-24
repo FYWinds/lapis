@@ -296,3 +296,40 @@ fn the_heartbeat_mode_does_not_touch_the_current_song() {
     rig.hear(0.5);
     assert_eq!(songs(&rig.desk.heard()), [1]);
 }
+
+#[test]
+fn picking_a_song_in_heartbeat_mode_does_what_the_setting_says() {
+    let rig = Rig::with_songs(1..=9);
+    let heart = |answer| rig.backend.change(|shop| shop.hearts.push_back(answer));
+    let mode = || rig.player.snapshot().queue.mode();
+    let pick = |picking, start| {
+        rig.player.set_picking(picking);
+        let list = [6, 7, 8].map(|id| SongId(id).into());
+        rig.player.play(list, start, source()).unwrap();
+    };
+    rig.play(1..=3);
+    heart(picks([4, 5]));
+    assert!(rig.player.start_heartbeat([SongId(1).into()]));
+    rig.until_next_is(4);
+
+    pick(Picking::CutIn, Some(1));
+    assert_eq!(rig.song(), 7);
+    rig.until_next_is(4);
+    assert_eq!(mode(), PlayMode::Heartbeat);
+
+    // The song is the seed although it is not a liked one.
+    heart(picks([9]));
+    pick(Picking::Restart, Some(1));
+    assert_eq!((rig.song(), mode()), (7, PlayMode::Heartbeat));
+    rig.until_next_is(9);
+    assert!(rig.calls().contains(&Call::Heartbeat(7)));
+    rig.player.leave_heartbeat();
+    rig.until_next_is(8);
+
+    heart(picks([9]));
+    assert!(rig.player.start_heartbeat([SongId(7).into()]));
+    rig.until_next_is(9);
+    // Starting the whole list always replaces the queue.
+    pick(Picking::CutIn, None);
+    assert_ne!(mode(), PlayMode::Heartbeat);
+}

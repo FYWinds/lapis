@@ -3,7 +3,10 @@
 use lapis_model::{ArtistId, DislikeAbout, DislikeReason, Pick, Picks, Roamed};
 
 use super::*;
-use crate::{player::SetbackKind, queue::Heartbeat};
+use crate::{
+    player::SetbackKind,
+    queue::{Heartbeat, Seed},
+};
 
 pub(super) struct Disliked {
     song: SongId,
@@ -208,6 +211,11 @@ impl Core {
         let Some(seed) = queue.start_heartbeat(liked) else {
             return false;
         };
+        self.ask_for_heartbeat(seed);
+        true
+    }
+
+    pub(super) fn ask_for_heartbeat(&mut self, seed: Seed) {
         let backend = self.fetcher.backend.clone();
         let work = async move { backend.heartbeat(seed.song).await };
         self.later(Errand::Heartbeat, work, move |core, answer| {
@@ -217,7 +225,6 @@ impl Core {
             }
             core.plan();
         });
-        true
     }
 
     /// Stores the song details included in the response.
