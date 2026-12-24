@@ -1,9 +1,11 @@
 //! The menus of the mini player.
 
+use std::sync::Arc;
+
 use gpui::{App, WeakEntity, Window};
 use lapis_model::Track;
 use lapis_store::settings::MiniView;
-use lapis_ui::{IconName, Menu, MenuItem};
+use lapis_ui::{IconName, Menu, MenuItem, clipboard};
 
 use super::{Mini, has_queue};
 use crate::dialogs::{self, Kept};
@@ -83,6 +85,17 @@ fn link(this: &This, kind: &'static str, id: u64) -> MenuItem {
         .on_select(copy)
 }
 
+fn copy_title(this: &This, title: &Arc<str>) -> MenuItem {
+    let title = title.clone();
+    let copy = does(this, move |this, _, cx| {
+        clipboard::write(&*title, cx);
+        this.say(IconName::Copy, text::title_copied(), cx);
+    });
+    MenuItem::new(common::copy_title())
+        .icon(IconName::Copy)
+        .on_select(copy)
+}
+
 /// A submenu for saving the song to one of the user's playlists.
 fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
     let library = services(cx).library.read(cx);
@@ -140,6 +153,7 @@ fn about(this: &This, menu: Menu, cx: &App) -> Menu {
                 Track::Song(id) => menu.item(keep(this, id, cx)).item(link(this, "song", id.0)),
                 _ => menu,
             };
+            let menu = menu.item(copy_title(this, &song.title));
             let artist = song.artists.first().and_then(|artist| artist.id);
             menu.item(
                 view.submenu(

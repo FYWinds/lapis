@@ -19,7 +19,7 @@ use crate::swap::{CoverSwap, swap};
 use crate::text::{parts, player_bar as text};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
-    Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, Wording,
+    Icon, IconName, ItemBuilder, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, Wording,
     component_meta, floating, format, motion, tipped,
 };
 
@@ -81,6 +81,7 @@ pub struct Trouble {
 pub struct Link {
     pub name: Wording,
     pub open: Option<Act>,
+    offers: Option<ItemBuilder>,
 }
 
 impl Link {
@@ -89,6 +90,7 @@ impl Link {
         Self {
             name: name.into(),
             open: None,
+            offers: None,
         }
     }
 
@@ -96,7 +98,15 @@ impl Link {
         Self {
             name: name.into(),
             open: Some(Rc::new(open)),
+            offers: None,
         }
+    }
+
+    /// Adds `item` to the context menu when the name is pressed. See
+    /// [`offering`](crate::offering).
+    pub fn offering(mut self, item: ItemBuilder) -> Self {
+        self.offers = Some(item);
+        self
     }
 }
 
@@ -137,6 +147,9 @@ impl RenderOnce for Links {
                 }
                 None => line.text(link.name.text().clone()),
             };
+            if let Some(item) = link.offers.clone() {
+                line = line.offering(item);
+            }
         }
         line
     }

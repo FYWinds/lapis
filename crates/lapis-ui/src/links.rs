@@ -1,12 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement, Pixels, RenderOnce,
-    SharedString, StyledText, UnderlineStyle, Window, div, prelude::*, px,
+    App, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement, MouseButton,
+    MouseDownEvent, Pixels, RenderOnce, SharedString, StyledText, UnderlineStyle, Window, div,
+    prelude::*, px,
 };
 
 use lapis_text::Script;
 
+use crate::floating::{ItemBuilder, offer};
 use crate::measure::text_width;
 use crate::{Scripted as _, Wording};
 
@@ -19,6 +21,8 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct LinkText {
     id: ElementId,
     parts: Vec<(SharedString, Option<Handler>)>,
+    /// Items for the context menu, each for the part with this index.
+    offers: Vec<(usize, ItemBuilder)>,
     script: Script,
 }
 
@@ -27,6 +31,7 @@ impl LinkText {
         Self {
             id: id.into(),
             parts: Vec::new(),
+            offers: Vec::new(),
             script: Script::default(),
         }
     }
@@ -51,6 +56,15 @@ impl LinkText {
         self
     }
 
+    /// Adds `item` to the context menu when the last added part is pressed. See
+    /// [`offering`](crate::offering).
+    pub fn offering(mut self, item: ItemBuilder) -> Self {
+        if let Some(last) = self.parts.len().checked_sub(1) {
+            self.offers.push((last, item));
+        }
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
@@ -65,20 +79,45 @@ impl LinkText {
 
 impl RenderOnce for LinkText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let line = div().min_w_0().truncate().script(self.script);
         let has_links = self.parts.iter().any(|(_, open)| open.is_some());
         let mut text = String::new();
         let (mut ranges, mut handlers) = (Vec::new(), Vec::new());
-        for (part, open) in self.parts {
+        let (mut offers, mut offered) = (self.offers.into_iter().peekable(), Vec::new());
+        for (index, (part, open)) in self.parts.into_iter().enumerate() {
             let from = text.len();
             text.push_str(&part);
+            while let Some((_, item)) = offers.next_if(|(of, _)| *of == index) {
+                offered.push((from..text.len(), item));
+            }
             if let Some(open) = open {
                 ranges.push(from..text.len());
                 handlers.push(open);
             }
         }
+        let line = |styled: &StyledText| {
+            let layout = styled.layout().clone();
+            div()
+                .min_w_0()
+                .truncate()
+                .script(self.script)
+                .when(!offered.is_empty(), |line| {
+                    line.on_mouse_down(
+                        MouseButton::Right,
+                        move |event: &MouseDownEvent, window, cx| {
+                            let Ok(at) = layout.index_for_position(event.position) else {
+                                return;
+                            };
+                            let item = offered.iter().find(|(range, _)| range.contains(&at));
+                            if let Some((_, item)) = item {
+                                offer(item.clone(), event.position, window, cx);
+                            }
+                        },
+                    )
+                })
+        };
         if !has_links {
-            return line.child(text);
+            let styled = StyledText::new(text);
+            return line(&styled).child(styled);
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| None);
         let lit = (*hovered.read(cx)).and_then(|index: usize| ranges.get(index).cloned());
@@ -90,6 +129,7 @@ impl RenderOnce for LinkText {
             ..HighlightStyle::default()
         };
         let styled = StyledText::new(text).with_highlights(lit.map(|range| (range, underline)));
+        let line = line(&styled);
         let places = ranges.clone();
         let interactive = InteractiveText::new(self.id, styled)
             .on_click(ranges, move |index, window, cx| {

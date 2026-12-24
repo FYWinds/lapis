@@ -11,19 +11,23 @@ use crate::data::own_files::blocked;
 use crate::data::scripts;
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::text::song_marks as text;
+use crate::text::{common, song_marks as text};
+use crate::things::song_actions::copying;
 use crate::words;
 
-/// Adds a name that links to its page. Names from local files have no page.
-fn name(line: LinkText, name: &Arc<str>, page: Option<Route>) -> LinkText {
-    match page {
+/// Adds a name that links to its page and can be copied from the context menu,
+/// where `copy` is the label. Names from local files have no page.
+fn name(line: LinkText, name: &Arc<str>, page: Option<Route>, copy: &'static str) -> LinkText {
+    let line = match page {
         Some(page) => line.link(name.clone(), move |_, cx| navigator::go(page, cx)),
         None => line.text(name.clone()),
-    }
+    };
+    line.offering(copying(copy, name))
 }
 
 pub fn album(line: LinkText, album: &AlbumRef) -> LinkText {
-    name(line, &album.name, album.id.map(Route::Album))
+    let page = album.id.map(Route::Album);
+    name(line, &album.name, page, common::copy_album())
 }
 
 pub fn title(song: &Song, cx: &App) -> Wording {
@@ -50,7 +54,8 @@ pub fn by(song: &Song, cx: &App) -> Wording {
 pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
     artists.iter().enumerate().fold(line, |line, (at, artist)| {
         let line = if at > 0 { line.text(" / ") } else { line };
-        name(line, &artist.name, artist.id.map(Route::Artist))
+        let page = artist.id.map(Route::Artist);
+        name(line, &artist.name, page, common::copy_artist())
     })
 }
 

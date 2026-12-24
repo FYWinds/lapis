@@ -14,8 +14,8 @@ use crate::measure::{at_most, text_width};
 use crate::metrics::centering;
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Ground,
-    Grounded, Icon, IconName, LinkText, Menu, PlayButton, Skeleton, Wording, component_meta,
-    focus_ring, motion, tipped,
+    Grounded, Icon, IconName, ItemBuilder, LinkText, Menu, PlayButton, Skeleton, Wording,
+    component_meta, focus_ring, motion, offering, tipped,
 };
 
 static META: ComponentMeta = component_meta!("Card");
@@ -36,6 +36,7 @@ pub struct Card {
     width: Pixels,
     cover: CoverArt,
     title: Wording,
+    title_offers: Option<ItemBuilder>,
     details: Option<LinkText>,
     corner: Option<(Option<IconName>, SharedString)>,
     badge: Option<SharedString>,
@@ -66,6 +67,7 @@ impl Card {
             width,
             cover: CoverArt::default(),
             title: title.into(),
+            title_offers: None,
             details: None,
             corner: None,
             badge: None,
@@ -106,6 +108,13 @@ impl Card {
 
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = art.into();
+        self
+    }
+
+    /// Adds `item` to the context menu when the title is pressed. See
+    /// [`offering`](crate::offering).
+    pub fn title_offering(mut self, item: ItemBuilder) -> Self {
+        self.title_offers = Some(item);
         self
     }
 
@@ -353,6 +362,7 @@ impl RenderOnce for Card {
             .line_height(px(TITLE_LINE))
             .map(|title| at_most(lines, title))
             .when(is_from, |title| title.text_color(theme.accent))
+            .when_some(self.title_offers, offering)
             .child(self.title.clone());
         // Text can wrap before a line is full, so allow some tolerance.
         let is_cut = full > room * (lines as f32 - 0.15);

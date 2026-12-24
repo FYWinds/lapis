@@ -44,7 +44,7 @@ pub struct Now {
     pub length: std::time::Duration,
 }
 
-/// A name that links to its page, or plain text if there is no page, as for
+/// A name that can be copied and links to its page, or plain text if there is no page, as for
 /// names that only come from a file.
 fn link(name: &Arc<str>, script: Script, page: Option<Route>) -> Link {
     let name = Wording::new(name.clone(), script);
@@ -72,15 +72,19 @@ impl Now {
         }
         let song = playback.song()?;
         let names = scripts::song(song, cx);
-        let artist =
-            |artist: &ArtistRef| link(&artist.name, names.artists, artist.id.map(Route::Artist));
+        let artist = |artist: &ArtistRef| {
+            let page = artist.id.map(Route::Artist);
+            let name = link(&artist.name, names.artists, page);
+            name.offering(song_actions::copying(common::copy_artist(), &artist.name))
+        };
         Some(Self {
             track,
             title: Wording::new(song.title.clone(), names.title),
             by: song.artists.iter().map(artist).collect(),
             from: (!song.album.name.is_empty()).then(|| {
                 let album = &song.album;
-                link(&album.name, names.album, album.id.map(Route::Album))
+                let name = link(&album.name, names.album, album.id.map(Route::Album));
+                name.offering(song_actions::copying(common::copy_album(), &album.name))
             }),
             artwork: song.album.artwork.clone(),
             seed: artwork::seed(&song.album),

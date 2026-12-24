@@ -50,7 +50,15 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
         .separator();
     let menu = menu.item(song_actions::keep_item(picks, Some(text::unmatched()), cx));
     match picks {
-        [one] if one.id().is_some() => song_actions::leads(menu, &one.song),
+        [one] => {
+            let copy = song_actions::copy_name(common::copy_title(), &one.song.title);
+            let menu = menu.item(copy).room();
+            if one.id().is_some() {
+                song_actions::leads(menu, &one.song)
+            } else {
+                menu
+            }
+        }
         _ => menu,
     }
 }

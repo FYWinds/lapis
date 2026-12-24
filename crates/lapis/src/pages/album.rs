@@ -412,6 +412,10 @@ impl AlbumPage {
         let names = scripts::album(summary, cx);
         let title = Wording::new(summary.title.clone(), names.title);
         let mut header = PageHeader::new("header", &self.scroll, title)
+            .title_offering(song_actions::copying(
+                text::common::copy_album(),
+                &summary.title,
+            ))
             .cover(cover)
             .kind(words::album_kind(summary.kind.as_ref()).to_owned())
             .introduction(album.description.clone());
@@ -435,6 +439,10 @@ impl AlbumPage {
                         }
                     },
                 )
+                .owner_offering(song_actions::copying(
+                    text::common::copy_artist(),
+                    &first.name,
+                ))
                 .without_letter()
                 .others(song_marks::credits(others_line, others));
         }

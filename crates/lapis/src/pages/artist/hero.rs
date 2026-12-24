@@ -6,7 +6,7 @@ use gpui::{
 use lapis_model::{Artist, ArtistSummary, Artwork};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, DropdownMenu, IconButton, IconName, PageRoom, Wording,
-    metrics, page_width, tipped,
+    metrics, offering, page_width, tipped,
 };
 
 use super::photo::Shape;
@@ -17,8 +17,8 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::account::Act;
 use crate::text;
-use crate::things;
 use crate::things::Thing;
+use crate::things::{self, song_actions::copying};
 
 pub(super) fn hero_height(has_photo: bool, page: Pixels) -> Pixels {
     px(match (has_photo, page >= px(TWO_COLUMNS)) {
@@ -147,6 +147,7 @@ impl ArtistPage {
                 }
             })
             .child(Wording::new(summary.name.clone(), script));
+        let title = offering(title, copying(text::common::copy_artist(), &summary.name));
         div()
             .relative()
             .min_h(height)

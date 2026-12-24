@@ -47,3 +47,4 @@ song-actions-all-songs-coming = 所选歌曲均已下载或正在下载
 song-actions-all-episodes-coming = 所选节目均已下载或正在下载
 
 song-actions-link-copied = 已复制「{ $title }」的链接
+song-actions-name-copied = 已复制「{ $name }」

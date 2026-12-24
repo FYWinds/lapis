@@ -20,12 +20,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Bounds, ElementId, EntityId, FocusHandle, Global,
-    GlobalElementId, IntoElement, MouseButton, Pixels, Subscription, Window, WindowId,
+    AnyElement, AnyWindowHandle, App, Bounds, Div, ElementId, EntityId, FocusHandle, Global,
+    GlobalElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, Pixels,
+    Point, Subscription, Window, WindowId,
 };
 use gpui_base::{DeferredPopover, Easing, GlobalState};
 
-use crate::menu::{Menu, MenuState, Outcome};
+use crate::menu::{Menu, MenuItem, MenuState, Outcome};
 use crate::{Glass, motion};
 
 pub use layer::FloatLayer;
@@ -45,6 +46,8 @@ const FADE: Duration = Duration::from_millis(180);
 
 pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
+/// Builds an item for the menu of whatever is around an element.
+pub type ItemBuilder = Rc<dyn Fn(&mut Window, &mut App) -> MenuItem>;
 pub(crate) type PanelBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// What is inside the open panel.
@@ -105,6 +108,8 @@ struct Floats {
     tips: usize,
     /// The element with a tooltip last drawn under the pointer, and its bounds.
     under: Option<(GlobalElementId, Bounds<Pixels>)>,
+    /// The item offered by the text under the current right press.
+    offered: Option<ItemBuilder>,
     /// The view the layer was last drawn in, so that only that view is redrawn.
     view: Option<EntityId>,
 }
@@ -233,6 +238,44 @@ fn menu_body(build: MenuBuilder, from_keyboard: bool, window: &mut Window, cx: &
     Body::Menu {
         state: Box::new(MenuState::new(menu, from_keyboard)),
         build,
+    }
+}
+
+/// Adds `item` to the context menu that a right press on `child` opens. If
+/// nothing around `child` has one, the press opens a menu with just this item.
+pub fn offering(child: Div, item: ItemBuilder) -> Div {
+    child.on_mouse_down(
+        MouseButton::Right,
+        move |event: &MouseDownEvent, window, cx| {
+            offer(item.clone(), event.position, window, cx);
+        },
+    )
+}
+
+/// Offers `item` to the context menu around the text that was pressed, which
+/// receives the same press afterwards.
+pub(crate) fn offer(item: ItemBuilder, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    floats(window, cx).offered = Some(item);
+    // Runs after the press has been handled.
+    window.defer(cx, move |window, cx| {
+        if floats(window, cx).offered.is_none() {
+            return;
+        }
+        let menu = with_offered(Rc::new(|_, _| Menu::new()), window, cx);
+        let body = menu_body(menu, false, window, cx);
+        let owner = Owner::Named("offered".into());
+        open(owner, Anchoring::Pointer(at), None, body, window, cx).focus(window, cx);
+    });
+}
+
+/// Adds the item offered by the current press to a menu.
+pub(crate) fn with_offered(build: MenuBuilder, window: &Window, cx: &mut App) -> MenuBuilder {
+    match floats(window, cx).offered.take() {
+        Some(item) => Rc::new(move |window, cx| {
+            let item = item(window, cx);
+            build(window, cx).offered(item)
+        }),
+        None => build,
     }
 }
 
