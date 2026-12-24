@@ -44,6 +44,8 @@ type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 #[derive(Default)]
 pub struct Menu {
     entries: Vec<Entry>,
+    /// Index at which an [offered](crate::offering) item is inserted.
+    room: Option<usize>,
 }
 
 enum Entry {
@@ -78,6 +80,22 @@ impl Menu {
 
     pub fn separator(mut self) -> Self {
         self.entries.push(Entry::Separator);
+        self
+    }
+
+    /// Inserts an [offered](crate::offering) item here. By default it gets a
+    /// section of its own at the end.
+    pub fn room(mut self) -> Self {
+        self.room = Some(self.entries.len());
+        self
+    }
+
+    pub(crate) fn offered(mut self, item: MenuItem) -> Self {
+        match self.room {
+            Some(at) => self.entries.insert(at, Entry::Item(item)),
+            None if self.entries.is_empty() => return self.item(item),
+            None => return self.separator().item(item),
+        }
         self
     }
 

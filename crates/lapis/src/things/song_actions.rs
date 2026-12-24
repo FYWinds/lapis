@@ -8,7 +8,7 @@ use lapis_files::Item;
 use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
-use lapis_ui::{IconName, Menu, MenuItem, Toast, clipboard, toast};
+use lapis_ui::{IconName, ItemBuilder, Menu, MenuItem, Toast, clipboard, toast};
 
 use crate::data::own_files::blocked;
 use crate::services::services;
@@ -221,6 +221,26 @@ pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
     toast(cx, copied.icon(IconName::Link));
 }
 
+/// The menu item that copies a name, such as the title of a song. `label` says
+/// what kind of name it is.
+pub fn copy_name(label: &'static str, name: &Arc<str>) -> MenuItem {
+    let name = name.clone();
+    let item = MenuItem::new(label).icon(IconName::Copy);
+    item.on_select(move |_, cx| {
+        clipboard::write(&*name, cx);
+        toast(
+            cx,
+            Toast::new(text::name_copied(&name)).icon(IconName::Copy),
+        );
+    })
+}
+
+/// [`copy_name`] for the context menu around a name.
+pub fn copying(label: &'static str, name: &Arc<str>) -> ItemBuilder {
+    let name = name.clone();
+    std::rc::Rc::new(move |_, _| copy_name(label, &name))
+}
+
 /// The menu item that saves songs to a playlist, which only works for those in
 /// the catalog. `why_not` is the hint shown if there are none.
 pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
@@ -260,7 +280,7 @@ pub fn leads(menu: Menu, song: &Song) -> Menu {
 }
 
 /// Adds the items that save and download songs and, for a single song, the ones
-/// that copy its link and open its album and artists.
+/// that copy its link and title and open its album and artists.
 pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let songs: Vec<_> = (picks.iter())
         .filter(|pick| pick.is_playable(cx) && matches!(pick.track, Track::Song(_)))
@@ -285,6 +305,12 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
             )
         }
         _ => menu,
+    };
+    let menu = match track {
+        Track::Episode(_) => menu,
+        Track::Song(_) | Track::File(_) => menu
+            .item(copy_name(common::copy_title(), &song.title))
+            .room(),
     };
     leads(menu.separator(), song)
 }

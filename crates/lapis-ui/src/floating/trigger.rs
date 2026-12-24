@@ -14,6 +14,7 @@ use super::place::{Anchoring, FloatRegion, Side};
 use super::tip::follow_tip;
 use super::{
     Body, Handler, MenuBuilder, Owner, PanelBuilder, close, is_open, menu_body, open, open_in,
+    with_offered,
 };
 use crate::Glass;
 
@@ -46,11 +47,12 @@ impl Context {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let build = with_offered(self.build.clone(), window, cx);
         let toggles = self.side.as_ref().map(|_| MouseButton::Right);
         if toggles.is_some() && has_opened(&self.owner, window, cx) {
             return close(window, cx);
         }
-        let body = menu_body(self.build.clone(), at.is_none(), window, cx);
+        let body = menu_body(build, at.is_none(), window, cx);
         let anchoring = match &self.side {
             None => Anchoring::Pointer(at.unwrap_or(child.bottom_left())),
             Some(side) => Anchoring::beside(child, side),

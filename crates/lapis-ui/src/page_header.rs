@@ -13,7 +13,8 @@ use crate::press::Manner;
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
-    LinkText, PageScroll, Skeleton, Wording, component_meta, metrics, motion, page_width,
+    ItemBuilder, LinkText, PageScroll, Skeleton, Wording, component_meta, metrics, motion,
+    offering, page_width,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -52,6 +53,7 @@ struct Owner {
     has_letter: bool,
     avatar: Option<gpui::ImageSource>,
     open: ClickHandler,
+    offers: Option<ItemBuilder>,
 }
 
 /// The header of a page. It scrolls with the page; once its title has scrolled
@@ -63,6 +65,7 @@ pub struct PageHeader {
     cover: CoverArt,
     kind: LinkText,
     title: Wording,
+    title_offers: Option<ItemBuilder>,
     owner: Option<Owner>,
     /// The other creators, shown after the owner.
     others: Option<LinkText>,
@@ -93,6 +96,7 @@ impl PageHeader {
             cover: CoverArt::default(),
             kind: LinkText::new("kind"),
             title: title.into(),
+            title_offers: None,
             owner: None,
             others: None,
             made: None,
@@ -203,7 +207,22 @@ impl PageHeader {
             has_letter: true,
             avatar,
             open: Box::new(open),
+            offers: None,
         });
+        self
+    }
+
+    /// Offers `item` in a context menu on the title.
+    pub fn title_offering(mut self, item: ItemBuilder) -> Self {
+        self.title_offers = Some(item);
+        self
+    }
+
+    /// Offers `item` in a context menu on the owner's name.
+    pub fn owner_offering(mut self, item: ItemBuilder) -> Self {
+        if let Some(owner) = &mut self.owner {
+            owner.offers = Some(item);
+        }
         self
     }
 
@@ -400,7 +419,13 @@ fn by(owner: Owner, window: &mut Window, cx: &mut App) -> AnyElement {
         .cursor_pointer()
         .hover(move |style| style.text_color(text))
         .children(avatar)
-        .child(div().min_w_0().truncate().child(owner.name));
+        .child({
+            let name = div().min_w_0().truncate().child(owner.name);
+            match owner.offers {
+                Some(item) => offering(name, item),
+                None => name,
+            }
+        });
     Manner::of(owner.open)
         .apply(&id, button, None, radius, window, cx)
         .into_any_element()
@@ -561,6 +586,10 @@ impl RenderOnce for PageHeader {
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
             .child(self.scroll.title_marker());
+        let title = match self.title_offers {
+            Some(item) => offering(title, item),
+            None => title,
+        };
         let is_long = letters(self.title.text()) > 34;
         let mut marks = (!self.marks.is_empty()).then(|| {
             div()

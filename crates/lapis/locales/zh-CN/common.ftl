@@ -25,6 +25,11 @@ common-delete = 删除
 common-remove = 移除
 common-download = 下载
 common-copy-link = 复制链接
+# Copies the name of a song, artist or album. For the last two, this is only in the
+# menu when the name itself was pressed.
+common-copy-title = 复制歌名
+common-copy-artist = 复制歌手名
+common-copy-album = 复制专辑名
 common-show-in-folder = 在资源管理器中打开
 common-file-info = 文件信息
 common-add-folder = 添加文件夹

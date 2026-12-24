@@ -16,6 +16,7 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::text::{common, things as text};
 use crate::things::episodes::Group;
+use crate::things::song_actions::copying;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::things::{episodes, song_marks};
 
@@ -40,6 +41,11 @@ pub fn of(
     } else {
         let thing = thing.clone();
         card.on_play(move |_, _, cx| things::play(&thing, cx))
+    };
+    let card = match kind {
+        Kind::Album(_) => card.title_offering(copying(common::copy_album(), &thing.title)),
+        Kind::Artist(_) => card.title_offering(copying(common::copy_artist(), &thing.title)),
+        _ => card,
     };
     card.menu(move |_, cx| things::menu(&thing, cx))
 }

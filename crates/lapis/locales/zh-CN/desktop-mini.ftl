@@ -28,6 +28,7 @@ desktop-mini-on-top = 窗口置顶
 
 # Shown briefly in the mini player.
 desktop-mini-link-copied = 已复制链接
+desktop-mini-title-copied = 已复制歌名
 
 # $reason is a complete sentence.
 desktop-mini-not-saved = 收藏失败：{ $reason }

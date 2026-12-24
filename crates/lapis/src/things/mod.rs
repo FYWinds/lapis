@@ -523,7 +523,9 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     if let Some((kind, id)) = thing.kind.address() {
         let title = thing.title.clone();
         let link = MenuItem::new(common::copy_link()).icon(IconName::Link);
-        menu = menu.item(link.on_select(move |_, cx| copy_link(kind, id, &title, cx)));
+        menu = menu
+            .item(link.on_select(move |_, cx| copy_link(kind, id, &title, cx)))
+            .room();
     }
     if has_songs && !matches!(thing.kind, Kind::Podcast(_)) {
         menu = menu.item(on(text::download_all(), IconName::Download, download));
