@@ -182,6 +182,8 @@ same notes for a new version. To preview them:
 packaging/notes.ps1 -Version 0.2.0 -Before 0.1.0     # writes dist/0.2.0/notes.md
 ```
 
-Every commit on `main` is published as a Canary release. To publish a stable
-version, push a tag such as `v0.2.0` on a commit of `main` whose `Cargo.toml` has
-that version, then increase the version in `Cargo.toml`.
+The latest commit on `main` is published as a Canary release. A new commit cancels
+the build of the previous one, and the next release includes the changes of both.
+
+To publish a stable version, push a tag such as `v0.2.0` on a commit of `main` whose
+`Cargo.toml` has that version, then increase the version in `Cargo.toml`.

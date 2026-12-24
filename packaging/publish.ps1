@@ -30,10 +30,11 @@ $place = "dist/$Version"
 $files = Get-ChildItem $place -File | Where-Object Name -NE 'notes.md'
 
 $releases = gh release list --limit 100 --json 'tagName,isDraft' | ConvertFrom-Json
-if ($releases | Where-Object { $_.isDraft -and $_.tagName -eq $tag }) {
-    # Left over from a failed run.
-    gh release delete $tag --yes
-}
+# Drafts left over from failed or canceled runs. Only one preview is published at a
+# time, so every draft of a preview is one.
+$releases | Where-Object {
+    $_.isDraft -and ($_.tagName -eq $tag -or ($isPreview -and $_.tagName -match '-canary\.'))
+} | ForEach-Object { gh release delete $_.tagName --yes }
 $kind = @(if ($isPreview) { '--prerelease' })
 gh release create $tag @files --draft @kind --title "v$Version" --notes-file "$place/notes.md" --target $Commit
 gh release edit $tag --draft=false
