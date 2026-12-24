@@ -118,11 +118,11 @@ removal condition and a review date, and a test fails once the date has passed.
 
 ## Packaging
 
-`packaging/pack.ps1` builds all packages of the version in `Cargo.toml` and writes
-the release files to `dist/<version>`. It requires PowerShell 7 and a .NET SDK 8 or
+`packaging/pack.ps1 -Version 0.3.0` builds all packages of a version and writes the
+release files to `dist/<version>`. It requires PowerShell 7 and a .NET SDK 8 or
 newer; `vpk` is restored automatically.
 
-Use `-Version 0.2.0-canary.12` to build a preview. Previews are offered to users
+Use a version such as `0.3.0-canary.12` to build a preview. Previews are offered to users
 who selected the Canary channel in the settings. lapis never downgrades: after
 switching back to the stable channel, the installed preview stays until the next
 stable release.
@@ -155,8 +155,8 @@ to.
 Updates can be tested locally with development builds:
 
 ```
-packaging/pack.ps1 -Development        # run again with a higher -Version
-packaging/mock-github.ps1              # serves dist like the GitHub API
+packaging/pack.ps1 -Development -Version 1.0.0   # run again with 1.0.1
+packaging/mock-github.ps1                        # serves dist like the GitHub API
 ```
 
 Extract the portable package of the older version and start its `lapis dev.exe`
@@ -185,5 +185,16 @@ packaging/notes.ps1 -Version 0.2.0 -Before 0.1.0     # writes dist/0.2.0/notes.m
 The latest commit on `main` is published as a Canary release. A new commit cancels
 the build of the previous one, and the next release includes the changes of both.
 
-To publish a stable version, push a tag such as `v0.2.0` on a commit of `main` whose
-`Cargo.toml` has that version, then increase the version in `Cargo.toml`.
+To publish a stable version, start the `release` workflow and choose which part of the
+version to increase:
+
+```
+gh workflow run release -f increment=minor     # patch, minor or major
+```
+
+Versions are only kept in Git tags. The next version is calculated from the last
+stable tag (`packaging/next-version.sh`): after `v0.2.0`, Canary releases are
+`0.2.1-canary.<run number>`. The tag of a release is created when it is published.
+`Cargo.toml` always says `0.0.0`; `pack.ps1` replaces it during the build. A program
+that was built without packaging shows 开发版本 instead of a version and does not check
+for updates.
