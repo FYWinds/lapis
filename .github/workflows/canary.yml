@@ -1,4 +1,4 @@
-# Publishes every commit on main as a Canary release.
+# Publishes the latest commit on main as a Canary release.
 name: canary
 
 on:
@@ -9,9 +9,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
-  # Run in order: each release contains a delta package based on the previous one.
-  queue: max
+  # A newer commit replaces the running build. Its notes and delta package start at
+  # the last published release, so they include the commits of canceled runs.
+  group: canary
+  cancel-in-progress: true
 
 jobs:
   decide:
