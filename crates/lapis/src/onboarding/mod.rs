@@ -1,6 +1,6 @@
-//! The first start: a welcome, then five steps with a choice or two each, all of
-//! which can be skipped. What is chosen counts at once, as it does in the
-//! settings, from where the whole of it can be gone through again.
+//! The first-run tour: a welcome page, then five steps with a choice or two
+//! each, all of which can be skipped. Choices apply immediately, as they do in
+//! the settings, where the whole tour can be started again.
 
 mod choices;
 mod example;
@@ -45,42 +45,42 @@ use crate::text::{Say, common, onboarding};
 
 static META: ComponentMeta = component_meta!("Onboarding");
 
-/// How long the old words take to go when one goes on, and the new to come.
+/// How long the old step takes to fade out, and the new one to fade in.
 const OUT: Duration = Duration::from_millis(130);
 const IN: Duration = Duration::from_millis(440);
-/// What stands beside the words comes this much later, and so on.
+/// Delay between the parts of a step: the words, the stage, the footer.
 const APART: Duration = Duration::from_millis(40);
-/// The words of the first page rise one after the other.
+/// The parts of the welcome page rise one after the other.
 const RISE: Duration = Duration::from_millis(800);
 const RISE_AFTER: u64 = 260;
 const RISE_APART: u64 = 90;
-/// From the last click to the application.
+/// From the last click until the app starts to show.
 const LEAVES: Duration = Duration::from_millis(280);
 const WORDS_LEAVE: Duration = Duration::from_millis(180);
-/// How long the whole window takes to change from one to the other.
+/// How long the whole window takes to fade between the app and the tour.
 const FADES: Duration = Duration::from_millis(180);
 
-/// How high a line of words is, by their size.
+/// Line height relative to the text size.
 const LINE: f32 = 1.4;
 
 fn timed(length: Duration, easing: Easing) -> Transition {
     Transition::new(motion::paced(length)).easing(easing)
 }
 
-/// Goes through it once more, with everything as it is now.
+/// Starts the tour again, with the current settings.
 pub fn open_again(cx: &mut App) {
     settings::close(cx);
     with_layer(cx, |this, window, cx| this.open(true, window, cx));
 }
 
-/// Whether it has the window now.
+/// Whether the tour covers the window.
 pub fn is_open(cx: &App) -> bool {
     let layer = installed::get::<Onboarding>(cx);
     layer.is_some_and(|layer| layer.read(cx).tour.is_some())
 }
 
-/// Does something in the main window that nobody would see now: as soon as
-/// this is over, or at once.
+/// Runs `then` once the tour is closed, or immediately if it isn't open. For
+/// things in the main window that the tour would hide.
 pub fn after(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     let layer = installed::get::<Onboarding>(cx);
     match layer.filter(|layer| layer.read(cx).tour.is_some()) {
@@ -100,14 +100,14 @@ fn with_layer(
 
 type Later = Box<dyn FnOnce(&mut App)>;
 
-/// Lies over everything else, and is nothing most of the time.
+/// The layer above everything else. Empty unless the tour is open.
 pub struct Onboarding {
     tour: Option<(Entity<Tour>, Subscription)>,
     after: Vec<Later>,
 }
 
 impl Onboarding {
-    /// It is there from the first frame on if nobody has seen it yet.
+    /// Opens the tour from the first frame on if the user hasn't seen it yet.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         installed::set(cx);
         let mut this = Self {
@@ -166,7 +166,7 @@ impl Step {
         Self::Quality,
     ];
 
-    /// Those that have a name at the top.
+    /// The steps listed at the top.
     const NAMED: [(Self, Say); 5] = [
         (Self::Login, common::sign_in),
         (Self::Look, onboarding::look),
@@ -185,13 +185,13 @@ impl Step {
     }
 }
 
-/// Where everything is, by the size of the window.
+/// Layout values that depend on the window size.
 #[derive(Clone, Copy)]
 struct Place {
     width: f32,
     height: f32,
     left: f32,
-    /// How wide the words are.
+    /// Width of the column of words.
     words: f32,
 }
 
@@ -206,52 +206,53 @@ impl Place {
         }
     }
 
-    /// Too low for three rows of pictures.
+    /// Whether the window is too low for three rows of pictures.
     fn is_low(self) -> bool {
         self.height <= LOW
     }
 
-    /// How wide what stands beside the words may be.
+    /// Maximum width of the content next to the words.
     fn stage(self) -> f32 {
         0.49 * self.width
     }
 }
 
-/// From one step to another.
+/// The transition from one step to another.
 #[derive(Clone, Copy)]
 struct Turn {
     forward: bool,
-    /// The new one is coming; until then the old one goes.
+    /// Whether the new step is fading in. Before that, the old one fades out.
     comes: bool,
     since: Instant,
 }
 
-/// What the step for the account is about.
+/// What the sign-in step shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Whose {
-    /// Whoever is signed in stays.
+    /// Keep the current account.
     Kept,
-    /// Nobody is, and the code is there.
+    /// Nobody is signed in, so the QR code is shown.
     Wanted,
-    /// Somebody of this name is, and may be replaced by whoever scans the code.
+    /// Somebody with this name is signed in. Scanning the QR code replaces the
+    /// account.
     Changing(SharedString),
 }
 
-/// The layer that held this may let go of it.
+/// Emitted when the tour has faded out and can be dropped.
 struct Gone;
 
-/// One time through.
+/// One run of the tour.
 struct Tour {
-    /// Not the first time.
+    /// Whether the user started it again from the settings.
     again: bool,
     step: Step,
-    /// The one on screen. It is still the last one for a moment.
+    /// The step on screen. Lags behind `step` while the old one fades out.
     shown: Step,
     turn: Option<Turn>,
     turning: Task<()>,
-    /// When it was drawn for the first time.
+    /// When the tour was first drawn.
     came: Option<Instant>,
-    /// When it was over, and when the application began to show.
+    /// When the user finished or quit, and when the app began to show.
     left: Option<Instant>,
     closed: Option<Instant>,
     home: Home,
@@ -259,7 +260,6 @@ struct Tour {
     pictures: Option<Pictures>,
     code: Entity<CodeLogin>,
     account: Whose,
-    /// Once it is made.
     preview: Option<Preview>,
     folders: Folders,
     _watching: [Subscription; 4],
@@ -349,7 +349,7 @@ impl Tour {
         }
     }
 
-    /// The pictures take room on the graphics card until they are given up.
+    /// Frees the pictures, which stay in GPU memory until they are dropped.
     fn let_go(&mut self, cx: &mut App) {
         let stone = self.stone.take().map(|(stone, _)| stone);
         let pictures = self.pictures.take().map(Pictures::into_all);
@@ -412,7 +412,7 @@ impl Tour {
         cx.notify();
     }
 
-    /// Somebody was signed in, here or not, or no longer is.
+    /// Handles a sign-in, from here or elsewhere, or a sign-out.
     fn account_changed(&mut self, cx: &mut Context<Self>) {
         if self.shown == Step::Login && self.account != Whose::Wanted && Self::user(cx).is_none() {
             self.ask_for(Whose::Wanted, cx);
@@ -421,7 +421,7 @@ impl Tour {
     }
 
     fn go_on(&mut self, cx: &mut Context<Self>) {
-        // Whoever changes their mind about the account stays on the step.
+        // Canceling the account change stays on this step.
         if self.shown == Step::Login
             && matches!(self.account, Whose::Changing(_))
             && !self.code.read(cx).is_done()
@@ -437,16 +437,16 @@ impl Tour {
         }
     }
 
-    /// The words go, the stone comes towards the user, and the application is
-    /// behind it.
+    /// Fades out the words, zooms the stone towards the user and reveals the
+    /// app behind it.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if self.left.is_some() {
             return;
         }
         self.left = Some(Instant::now());
         change(cx, |settings| settings.remembered.welcomed = true);
-        // Again, one comes back to where one was, unless there is something
-        // new to see.
+        // A repeated tour returns to the page it was started from, unless the
+        // user picked another home page.
         if !self.again || now(cx).appearance.home != self.home {
             let is_there = navigator::installed(cx)
                 .is_some_and(|it| it.read(cx).current().route == Route::Home);
@@ -457,7 +457,7 @@ impl Tour {
         self.close(LEAVES, cx);
     }
 
-    /// Only possible the second time. What was changed stays.
+    /// Only possible in a repeated tour. Changes made so far are kept.
     fn quit(&mut self, cx: &mut Context<Self>) {
         if self.again && self.left.is_none() {
             self.left = Some(Instant::now());
@@ -484,10 +484,10 @@ impl Tour {
         cx.notify();
     }
 
-    // What it looks like.
+    // Drawing.
 
-    /// Lays something in place that changes with the step, on its way there or
-    /// away. `order` is which of them it is.
+    /// Animates a part of the step in or out during a transition. `order` is
+    /// its position among the parts and sets the delay.
     fn moving(
         &self,
         part: Div,
@@ -516,7 +516,8 @@ impl Tour {
         with_effect(part, effect).into_any_element()
     }
 
-    /// Rises to its place on the first page. `order` is which of them it is.
+    /// Animates a part of the welcome page into place. `order` is its position
+    /// among the parts and sets the delay.
     fn rising(
         &self,
         part: Div,
@@ -607,7 +608,7 @@ impl Tour {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            // Over the part of the title bar that moves the window.
+            // On top of the title bar's drag area.
             .occlude()
             .text_size(theme.text_small)
             .text_color(color)
@@ -620,7 +621,6 @@ impl Tour {
             .children(ring)
     }
 
-    /// The words of the step.
     fn words(
         &mut self,
         place: Place,
@@ -637,7 +637,7 @@ impl Tour {
         }
     }
 
-    /// What stands beside them, over the stone.
+    /// The content next to the words, on top of the stone.
     fn stage(
         &mut self,
         place: Place,
@@ -662,7 +662,7 @@ impl Tour {
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
         let size = (0.09 * place.width).clamp(76., 132.);
-        // The letters stand closer together than the font has them.
+        // Tighter letter spacing than the font's own.
         let name = div()
             .ml(px(-4.))
             .mb(px(2.))
@@ -854,7 +854,7 @@ fn text(words: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Less important than what is above it.
+/// A less prominent paragraph.
 fn aside(text: &'static str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -868,7 +868,7 @@ fn aside(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Something that floats over the stone.
+/// A panel that floats above the stone.
 fn card(cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -890,7 +890,7 @@ impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let place = Place::new(window.viewport_size());
         let came = *self.came.get_or_insert_with(Instant::now);
-        // The first time there is nothing before it that it could fade in over.
+        // On the first start there is nothing behind the tour to fade in over.
         let mut opacity = if self.again {
             motion::since(came, FADES, Easing::EaseOut, window, cx)
         } else {

@@ -1,6 +1,5 @@
-//! What stands where the lyrics are while an episode plays: its introduction
-//! and the songs in it, or on the full page the times one can jump to, as large
-//! as lines of a song.
+//! Replaces the lyrics while an episode plays. Shows its introduction and the
+//! songs in it, or on the full page its chapters, in the size of lyrics.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,16 +21,16 @@ use crate::playing::playback::Playback;
 use crate::services::services;
 use crate::text::{common, playing as text};
 
-/// For so long after the user has scrolled it stays where that led.
+/// How long automatic scrolling pauses after the user scrolls or clicks.
 const HANDS_OFF: Duration = Duration::from_secs(6);
 const ROLL: Duration = Duration::from_millis(400);
 const ENTER: Duration = Duration::from_millis(360);
-/// How far down the part that is heard stands.
+/// Where the current chapter is placed, as a fraction of the view height.
 const ANCHOR: f32 = 0.4;
-/// The most a text of plain size is wide.
+/// The maximum width of normal-size text.
 const WIDEST: f32 = 620.;
 
-/// Where the view is.
+/// Where the view is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
     Panel,
@@ -43,15 +42,15 @@ pub struct EpisodeView {
     metrics: Metrics,
     playback: Entity<Playback>,
     introduction: Option<Introduction>,
-    /// When that came.
+    /// When the introduction was set, for the fade-in.
     arrived: Instant,
-    /// When the user last scrolled or pressed something in it.
+    /// When the user last scrolled or clicked in the view.
     touched: Option<Instant>,
-    /// The part it has scrolled to.
+    /// The chapter it last scrolled to.
     followed: Option<usize>,
-    /// Another content or another size: nothing knows its place yet.
+    /// The content or the size has changed, and there is no new layout yet.
     is_new: bool,
-    /// From where to where it scrolls, and since when.
+    /// The scroll animation: start offset, end offset and start time.
     rolling: Option<(Pixels, Pixels, Instant)>,
     scroll: ScrollHandle,
     _watching: [Subscription; 3],
@@ -94,8 +93,8 @@ impl EpisodeView {
         this
     }
 
-    /// The size it is to have. That is for the full page, which grows with the
-    /// window.
+    /// Sets the text size and margins. Used by the full page, where they grow
+    /// with the window.
     pub fn set_metrics(&mut self, metrics: Metrics, cx: &mut Context<Self>) {
         if self.metrics != metrics {
             self.metrics = metrics;
@@ -104,7 +103,7 @@ impl EpisodeView {
         }
     }
 
-    /// Takes the current episode, once that is known.
+    /// Switches to the current episode once its details are known.
     fn take_over(&mut self, cx: &mut Context<Self>) {
         let playback = self.playback.read(cx);
         let track = playback.track();
@@ -134,11 +133,11 @@ impl EpisodeView {
         self.surface == Surface::Full && introduction.is_some_and(|it| it.chapters().is_cut())
     }
 
-    /// Where to scroll to for a part, by its place among those that are shown.
+    /// The scroll offset for a chapter, by its index among the visible rows.
     fn target(&self, row: usize) -> Option<Pixels> {
         let page = self.scroll.bounds();
         let row = self.scroll.bounds_for_item(row)?;
-        // Laid out as if nothing were scrolled.
+        // The bounds of an item do not include the scroll offset.
         let top = row.top() - page.top();
         let most = self.scroll.max_offset().y;
         Some(-(top - page.size.height * ANCHOR).clamp(px(0.), most))
@@ -154,13 +153,13 @@ impl EpisodeView {
         let Some(now) = introduction.current(cx) else {
             return;
         };
-        // One without a name has no row.
+        // Chapters without a name have no row.
         let chapters = &introduction.chapters()[..=now];
         let row = chapters.iter().filter(|it| !it.name.is_empty()).count();
         let row = row.saturating_sub(1);
         if std::mem::take(&mut self.is_new) {
             self.followed = Some(now);
-            // It has to be laid out before it can be gone to.
+            // The position of the row is only known after layout.
             cx.on_next_frame(window, move |this, _, cx| {
                 if this.is_held() {
                     return;
@@ -189,7 +188,7 @@ impl EpisodeView {
         }
     }
 
-    /// Somebody is reading elsewhere.
+    /// Whether the user has scrolled or clicked recently.
     fn is_held(&self) -> bool {
         self.touched.is_some_and(|at| at.elapsed() < HANDS_OFF)
     }
@@ -199,7 +198,7 @@ impl EpisodeView {
         self.rolling = None;
     }
 
-    /// The times, one row for each part with a name.
+    /// One row for each chapter with a name.
     fn times(
         &self,
         introduction: &Introduction,
@@ -302,7 +301,7 @@ impl EpisodeView {
             }))
     }
 
-    /// Bars where the introduction will be.
+    /// The placeholder shown while the introduction loads.
     fn pending(&self) -> AnyElement {
         const BARS: [f32; 6] = [0.94, 0.86, 0.9, 0.42, 0.8, 0.64];
         div()
@@ -332,7 +331,7 @@ impl Render for EpisodeView {
             Some(introduction) if is_large => self.times(introduction, em, window, cx),
             Some(introduction) => {
                 let text = introduction.text(window, cx);
-                // Rows of songs are the same everywhere.
+                // Song rows have the same text size everywhere.
                 let songs = introduction
                     .songs(window, cx)
                     .map(|songs| div().text_size(cx.theme().text_body).child(songs));
@@ -352,7 +351,7 @@ impl Render for EpisodeView {
         };
         let theme = cx.theme();
         let pad = if is_large { metrics.pad } else { 0. };
-        // The rows of a text reach beyond it, which must not be cut off.
+        // Chapter and song rows extend past the text and must not be clipped.
         let scroll = div()
             .id("episode-about")
             .size_full()
@@ -390,8 +389,7 @@ impl Render for EpisodeView {
                 .flex_none()
                 .w_full()
                 .child(part);
-            // In the middle while there is room, and at the top when there is
-            // not.
+            // Centered if there is enough room, otherwise aligned to the top.
             part.when(is_large && row == 0, |part| part.mt_auto())
                 .when(is_large && row == last, |part| part.mb_auto())
                 .when(is_full && widest.is_finite(), |part| part.max_w(px(widest)))

@@ -1,4 +1,4 @@
-//! What plays, how far it was heard, and what there is to sing along with.
+//! Options for the current track, the lyrics and the listening history.
 
 use std::time::Duration;
 
@@ -23,36 +23,36 @@ pub fn offer_made_up(cx: &mut App) {
             |verses, cx| {
                 made_up(cx).set_verses(verses);
                 if has_services(cx) {
-                    // What was kept of the others would be shown instead.
+                    // Otherwise the cached lyrics would be shown.
                     services(cx).engine.clear_pages();
                     let lyrics = services(cx).lyrics.clone();
                     lyrics.update(cx, CurrentLyrics::forget);
                 }
             },
         )
-        .note("现在这首歌的歌词会重新去取"),
+        .note("会重新加载当前歌曲的歌词"),
     );
     offer_places(cx);
     lapis_devtools::offer(
         cx,
         Choice::of(
             "headphones",
-            "假的耳机",
-            &[(false, "plugged", "接着"), (true, "unplugged", "拔掉")],
+            "模拟耳机",
+            &[(false, "plugged", "已连接"), (true, "unplugged", "已拔出")],
             |cx| made_up(cx).silence().is_unplugged(),
             |unplugged, cx| made_up(cx).silence().set_unplugged(unplugged),
         ),
     );
     deeds(
         "heard",
-        "听过的播客",
-        "写进假数据的记录，点一下就写",
+        "播客收听记录",
+        "选择后立即写入模拟数据的收听记录",
         &[
-            (None, "as-is", "照旧"),
-            (Some(Heard::Some), "some", "听到一半的几期"),
-            (Some(Heard::One), "one", "只有一期听到一半"),
-            (Some(Heard::Nothing), "nothing", "都没听过"),
-            (Some(Heard::Everything), "everything", "都听完了"),
+            (None, "as-is", "不操作"),
+            (Some(Heard::Some), "some", "几期听了一部分"),
+            (Some(Heard::One), "one", "只有一期听了一部分"),
+            (Some(Heard::Nothing), "nothing", "都没有听过"),
+            (Some(Heard::Everything), "everything", "全部听完"),
         ],
         |heard, cx| {
             if let Some(heard) = heard {
@@ -63,7 +63,7 @@ pub fn offer_made_up(cx: &mut App) {
     );
 }
 
-/// Some things only happen at some places of a song.
+/// Jumps to positions where something specific happens in a song.
 fn offer_places(cx: &mut App) {
     const PLACES: [Named<u64>; 8] = [
         (0, "start", "开头"),
@@ -73,7 +73,7 @@ fn offer_places(cx: &mut App) {
         (60, "60", "1:00"),
         (90, "90", "1:30"),
         (120, "120", "2:00"),
-        (u64::MAX, "end", "离结尾 12 秒"),
+        (u64::MAX, "end", "结束前 12 秒"),
     ];
     let go = |seconds, cx: &mut App| {
         let player = services(cx).engine.player();
@@ -81,21 +81,21 @@ fn offer_places(cx: &mut App) {
         let last = length.saturating_sub(Duration::from_secs(12));
         player.seek(Duration::from_secs(seconds).min(last));
     };
-    deeds("place", "放到哪里", "", &PLACES, go, cx);
+    deeds("place", "跳转播放位置", "", &PLACES, go, cx);
 }
 
-/// Starts what no page leads to by a click or two.
+/// Plays things that take several clicks to reach in the interface.
 pub fn offer(cx: &mut App) {
     const PLAYS: [Named<fn(&mut App)>; 6] = [
-        (|_| {}, "none", "照旧"),
+        (|_| {}, "none", "不操作"),
         (play_podcast, "podcast", "播客"),
         (roam, "roam", "私人漫游"),
-        (add_to_line, "line", "手动加三首"),
+        (add_to_line, "line", "手动添加 3 首歌"),
         (play_bare, "bare", "没有封面的歌"),
         (play_long, "long", "名字很长的歌"),
     ];
     let play = |play: fn(&mut App), cx: &mut App| play(cx);
-    deeds("play", "放点别的", "点一下就放", &PLAYS, play, cx);
+    deeds("play", "播放示例内容", "选择后立即播放", &PLAYS, play, cx);
 }
 
 fn from(origin: Origin, name: &str) -> Source {
@@ -152,7 +152,7 @@ fn play_those(wanted: fn(&Song) -> bool, name: &str, cx: &App) {
     let _ = player.play(songs, None, from(Origin::Other, name));
 }
 
-/// How far the made-up episodes were heard.
+/// How much of the mock episodes has been listened to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Heard {
     Some,
@@ -162,7 +162,7 @@ enum Heard {
 }
 
 fn hear(heard: Heard, cx: &mut App) {
-    /// Percent that was heard, the latest first.
+    /// Episode ID and percentage listened to, most recent first.
     const SAMPLES: [(u64, u32); 10] = [
         (10_127, 42),
         (30_296, 61),
@@ -175,7 +175,7 @@ fn hear(heard: Heard, cx: &mut App) {
         (30_300, 100),
         (20_063, 100),
     ];
-    /// The podcasts the account subscribed to, and their latest episodes.
+    /// The subscribed podcasts and the number of their latest episode.
     const LATEST: [(u64, u64); 8] = [
         (1, 128),
         (2, 64),
@@ -186,7 +186,7 @@ fn hear(heard: Heard, cx: &mut App) {
         (10, 140),
         (13, 19),
     ];
-    // What the home page has of its own is heard then neither.
+    // The home page has its own mock history. Remove that as well.
     made_up(cx).set_past(heard != Heard::Nothing);
     let now = jiff::Timestamp::now().as_millisecond();
     let recent = LATEST.iter().flat_map(|&(podcast, last)| {

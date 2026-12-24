@@ -1,12 +1,13 @@
-//! The way of the cover: from the shell to the page, or from one style of the
-//! page to another.
+//! The animation of the cover from the shell to the page, or from one page
+//! style to another.
 
 use lapis_store::settings::PageStyle;
 use lapis_ui::motion::mix;
 
 use super::{geometry::Rect, grounds::Drive};
 
-/// Where the cover rests: in a style of the page, or in the shell.
+/// The resting place of the cover in a page style, or in the shell if `style`
+/// is `None`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rest {
     pub style: Option<PageStyle>,
@@ -14,28 +15,29 @@ pub struct Rest {
     pub radius: f32,
 }
 
-/// A cover that is drawn over everything while it travels.
+/// A cover that is drawn above everything else while it moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Flyer {
     pub at: Rect,
     pub radius: f32,
-    /// How wide it is at most, which is the size it is asked for in.
+    /// The largest width it reaches, used as the size to load the cover in.
     pub full: f32,
 }
 
-/// Who shows the cover right now.
+/// Which part of the page draws the cover during an animation.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Flight {
     pub flyer: Option<Flyer>,
-    /// The picture that fills the page moves by itself.
+    /// Set if the full-page picture itself is animated.
     pub drive: Option<Drive>,
-    /// It is not where it rests in the style it goes to, or in the one before.
+    /// Whether the new style hides its own cover. `was_away` is the same for
+    /// the previous style.
     pub is_away: bool,
     pub was_away: bool,
 }
 
 impl Flight {
-    /// At a part of the way from one place to another.
+    /// Returns the state at `part` of the way, from 0 to 1.
     pub fn new(from: Rest, to: Rest, part: f32) -> Self {
         let at = from.place.toward(to.place, part);
         let drive = |picture: f32, over: f32, softness: f32| {

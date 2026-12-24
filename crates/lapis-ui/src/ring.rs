@@ -13,7 +13,7 @@ static META: ComponentMeta = component_meta!("ProgressRing");
 
 const THICKNESS: f32 = 2.5;
 
-/// How far something has come, as large as an icon.
+/// A circular progress indicator, about the size of an icon.
 #[derive(IntoElement)]
 pub struct ProgressRing {
     id: ElementId,
@@ -43,7 +43,7 @@ impl ProgressRing {
         self
     }
 
-    /// Without colour: it does not go on now.
+    /// Leaves out the accent color, while the task is not running.
     pub fn quiet(mut self, quiet: bool) -> Self {
         self.quiet = quiet;
         self
@@ -52,7 +52,7 @@ impl ProgressRing {
 
 /// An arc from the top, clockwise.
 fn arc(bounds: Bounds<Pixels>, thickness: f32, part: f32, color: Hsla, window: &mut Window) {
-    // Straight pieces this short look round.
+    // Line segments this short look round.
     const STEPS: f32 = 48.;
     let middle = bounds.center();
     let radius = bounds.size.width / 2. - px(thickness / 2.);

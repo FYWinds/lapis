@@ -1,29 +1,28 @@
-//! What a downloaded file is called and where it goes, the way the service's
-//! client does it.
+//! Names and locations of downloaded files, matching the official client.
 
 use std::path::{Path, PathBuf};
 
 use lapis_store::settings::{FileName, Subfolders};
 
-/// `.ncm` files have a directory of their own.
+/// Directory for `.ncm` files.
 const SEALED_DIR: &str = "VipSongsDownload";
 const EPISODES_DIR: &str = "电台节目";
-/// For the whole path, in UTF-16 units.
+/// Maximum length of the whole path, in UTF-16 units.
 const LIMIT: usize = 200;
-/// However deep the folder is, a name has this many.
+/// Minimum length available to a name, however long the folder path is.
 const LEAST: usize = 16;
 
 pub(super) struct Names {
     pub title: String,
     pub artists: Vec<String>,
     pub album: String,
-    /// Empty when unknown.
+    /// Empty if unknown.
     pub album_artist: String,
     pub number: u32,
     pub episode: bool,
 }
 
-/// The path without its extension. `extension` only counts for its length.
+/// Returns the path without the extension. Only the length of `extension` is used.
 pub(super) fn path(
     folder: &Path,
     names: &Names,
@@ -103,8 +102,8 @@ fn cut(text: &str, most: usize) -> &str {
     end.map_or(text, |(at, _)| &text[..at])
 }
 
-/// Characters that Windows does not allow become the wide ones that look like
-/// them.
+/// Replaces characters that Windows does not allow with their full-width forms,
+/// and avoids reserved names.
 fn clean(name: &str) -> String {
     let name: String = name
         .chars()
@@ -124,7 +123,7 @@ fn clean(name: &str) -> String {
         .collect();
     let edge = |c: char| c.is_whitespace() || matches!(c, ',' | '.');
     let mut name = name.trim_matches(edge).to_owned();
-    // These are devices, with any extension.
+    // Reserved device names, whatever the extension.
     let stem = name.split('.').next().unwrap_or("").trim_end();
     let numbered = |prefix: &str| {
         let number = stem.get(prefix.len()..).filter(|_| {
@@ -145,14 +144,14 @@ fn clean(name: &str) -> String {
     name
 }
 
-/// The same name with a number, for when it is taken. The first is zero, which
-/// is none.
+/// Appends the extension, and a number for names that are taken. Zero adds no
+/// number.
 pub(super) fn numbered(path: &Path, number: u32, extension: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     if number > 0 {
         name.push(format!(" ({number})"));
     }
-    // Not `with_extension`: a title can have a point in it.
+    // Not `with_extension`, because a title can contain a dot.
     name.push(".");
     name.push(extension);
     path.with_file_name(name)
@@ -192,7 +191,7 @@ mod tests {
         };
         let length = units(named(r"D:\music", &long).to_str().unwrap()) + 4;
         assert!((150..=LIMIT).contains(&length), "{length}");
-        // Even if the folder takes all of the room, there is a name.
+        // There is still a name if the folder path uses up all the room.
         let deep = format!(r"D:\{}", "x".repeat(230));
         assert_eq!(named(&deep, "title").file_name().unwrap(), "title");
     }

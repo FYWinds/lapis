@@ -1,24 +1,25 @@
-//! Lists that come in pieces, asked for by how many records to leave out.
+//! Lists that are loaded in pages, requested by offset.
 
 use lapis_model::{Cursor, Error, ErrorKind, Page, Result};
 
 use super::json::List;
 
-/// How many records come before the piece.
+/// Returns how many records come before the page.
 pub fn offset(from: Option<&Cursor>) -> Result<u32> {
     from.map_or(Ok(0), |cursor| {
         cursor.as_str().parse().map_err(|_| foreign())
     })
 }
 
-/// For a cursor that the list it is used with did not make.
+/// The error for a cursor that was created by another list.
 pub fn foreign() -> Error {
-    Error::new(ErrorKind::Protocol, "a cursor of another list")
+    Error::new(ErrorKind::Protocol, "the cursor belongs to another list")
 }
 
-/// The piece behind the first `offset` records. What is left out of it, here or
-/// by `turn`, counts as received: the next piece starts behind all of it. Nothing
-/// received is the end, whatever the service says about more.
+/// Returns the page after the first `offset` records. Records that are skipped,
+/// here or by `turn`, count as received, so the next page starts after all of
+/// them. An empty page is the last one, even if the service says that there is
+/// more.
 pub fn page<R, T>(
     records: List<R>,
     offset: u32,
@@ -50,7 +51,7 @@ mod tests {
             };
             page(records, at, more, Some(45), "/list", |records| records)
         };
-        // One of the thirty could not be read.
+        // One of the thirty records could not be read.
         let first = piece(29, 1, 0, true).expect("a piece");
         let at = offset(first.next.as_ref()).expect("a place");
         assert_eq!(at, 30);

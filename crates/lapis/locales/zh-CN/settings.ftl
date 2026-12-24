@@ -1,7 +1,6 @@
-### The dialog of the settings itself. What the sections have is in files of
-### their own.
+### The settings dialog. Each section has its own file.
 
-# The sections, in the list on the left.
+# Section names in the list on the left.
 settings-section-look = 外观
 settings-section-player = 播放页
 settings-section-sound = 声音
@@ -12,11 +11,11 @@ settings-section-privacy = 隐私
 settings-section-signing = 签名服务
 settings-section-about = 关于
 
-# The search, and the way back.
+# The settings search.
 settings-find = 搜索设置
 settings-nothing-found = 没有找到「{ $query }」
 
-# After something was put back to what it is in the beginning.
+# Shown after restoring defaults.
 settings-section-reset = 「{ $section }」已恢复默认
 settings-items-reset = { $count } 项设置已恢复默认
 settings-nothing-to-reset = 所有设置均为默认值

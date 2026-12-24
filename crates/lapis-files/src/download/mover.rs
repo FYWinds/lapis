@@ -1,7 +1,7 @@
-//! Taking the files that are here along into another folder.
+//! Moving finished downloads to another folder.
 //!
-//! Where a file is going is written down before anything happens to it, so that
-//! after a restart in the middle it is known which of the two places has it.
+//! The target of a file is saved before the file is touched, so that after an
+//! interruption it is known in which two places it can be.
 
 use std::{
     collections::HashSet,
@@ -32,42 +32,42 @@ use crate::{
     worker::Hub as _,
 };
 
-/// Files moved in one go within a disk. Writing down where they go takes longer
+/// Number of files moved together within a disk. Saving their targets takes longer
 /// than moving them.
 const BATCH: usize = 32;
-/// Copied at a time; in between it can be stopped.
+/// Bytes copied at a time. The copy can be stopped in between.
 const PIECE: usize = 1 << 20;
 
 type Outcome<T> = Result<T, Failure>;
 
-/// Files on their way into the folder of the downloads.
+/// The progress of moving files to the download folder.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moving {
     pub state: MoveState,
-    /// How many are in the folder now.
+    /// Number of files moved so far.
     pub moved: usize,
-    /// How many are still to come.
+    /// Number of files still to be moved.
     pub left: usize,
-    /// These stayed where they were, and why.
+    /// The files that could not be moved, and why.
     pub failed: Arc<[(DownloadId, Failure)]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MoveState {
     Running,
-    /// By the user, or because the program was closed.
+    /// Paused by the user, or because the program was closed.
     Paused,
-    /// Nothing can be moved for this reason.
+    /// Stopped by a failure that affects all files.
     Stopped(Failure),
-    /// All that could be moved were.
+    /// All files that could be moved have been moved.
     Done,
 }
 
-/// What is written down with a file that is to be moved.
+/// The move state that is saved with a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) enum Step {
     Waiting,
-    /// It is here, or where it was before, or both.
+    /// The target. The file is there, in its old place, or in both.
     To(Arc<Path>),
 }
 
@@ -82,20 +82,20 @@ enum Now {
     Resting(MoveState),
 }
 
-/// A move that is going on.
+/// A move in progress.
 struct Work {
     wish: Wish,
-    /// Something is done with these at the moment.
+    /// Files being moved right now.
     busy: HashSet<DownloadId>,
-    /// Others want to do something with these.
+    /// Files that another operation needs, so they must not be moved.
     leave: HashSet<DownloadId>,
-    /// Ends the copy that is being made.
+    /// Stops the current copy.
     abort: Arc<AtomicBool>,
-    /// Tells when nothing is done any more with one of them.
+    /// Notified when a file is no longer busy.
     released: Signal,
 }
 
-/// What is wanted of it.
+/// What the user wants the move to do.
 #[derive(Clone, Copy, PartialEq)]
 enum Wish {
     Go,
@@ -149,7 +149,7 @@ impl Mover {
     }
 }
 
-/// How far the move has come, in bytes.
+/// Progress of the move, in bytes.
 #[derive(Default)]
 pub(super) struct Tally {
     done: u64,
@@ -179,7 +179,7 @@ impl Tally {
 }
 
 impl Downloaded {
-    /// The folder it was put into, with directories in between.
+    /// The folder it was saved into, without any subdirectories.
     pub(super) fn root(&self) -> &Path {
         let parent = || self.path.parent().unwrap_or(&self.path);
         self.root.as_deref().unwrap_or_else(parent)
@@ -205,7 +205,7 @@ fn temporary(folder: &Path, id: DownloadId) -> PathBuf {
     folder.join(transfer::PARTS).join(format!("{}.move", id.0))
 }
 
-/// Where a file is going.
+/// Source and target of a file.
 #[derive(Clone)]
 struct Plan {
     id: DownloadId,
@@ -218,18 +218,18 @@ struct Plan {
 
 enum Moved {
     Yes,
-    /// It has to be copied.
+    /// The target is on another disk, so the file has to be copied.
     OtherDisk,
-    /// Another file took the name.
+    /// The target name is taken.
     Taken,
-    /// There is no file.
+    /// The source file does not exist.
     Gone,
-    /// Somebody wanted it to end.
+    /// The copy was aborted.
     Aborted,
 }
 
 impl Hub {
-    // What the user does.
+    // User actions.
 
     pub fn move_files(self: &Rc<Self>, ids: Vec<DownloadId>) {
         let ids: HashSet<_> = ids.into_iter().collect();
@@ -259,7 +259,8 @@ impl Hub {
                 }
                 old => {
                     let mut mover = Mover::resting(MoveState::Paused);
-                    // The end of the old one is the beginning of this one.
+                    // If the old move is still being canceled, its task goes on
+                    // with the new one.
                     if let Some(old) = old {
                         mover.now = old.now;
                     }
@@ -327,7 +328,7 @@ impl Hub {
         self.show();
     }
 
-    /// Waits until nothing is moved any more.
+    /// Pauses the move and waits until it has stopped.
     pub async fn end_move(&self) {
         self.pause_move();
         loop {
@@ -342,8 +343,8 @@ impl Hub {
         }
     }
 
-    /// Has these files left alone, for whoever is about to do something else
-    /// with them. They are not moved any more.
+    /// Excludes these files from the move, so that the caller can work with them.
+    /// Waits until none of them is being moved.
     pub async fn keep_from_moving(&self, ids: &[DownloadId]) {
         let ids: HashSet<_> = ids.iter().copied().collect();
         loop {
@@ -369,8 +370,8 @@ impl Hub {
         }
     }
 
-    /// One more file is here. It may have been loaded into the old folder while
-    /// the others were on their way to the new one.
+    /// Includes a new download in the move. It may have been saved in the old
+    /// folder while the others were being moved to the new one.
     pub fn take_along(self: &Rc<Self>, id: DownloadId) {
         let folder = self.settings().folder;
         let marked = {
@@ -393,7 +394,7 @@ impl Hub {
         }
     }
 
-    // The work.
+    // Moving.
 
     async fn move_all(self: Rc<Self>) {
         let result = self.move_waiting().await;
@@ -455,7 +456,7 @@ impl Hub {
                     }
                     moved => moved,
                 };
-                // What was moved was moved, whatever became of the others.
+                // Record every file that was moved, even if others failed.
                 stop = stop.or(self.settle(&plan, moved).err());
             }
             self.show();
@@ -465,13 +466,13 @@ impl Hub {
         }
     }
 
-    /// The next ones that have their turn. `None` if there are no more, or if
-    /// nobody wants it any more.
+    /// Returns the next files to move, or `None` if there are none left or the
+    /// move was paused or canceled.
     fn waiting_files(&self) -> Option<Vec<Arc<Downloaded>>> {
         let mut lists = self.lists();
         let work = lists.mover.as_mut()?.work();
         let work = work.filter(|work| work.wish == Wish::Go)?;
-        // Whatever it was meant for is over.
+        // Replaces the flag of an earlier abort.
         work.abort = Arc::default();
         let leave = work.leave.clone();
         let files = lists.files.list.iter();
@@ -491,8 +492,8 @@ impl Hub {
             .collect()
     }
 
-    /// Writes down where these are going. Only the ones that are still wanted
-    /// there.
+    /// Saves the targets of these files before they are moved. Returns the plans
+    /// that are still wanted.
     async fn begin(&self, plans: Vec<Plan>) -> Option<Vec<Plan>> {
         let mut going = Vec::with_capacity(plans.len());
         let files = {
@@ -526,8 +527,8 @@ impl Hub {
         Some(going)
     }
 
-    /// Notes what became of a file. Fails if it will be the same with all
-    /// others.
+    /// Records the result for one file. Fails if all other files would fail the
+    /// same way.
     fn settle(&self, plan: &Plan, moved: Outcome<Moved>) -> Outcome<()> {
         let (mut stop, mut saved) = (None, None);
         {
@@ -562,7 +563,7 @@ impl Hub {
                     }
                     Err(failure) => {
                         log::warn!(
-                            "a file is not moved: {:?}: {}",
+                            "a file could not be moved: {:?}: {}",
                             failure.kind,
                             failure.detail
                         );
@@ -576,8 +577,8 @@ impl Hub {
         stop.map_or(Ok(()), Err)
     }
 
-    /// Takes a file to another disk. It is only gone from the old one when all
-    /// of it is on the new one, and at every moment one of them is shown.
+    /// Moves a file to another disk. The original is deleted only when the copy is
+    /// complete, and the list always shows one of the two.
     async fn copy_over(&self, plan: &Plan, folder: &Path) -> Outcome<Moved> {
         let abort = {
             let mut lists = self.lists();
@@ -632,12 +633,12 @@ impl Hub {
     }
 }
 
-/// The folder was found to be good before, so this is about the file.
+/// The folder has already passed its check, so this error concerns only the file.
 fn is_about_one(failure: &Failure) -> bool {
     failure.kind == FailureKind::NoPermission
 }
 
-/// Whether everything can go into the folder.
+/// Checks that the folder is writable and has room for all files.
 fn check(folder: &Path, files: &[Arc<Downloaded>]) -> Outcome<()> {
     transfer::prepare(folder)?;
     let others = files
@@ -660,7 +661,8 @@ fn has_room(needed: u64, free: u64) -> Outcome<()> {
     Ok(())
 }
 
-/// Finds names for the next files: many within a disk, one to another disk.
+/// Chooses targets for the next files: a batch within a disk, or a single file to
+/// another disk.
 fn plan(files: &[Arc<Downloaded>], folder: &Path) -> Outcome<Vec<Plan>> {
     let mut plans: Vec<Plan> = Vec::new();
     let mut taken = HashSet::new();
@@ -740,11 +742,11 @@ fn move_lyrics(from: &Path, to: &Path) {
         fs::remove_file(&from)
     });
     if let Err(error) = moved {
-        log::warn!("the lyrics of a file stay behind: {error}");
+        log::warn!("the lyrics of a file could not be moved: {error}");
     }
 }
 
-/// Directories that were made for the files go with the last of them.
+/// Removes the subdirectories of a moved file if they are empty now.
 fn remove_empty(file: &Path, root: &Path) {
     let dirs = file.ancestors().skip(1);
     for dir in dirs.take_while(|dir| *dir != root && dir.starts_with(root)) {
@@ -754,7 +756,7 @@ fn remove_empty(file: &Path, root: &Path) {
     }
 }
 
-/// Makes a copy, looks whether it is right, and gives it its name.
+/// Copies a file, verifies the copy and gives it its final name.
 fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>) -> Outcome<Moved> {
     let mut from = match File::open(&plan.from) {
         Ok(file) => file,
@@ -768,7 +770,7 @@ fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>)
     let mut hash = Md5::new();
     let mut piece = vec![0; PIECE];
     let mut copied = 0;
-    // What does not come to an end was not done.
+    // An incomplete copy does not count as progress.
     let take_back = |copied: u64| {
         let mut tally = lock(tally);
         tally.done = tally.done.saturating_sub(copied);
@@ -799,7 +801,7 @@ fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>)
         to.sync_all()?;
         drop(to);
         if digest(temporary)? != text::hex(&hash.finalize()) {
-            let detail = "the copy is not like the file";
+            let detail = "the copy differs from the original";
             return Err(Failure::new(FailureKind::Damaged, detail));
         }
         match paths::move_new(temporary, &plan.to) {
@@ -815,7 +817,7 @@ fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>)
     finished
 }
 
-/// The copy is there. If the old file cannot go, the copy does.
+/// Deletes the original after it was copied. If that fails, deletes the copy.
 fn leave_old(plan: &Plan) -> io::Result<()> {
     if let Err(error) = fs::remove_file(&plan.from) {
         fs::remove_file(&plan.to)?;
@@ -828,8 +830,8 @@ fn leave_old(plan: &Plan) -> io::Result<()> {
     Ok(())
 }
 
-/// Finds out how far a file came before the program was stopped, and brings
-/// that to an end.
+/// Checks how far the move of a file got before the program was stopped, and
+/// completes it if possible.
 pub(super) fn recover(file: &mut Downloaded) {
     let Some(Step::To(to)) = file.moving.clone() else {
         return;
@@ -844,7 +846,7 @@ pub(super) fn recover(file: &mut Downloaded) {
     }
     if file.path.exists() {
         let same = matches!((digest(&file.path), digest(&to)), (Ok(a), Ok(b)) if a == b);
-        // Otherwise it is somebody else's.
+        // Otherwise the target is an unrelated file.
         if !same {
             return;
         }

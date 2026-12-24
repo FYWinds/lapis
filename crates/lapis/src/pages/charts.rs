@@ -1,5 +1,5 @@
-//! All charts: the main ones with their first three songs, the others by
-//! groups.
+//! All charts: the official ones with their top three songs, the others
+//! filtered by group.
 
 use gpui::{
     App, Context, ElementId, Entity, FontWeight, IntoElement, MouseButton, Render, SharedString,
@@ -29,12 +29,12 @@ use crate::things::{cards, song_rows};
 static META: ComponentMeta = component_meta!("ChartsPage");
 
 const COVER: f32 = 64.;
-/// Of a chart that comes with more, no more are drawn.
+/// Songs shown per chart, even if the response contains more.
 const PLACES: usize = 3;
 
 pub struct ChartsPage {
     charts: Entity<Asked<Vec<ChartGroup>>>,
-    /// Only this group of the others is shown.
+    /// The selected group of the other charts. `None` shows all of them.
     group: Option<SharedString>,
     slides: Slides,
     scroll: PageScroll,
@@ -44,7 +44,7 @@ impl ChartsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let charts = services(cx).charts.clone().update(cx, Charts::ask);
         cx.observe(&charts, |_, charts, cx| {
-            // Their menus are about more than a name.
+            // The song menus need more data than the chart entries contain.
             let groups = charts.read(cx).value().map_or(&[][..], Vec::as_slice);
             let top = all(groups).flat_map(|chart| chart.top.iter().take(PLACES));
             let songs: Vec<SongId> = top.map(|entry| entry.song).collect();
@@ -112,7 +112,7 @@ impl ChartsPage {
     }
 }
 
-/// So many side by side, in the room of the page.
+/// The grid of official charts, with as many columns as fit the page.
 fn leads(window: &Window, cx: &App) -> gpui::Div {
     let width = page_width(window, cx).as_f32();
     let columns = 1 + u16::from(width >= 660.) + 2 * u16::from(width >= 1300.);
@@ -153,8 +153,8 @@ fn loading(cx: &App) -> impl IntoElement + use<> {
         .children((0..PLACES).map(SongRow::loading))
 }
 
-/// One of the main charts: what it is, and its first songs, which play from
-/// here with the rest of it behind them.
+/// An official chart with its top songs. Playing one of them continues with
+/// the rest of the chart.
 fn official(chart: &Chart, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let thing = Thing::from(chart);
     let kind = thing.kind;
@@ -231,7 +231,7 @@ fn official(chart: &Chart, window: &mut Window, cx: &mut App) -> impl IntoElemen
 fn place(chart: &Thing, entry: &ChartEntry, window: &mut Window, cx: &mut App) -> SongRow {
     let id = entry.song;
     if let Some(song) = services(cx).songs.read(cx).song(id).cloned() {
-        // Everything about the song, but the chart is what plays.
+        // Show the full song data, but use the chart as the playback source.
         let source = chart.source();
         let group = song_rows::Group::new([song], source);
         let row = group.row(0, window, cx);

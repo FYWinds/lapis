@@ -1,4 +1,4 @@
-//! Episodes of several podcasts in one list: what was found, what was played.
+//! Lists with episodes of several podcasts: search results and play history.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ use crate::song_list::{Drawn, Kind, Start};
 use crate::things::episodes;
 use crate::things::song_actions::Pick;
 
-/// Keeps what the rows need besides what songs have.
+/// Keeps the episode data that rows need in addition to the usual song data.
 #[derive(Clone)]
 pub struct Episodes {
     all: Rc<RefCell<HashMap<EpisodeId, Arc<Episode>>>>,

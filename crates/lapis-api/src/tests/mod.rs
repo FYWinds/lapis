@@ -1,7 +1,7 @@
-//! The whole crate against a pretend service on this machine.
+//! Tests of the whole crate against a mock service on this machine.
 //!
-//! Each domain has a file with its tests and with `serve`, which tells the
-//! pretend service what the endpoints of the domain usually answer.
+//! Each domain has a file with its tests and a `serve` function, which sets the
+//! usual answers of the domain's endpoints.
 
 mod accounts;
 mod audio;
@@ -30,7 +30,7 @@ use std::{
 };
 
 use clock::{TestClock, eventually, poll_until, tell, wait_for};
-// Not tokio's: answers have to work without it.
+// Not tokio's, because answers must work without it.
 use futures_lite::future::block_on;
 use lapis_device::Identity;
 use lapis_model::{Accounts, LoginStep, MediaRequest, Quality, Scene, SongId, Track};
@@ -40,11 +40,11 @@ use crate::{
     Api, Config, Proxy, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS, signer,
 };
 
-/// Part of everything that must not show up in logs and errors.
+/// Part of everything that must not appear in logs and errors.
 const SECRET: &str = "5EC2E7";
 
-/// What does happen may take this long on a machine that has a lot else to do.
-/// Only a failing test waits for it.
+/// How long an expected event may take on a busy machine. Only a failing test
+/// waits this long.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 static LOG: Mutex<String> = Mutex::new(String::new());
@@ -76,17 +76,17 @@ fn identity() -> Identity {
     }
 }
 
-/// Between two rounds of telling the service what was played.
+/// The pause between two rounds of sending reports.
 const PAUSE: Duration = Duration::from_secs(10);
 
-/// What takes real time never gets to the end of it.
+/// The limits in real time are too long to ever be reached.
 fn tuning(base: &str, clock: &Arc<TestClock>) -> Tuning {
     Tuning {
         clock: clock.clone(),
         base: base.to_owned(),
         machine: identity,
         connect_timeout: PATIENCE,
-        // An unanswered request outlasts whoever waits for its end.
+        // An unanswered request must outlast the test that waits for its end.
         read_timeout: 2 * PATIENCE,
         signer: signer::Patience {
             describe: PATIENCE,
@@ -105,7 +105,7 @@ fn tuning(base: &str, clock: &Arc<TestClock>) -> Tuning {
     }
 }
 
-/// Sends what is meant for the hosts of files to this machine.
+/// Redirects requests for the file hosts to this machine.
 pub fn divert(files: reqwest::ClientBuilder, tuning: &Tuning) -> reqwest::ClientBuilder {
     let here = ([127, 0, 0, 1], tuning.files.unwrap_or_default()).into();
     HOST_GROUPS
@@ -136,7 +136,7 @@ fn sound(song: u64, quality: Quality, scene: Scene) -> MediaRequest {
     }
 }
 
-/// Looks at an answer once, without waiting for it.
+/// Polls an answer once, without waiting for it.
 pub fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
     match std::pin::Pin::new(answer).poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(value) => Some(value),
@@ -144,14 +144,14 @@ pub fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
     }
 }
 
-/// Without the refresh, whose time of arrival nobody can tell.
+/// Without the refresh, because it would arrive at an unpredictable time.
 const STILL: Upkeep = Upkeep {
     refresh: false,
     recover: true,
 };
 
-/// Its threads have ended when it is gone. One of them may be writing the
-/// session, which is not to come after the directory has gone.
+/// Waits for its threads to end when dropped. One of them may be saving the
+/// session, which must not happen after the directory was deleted.
 struct Running(Api);
 
 impl Running {
@@ -206,7 +206,7 @@ impl Bench {
         }
     }
 
-    /// With somebody else in the place of the hosts files go to and come from.
+    /// Uses `files` in place of the hosts for uploading and downloading files.
     fn with_files(files: &Listener) -> Self {
         let port = files.base.rsplit(':').next().expect("a port");
         let port = port.parse().expect("a number");

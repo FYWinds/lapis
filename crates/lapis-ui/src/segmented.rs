@@ -14,8 +14,8 @@ static META: ComponentMeta = component_meta!("Segmented");
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 
-/// A row of mutually exclusive choices. The marker of the chosen one slides
-/// to its new place. There is none while `selected` is none of them.
+/// A row of mutually exclusive choices. The marker slides to the selected one.
+/// There is no marker if `selected` is not the index of an item.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
@@ -48,19 +48,19 @@ impl Segmented {
         self
     }
 
-    /// Shares out the width there is, for short labels where it is little.
+    /// Divides the available width, for short labels in a narrow space.
     pub fn tight(mut self) -> Self {
         self.tight = true;
         self
     }
 
-    /// Each choice only as wide as it has to be; the marker does not slide then.
+    /// Makes each item only as wide as its label. The marker does not slide then.
     pub fn snug(mut self) -> Self {
         self.snug = true;
         self
     }
 
-    /// Shows these instead of the words, which are the tips then.
+    /// Shows icons instead of the labels, which become tooltips.
     pub fn icons(mut self, icons: impl IntoIterator<Item = IconName>) -> Self {
         self.icons = icons.into_iter().collect();
         self
@@ -77,7 +77,7 @@ impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.items.len().max(1) as f32;
         let is_chosen = self.selected < self.items.len();
-        // Without a choice the marker fades where it was.
+        // If nothing is selected, the marker fades out where it was.
         let place = window.use_keyed_state((self.id.clone(), "place"), cx, |_, _| 0);
         if is_chosen {
             place.update(cx, |place, _| *place = self.selected);

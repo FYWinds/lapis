@@ -1,5 +1,5 @@
-//! Getting playlists onto the disk before somebody needs them, so that they open
-//! at once on a bad network and also without one.
+//! Downloads playlists to disk ahead of time, so that they open at once on a
+//! slow network and are available offline.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
@@ -15,26 +15,27 @@ use lapis_store::{Pin, Profile};
 
 use crate::services::services;
 
-/// How many songs are asked for at once.
+/// How many songs to request at once.
 const LOTS: RangeInclusive<f32> = 60.0..=500.0;
-/// How long one answer is to take: what has come so far is kept, whatever
-/// becomes of the rest.
+/// Target duration of one request. Songs that have arrived are kept even if a
+/// later request fails.
 const TAKES: Duration = Duration::from_secs(3);
-/// A page that opens asks for what is on screen first.
+/// A page that opens requests what is on screen first.
 const SETTLED: Duration = Duration::from_secs(2);
-/// The start has enough to load.
+/// Delay after startup, which already has enough to load.
 const START: Duration = Duration::from_secs(30);
-/// Between two looks at what has changed.
+/// Interval between checks for changed playlists.
 const ROUND: Duration = Duration::from_secs(20 * 60);
-/// Between two playlists.
+/// Pause between two playlists.
 const REST: Duration = Duration::from_secs(3);
-/// A network that takes this long for an answer has better things to do.
+/// If requests take longer than this on average, the network is too slow for
+/// background downloads.
 const SLOW: Duration = Duration::from_secs(6);
-/// What is not known to have changed is good for this long.
+/// How long a cached playlist stays valid if its last change is unknown.
 const GOOD: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Gets what is missing or old of the songs of a playlist somebody looks at.
-/// Dropping the task ends it.
+/// Loads the missing and outdated songs of a playlist that is being shown.
+/// Dropping the task stops it.
 pub fn complete<P: 'static>(playlist: &Playlist, cx: &mut Context<P>) -> Task<()> {
     let entries = playlist.entries.clone();
     cx.spawn(async move |_, cx| {
@@ -54,7 +55,7 @@ pub fn complete<P: 'static>(playlist: &Playlist, cx: &mut Context<P>) -> Task<()
     })
 }
 
-/// Waits until nobody else needs the line. False when there is none.
+/// Waits until nothing else needs the connection. Returns false when offline.
 async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
     loop {
         let has_room = cx.update(|cx| {
@@ -72,7 +73,7 @@ async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
     }
 }
 
-/// Whether what plays is still loading and may need all of the line.
+/// Whether the current track is still loading and may need all the bandwidth.
 fn is_hungry(cx: &App) -> bool {
     let engine = &services(cx).engine;
     let position = engine.player().position();
@@ -86,7 +87,7 @@ fn is_hungry(cx: &App) -> bool {
     }
 }
 
-/// How many songs to ask for next.
+/// How many songs to request next.
 struct Lot(f32);
 
 impl Lot {
@@ -94,7 +95,7 @@ impl Lot {
         Self(*LOTS.start())
     }
 
-    /// Takes them from the beginning of `rest`.
+    /// Splits the next batch off the front of `rest`.
     fn take(&self, rest: &mut &[TrackEntry]) -> Vec<SongId> {
         let (lot, left) = rest.split_at(rest.len().min(self.0 as usize));
         *rest = left;
@@ -107,11 +108,11 @@ impl Lot {
     }
 }
 
-/// A playlist that is to be on the disk, and when its songs last changed.
+/// A playlist to keep on disk, and when its songs last changed.
 type Wanted = (PlaylistId, Option<i64>);
 
-/// Call once. Keeps the playlists of the account, and the ones in the sidebar,
-/// one after the other and not before the start is over.
+/// Call once. Caches the playlists of the account and the ones pinned to the
+/// sidebar, one after the other, once startup is over.
 pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut done = HashMap::new();
@@ -129,14 +130,14 @@ pub fn start(cx: &mut App) {
     .detach();
 }
 
-/// The liked songs first, then what is pinned, then the others.
+/// The liked songs first, then pinned playlists, then the user's other ones.
 fn wanted(cx: &App) -> Vec<Wanted> {
     let services = services(cx);
     if !services.settings.read(cx).service.keep_playlists {
         return Vec::new();
     }
     let library = services.library.read(cx);
-    // Until the service has told, it is not known what has changed.
+    // Until the service has answered, it is unknown which ones have changed.
     if *library.playlists().phase() != Phase::Ready {
         return Vec::new();
     }
@@ -162,7 +163,7 @@ fn wanted(cx: &App) -> Vec<Wanted> {
     all
 }
 
-/// Ends when somebody else signs in, and when the network is not good.
+/// Stops when the account changes, and when the network is offline or slow.
 async fn round(
     wanted: Vec<Wanted>,
     era: usize,
@@ -196,7 +197,7 @@ async fn round(
                 done.insert(id, changed);
             }
             Err(error) => {
-                log::info!("a playlist is not kept for later: {error}");
+                log::info!("failed to cache a playlist ahead of time: {error}");
                 return;
             }
         }
@@ -204,8 +205,8 @@ async fn round(
     }
 }
 
-/// Has one on the disk with all of its songs. Says how many questions that
-/// took.
+/// Makes sure that a playlist is on disk with all of its songs. Returns how
+/// many requests that took.
 async fn keep(
     id: PlaylistId,
     changed: Option<i64>,
@@ -233,10 +234,10 @@ async fn keep(
     let mut lot = Lot::new();
     while !rest.is_empty() {
         if !has_room(true, cx).await {
-            return Err(Error::new(ErrorKind::Offline, "the network is gone"));
+            return Err(Error::new(ErrorKind::Offline, "no network connection"));
         }
         let ids = lot.take(&mut rest);
-        // A page may have got them by now.
+        // A page may have loaded them by now.
         let known = profile.cached_songs(ids.clone()).await.unwrap_or_default();
         let known: HashSet<SongId> = known.iter().map(|song| song.value.id).collect();
         let missing: Vec<SongId> = ids.into_iter().filter(|id| !known.contains(id)).collect();
@@ -260,17 +261,17 @@ mod tests {
     use crate::made_up::{self, until};
 
     fn wait<T: 'static>(cx: &mut TestAppContext, task: Task<T>) -> T {
-        until(cx, "it is done", |_| task.is_ready());
+        until(cx, "the task", |_| task.is_ready());
         futures_lite::future::block_on(task)
     }
 
-    /// How many questions it took.
+    /// Returns how many requests were made.
     fn keep_now(id: PlaylistId, changed: Option<i64>, cx: &mut TestAppContext) -> u32 {
         let keeping = cx.update(|cx| {
             let profile = services(cx).engine.profile();
             cx.spawn(async move |cx| keep(id, changed, &profile, cx).await)
         });
-        wait(cx, keeping).expect("the made-up service answers")
+        wait(cx, keeping).expect("the mock service should answer")
     }
 
     #[gpui::test]
@@ -287,13 +288,16 @@ mod tests {
         assert!(keep_now(id, changed, cx) >= 2);
         let profile = cx.read(|cx| services(cx).engine.profile());
         let kept = futures_lite::future::block_on(profile.cached_playlist(id));
-        let kept = kept.expect("the disk works").expect("it is there").value;
+        let kept = kept
+            .expect("the store should be readable")
+            .expect("the playlist should be cached")
+            .value;
         assert!(kept.songs.len() * 10 > kept.entries.len() * 9);
 
-        // What the catalogue does not have any more is asked about again.
+        // Songs that are no longer in the catalog are requested again.
         let changed = kept.summary.songs_changed_at;
         assert!(keep_now(id, changed, cx) <= 1);
-        // The list is asked for when it changed, but not its songs.
+        // A changed list is requested again, but its songs are not.
         assert!(keep_now(id, Some(1), cx) <= 2);
     }
 }

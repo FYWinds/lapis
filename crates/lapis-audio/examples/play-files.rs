@@ -1,4 +1,4 @@
-//! Plays files from disk one after the other, and does what is typed:
+//! Plays files one after another and reads commands from standard input:
 //!
 //! ```text
 //! cargo run -p lapis-audio --example play-files -- --volume 0.05 --slow 64 a.flac b.mp3
@@ -22,19 +22,19 @@ use lapis_audio::{
 };
 
 const USAGE: &str = "play [options] files...
-  --volume <0..1>       amplitude, 0.2 unless given
-  --crossfade <seconds> 0 unless given: tracks join without a gap
-  --slow <KiB/s>        as if the files were loading at this speed";
+  --volume <0..1>       amplitude (default: 0.2)
+  --crossfade <seconds> default: 0, which plays tracks without a gap
+  --slow <KiB/s>        simulate loading the files at this speed";
 
-const COMMANDS: &str = "p             pause or go on
-s <seconds>   go to a position
+const COMMANDS: &str = "p             pause or resume
+s <seconds>   seek to a position
 n             next file
 v <0..1>      volume
 x <0.5..3>    speed
-e <Hz> <dB>   turn a band of the equalizer up or down
-d             list the devices
-d <number>    play on one of them; 0 follows the default
-i             where it is and how it goes
+e <Hz> <dB>   set the gain of the closest equalizer band
+d             list the output devices
+d <number>    switch to a device; 0 uses the system default
+i             show the position and statistics
 q             quit";
 
 struct Player {
@@ -201,7 +201,7 @@ fn main() {
                 Some(0) => engine.select_device(None),
                 Some(index) => match engine.devices().get(index - 1) {
                     Some(device) => engine.select_device(Some(device.id.clone())),
-                    None => println!("there is no device {index}"),
+                    None => println!("no device with number {index}"),
                 },
                 None => {
                     for (index, device) in engine.devices().iter().enumerate() {
@@ -233,8 +233,8 @@ fn fail() -> ! {
     exit(2)
 }
 
-/// Pretends to load a file: one stretch at a time, which starts over somewhere
-/// else, after a moment, when a part is wanted that will not come soon.
+/// Simulates a file that is still loading. It loads one contiguous range at a
+/// time. A read too far from that range starts a new one after a short delay.
 struct SlowSource {
     data: Vec<u8>,
     state: Mutex<Loading>,

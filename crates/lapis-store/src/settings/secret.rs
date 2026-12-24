@@ -1,8 +1,8 @@
-//! Settings that nobody else should read.
+//! Settings that must be kept secret.
 //!
-//! In the file they are `{ sealed = "…" }`, which only this Windows user on
-//! this machine can open. Plain text counts, too, so that they can be typed in
-//! by hand; [`seal`] replaces it.
+//! In the file they are stored as `{ sealed = "…" }`, which only this Windows
+//! user on this machine can decrypt. Plain text is accepted as well, so that
+//! secrets can be entered by hand. [`seal`] encrypts it.
 
 use std::{fmt, io, sync::Arc};
 
@@ -14,8 +14,8 @@ use super::{Settings, value::Value};
 
 const SEALED: &str = "sealed";
 
-/// A password or the like. It does not get into logs, and into the file only
-/// encrypted.
+/// A password or a similar secret. It is not written to logs, and only written to
+/// the file in encrypted form.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(State);
 
@@ -24,7 +24,7 @@ enum State {
     #[default]
     Empty,
     Text(Arc<str>),
-    /// What the file has. It is good again where it came from.
+    /// The encrypted value from the file. It is still valid where it came from.
     Unreadable(Arc<str>),
 }
 
@@ -38,7 +38,7 @@ impl Secret {
         })
     }
 
-    /// `None` if there is none, or none that can be read.
+    /// Returns `None` if there is no secret or it cannot be decrypted.
     pub fn text(&self) -> Option<&str> {
         match &self.0 {
             State::Text(text) => Some(text),
@@ -46,8 +46,8 @@ impl Secret {
         }
     }
 
-    /// There is one in the file, but of another machine or another user. It has
-    /// to be entered again.
+    /// Whether the file contains a secret from another machine or another user.
+    /// It has to be entered again.
     pub fn is_unreadable(&self) -> bool {
         matches!(self.0, State::Unreadable(_))
     }
@@ -73,14 +73,14 @@ impl Value for Secret {
         let sealed = value.as_inline_table()?.get(SEALED)?.as_str()?;
         Some(open(sealed).map_or_else(
             || {
-                log::warn!("a secret among the settings cannot be decrypted here");
+                log::warn!("a secret in the settings cannot be decrypted here");
                 Self(State::Unreadable(sealed.into()))
             },
             Self::new,
         ))
     }
 
-    /// Text is left for [`seal`], which can fail.
+    /// Leaves the encryption of text to [`seal`], because it can fail.
     fn write(&self) -> Toml {
         match &self.0 {
             State::Empty => "".into(),
@@ -90,7 +90,7 @@ impl Value for Secret {
     }
 }
 
-/// Encrypts the secrets that are plain text. Has to be done before a file is
+/// Encrypts all secrets that are plain text. Must be called before a file is
 /// written. Returns whether there were any.
 pub(crate) fn seal(file: &mut dyn TableLike) -> io::Result<bool> {
     let mut any = false;
@@ -123,9 +123,8 @@ fn open(sealed: &str) -> Option<String> {
     String::from_utf8(unprotect(&sealed).ok()?).ok()
 }
 
-/// Takes the secrets that are plain text out of a file that cannot be
-/// understood. It goes by what the lines look like, and a bit too far if in
-/// doubt.
+/// Removes all secrets that are plain text from a file that cannot be parsed.
+/// This only looks at the shape of the lines, and may remove more than necessary.
 pub(crate) fn mask(text: &str) -> String {
     let mut masked = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -142,12 +141,12 @@ pub(crate) fn mask(text: &str) -> String {
     masked
 }
 
-/// Where the value of a secret begins in a line.
+/// Returns the position where the value of a secret starts in a line.
 fn secret_in(line: &str, key: &str) -> Option<usize> {
     let lower = line.to_ascii_lowercase();
     lower.match_indices(key).find_map(|(at, _)| {
         let after = &line[at + key.len()..];
-        // The name may be in quotes, and what follows need not be right.
+        // The name may be in quotes, and the rest may have invalid syntax.
         let value = after
             .trim_start_matches(['"', '\''])
             .trim_start()

@@ -12,46 +12,46 @@ pub enum Route {
     #[default]
     Home,
     Podcasts,
-    /// The songs the account likes. It leads on to their playlist, which has no
-    /// name before the playlists are there.
+    /// The songs the account likes. Redirects to their playlist, whose ID is
+    /// unknown until the playlists have loaded.
     Liked,
     Recent,
     Collection,
     Local,
-    /// The other half of the page of [`Local`](Self::Local).
+    /// The downloads tab of the [`Local`](Self::Local) page.
     Downloads,
     LocalPart(LocalPart),
     Cloud,
     Daily,
     Roam,
     Charts,
-    /// What was found for these words.
+    /// The search results for a term.
     Search(Term),
     Playlist(PlaylistId),
-    /// A playlist whose order means something.
+    /// A playlist whose order is a ranking.
     Chart(PlaylistId),
     Album(AlbumId),
     Artist(ArtistId),
-    /// The same page, showing the albums.
+    /// The artist page with the albums tab open.
     ArtistAlbums(ArtistId),
     Podcast(PodcastId),
-    /// The same page with only what costs nothing, from the first one on.
+    /// The podcast page with only the free episodes, oldest first.
     FreeEpisodes(PodcastId),
     Episode(EpisodeId),
-    /// What is new in the podcasts the account subscribed to.
+    /// New episodes of the podcasts the account subscribes to.
     PodcastUpdates,
     PodcastCategory(CategoryNumber),
     PodcastChart,
-    /// The other half of the page with the charts.
+    /// The episodes tab of the podcast chart page.
     EpisodeChart,
     Person(UserId),
-    /// Every component in its states. Development builds only.
+    /// Shows every component in all its states. Development builds only.
     #[cfg(feature = "devtools")]
     Gallery,
 }
 
-/// The digits a category goes by, with a one before them: that keeps the
-/// zeros some of them begin with.
+/// The digits of a category ID with a 1 in front, which preserves the leading
+/// zeros some IDs have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CategoryNumber(u64);
 
@@ -66,7 +66,7 @@ impl CategoryNumber {
 }
 
 impl Route {
-    /// The icon and the name of the pages that have a place of their own.
+    /// The icon and name of the page, or of its kind for pages about one item.
     pub fn place(self) -> (IconName, &'static str) {
         match self {
             Self::Home => (IconName::House, common::home()),
@@ -97,8 +97,8 @@ impl Route {
         }
     }
 
-    /// The page this one belongs to, which the sidebar marks when it does not
-    /// have this one.
+    /// The page this one belongs to. The sidebar selects it if it has no row for
+    /// this page.
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Daily | Self::Roam | Self::Charts => Some(Self::Home),
@@ -136,7 +136,7 @@ impl Route {
         (Self::Gallery, "gallery"),
     ];
 
-    /// Stable identifier, stored between runs of a development build.
+    /// Stable identifier that development builds save between runs.
     pub fn id(self) -> String {
         match self {
             Self::Playlist(id) => format!("playlist/{id}"),

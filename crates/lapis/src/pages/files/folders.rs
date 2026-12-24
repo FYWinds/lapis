@@ -1,4 +1,4 @@
-//! The folders of the music library, each a thing to listen to.
+//! The folders of the music library, shown as playable cards.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,14 +26,14 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, files_local};
 
-/// The pictures of a few albums that are in each folder.
+/// Up to four album covers for each folder.
 pub type Covers = HashMap<FolderId, Vec<(Artwork, u64)>>;
 
 const SIDE: f32 = 64.;
 const NARROWEST: f32 = 380.;
 const GAP: f32 = 16.;
 
-/// Looks for the pictures. Goes through all songs.
+/// Collects the covers. Iterates over all songs.
 pub fn covers(state: &LibraryState) -> Covers {
     let mut covers = Covers::new();
     let mut albums: HashMap<FolderId, Vec<&str>> = HashMap::new();
@@ -52,7 +52,7 @@ pub fn covers(state: &LibraryState) -> Covers {
     covers
 }
 
-/// Asks for a folder, and takes it into the library.
+/// Asks for a folder and adds it to the library.
 pub fn choose(cx: &mut App) {
     choose_paths(
         Wanted::Folder,
@@ -95,14 +95,14 @@ fn menu(folder: &Folder, cx: &mut App) -> Menu {
         )
 }
 
-/// Up to four pictures as one.
+/// Combines up to four covers into one.
 fn mosaic(pictures: &[(Artwork, u64)], window: &mut Window, cx: &mut App) -> AnyElement {
     if let [(artwork, seed)] = pictures {
         let cover = artwork::cover(artwork, *seed, px(SIDE), window, cx);
         return Cover::new(cover, px(SIDE)).into_any_element();
     }
     let half = px(SIDE / 2.);
-    // Two or three are repeated crosswise.
+    // Two or three covers are repeated diagonally to fill the grid.
     let places = match pictures.len() {
         2 => [0, 1, 1, 0],
         3 => [0, 1, 2, 0],

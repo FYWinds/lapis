@@ -1,5 +1,5 @@
-//! What the account collected: albums, artists, playlists of others and
-//! podcasts. Whatever others added to since one last looked is seen first.
+//! The user's saved albums, followed artists, saved playlists and subscribed
+//! podcasts. Anything new since the user last looked is shown first.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -40,15 +40,15 @@ use crate::words;
 
 static META: ComponentMeta = component_meta!("CollectionPage");
 
-/// How long a card takes to fade that is taken out, and the others to close
-/// the gap.
+/// Duration of the fade-out of a removed card, of the other cards closing the
+/// gap, and of the fade after a change of order.
 const FADE: Duration = Duration::from_millis(140);
 const SLIDE: Duration = Duration::from_millis(300);
 const CHANGE: Duration = Duration::from_millis(200);
-/// New albums of one artist, and new episodes of all podcasts.
+/// Maximum number of new albums per artist, and of new episodes in total.
 const RELEASES: usize = 3;
 const EPISODES: usize = 6;
-/// How wide a page is from which these stand in two and in three columns.
+/// Minimum page widths for two and three columns of new episodes.
 const TWO_COLUMNS: f32 = 760.;
 const THREE_COLUMNS: f32 = 1180.;
 
@@ -64,7 +64,7 @@ const TABS: [Tab; 4] = [Tab::Albums, Tab::Artists, Tab::Playlists, Tab::Podcasts
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Order {
-    /// The one of the service: what was collected last comes first.
+    /// The order of the service: most recently saved first.
     Lately,
     Released,
     Artist,
@@ -98,7 +98,7 @@ impl Tab {
         }
     }
 
-    /// The first one is what the tab starts with.
+    /// The available orders, starting with the default.
     fn orders(self) -> &'static [Order] {
         match self {
             Self::Albums => &[Order::Lately, Order::Released, Order::Artist, Order::Name],
@@ -156,7 +156,6 @@ impl Tab {
     }
 }
 
-/// One of what was collected.
 #[derive(Clone)]
 enum Item {
     Album(Arc<AlbumSummary>),
@@ -184,7 +183,7 @@ impl Item {
         }
     }
 
-    /// Whether it has these words somewhere, which are in lower case.
+    /// Whether the item matches a search text, which must be in lower case.
     fn says(&self, words: &str) -> bool {
         let says = |text: &str| text.to_lowercase().contains(words);
         says(self.title())
@@ -247,7 +246,7 @@ impl Item {
     }
 }
 
-/// Cards on their way out, and then the others on their way to their places.
+/// Removed cards that are fading out. `then` closes the gap afterwards.
 struct Going {
     items: HashSet<u64>,
     since: Instant,
@@ -255,12 +254,12 @@ struct Going {
 }
 
 struct Sliding {
-    /// Where each was before.
+    /// The previous index of each item, by ID.
     from: Rc<HashMap<u64, usize>>,
     since: Instant,
 }
 
-/// What is drawn of the open tab.
+/// The current content of the selected tab.
 struct Shown {
     tab: Tab,
     items: Rc<[Item]>,
@@ -272,13 +271,13 @@ pub struct CollectionPage {
     tab: Tab,
     turned: Option<Instant>,
     orders: HashMap<Tab, Order>,
-    /// When another order was chosen.
+    /// When the order was last changed.
     changed: Option<Instant>,
     finds: [Entity<InputState>; 4],
     shown: Option<Shown>,
-    /// The tabs with something new in them.
+    /// Which tabs contain something new.
     fresh: [bool; 4],
-    /// The latest albums of artists that have new ones.
+    /// The latest albums of artists with new releases.
     releases: HashMap<ArtistId, Load<Vec<AlbumSummary>>>,
     episodes: Load<Vec<Arc<Episode>>>,
     scroll: PageScroll,
@@ -319,7 +318,7 @@ impl CollectionPage {
             scroll: PageScroll::new(),
             asking: Vec::new(),
         };
-        // Others may have added something since.
+        // The collection may have changed on another device.
         collection.update(cx, |it, cx| {
             it.reload::<AlbumSummary>(cx);
             it.reload::<ArtistSummary>(cx);
@@ -330,10 +329,10 @@ impl CollectionPage {
         this
     }
 
-    // What there is.
+    // Data.
 
-    /// Everything in a tab in the order of the service, and why it is not
-    /// there if it is not.
+    /// Returns all items of a tab in the order of the service, and the error if
+    /// loading failed.
     fn load(tab: Tab, cx: &App) -> (Option<Vec<Item>>, Option<Error>) {
         fn of<T: Clone>(
             load: &Load<Vec<T>>,
@@ -362,7 +361,7 @@ impl CollectionPage {
         }
     }
 
-    /// How many there are, once all of them are known.
+    /// The number of items, or `None` until all of them are loaded.
     fn count(tab: Tab, cx: &App) -> Option<usize> {
         let services = services(cx);
         let collection = services.collection.read(cx);
@@ -419,7 +418,7 @@ impl CollectionPage {
         find.read(cx).value().trim().to_lowercase()
     }
 
-    /// The items of the open tab as they are to be shown.
+    /// The items of the selected tab, filtered and sorted.
     fn arranged(&self, cx: &App) -> Option<Vec<Item>> {
         let mut items = Self::load(self.tab, cx).0?;
         let words = self.words(cx);
@@ -448,7 +447,7 @@ impl CollectionPage {
         Some(items)
     }
 
-    /// Something was collected or given up, here or elsewhere.
+    /// Called when the collection or the library changed.
     fn renew(&mut self, cx: &mut Context<Self>) {
         let current = navigator::installed(cx).map(|it| it.read(cx).current().route);
         self.look_again(current == Some(Route::Collection), cx);
@@ -460,8 +459,8 @@ impl CollectionPage {
         self.ask_for_news(cx);
     }
 
-    /// Works out what is shown. Where one looks on, single cards that went are
-    /// seen to go.
+    /// Updates the visible items. If the user is looking at the page, a few
+    /// removed cards fade out instead of disappearing.
     fn arrange(&mut self, is_seen: bool, cx: &mut Context<Self>) {
         cx.notify();
         let Some(items) = self.arranged(cx) else {
@@ -483,7 +482,7 @@ impl CollectionPage {
         let had: HashSet<u64> = before.items.iter().map(Item::id).collect();
         let gone: HashSet<u64> = had.difference(&now).copied().collect();
         let came = now.difference(&had).count();
-        // What was gone all along goes on going.
+        // The same cards are already fading out.
         if let Some(going) = &before.going
             && going.items == gone
         {
@@ -524,7 +523,8 @@ impl CollectionPage {
                 since: Instant::now(),
             })
         } else {
-            // The same ones, or all of them are others.
+            // Continue a running animation if the items are unchanged. Larger
+            // changes are not animated.
             before
                 .sliding
                 .filter(|_| order(&before.items) == order(&items))
@@ -542,15 +542,14 @@ impl CollectionPage {
             return cx.notify();
         };
         if let Some(going) = before.going.take() {
-            // This is the end of that task, which must not be dropped while it
-            // runs.
+            // This is the running task. Dropping it would cancel it.
             going.then.detach();
         }
         self.slide(before, items.into(), true);
         cx.notify();
     }
 
-    // What is new.
+    // New releases and episodes.
 
     fn ask_for_news(&mut self, cx: &mut Context<Self>) {
         let news = |tab: Tab, cx: &App| -> Vec<Item> {
@@ -596,7 +595,7 @@ impl CollectionPage {
         }
     }
 
-    /// Which albums of the artists one follows one has not seen.
+    /// New albums by followed artists that the user has not seen yet.
     fn new_albums(&self, cx: &App) -> Vec<(ArtistId, AlbumSummary)> {
         let collection = services(cx).collection.read(cx);
         let mut albums: Vec<(ArtistId, AlbumSummary)> = Vec::new();
@@ -606,7 +605,7 @@ impl CollectionPage {
             };
             let count = (update.added as usize).clamp(1, RELEASES);
             for album in load.value().into_iter().flatten().take(count) {
-                // Two of them may have made it together.
+                // An album can belong to several followed artists.
                 if albums.iter().all(|(_, other)| other.id != album.id) {
                     albums.push((id, album.clone()));
                 }
@@ -622,7 +621,7 @@ impl CollectionPage {
         let mut is_new = |episode: &&Arc<Episode>| {
             let piece = Piece::Podcast(episode.podcast.id);
             let added = collection.news(piece).map_or(0, |it| it.added.max(1));
-            // The latest come first.
+            // The service returns the latest episodes first.
             let place = seen.entry(piece).or_default();
             *place += 1;
             *place <= added as usize
@@ -634,7 +633,7 @@ impl CollectionPage {
             .collect()
     }
 
-    // Changing what is seen.
+    // Tab, order and reloading.
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
@@ -667,7 +666,7 @@ impl CollectionPage {
         }
     }
 
-    // Drawing.
+    // Rendering.
 
     fn tabs(&self, has_tools: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
@@ -712,7 +711,7 @@ impl CollectionPage {
         common::section().child(row)
     }
 
-    /// What is new in this tab, before all the rest.
+    /// The section with new content, shown above all items of the tab.
     fn news(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.words(cx).is_empty() {
             return None;
@@ -817,8 +816,8 @@ impl CollectionPage {
             {
                 return div().opacity(*left).child(card).into_any_element();
             }
-            // One that comes back is there again, and does not come from
-            // anywhere.
+            // A card that was not in the grid before has no position to move
+            // from, so it fades in.
             if let Some((from, left)) = &new
                 && *left > 0.
                 && !from.contains_key(&id)
@@ -877,8 +876,8 @@ impl CollectionPage {
     }
 }
 
-/// The room of the title and the tabs, for what stands in the middle of the
-/// rest.
+/// Height of the title and the tabs, for centering messages in the space
+/// below them.
 const HEADER: f32 = 130.;
 
 impl Page for CollectionPage {

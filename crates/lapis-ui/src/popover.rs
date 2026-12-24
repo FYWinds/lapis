@@ -1,6 +1,6 @@
 //! A floating panel with any content, attached to a trigger. The trigger
-//! toggles it; a press outside of it or `Esc` closes it, and the press still
-//! reaches what is there.
+//! toggles it; a press outside or `Esc` closes it. The press still reaches the
+//! element below the pointer.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, MenuTrigger, component_met
 
 static META: ComponentMeta = component_meta!("Popover");
 
-/// Closes the popover whose content it was given to.
+/// Passed to the content of a popover so that it can close the popover.
 #[derive(Clone, Copy)]
 pub struct PopoverHandle(());
 
@@ -21,8 +21,8 @@ impl PopoverHandle {
     }
 }
 
-/// A trigger that opens a panel of glass, centred on it, below it or above it.
-/// The trigger looks pressed while the panel is open.
+/// A trigger that opens a glass panel centered below or above it. The trigger
+/// looks pressed while the panel is open.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -34,9 +34,9 @@ pub struct Popover {
 }
 
 impl Popover {
-    /// `content` builds what the panel shows, every frame while it is open. It
-    /// is kept from when the panel opened, so read what changes from entities
-    /// inside of it, and give it the padding it needs.
+    /// `content` builds the panel on every frame while it is open. The closure
+    /// from when the panel opened is kept, so it has to read changing values
+    /// from entities. The content sets its own padding.
     #[track_caller]
     pub fn new<E: IntoElement>(
         id: impl Into<ElementId>,
@@ -63,7 +63,7 @@ impl Popover {
         self
     }
 
-    /// Opens above this whole region, which the trigger is part of.
+    /// Opens above this whole region, which contains the trigger.
     pub fn over(mut self, region: &FloatRegion) -> Self {
         self.side = Side {
             above: true,
@@ -72,7 +72,7 @@ impl Popover {
         self
     }
 
-    /// The panel's corners; those of a menu unless set.
+    /// Corner radius of the panel; defaults to that of a menu.
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = Some(radius);
         self

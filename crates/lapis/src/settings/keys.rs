@@ -1,4 +1,4 @@
-//! Which keys do what, in the window and everywhere.
+//! The keyboard shortcuts, both in the app and global.
 
 use gpui::{
     AnyElement, App, Context, Div, FocusHandle, IntoElement, SharedString, Subscription,
@@ -15,25 +15,26 @@ use crate::app::keys::{Pressed, caps, pressed, written};
 use crate::desktop::hotkeys;
 use crate::text::{common, settings_keys as text};
 
-/// How wide the keys are, in the window and everywhere.
+/// The width of the two shortcut columns, in-app and global.
 const COLUMN: f32 = 148.;
 
 type Place = (Action, Reach);
 
 pub struct Content {
-    /// By action, then by reach.
+    /// Indexed by action, then by reach.
     focus: Vec<[FocusHandle; 2]>,
     recording: Option<Recording>,
-    /// It was given one that would be in the way of typing.
+    /// The action whose new shortcut was rejected because it would interfere with
+    /// typing.
     refused: Option<Action>,
 }
 
-/// Takes every key from now on, so that none of them does what it does
-/// otherwise.
+/// Intercepts all keys while it exists, so that they do not trigger their usual
+/// actions.
 struct Recording {
     place: Place,
-    /// It has what it wanted, and waits for the key to come up: while that is
-    /// held it comes again and again.
+    /// The recording is complete and waits for the key to be released, because a
+    /// key that is held down keeps repeating.
     is_over: bool,
     _keys: Subscription,
     _left: Subscription,
@@ -109,7 +110,7 @@ impl Content {
         });
         match given {
             Err(NoShortcut::NeedsModifier) => self.refused = Some(action),
-            // Between the two of one action nothing is lost.
+            // Nothing is lost if the shortcut only moved within the same action.
             Ok(Some((loser, from))) if loser != action => {
                 let Some(shortcut) = shortcut else { return };
                 let words = text::moved(written(&shortcut), name(loser));
@@ -117,7 +118,8 @@ impl Content {
                     common::undo(),
                     move |_, cx| {
                         parts::change(cx, |settings| {
-                            // Both of them had these before.
+                            // Both had these shortcuts before, so neither is
+                            // rejected.
                             let shortcuts = &mut settings.shortcuts;
                             let _ = shortcuts.set(loser, from, Some(shortcut.clone()));
                             let _ = shortcuts.set(action, reach, had.clone());
@@ -130,7 +132,7 @@ impl Content {
         }
     }
 
-    /// What is wrong with the shortcuts of an action.
+    /// The error to show for the shortcuts of an action.
     fn trouble(&self, action: Action, cx: &App) -> Option<&'static str> {
         if self.refused == Some(action) {
             Some(text::needs_modifier())
@@ -202,7 +204,7 @@ impl Shows for Content {
     }
 }
 
-/// The names of the columns.
+/// The column headers.
 fn head(cx: &App) -> Div {
     let theme = cx.theme();
     let column = |name: &'static str| {
@@ -213,7 +215,8 @@ fn head(cx: &App) -> Div {
             .text_color(theme.text_secondary)
             .child(name)
     };
-    // The line above the first row stays off the edges of the card.
+    // The divider above the first row does not reach the edges of the card. These
+    // fill the gaps at both ends.
     let end = || {
         div()
             .absolute()
@@ -238,7 +241,7 @@ fn head(cx: &App) -> Div {
         .child(end().right_0())
 }
 
-/// The shortcut of an action, which another one is recorded into.
+/// The shortcut of an action, which can be clicked to record another one.
 struct Cell {
     place: Place,
     shortcut: Option<Shortcut>,
@@ -348,7 +351,7 @@ impl Cell {
     }
 }
 
-/// A key of the keyboard.
+/// A key, drawn as a keycap.
 fn cap(name: impl Into<SharedString>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -377,7 +380,7 @@ impl Setting for Pair {
 
     fn copy(&self, from: &Settings, to: &mut Settings) {
         for (reach, shortcut) in Reach::ALL.into_iter().zip(both(from, self.0)) {
-            // Refused only where there never is one.
+            // Only fails where the action cannot have a shortcut at all.
             let _ = to.shortcuts.set(self.0, reach, shortcut.cloned());
         }
     }

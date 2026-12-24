@@ -1,21 +1,22 @@
-### Settings, 签名服务: who signs what is asked of the service. `.words` are other
-### words an item is found by, and nobody sees them.
+### Settings, 签名服务: which service signs the requests to 网易云音乐. `.words` are
+### hidden keywords for the settings search.
 
-# The name is only for the search.
+# Used only by the settings search.
 settings-signing-state = 连接状态
     .words = 签名 连接 状态 断开
 
 settings-signing-connecting = 正在连接
 
-# Something was typed that is not used yet, and the button for that.
+# The form has unapplied changes. `.connect` and `.stop` are the buttons that apply
+# them.
 settings-signing-changed = 修改尚未生效
     .connect = 连接
 
 settings-signing-cleared = 地址已清空，尚未生效
     .stop = 停用
 
-# It works. `$ago` is when that was found out, such as 3 分钟前, and `$took` is in
-# milliseconds.
+# Signing works. $ago is when the connection was last confirmed, e.g. 3 分钟前, and
+# $took is in milliseconds.
 settings-signing-library-works = 正在使用本机扩展
 
 settings-signing-connected = 已连接
@@ -23,8 +24,9 @@ settings-signing-connected = 已连接
     .at = { $ago }连接成功
     .at-took = { $ago }连接成功，耗时 { $took } 毫秒
 
-# It does not. `.tried` is below that; `$ago` is when it was tried, and `$next` one
-# of the two sentences after these.
+# Signing does not work. `.tried` is shown below the message; $ago is when the last
+# attempt was made, and $next is one of the two `tries-again` / `try-yourself`
+# sentences below.
 settings-signing-unreachable = 无法连接，正在使用备用方式
     .tried = { $ago }尝试过连接。{ $next }
 
@@ -47,7 +49,7 @@ settings-signing-unsuitable = 无法使用，正在使用备用方式
 settings-signing-not-set-up = 未设置，正在使用备用方式
     .hint = 登录和播放不受影响
 
-# At the mark beside the section.
+# Tooltip of the badge next to the section name.
 settings-signing-down = 无法连接
 
 settings-signing-url = 服务地址
@@ -61,8 +63,8 @@ settings-signing-token = 访问令牌
     .unreadable = 已保存的令牌在本机无法读取，请重新填写
     .words = 签名服务 密码 token
 
-# A file that signs on this machine. `.use` is the button of the dialog of
-# Windows where the file is chosen.
+# A file that signs requests on this computer. `.use` is the button label in the
+# system file dialog.
 settings-signing-extension = 本机扩展
     .hint = 使用扩展文件时，无需填写上方的地址
     .choose = 选择文件

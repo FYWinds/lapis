@@ -1,27 +1,27 @@
-### Numbers and times in words, the same everywhere.
+### Number, size and time formats shared by the whole app.
 
-# How long something is.
+# Durations.
 format-minutes = { $minutes } 分钟
 format-hours = { $hours } 小时
 format-hours-minutes = { $hours } 小时 { $minutes } 分钟
 
-# How often something was played. The code divides by 10,000 or 100,000,000
-# before; $count has one digit after the point at most, as in 1.2.
+# Play counts. The code has already divided by 10,000 or 100,000,000; $count
+# has at most one decimal place, e.g. 1.2.
 format-ten-thousands = { $count }万
 format-hundred-millions = { $count }亿
 
-# How large a file is.
+# File sizes.
 format-kilobytes = { $size } KB
 format-megabytes = { $size } MB
 format-gigabytes = { $size } GB
 
-# How long ago something was.
+# Relative times.
 format-just-now = 刚刚
 format-minutes-ago = { $minutes } 分钟前
 format-hours-ago = { $hours } 小时前
 format-days-ago = { $days } 天前
 
-# Days. $time is a time of the day, as in 21:08.
+# Dates. $time is a time of day, e.g. 21:08.
 format-today = 今天
 format-today-at = 今天 { $time }
 format-yesterday = 昨天
@@ -38,6 +38,6 @@ format-sunday-at = 周日 { $time }
 format-day = { $month } 月 { $day } 日
 format-day-and-year = { $year } 年 { $month } 月 { $day } 日
 
-# The same where there is less room.
+# Short forms of the two dates above, for places with less room.
 format-short-day = { $month } 月 { $day } 日
 format-short-day-and-year = { $year } 年 { $month } 月 { $day } 日

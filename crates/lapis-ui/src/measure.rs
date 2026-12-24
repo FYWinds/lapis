@@ -1,13 +1,13 @@
-//! How wide a piece of text is, for what has to decide before it is laid out
-//! who gives way.
+//! Measures text widths, for layout decisions that have to be made before the
+//! text is laid out.
 
 use gpui::{App, Font, FontWeight, Hsla, Pixels, SharedString, Styled, TextRun, Window, px};
 use lapis_text::Script;
 
 use crate::{Theme, Wording};
 
-/// On one line, in the font of the window. Lines are remembered from one frame
-/// to the next, so asking again costs next to nothing.
+/// Width of `text` on a single line in the window's font. Shaped lines are
+/// cached between frames, so repeated calls are cheap.
 pub fn text_width(
     text: impl Into<Wording>,
     size: Pixels,
@@ -24,7 +24,8 @@ pub fn text_width(
     line_width(text.text().clone(), font, size, window)
 }
 
-/// The same in any font, which has to be [one for its script](Theme::font_for).
+/// Like [`text_width`] for any font, which must
+/// [match the script](Theme::font_for) of the text.
 pub fn line_width(
     text: impl Into<SharedString>,
     font: Font,
@@ -47,11 +48,11 @@ pub fn line_width(
     line.width
 }
 
-/// Has text end in an ellipsis after so many lines.
+/// Truncates text with an ellipsis after `lines` lines.
 ///
-/// A single line is not a clamp to one: gpui adds up the letters for that, which
-/// is more than the line is wide where they stand closer together, and would cut
-/// text in an element that is just as wide as the text.
+/// A single line does not use a line clamp: gpui sums the letter widths for it,
+/// which exceeds the real line width where letters are kerned, and would cut
+/// off text in an element exactly as wide as the text.
 pub fn at_most<E: Styled>(lines: usize, element: E) -> E {
     if lines == 1 {
         element.truncate()

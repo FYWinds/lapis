@@ -1,4 +1,4 @@
-//! A pretend service: just enough HTTP, and canned answers.
+//! A mock service: a minimal HTTP server with fixed answers.
 
 use std::{
     collections::HashMap,
@@ -20,7 +20,7 @@ use crate::crypto::server::{open_body, seal_answer};
 /// What to do with a request.
 #[derive(Clone)]
 pub enum Say {
-    /// Leave it hanging until the other side has enough.
+    /// Leave it unanswered until the client disconnects.
     Nothing,
     /// Close the connection.
     Goodbye,
@@ -30,8 +30,8 @@ pub enum Say {
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
     },
-    /// Part of a file, piece by piece; then the
-    /// connection is closed, whether or not that was all of `length`.
+    /// Send part of a file in pieces, then close the connection, whether or not
+    /// that was all of `length`.
     Part {
         range: String,
         length: usize,
@@ -40,12 +40,12 @@ pub enum Say {
 }
 
 impl Say {
-    /// The way the service answers.
+    /// Answers in the same form as the service.
     pub fn json(value: Value) -> Self {
         Self::json_with(Vec::new(), value)
     }
 
-    /// For JSON that [`Value`] cannot hold.
+    /// For JSON that [`Value`] cannot represent.
     pub fn text(text: &str) -> Self {
         Self::Bytes(seal_answer(text, true))
     }
@@ -60,12 +60,13 @@ impl Say {
 
 #[derive(Clone, Default)]
 pub struct Seen {
-    /// As on the request line.
+    /// As in the request line.
     pub target: String,
-    /// Their names in small letters.
+    /// With lowercase names.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// The logical path; the rest only for requests to the service.
+    /// The logical path. The fields after it are only set for requests to the
+    /// service.
     pub path: String,
     pub params: Value,
     pub session: Option<String>,
@@ -83,7 +84,7 @@ impl Seen {
         self.header("cookie")
     }
 
-    /// The parameters without those every request has.
+    /// The parameters without those that every request has.
     pub fn business(&self) -> Value {
         let mut params = self.params.clone();
         if let Some(params) = params.as_object_mut() {
@@ -169,11 +170,11 @@ impl Listener {
         lock(&self.seen)
             .iter()
             .rfind(|request| request.path == path)
-            .unwrap_or_else(|| panic!("nobody asked {path}"))
+            .unwrap_or_else(|| panic!("no request to {path}"))
             .clone()
     }
 
-    /// How many unanswered requests were given up.
+    /// The number of unanswered requests that were canceled.
     pub fn hung_up(&self) -> usize {
         *lock(&self.hung_up)
     }
@@ -256,18 +257,18 @@ fn converse(
 struct Script {
     usual: HashMap<String, Arc<Handler>>,
     says: HashMap<String, Say>,
-    /// Instead of an answer to any signed request.
+    /// Sent instead of an answer to any signed request.
     turned_down: Option<(i64, Vec<u8>)>,
     /// Requests to this path wait for the lock.
     held: Option<(String, Arc<Mutex<()>>)>,
 }
 
-/// Lets the answers go when dropped.
+/// Releases the answers when dropped.
 pub struct Held {
     _gate: std::sync::mpsc::Sender<()>,
 }
 
-/// The pretend music service.
+/// The mock music service.
 pub struct Service {
     listener: Listener,
     script: Arc<Mutex<Script>>,
@@ -282,7 +283,7 @@ impl Deref for Service {
 }
 
 impl Service {
-    /// Answers for every domain.
+    /// Starts the service with the usual answers of every domain.
     pub fn start() -> Self {
         let script = Arc::new(Mutex::new(Script::default()));
         let shared = script.clone();
@@ -312,15 +313,16 @@ impl Service {
         service
     }
 
-    /// What an endpoint usually answers. A path that ends in a slash stands for
-    /// all that are below it and have no answer of their own.
+    /// Sets the usual answer of an endpoint. A path that ends in a slash
+    /// matches everything below it that has no answer of its own.
     pub fn on(&self, path: &str, handler: impl Fn(&Seen) -> Say + Send + Sync + 'static) {
         lock(&self.script)
             .usual
             .insert(path.to_owned(), Arc::new(handler));
     }
 
-    /// What an endpoint answers for now.
+    /// Replaces the answer of an endpoint until [`usual`](Self::usual) is
+    /// called.
     pub fn say(&self, path: &str, say: Say) {
         lock(&self.script).says.insert(path.to_owned(), say);
     }
@@ -329,7 +331,7 @@ impl Service {
         lock(&self.script).says.remove(path);
     }
 
-    /// Keeps answers of an endpoint back until the result is dropped.
+    /// Holds back the answers of an endpoint until the result is dropped.
     pub fn hold(&self, path: &str) -> Held {
         let gate = Arc::new(Mutex::new(()));
         let (ready, wait) = std::sync::mpsc::channel();
@@ -338,7 +340,7 @@ impl Service {
         thread::spawn(move || {
             let _closed = lock(&theirs);
             let _ = ready.send(());
-            // Ends with the sender.
+            // Returns when the sender is dropped.
             let _: Result<(), _> = released.recv();
         });
         wait.recv().expect("the gate is closed");
@@ -346,7 +348,8 @@ impl Service {
         Held { _gate: release }
     }
 
-    /// `body` is what comes with it, which should be nothing.
+    /// Rejects signed requests. The service normally sends an empty `body`
+    /// then.
     pub fn turn_down_signatures(&self, status: i64, body: Vec<u8>) {
         lock(&self.script).turned_down = Some((status, body));
     }
@@ -372,9 +375,9 @@ fn answer(script: &Mutex<Script>, request: &Seen) -> Say {
             .or_else(|| script.usual.get(&request.path[..above]))
             .cloned()
     };
-    // Outside of the lock: a handler may take its time, or fail its test.
+    // Called without the lock, because a handler may take a while or panic.
     let Some(handler) = handler else {
-        eprintln!("the pretend service has no answer for {}", request.path);
+        eprintln!("the mock service has no answer for {}", request.path);
         return Say::Status(501);
     };
     let mut say = handler(request);

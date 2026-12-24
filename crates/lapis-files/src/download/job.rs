@@ -12,12 +12,12 @@ use crate::{Failure, TransferState, tags::Format, transfers::Reason};
 /// Something to download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
-    /// What the account may do with it is not kept, except for what to ask for:
-    /// it says nothing about a file on this machine.
+    /// The access rights of the account are not saved, except for the substitute
+    /// to request. They say nothing about a local file.
     Song(Song),
-    /// Without the songs heard in it.
+    /// The songs heard in it are not saved.
     Episode(Episode),
-    /// The user's own file, as it is.
+    /// A file of the user, downloaded unchanged.
     Cloud(CloudFile),
 }
 
@@ -30,8 +30,8 @@ impl Item {
         }
     }
 
-    /// What the service is asked for: the same recording under another number,
-    /// if it does not give this one.
+    /// The track to request from the service. If the song itself is not available,
+    /// this is a substitute id for the same recording.
     pub(super) fn sound(&self) -> Track {
         match self {
             Self::Song(song) => Track::Song(song.access.stand_in.unwrap_or(song.id)),
@@ -39,7 +39,7 @@ impl Item {
         }
     }
 
-    /// As much of it as is kept.
+    /// Removes the data that is not saved.
     pub(super) fn plain(mut self) -> Self {
         match &mut self {
             Self::Song(song) => {
@@ -54,7 +54,7 @@ impl Item {
         self
     }
 
-    /// The same for the same file, and whether it is one of the user's own.
+    /// Identifies the file: its track, and whether it is one of the user's own.
     pub(super) fn key(&self) -> (Track, bool) {
         (self.track(), matches!(self, Self::Cloud(_)))
     }
@@ -80,12 +80,12 @@ impl Item {
 #[serde(transparent)]
 pub struct JobId(pub u64);
 
-/// A download that is not done.
+/// An unfinished download.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
     pub id: JobId,
     pub item: Arc<Item>,
-    /// The most that is wanted.
+    /// The highest quality to request.
     pub quality: Quality,
     pub state: JobState,
 }
@@ -94,32 +94,32 @@ pub type JobState = TransferState<FailureKind>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FailureKind {
-    /// The connection is gone, or breaks again and again.
+    /// There is no connection, or it breaks repeatedly.
     Network,
-    /// The service does not do what it should.
+    /// The service did not respond as expected.
     Service,
     SignedOut,
-    /// Not to be had as a file, or not for this account.
+    /// Not available as a download, or not for this account.
     NotOffered,
-    /// No more downloads for this month.
+    /// The download limit for this month is reached.
     Limit,
-    /// What arrives is not the file that was promised.
+    /// The received data does not match the expected file.
     Damaged,
     DiskFull,
-    /// The folder cannot be written to.
+    /// The folder is not writable.
     NoPermission,
-    /// The folder is not there, like one on a disk that is not connected.
+    /// The folder does not exist, for example because its disk is not connected.
     NoFolder,
-    /// Another program has the file open and does not share it.
+    /// Another program has the file open without sharing it.
     InUse,
-    /// Something else is wrong with the disk.
+    /// Any other disk error.
     Disk,
-    /// The service has nothing better than the file that is there.
+    /// The service has nothing better than the existing file.
     NotBetter,
 }
 
 impl FailureKind {
-    /// Whether the same can end well another time.
+    /// Whether a retry can succeed.
     pub fn can_retry(self) -> bool {
         !matches!(self, Self::NotOffered | Self::NotBetter)
     }
@@ -189,49 +189,49 @@ impl FailureKind {
 #[serde(transparent)]
 pub struct DownloadId(pub u64);
 
-/// A file that was downloaded.
+/// A downloaded file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Downloaded {
     pub id: DownloadId,
     pub item: Arc<Item>,
-    /// What came, which may be less than what was wanted.
+    /// The quality received, which may be lower than requested.
     pub quality: Quality,
     pub path: Arc<Path>,
-    /// Bytes.
+    /// In bytes.
     pub size: u64,
-    /// Of the sound, also when that is in an `.ncm` file.
+    /// The format of the audio, even if it is inside an `.ncm` file.
     pub format: Format,
-    /// It is an `.ncm` file.
+    /// Whether it is an `.ncm` file.
     pub sealed: bool,
     /// Bits per second.
     pub bitrate: u32,
-    /// Loudness correction in dB, and the loudest sample; as in
+    /// Loudness correction in dB, and the peak sample value, as in
     /// [`Media`](lapis_model::Media).
     pub gain: Option<f32>,
     pub peak: Option<f32>,
     pub finished_at: i64,
-    /// The sound is right, but its tags could not be written.
+    /// The audio is fine, but the tags could not be written.
     pub untagged: bool,
-    /// The lyrics beside it were written with it.
+    /// The lyrics file next to it was saved together with it.
     #[serde(default)]
     pub lyrics: bool,
-    /// The folder it was put into, which may be another one today.
+    /// The folder it was saved into, which may differ from the current setting.
     #[serde(default)]
     pub(super) root: Option<Arc<Path>>,
-    /// It is to go into the folder of today.
+    /// Set while it still has to be moved to the current folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) moving: Option<Step>,
-    /// Somebody else put it there. When it was changed last, then. It is
-    /// forgotten once its file is gone.
+    /// The modification time, if the file was not downloaded with this program.
+    /// Its record is deleted once the file is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) found: Option<i64>,
-    /// It came since the start, and the user is not told of it.
+    /// Downloaded in the background since the start, without telling the user.
     #[serde(skip)]
     pub(super) quiet: bool,
-    /// The file it took the place of, if that could not go yet.
+    /// The file it replaced, if that could not be recycled yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) old: Option<Arc<Path>>,
-    /// Somebody took the file away.
+    /// The file no longer exists.
     #[serde(skip)]
     pub missing: bool,
 }

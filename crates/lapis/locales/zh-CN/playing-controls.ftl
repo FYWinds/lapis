@@ -1,5 +1,5 @@
-### The buttons that work the player, in all windows, and the menus on them.
-### `.said` appears once something is done.
+### Player buttons in all windows, and their menus. `.said` is shown after the
+### action succeeds.
 
 # Buttons.
 playing-controls-stop-repeating = 关闭单曲循环
@@ -10,7 +10,7 @@ playing-controls-show-lyrics = { common-show-desktop-lyrics }
 playing-controls-hide-lyrics = { common-hide-desktop-lyrics }
     .said = 桌面歌词已关闭
 
-# When it is to stop. $time is a clock like 12:45.
+# The sleep timer. $time is formatted like a clock, e.g. 12:45.
 playing-controls-sleep = { common-sleep-timer }
     .left = 定时关闭，剩余 { $time }
     .stops = { $time } 后停止播放
@@ -23,13 +23,13 @@ playing-controls-after-minutes = { $minutes } 分钟后
 playing-controls-cancel-sleep = 取消定时
     .said = 已取消定时关闭
 
-# Where the sound comes out, and what is done to it.
+# Output device and sound effects.
 playing-controls-sound = 输出设备与音效
 playing-controls-effects = 音效
 playing-controls-crossfade = 淡入淡出
 playing-controls-sound-settings = 声音设置
 
-# The menu of what plays.
+# The menu of the current track.
 playing-controls-see-episode = 查看这一期
 playing-controls-see-podcast = 查看播客
 playing-controls-previous-episode = 上一期

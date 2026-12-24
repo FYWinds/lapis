@@ -8,32 +8,32 @@ use std::{
 
 use crate::cache::digest;
 
-/// The most of a file that is held in memory.
+/// The largest file that is held in memory, in bytes.
 const MOST_IN_MEMORY: u64 = 512 << 20;
 
-/// Where the bytes of a file that is being loaded are put, in any order.
+/// Storage for a file that is being loaded. It can be written in any order.
 pub(crate) enum Data {
     File {
         file: File,
-        /// To be removed in the end; `None` once the file is kept.
+        /// Deleted on drop. `None` once the file has been moved to the cache.
         path: Mutex<Option<PathBuf>>,
     },
     Memory(RwLock<Box<[u8]>>),
 }
 
 impl Data {
-    /// Takes up all of the space at once, so that a full disk shows here and
-    /// not in the middle of a song.
+    /// Allocates the full size up front, so that a full disk causes an error
+    /// here rather than in the middle of a song.
     pub fn create(path: PathBuf, size: u64) -> io::Result<Self> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .open(&path)?;
-        // Tells other processes that it is in use. At worst one removes it, and
-        // it cannot be kept.
+        // Marks the file as in use for other processes. If this fails, another
+        // process may delete it, and it cannot be cached.
         let _ = file.try_lock();
-        // From here on it is removed when something goes wrong.
+        // From here on, `Drop` deletes the file if something fails.
         let data = Self::File {
             file,
             path: Mutex::new(Some(path)),
@@ -56,7 +56,7 @@ impl Data {
         matches!(self, Self::File { .. })
     }
 
-    /// `bytes` have to fit into the size.
+    /// `at + bytes.len()` must not exceed the size.
     pub fn write_at(&self, mut at: u64, mut bytes: &[u8]) -> io::Result<()> {
         match self {
             Self::File { file, .. } => {
@@ -95,7 +95,8 @@ impl Data {
         digest(|at, buf| self.read_at(at, buf))
     }
 
-    /// Makes sure that the bytes are on the disk before the name says so.
+    /// Flushes the data to disk, which must happen before the file gets its
+    /// final name.
     pub fn sync(&self) -> io::Result<()> {
         match self {
             Self::File { file, .. } => file.sync_all(),
@@ -103,7 +104,7 @@ impl Data {
         }
     }
 
-    /// Gives the file its final name. It stays open.
+    /// Moves the file to its final path. It stays open.
     pub fn keep_as(&self, to: &Path) -> io::Result<()> {
         let Self::File { file, path } = self else {
             return Err(io::ErrorKind::Unsupported.into());
@@ -112,7 +113,7 @@ impl Data {
         if let Some(from) = path.as_ref() {
             fs::rename(from, to)?;
             *path = None;
-            // Whoever opens it now is to read it.
+            // The lock would prevent others from reading the file.
             file.unlock()?;
         }
         Ok(())

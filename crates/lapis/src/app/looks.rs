@@ -1,4 +1,4 @@
-//! How the interface looks and moves, from what the settings say.
+//! Applies the appearance and motion settings to the interface.
 
 use gpui::{App, Global};
 use gpui_base::ReduceMotionPreference;
@@ -10,8 +10,8 @@ use lapis_ui::{AppearanceMode, ColorScheme, LogoPaint, LogoStyle, Looks, Mark};
 use crate::services::{Services, services};
 use crate::{onboarding, settings};
 
-/// Has things move as much as the user wants them to, or as the system says.
-/// It does not tell when that changes, so call this whenever it may have.
+/// Applies the user's motion setting. The system does not notify us when its own
+/// setting changes, so call this whenever it may have changed.
 pub fn apply_motion(cx: &mut App) {
     let preference = match services(cx).settings.read(cx).appearance.motion {
         Motion::System => ReduceMotionPreference::System,
@@ -21,7 +21,7 @@ pub fn apply_motion(cx: &mut App) {
     gpui_base::set_reduce_motion_preference(preference, cx);
 }
 
-/// The colours and sizes the user has chosen.
+/// Converts the appearance settings to colors and sizes.
 pub fn of(settings: &Appearance) -> Looks {
     let mode = match settings.theme {
         Theme::System => AppearanceMode::System,
@@ -74,17 +74,17 @@ struct Applied(Looks);
 
 impl Global for Applied {}
 
-/// Call once, before there is a window.
+/// Call once, before opening the first window.
 pub fn init(settings: &Appearance, cx: &mut App) {
     let looks = of(settings);
     lapis_ui::init(cx, looks);
     cx.set_global(Applied(looks));
 }
 
-/// Has everything look as the user has chosen.
+/// Applies the current appearance settings.
 pub fn apply(cx: &mut App) {
     let looks = of(&services(cx).settings.read(cx).appearance);
-    // Most changes of the settings are none of the looks.
+    // Most settings changes do not affect the appearance.
     if cx.global::<Applied>().0 == looks {
         return;
     }
@@ -96,9 +96,9 @@ pub fn apply(cx: &mut App) {
     }
 }
 
-/// Shows the logo in a colour that may become the user's own, while they are
-/// still looking for it. Only within the windows of lapis: the system hears of
-/// it once it is among the settings.
+/// Previews a logo color while the user is still picking one. Only affects the
+/// windows of lapis; the system icons change once the color is saved in the
+/// settings.
 pub fn try_logo(ground: Color, cx: &mut App) {
     let mut looks = cx.global::<Applied>().0;
     looks.logo.ground = Some(ground.0);
@@ -106,7 +106,7 @@ pub fn try_logo(ground: Color, cx: &mut App) {
     lapis_ui::set_looks(cx, looks);
 }
 
-/// The logo for the system: as it was chosen, not as it is being tried.
+/// The logo for the system icons. Uses the saved color, not the previewed one.
 pub fn logo(cx: &App) -> LogoPaint {
     let looks = match cx.try_global::<Services>() {
         Some(services) => of(&services.settings.read(cx).appearance),
@@ -115,7 +115,7 @@ pub fn logo(cx: &App) -> LogoPaint {
     looks.logo()
 }
 
-/// Changes the colours of the whole interface, from now on.
+/// Saves the light or dark mode in the settings.
 pub fn set_mode(mode: AppearanceMode, cx: &mut App) {
     let theme = match mode {
         AppearanceMode::System => Theme::System,

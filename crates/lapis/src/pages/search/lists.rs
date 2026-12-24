@@ -1,4 +1,4 @@
-//! What was found as lists of rows, and playing from the first of them.
+//! Results shown as rows, and playback from the songs in the overview.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -106,7 +106,7 @@ impl SearchPage {
         found.episode_list.show(entries, spec, cx);
     }
 
-    /// The first few of the songs among the rest.
+    /// Lists the first few songs in the overview.
     pub(super) fn list_first_songs(&mut self, term: Term, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
@@ -139,7 +139,7 @@ impl SearchPage {
         found.first_songs.show(entries, spec, cx);
     }
 
-    /// The first songs go on with the other ones that were found.
+    /// Plays from a song in the overview and continues with the other results.
     fn start_from(&mut self, term: Term, row: usize, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
@@ -170,7 +170,7 @@ impl SearchPage {
             .map(Candidate::from)
             .collect();
         let playback = services(cx).playback.clone();
-        // Not while the page is held: the player looks at it.
+        // Deferred because the player reads the page, which is still borrowed.
         cx.defer(move |cx| {
             playback.update(cx, |playback, cx| {
                 playback.play_list(list, Some(row), source(term), cx);

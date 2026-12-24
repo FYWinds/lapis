@@ -1,4 +1,4 @@
-//! What is known about tracks, whoever told it.
+//! Known details of tracks from all sources.
 
 use super::*;
 
@@ -10,11 +10,11 @@ pub(super) struct Knowledge {
 pub(super) struct Detail {
     pub album: AlbumRef,
     pub duration: Duration,
-    /// In LUFS, as the catalogue says it.
+    /// The catalog value in LUFS.
     pub loudness: Option<f32>,
     play: Playability,
     stand_in: Option<SongId>,
-    /// The best quality that the service gives this account.
+    /// The best quality this account can stream.
     hears: Option<Quality>,
 }
 
@@ -42,8 +42,8 @@ impl Knowledge {
         self.details.get(&track)
     }
 
-    /// Adds to a candidate whether it plays, as far as that is known. What is on
-    /// this machine does, whatever the service says about it.
+    /// Sets the playability of a candidate if it is known. Tracks with a local
+    /// file are always playable, whatever the service says.
     pub fn judge(&self, mut candidate: Candidate) -> Candidate {
         let track = candidate.track;
         let files = self.files.as_ref();
@@ -55,15 +55,15 @@ impl Knowledge {
         candidate
     }
 
-    /// What the service is asked for to hear a track: the same recording under
-    /// another number, if it does not give this one.
+    /// The track to request from the service: the stand-in with the same
+    /// recording if the track itself is unavailable.
     pub fn sound_of(&self, track: Track) -> Track {
         let stand_in = self.detail(track).and_then(|detail| detail.stand_in);
         stand_in.map_or(track, Track::Song)
     }
 
-    /// The quality from which on a file on this machine is as good as what the
-    /// service gives. `None` if it gives nothing.
+    /// The minimum quality at which a local file is as good as what the service
+    /// provides. `None` if the service does not provide the track.
     pub fn worth(&self, track: Track, wanted: Quality) -> Option<Quality> {
         let Some(detail) = self.detail(track) else {
             return Some(wanted);
@@ -74,7 +74,7 @@ impl Knowledge {
         }
     }
 
-    /// Judges anew all that there are details of.
+    /// Re-evaluates all tracks with known details.
     pub fn judge_all(&self) -> impl Iterator<Item = Candidate> {
         self.details.keys().map(|track| self.judge((*track).into()))
     }

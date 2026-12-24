@@ -1,4 +1,4 @@
-//! What a playlist says about itself, to be changed by its owner.
+//! The dialog for editing the details of the user's own playlist.
 
 use std::sync::Arc;
 
@@ -30,13 +30,13 @@ const MOST_TAGS: usize = 3;
 /// The side of the cover in the dialog.
 const COVER: f32 = 148.;
 
-/// A picture that is to be the cover, as it is sent.
+/// A new cover, encoded for the upload.
 struct NewCover {
     file: Bytes,
     preview: Arc<RenderImage>,
 }
 
-/// Why a part of it was not taken.
+/// Error messages for the parts that could not be saved.
 #[derive(Default)]
 struct Refused {
     words: Option<SharedString>,
@@ -45,21 +45,21 @@ struct Refused {
 }
 
 pub struct EditPlaylist {
-    /// As the service has it.
+    /// The playlist as saved by the service.
     playlist: Playlist,
     name: Entity<InputState>,
     description: Entity<TextareaState>,
     tags: Entity<TagPicker>,
     cover: Option<NewCover>,
     is_public: bool,
-    /// Whether to make it public is being asked.
+    /// Whether the confirmation for making it public is open.
     is_asking: bool,
     is_nameless: bool,
     is_open: bool,
     refused: Refused,
     work: Task<()>,
     is_saving: bool,
-    /// What there is to tag it with.
+    /// The available tags.
     _groups: Entity<Asked<Vec<TagGroup>>>,
     _watching: [Subscription; 4],
 }
@@ -82,7 +82,7 @@ impl EditPlaylist {
                 let asked = groups.read(cx);
                 let Some(groups) = asked.value() else {
                     let error = asked.load().error();
-                    return log::warn!("there are no tags to choose from: {error:?}");
+                    return log::warn!("could not load the playlist tags: {error:?}");
                 };
                 let groups = groups.iter().map(|group| PickerGroup {
                     name: group.name.clone(),
@@ -121,7 +121,7 @@ impl EditPlaylist {
         cx.notify();
     }
 
-    /// What was changed in the words, and only that.
+    /// Only the changed fields among title, description and tags.
     fn edit(&self, cx: &Context<Self>) -> PlaylistEdit {
         let title: Arc<str> = self.name.read(cx).value().trim().into();
         let description: Arc<str> = self.description.read(cx).value().trim().into();
@@ -156,8 +156,8 @@ impl EditPlaylist {
         }
     }
 
-    /// Sends the parts that were changed one by one. What was taken is not
-    /// sent again when the user tries the rest once more.
+    /// Sends the changed parts one after the other. Parts that were saved are
+    /// not sent again when the user retries the rest.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_nameless = self.name.read(cx).value().trim().is_empty();
         cx.notify();
@@ -243,7 +243,7 @@ impl EditPlaylist {
         }
     }
 
-    /// Makes a picture the cover, once it was made square.
+    /// Crops a picture to a square and uses it as the new cover.
     fn take_cover(
         &mut self,
         file: impl Future<Output = Option<Bytes>> + Send + 'static,
@@ -290,7 +290,7 @@ impl EditPlaylist {
         .detach();
     }
 
-    /// The first song of it that has a cover.
+    /// The first song in the playlist that has a cover.
     fn first_song(&self, cx: &Context<Self>) -> Option<Arc<Song>> {
         let songs = services(cx).songs.read(cx);
         (self.playlist.entries.iter())
@@ -408,7 +408,7 @@ impl Render for EditPlaylist {
                         .label(dialogs_edit::publish())
                         .on_change(move |chosen, _, cx| {
                             this.update(cx, |this, cx| {
-                                // There is no way back, so it is asked first.
+                                // This can't be undone, so ask first.
                                 if chosen {
                                     this.is_asking = true;
                                 } else {

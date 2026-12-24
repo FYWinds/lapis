@@ -1,5 +1,5 @@
-//! What a development build remembers between runs, so that a rebuild and
-//! restart comes back to the same place.
+//! State that a development build saves between runs, so that a restart after a
+//! rebuild returns to the same place.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -10,17 +10,17 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DevState {
-    /// The page that was open.
+    /// The page that was open last.
     pub route: Option<String>,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
-    /// What was chosen of what the app offers.
+    /// The selected option of each [`Choice`](crate::Choice), by identifier.
     pub choices: BTreeMap<String, String>,
 }
 
 impl DevState {
-    /// A missing or unreadable file gives the default state: this is
-    /// convenience data and never worth refusing to start over.
+    /// Returns the default state if the file is missing or unreadable, because
+    /// this data is not important enough to prevent startup.
     pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path)
             .ok()

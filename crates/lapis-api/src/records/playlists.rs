@@ -13,14 +13,14 @@ use super::{
 };
 use crate::client::Client;
 
-/// The songs somebody likes.
+/// The playlist of liked songs.
 const LIKED_SONGS: u64 = 5;
 const CHART: u64 = 10;
 
 pub const PRIVATE: u64 = 10;
 
-/// A playlist, in lists and by itself. Only by itself does it come with its
-/// songs.
+/// A playlist, either in a list or requested on its own. It only contains its
+/// songs when it was requested on its own.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistRecord {
@@ -38,12 +38,12 @@ pub struct PlaylistRecord {
     pub create_time: i64,
     #[serde(default, deserialize_with = "loose")]
     pub update_time: i64,
-    /// When their number changed, as opposed to their order.
+    /// When the number of songs changed, as opposed to their order.
     #[serde(default, deserialize_with = "moment")]
     pub track_number_update_time: Option<i64>,
     #[serde(default, deserialize_with = "moment")]
     pub track_update_time: Option<i64>,
-    /// Without the songs from the cloud drive.
+    /// Does not include songs from the cloud drive.
     #[serde(default, deserialize_with = "loose")]
     pub track_count: Option<u32>,
     #[serde(default, deserialize_with = "loose")]
@@ -65,7 +65,7 @@ pub struct PlaylistRecord {
     pub privacy: Option<u64>,
     #[serde(default, deserialize_with = "optional_number")]
     pub special_type: Option<u64>,
-    /// Missing where it does not come by itself.
+    /// Missing unless the playlist was requested on its own.
     #[serde(default)]
     pub track_ids: Option<List<TrackId>>,
 }
@@ -76,13 +76,14 @@ pub struct TrackId {
     pub id: u64,
     #[serde(default, deserialize_with = "moment")]
     pub at: Option<i64>,
-    /// Its last place on a chart, counted from zero.
+    /// Its previous position on a chart, counted from zero.
     #[serde(default, deserialize_with = "loose")]
     pub lr: Option<i64>,
 }
 
 impl TrackId {
-    /// `tells` is whether the chart has a last place for any of its songs.
+    /// `tells` is whether the chart has a previous position for any of its
+    /// songs.
     fn last_rank(&self, tells: bool) -> LastRank {
         match self.lr {
             None if tells => LastRank::New,
@@ -96,8 +97,8 @@ impl TrackId {
 }
 
 impl PlaylistRecord {
-    /// What it is to `user`, in whose list it stands: whoever else made it, it
-    /// is there for having been subscribed to.
+    /// Returns the kind of the playlist in the list of `user`. If another user
+    /// created it, it is in the list because `user` subscribed to it.
     pub fn kind_in_list_of(&self, user: UserId) -> PlaylistKind {
         if self.user_id != Some(user.0) {
             PlaylistKind::Subscribed
@@ -115,9 +116,9 @@ impl PlaylistRecord {
         }
     }
 
-    /// Whether everything the account can change about its list can be read. It
-    /// goes back to the service as it is shown, and what is missing here would
-    /// be gone there.
+    /// Whether everything that the account can edit could be read. Editing
+    /// sends back what is shown, so anything missing here would be deleted from
+    /// the service.
     pub fn is_whole(&self) -> bool {
         self.track_ids.as_ref().is_some_and(|ids| ids.skipped == 0)
             && self.tags.skipped == 0
@@ -140,7 +141,7 @@ impl PlaylistRecord {
         }
     }
 
-    /// `entries` are its `track_ids`, taken out before.
+    /// `entries` are the playlist's `track_ids`, which were taken out before.
     pub fn into_playlist(mut self, kind: PlaylistKind, entries: Vec<TrackId>) -> Playlist {
         let is_chart = self.special_type == Some(CHART);
         let tells = entries.iter().any(|track| track.lr.is_some());
@@ -167,7 +168,7 @@ impl PlaylistRecord {
             share_count: self.share_count,
             comment_count: self.comment_count,
             summary: PlaylistSummary {
-                // The list itself is what the count is about.
+                // Counted from the list itself.
                 song_count: Some(u32::try_from(entries.len()).unwrap_or(u32::MAX)),
                 ..self.into_summary(kind)
             },
@@ -178,9 +179,9 @@ impl PlaylistRecord {
 }
 
 impl Client {
-    /// Turns records into summaries, one for each and in the same order, for
-    /// lists that are not the account's own. What each is to the account is told
-    /// as far as its lists are known by now.
+    /// Converts records to summaries, one for each and in the same order, for
+    /// lists that are not the account's own. Their kinds depend on which of the
+    /// account's playlists are known so far.
     pub fn playlists_from(&self, records: Vec<PlaylistRecord>) -> Vec<PlaylistSummary> {
         let state = self.state();
         let user = state.account().map(|account| account.user.id);

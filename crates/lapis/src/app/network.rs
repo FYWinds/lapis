@@ -1,4 +1,4 @@
-//! Whether the service can be reached.
+//! Tracks whether the service can be reached.
 
 use std::time::Duration;
 
@@ -7,20 +7,20 @@ use gpui::{Context, EventEmitter, Task};
 use crate::engine::Reach;
 use crate::services::services;
 
-/// How often it is tried again while nothing can be reached.
+/// Retry interval while offline.
 const AGAIN: Duration = Duration::from_secs(15);
 
-/// The network is back: what could not be had without it is to be asked for
-/// again. Where only some questions get through it is lost and found with every
-/// answer, so this comes only once in a while.
+/// Emitted when the network is back, so that failed requests can be repeated.
+/// On an unreliable connection the state may change with every response, so this
+/// is emitted at most once per `AGAIN`.
 pub struct Back;
 
-/// While there is no network, whatever loads or sends by itself waits.
+/// The network state. While offline, automatic requests wait.
 pub struct Network {
     reach: Reach,
-    /// It was lost since the others were last told that it is back.
+    /// Whether the connection was lost since the last `Back` event.
     was_lost: bool,
-    /// They have just been told.
+    /// Set for a while after a `Back` event, to delay the next one.
     resting: Option<Task<()>>,
     trying: Task<()>,
 }
@@ -41,7 +41,7 @@ impl Network {
         self.reach.is_offline
     }
 
-    /// To be called when the engine tells of a change.
+    /// Call this when the engine reports a change.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let engine = &services(cx).engine;
         let reach = engine.reach();
@@ -68,8 +68,8 @@ impl Network {
         self.resting = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AGAIN).await;
             let _ = this.update(cx, |this, cx| {
-                // This is the end of that task, which must not be dropped while
-                // it runs.
+                // `resting` holds the task that is running this code. Detach it,
+                // because dropping it would cancel it.
                 this.resting.take().into_iter().for_each(Task::detach);
                 this.tell(cx);
             });
@@ -81,10 +81,10 @@ impl Network {
         cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(AGAIN).await;
-                // Any answer ends this.
+                // Any response, even an error from the service, ends offline mode.
                 let answer = cx.update(|cx| services(cx).ask(|it| it.refresh_account()));
                 if let Err(error) = answer.await {
-                    log::info!("still no network: {error}");
+                    log::info!("still offline: {error}");
                 }
             }
         })
@@ -116,7 +116,7 @@ mod tests {
         for losses in 1..=5 {
             let lost = Error::new(ErrorKind::Offline, "");
             cx.update(|cx| services(cx).engine.heard(&lost));
-            // Any answer that was on its way ends it.
+            // Any response that was still on its way ends offline mode.
             until(cx, "the loss", |cx| network.read(cx).reach.losses == losses);
             let answer =
                 cx.update(|cx| services(cx).ask(|_| -> Answer<()> { Box::pin(ready(Ok(()))) }));
@@ -126,7 +126,7 @@ mod tests {
             until(cx, "a network", |cx| !network.read(cx).is_offline());
         }
         assert_eq!(told.get(), 1);
-        // What failed meanwhile has its turn once it was quiet for a while.
+        // Requests that failed in the meantime are retried after the pause.
         cx.executor().advance_clock(AGAIN);
         cx.run_until_parked();
         assert_eq!(told.get(), 2);

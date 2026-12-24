@@ -1,4 +1,4 @@
-//! What audio files say about themselves.
+//! Reads the tags and properties of audio files.
 
 use std::{
     borrow::Cow,
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ncm::AudioFile, note::Note, text};
 
-/// Kinds of files that are music, whether or not they play.
+/// Extensions of audio files, whether or not they can be played.
 const EXTENSIONS: [&str; 13] = [
     "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "amr", "mid", "midi", "ncm",
 ];
@@ -87,7 +87,7 @@ impl Format {
         }
     }
 
-    /// The extension that goes with it.
+    /// The usual extension for this format.
     pub fn extension(self) -> Option<&'static str> {
         Some(match self {
             Self::Mp3 => "mp3",
@@ -105,7 +105,7 @@ impl Format {
         })
     }
 
-    /// Whether the decoder of lapis knows it.
+    /// Whether the built-in decoder supports this format.
     pub fn plays(self) -> bool {
         matches!(
             self,
@@ -114,24 +114,24 @@ impl Format {
     }
 }
 
-/// What is known about an audio file.
+/// Tags and properties of an audio file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileInfo {
-    /// By its content, and for an `.ncm` file that of the sound in it.
+    /// Detected from the content. For an `.ncm` file, the format of the audio inside.
     pub format: Format,
-    /// The sound is inside an `.ncm` file.
+    /// Whether the audio is inside an `.ncm` file.
     pub sealed: bool,
     pub tags: Tags,
     pub duration: Option<Duration>,
-    /// Bits per second; zero when unknown.
+    /// Bits per second. Zero if unknown.
     pub bitrate: u32,
-    /// Samples per second, and bits in each of them where they are kept as they
-    /// are. Zero when unknown.
+    /// Samples per second, and bits per sample for lossless audio. Zero if
+    /// unknown.
     #[serde(default)]
     pub sample_rate: u32,
     #[serde(default)]
     pub bit_depth: u8,
-    /// Loudness correction in dB, and the loudest sample, 1 being full scale.
+    /// Loudness correction in dB, and the peak sample value, where 1 is full scale.
     #[serde(default)]
     pub gain: Option<f32>,
     #[serde(default)]
@@ -141,7 +141,7 @@ pub struct FileInfo {
     pub problem: Option<Problem>,
 }
 
-/// Text that is missing is empty, and a number that is missing is zero.
+/// Missing strings are empty, and missing numbers are zero.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tags {
@@ -154,7 +154,7 @@ pub struct Tags {
 }
 
 impl Tags {
-    /// Takes over what is missing here.
+    /// Fills in missing fields from `other`.
     fn fill(&mut self, other: Self) {
         let text = |to: &mut Arc<str>, from: Arc<str>| {
             if to.is_empty() {
@@ -176,7 +176,7 @@ impl Tags {
     }
 }
 
-/// The ones that say something.
+/// Trims the strings and drops the empty ones.
 fn clean(texts: Vec<String>) -> impl Iterator<Item = Arc<str>> {
     let texts = texts.into_iter().map(|text| {
         let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
@@ -189,18 +189,18 @@ fn first(texts: Vec<String>) -> Arc<str> {
     clean(texts).next().unwrap_or_default()
 }
 
-/// Why a file does not play.
+/// Why a file cannot be played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Problem {
-    /// A kind of file that lapis has no decoder for.
+    /// There is no decoder for this kind of file.
     Unsupported,
-    /// It is not what it says it is, or broken.
+    /// The content is damaged or does not match the format.
     Damaged,
 }
 
 impl FileInfo {
-    /// For a file that cannot be made sense of.
+    /// For a file that cannot be parsed.
     pub(crate) fn damaged(path: &Path) -> Self {
         Self {
             format: Format::of_extension(path),
@@ -217,10 +217,10 @@ impl FileInfo {
         }
     }
 
-    /// What the service would call it, going by the sound itself. The note is
-    /// only asked about the qualities that cannot be told apart that way.
+    /// Returns the matching quality level of the service, based on the audio
+    /// itself. The note is only used to tell apart levels that look the same.
     pub fn quality(&self) -> Quality {
-        /// The most samples per second, and bits in each, below Hi-Res.
+        /// The highest sample rate and bit depth below Hi-Res.
         const PLAIN: (u32, u8) = (48_000, 16);
         let by_rate = Quality::of_rate(self.bitrate);
         let is_lossless =
@@ -240,7 +240,7 @@ impl FileInfo {
         }
         let note = self.note.as_deref().and_then(Note::parse);
         match note.and_then(|note| note.song()?.quality) {
-            // The service gives files with more bits in this quality, too.
+            // The service also has files with a higher bit depth at this level.
             Some(Quality::Lossless) if self.sample_rate <= PLAIN.0 => Quality::Lossless,
             Some(noted) => noted.max(quality),
             None => quality,
@@ -248,21 +248,20 @@ impl FileInfo {
     }
 }
 
-/// Reads what a file says about itself. Fails only when the file cannot be
-/// read at all; what is wrong with its content is a [`Problem`].
+/// Reads the tags and properties of a file. Fails only if the file cannot be read
+/// at all. Invalid content is reported as a [`Problem`].
 ///
-/// Reads from the disk while the caller waits.
+/// Reads from disk and blocks the caller.
 pub fn read(path: &Path) -> io::Result<FileInfo> {
     guarded(|| try_read(path)).unwrap_or_else(|| Ok(FileInfo::damaged(path)))
 }
 
-/// The files are what they are, and the parsers of all these formats are not
-/// ours. One file must not end what goes on with all others. `None` if a parser
-/// failed badly.
+/// Runs a third-party parser and returns `None` if it panics. Files can contain
+/// anything, and a single file must not stop the processing of all others.
 pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
     let result = panic::catch_unwind(AssertUnwindSafe(work));
     if result.is_err() {
-        log::error!("a parser failed badly");
+        log::error!("a parser panicked");
     }
     result.ok()
 }
@@ -283,7 +282,7 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
         Some(kind) => Format::of_type(kind),
         None => claimed,
     };
-    // Not every tag that others wrote is right. The sound may still be.
+    // Other programs may have written invalid tags. The audio can still be fine.
     let found = kind.and_then(|kind| {
         let read = |tags| parse(&mut BufReader::new(file.reader()), kind, tags).ok();
         read(true).or_else(|| read(false))
@@ -296,16 +295,16 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
             let mut kbps = properties.audio_bitrate().filter(|kbps| *kbps > 0);
             let mut sample_rate = properties.sample_rate().unwrap_or(0);
             let mut plays = format.plays() && found.plays;
-            // There are kinds of AAC that do not play, and not every file of one
-            // says so.
+            // Some variants of AAC are not supported, and not every file declares
+            // its variant.
             if matches!(format, Format::Aac | Format::M4a) {
                 match lapis_audio::probe(file.clone()) {
                     Ok(sound) => {
-                        // The tables can be about the half of HE-AAC that others
-                        // decode.
+                        // For HE-AAC, the headers may only describe the core layer
+                        // that older decoders use.
                         sample_rate = sound.sample_rate;
-                        // Nothing in the file tells, and the other guess goes by its
-                        // first moment alone.
+                        // The file does not contain these values, and the parser
+                        // only estimates them from its beginning.
                         if format == Format::Aac {
                             (duration, kbps) = (sound.duration, None);
                         }
@@ -320,7 +319,7 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
             );
             let problem = match (plays, duration) {
                 (false, _) => Some(Problem::Unsupported),
-                // One that is made of fragments does not say.
+                // Fragmented files do not contain their duration.
                 (true, None) if format == Format::M4a => None,
                 (true, None) => Some(Problem::Damaged),
                 (true, Some(_)) => None,
@@ -338,7 +337,7 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
                 ..damaged(format)
             }
         }
-        // Nothing here can read those, damaged or not.
+        // There is no decoder for these files, whether or not they are damaged.
         None if !claimed.plays() => FileInfo {
             problem: Some(Problem::Unsupported),
             ..damaged(claimed)
@@ -365,8 +364,8 @@ fn average_bitrate(size: u64, duration: Option<Duration>) -> u32 {
     })
 }
 
-/// What the tags do not say, the service's note may. It also knows the artists
-/// one by one, where the tags have them in one text.
+/// Fills in missing tags from the note of the service. The note also lists the
+/// artists separately, while the tags have them in one string.
 fn complete(info: &mut FileInfo) {
     let note = info.note.as_deref().and_then(Note::parse);
     let Some(noted) = note.and_then(|note| note.song()) else {
@@ -389,13 +388,13 @@ fn complete(info: &mut FileInfo) {
         .or(Some(noted.duration).filter(|length| !length.is_zero()));
 }
 
-/// Several names as one text, the way the service's client writes it.
+/// Joins several names into one string, like the official client.
 pub(crate) fn joined(names: &[Arc<str>]) -> String {
     names.join("/")
 }
 
-/// There may be more in front of the sound than the search looks through. Then
-/// it is what its name says, if it is anything.
+/// Detects the file type. There may be more data before the audio than the
+/// detection searches. In that case, the extension decides.
 fn probe(file: &AudioFile, claimed: Format) -> io::Result<Option<FileType>> {
     let probe = Probe::new(BufReader::new(file.reader())).guess_file_type()?;
     Ok(probe.file_type().or(match claimed {
@@ -432,7 +431,7 @@ fn parse(
     let mut found = Collected::default();
     let mut plays = true;
     let properties = match kind {
-        // The only ones whose text can be in an encoding that they do not name.
+        // Only ID3 tags can contain text in an encoding that they do not declare.
         FileType::Mpeg => {
             let file = MpegFile::read_from(from, options)?;
             file.id3v2().iter().for_each(|tag| found.add_id3v2(tag));
@@ -476,17 +475,16 @@ fn parse(
     })
 }
 
-/// Reads a tag that is not where it belongs.
+/// Parses an ID3 tag that was wrongly written before a file of another format.
 fn parse_tag(mut tag: Vec<u8>, pictures: bool) -> Option<Id3v2Tag> {
-    // The parser looks for others at the end, and there has to be one.
+    // The parser also searches the end for tags, so there must be enough data.
     tag.resize(tag.len() + 1024, 0);
     let options = options(true, pictures).read_properties(false).to_owned();
     let mut file = MpegFile::read_from(&mut Cursor::new(tag), options).ok()?;
     file.remove_id3v2()
 }
 
-/// Puts together what several tags of a file say; the first one to say
-/// something is right.
+/// Combines the tags of a file. Each field comes from the first tag that has it.
 #[derive(Default)]
 struct Collected {
     tags: Tags,
@@ -558,7 +556,7 @@ impl Collected {
         );
     }
 
-    /// The same measure that the service uses: what brings a song to -18 LUFS.
+    /// The gain is relative to -18 LUFS, the same reference as in the service.
     fn take_loudness(&mut self, gain: Option<&str>, peak: Option<&str>) {
         let number = |text: Option<&str>| {
             let text = text?.trim().trim_end_matches(['d', 'D', 'b', 'B', ' ']);
@@ -575,7 +573,7 @@ impl Collected {
     }
 }
 
-/// The picture inside a file. Reads from the disk while the caller waits.
+/// Returns the embedded picture. Reads from disk and blocks the caller.
 pub fn cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
     guarded(|| try_cover(path)).unwrap_or(Ok(None))
 }
@@ -603,7 +601,7 @@ fn try_cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let Ok(read) = read else {
         return Ok(None);
     };
-    // The front, or else any other.
+    // Prefer the front cover, but accept any other picture.
     let pictures = || read.tags().iter().flat_map(Tag::pictures);
     let front = pictures().find(|picture| picture.pic_type() == PictureType::CoverFront);
     let best = front.or_else(|| pictures().next());

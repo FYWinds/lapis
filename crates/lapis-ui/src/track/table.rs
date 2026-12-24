@@ -20,7 +20,7 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("TrackTable");
 
-/// The head of a list and the gap under it.
+/// Height of the head of a list, and of the gap below it.
 const HEAD: f32 = 32.;
 const HEAD_GAP: f32 = 2.;
 
@@ -32,7 +32,7 @@ type PickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type Drift = Box<dyn Fn(usize) -> Pixels>;
 type HeadingBuilder = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
-/// How many rows are ticked.
+/// How many rows are selected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picked {
     None,
@@ -40,8 +40,8 @@ pub enum Picked {
     All,
 }
 
-/// A list of tracks inside a page: its head, which sticks under the top bar,
-/// and its rows, of which only those in view exist.
+/// A list of tracks inside a page. Its head sticks below the top bar, and only
+/// the visible rows are built.
 #[derive(IntoElement)]
 pub struct TrackTable {
     id: ElementId,
@@ -96,33 +96,33 @@ impl TrackTable {
         }
     }
 
-    /// Which columns a list of a width may have. The ones that do not fit are
-    /// left out in any case.
+    /// Returns the columns for a list of a given width. Columns that do not fit
+    /// are left out in any case.
     pub fn columns(mut self, columns: impl Fn(Pixels) -> Vec<TrackColumn> + 'static) -> Self {
         self.columns = Rc::new(columns);
         self
     }
 
-    /// Calls columns something else than usual: `播放时间` for `添加时间`.
+    /// Replaces the names of columns: `播放时间` for `添加时间`.
     pub fn labels(mut self, labels: impl IntoIterator<Item = (TrackColumn, SharedString)>) -> Self {
         self.labels = labels.into_iter().collect();
         self
     }
 
-    /// One line to a row, for lists where the picture matters little.
+    /// Uses one line per row, for lists where the cover matters little.
     pub fn dense(mut self) -> Self {
         self.dense = true;
         self
     }
 
-    /// Leaves out the names of the columns, for a few songs among other things.
+    /// Leaves out the column names, for a few songs among other content.
     pub fn headless(mut self) -> Self {
         self.headless = true;
         self
     }
 
-    /// Stands something before some of the rows; `draw` makes the heading at an
-    /// index, in line with what is in the rows.
+    /// Adds headings before some of the rows; `draw` builds the heading at an
+    /// index, which is aligned with the contents of the rows.
     pub fn headings(
         mut self,
         headings: Headings,
@@ -132,7 +132,7 @@ impl TrackTable {
         self
     }
 
-    /// Told which rows are being drawn, so their songs can be asked for.
+    /// Called with the rows being drawn, so that their songs can be requested.
     pub fn on_range(
         mut self,
         handler: impl Fn(Range<usize>, &mut Window, &mut App) + 'static,
@@ -141,13 +141,14 @@ impl TrackTable {
         self
     }
 
-    /// Marks the column the rows are in the order of, and whether from its end.
+    /// Marks the column the rows are sorted by, and whether the order is
+    /// descending.
     pub fn sorted(mut self, sorted: Option<(TrackColumn, bool)>) -> Self {
         self.sorted = sorted;
         self
     }
 
-    /// Makes the names of the columns buttons, and is told which was pressed.
+    /// Turns the column names into buttons. Called with the column clicked.
     pub fn on_sort(
         mut self,
         handler: impl Fn(TrackColumn, &mut Window, &mut App) + 'static,
@@ -156,7 +157,7 @@ impl TrackTable {
         self
     }
 
-    /// A box to tick for all of them, while the rows have boxes of their own.
+    /// Shows a checkbox to select all rows, while the rows have their own.
     pub fn picked(
         mut self,
         picked: Picked,
@@ -166,8 +167,8 @@ impl TrackTable {
         self
     }
 
-    /// Makes the whole list one stop for the keyboard, which it gets the keys
-    /// of.
+    /// Makes the whole list a single stop for the Tab key, and passes key
+    /// presses in it to `handler`.
     pub fn keyboard(
         mut self,
         focus: &FocusHandle,
@@ -177,13 +178,13 @@ impl TrackTable {
         self
     }
 
-    /// Draws rows on their way to their places; see [`Rows::drifting`].
+    /// Draws rows while they move to their places; see [`Rows::drifting`].
     pub fn drifting(mut self, farthest: Pixels, by: impl Fn(usize) -> Pixels + 'static) -> Self {
         self.drift = Some((farthest, Box::new(by)));
         self
     }
 
-    /// Marks where dragged rows would land: after so many of them.
+    /// Marks where dragged rows would be dropped: below this many rows.
     pub fn gap(mut self, gap: Option<usize>) -> Self {
         self.gap = gap;
         self
@@ -216,7 +217,8 @@ impl RenderOnce for TrackTable {
                             .pointed(room.pointed == Some(index))
                     })
                     .collect();
-                // Close above a ground a line would look like an edge of it.
+                // Right above a row with a background, a line would look like
+                // the edge of it.
                 for at in 1..rows.len() {
                     let is_lit = rows[at].is_on_ground(window, cx);
                     rows[at - 1].is_parted = !is_lit;
@@ -297,7 +299,7 @@ pub(super) fn is_dense(asked: bool, cx: &App) -> bool {
     asked || cx.theme().dense_rows
 }
 
-/// The names of the columns. Stuck under the top bar it is a strip of glass.
+/// The column names. While stuck below the top bar, they are on a strip of glass.
 struct Head {
     labels: Vec<(TrackColumn, SharedString)>,
     sorted: Option<(TrackColumn, bool)>,
@@ -335,7 +337,7 @@ impl Head {
             } else {
                 theme.text_tertiary
             })
-            // Rows pass under it and must not react there.
+            // Rows scroll below it and must not react there.
             .when(stuck, |head| {
                 head.block_mouse_except_scroll()
                     .child(Glass::small(px(10.)).backing(0.35).pane(cx))
@@ -404,8 +406,8 @@ impl Head {
     }
 }
 
-/// The box in the place of a number while rows are being picked. The row
-/// around it takes the click.
+/// The checkbox in place of a number while rows are being selected. The row
+/// around it handles the click.
 pub(super) fn tick(picked: Picked, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     div()

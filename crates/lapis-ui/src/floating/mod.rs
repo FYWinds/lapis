@@ -1,13 +1,14 @@
-//! What opens over everything else: menus, panels attached to a button, and
-//! tooltips.
+//! Floating elements drawn above everything else: menus, panels attached to a
+//! button, and tooltips.
 //!
-//! One menu or panel is open at a time in the whole application. It is kept
-//! in a global rather than in the element that opened it, so it stays open
-//! while its row is rebuilt or scrolled out of a virtual list, and so it can
-//! still be drawn while it leaves. [`FloatLayer`] draws it.
+//! Only one menu or panel is open at a time in the whole application. It is
+//! stored in a global instead of the element that opened it, so it stays open
+//! when its row is rebuilt or scrolled out of a virtual list, and can still be
+//! drawn during its closing animation. [`FloatLayer`] draws it.
 //!
-//! Everything grows out of what opened it: centred over it, moved inwards only
-//! where the window ends, scaled from the point of its edge that faces it.
+//! A float grows out of the element that opened it. It is centered on that
+//! element and only shifted to stay inside the window. It scales from the point
+//! on its edge that faces the element.
 
 mod layer;
 mod place;
@@ -37,7 +38,7 @@ pub(crate) use trigger::{
     ClickHandler, Opens, context_over, context_target, measured, measured_with_tip, opening,
 };
 
-/// How small a panel is when it starts to grow.
+/// Initial scale of a panel when it opens.
 const SEED: f32 = 0.55;
 const GROW: Duration = Duration::from_millis(300);
 const FADE: Duration = Duration::from_millis(180);
@@ -50,7 +51,7 @@ pub(crate) type PanelBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 enum Body {
     Menu {
         state: Box<MenuState>,
-        /// Makes the menu anew after an item that leaves it open.
+        /// Rebuilds the menu after an item that keeps it open.
         build: MenuBuilder,
     },
     Panel {
@@ -59,11 +60,11 @@ enum Body {
     },
 }
 
-/// Who opened something.
+/// What opened a float.
 enum Owner {
-    /// An element, by where it is: others may go by the same id elsewhere.
+    /// An element, identified by its path, since ids are not unique.
     Element(GlobalElementId),
-    /// Something that has no element, or answers for one that has.
+    /// Something without an element, or acting on behalf of one.
     Named(ElementId),
 }
 
@@ -71,23 +72,23 @@ struct Float {
     window: AnyWindowHandle,
     owner: Owner,
     anchoring: Anchoring,
-    /// The button of the pointer that opened it from its trigger, and closes it
-    /// there again. Every other press outside closes it at once.
+    /// The mouse button that opened it from its trigger and closes it there
+    /// again. Any other press outside closes the float immediately.
     toggles: Option<MouseButton>,
     body: Body,
     focus: FocusHandle,
-    /// Where focus was before, to give it back.
+    /// The previously focused element, which gets the focus back on close.
     restore: Option<FocusHandle>,
     opened: Instant,
-    /// The window was in use when it opened.
+    /// Whether the window was active when the float opened.
     in_use: bool,
-    /// Names its animation and the ids inside.
+    /// Unique number, used in the ids of its elements.
     generation: usize,
-    /// Tells popups of gpui-base that one opened after them is open.
+    /// Tells popups of gpui-base that another popup was opened after them.
     _popup: DeferredPopover,
 }
 
-/// A panel on its way out: drawn, but no longer reacting.
+/// A closing float: still drawn, but no longer interactive.
 struct Leaving {
     float: Float,
     since: Instant,
@@ -95,16 +96,16 @@ struct Leaving {
     size: (f32, f32),
 }
 
-/// What is open in one window.
+/// The floats of one window.
 #[derive(Default)]
 struct Floats {
     open: Option<Float>,
     leaving: Option<Leaving>,
     tip: Option<tip::Tip>,
     tips: usize,
-    /// What has a tooltip and was last drawn under the pointer, and where.
+    /// The element with a tooltip last drawn under the pointer, and its bounds.
     under: Option<(GlobalElementId, Bounds<Pixels>)>,
-    /// The view the layer was last drawn in, to draw only that again.
+    /// The view the layer was last drawn in, so that only that view is redrawn.
     view: Option<EntityId>,
 }
 
@@ -126,7 +127,7 @@ impl Floats {
     }
 }
 
-/// Call once, before anything opens.
+/// Call once at startup, before any float is opened.
 pub(crate) fn init(cx: &mut App) {
     cx.set_global(Host::default());
     cx.on_window_closed(|cx, window| {
@@ -155,8 +156,8 @@ impl Owner {
     }
 }
 
-/// Whether what `id` opens is open, asked while drawing it or anything around
-/// it. The same id elsewhere is another one.
+/// Whether the float of element `id` is open. Call while drawing that element
+/// or an ancestor, so that the same id elsewhere is not mistaken for it.
 pub fn is_open(id: &ElementId, window: &mut Window, cx: &App) -> bool {
     let Some(open) = open_in(window, cx) else {
         return false;
@@ -171,12 +172,11 @@ pub fn is_open(id: &ElementId, window: &mut Window, cx: &App) -> bool {
     }
 }
 
-/// Whether a menu or a panel is open in this window.
 pub fn is_anything_open(window: &Window, cx: &App) -> bool {
     open_in(window, cx).is_some()
 }
 
-/// Draws the layer again, and nothing that is cached besides.
+/// Redraws only the layer. Cached views are not redrawn.
 fn redraw(window: &mut Window, cx: &mut App) {
     match floats(window, cx).view {
         Some(view) => cx.notify(view),
@@ -184,7 +184,7 @@ fn redraw(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shows it, and returns the focus it has for the keys to go to.
+/// Opens a float and returns its focus handle, which is not focused yet.
 fn open(
     owner: Owner,
     anchoring: Anchoring,
@@ -199,7 +199,7 @@ fn open(
         .map(|open| open.window)
         .find(|window| *window != this);
     if let Some(other) = elsewhere {
-        // One that has just gone took what it had open with it.
+        // Fails if that window was just closed, which also closed its float.
         let _ = other.update(cx, |_, window, cx| close(window, cx));
     }
     close(window, cx);
@@ -223,7 +223,7 @@ fn open(
         generation,
         _popup: popup,
     });
-    // What opened it is drawn as pressed, wherever it is.
+    // The trigger is drawn as pressed and can be in any view.
     window.refresh();
     focus
 }
@@ -236,9 +236,9 @@ fn menu_body(build: MenuBuilder, from_keyboard: bool, window: &mut Window, cx: &
     }
 }
 
-/// Opens a menu for something that has no element of its own to open it from,
-/// such as the row the keyboard is at: under `at`, with the first item chosen.
-/// `id` is that of the element it stands in for.
+/// Opens a menu that was not triggered from an element, such as one for the row
+/// selected with the keyboard. It opens below `at` with the first item
+/// selected. `id` is the id of the element it acts on behalf of.
 pub fn open_menu(
     id: impl Into<ElementId>,
     at: Bounds<Pixels>,
@@ -251,9 +251,9 @@ pub fn open_menu(
     open(Owner::Named(id.into()), anchoring, None, body, window, cx).focus(window, cx);
 }
 
-/// Opens a panel below a field one types into. The field keeps the focus, and
-/// with it all keys; a press on it leaves the panel open. `content` must keep a
-/// press from moving the focus.
+/// Opens a panel below a text field. The field keeps the focus and all key
+/// events, and pressing it leaves the panel open. `content` must keep mouse
+/// presses from moving the focus.
 pub fn open_suggestions<E: IntoElement>(
     id: &ElementId,
     field: Bounds<Pixels>,
@@ -278,15 +278,14 @@ pub fn open_suggestions<E: IntoElement>(
     );
 }
 
-/// Whether those are what is open in this window.
+/// Whether the panel that [`open_suggestions`] opened for `id` is open.
 pub fn has_suggestions(id: &ElementId, window: &Window, cx: &App) -> bool {
     open_in(window, cx).is_some_and(|open| open.owner.is_named(id))
 }
 
-/// Calls `left` when the user goes to another window while that is open. A
-/// window that is not in use can be told once more that it is not, or come to
-/// the front for a moment because another one closed: neither is the user going
-/// away.
+/// Calls `left` when the user switches to another window while the suggestions
+/// are open. An inactive window can be told again that it is inactive, or be
+/// activated briefly because another one closed. Neither counts as switching.
 pub fn on_suggestions_left<T: 'static>(
     id: ElementId,
     window: &mut Window,
@@ -302,7 +301,7 @@ pub fn on_suggestions_left<T: 'static>(
     })
 }
 
-/// Closes the menu or panel that is open in this window.
+/// Closes the open menu or panel of this window.
 pub fn close(window: &mut Window, cx: &mut App) {
     let Some(open) = floats(window, cx).open.take() else {
         return;
@@ -322,7 +321,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// Opacity and scale of a panel this long after it opened.
+/// Opacity and scale of a panel after `elapsed` time.
 fn growth(elapsed: Duration) -> (f32, f32) {
     grown(SEED, elapsed)
 }
@@ -337,7 +336,7 @@ fn grown(seed: f32, elapsed: Duration) -> (f32, f32) {
     )
 }
 
-/// Changes the open menu and does what the change asks for.
+/// Applies `change` to the open menu and handles its outcome.
 pub(crate) fn update_menu(
     window: &mut Window,
     cx: &mut App,
@@ -384,8 +383,8 @@ fn settle(outcome: Outcome, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Makes the open menu anew, for what has changed since it opened, or because
-/// what it waited for is there.
+/// Rebuilds the open menu, for example because its data has changed or finished
+/// loading.
 pub fn refresh_menu(window: &mut Window, cx: &mut App) {
     let Some(Float {
         body: Body::Menu { build, .. },
@@ -422,7 +421,7 @@ mod tests {
     use super::*;
     use crate::{ContextMenu, Looks};
 
-    /// Something with a menu, which takes note of whether that is open.
+    /// An element with a context menu that records whether the menu is open.
     #[derive(IntoElement)]
     struct Row(Rc<Cell<bool>>);
 
@@ -433,7 +432,7 @@ mod tests {
         }
     }
 
-    /// Two rows of the same name on two shelves.
+    /// Two rows with the same id on two shelves.
     #[derive(Default)]
     struct Page([Rc<Cell<bool>>; 2]);
 
@@ -469,7 +468,7 @@ mod tests {
             open_menu_of_row(window, row, cx);
             let open = [one, other].map(|window| {
                 let rows = window.read_with(cx, |page, _| page.0.clone().map(|row| row.get()));
-                rows.expect("the window is there")
+                rows.expect("the window should be open")
             });
             assert_eq!(open, expected);
         }

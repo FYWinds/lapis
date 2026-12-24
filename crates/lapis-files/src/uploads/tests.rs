@@ -14,7 +14,7 @@ struct Home {
     clock: Clock,
     account: UserId,
     uploads: Option<Uploads>,
-    /// Goes last: nothing in it can be deleted while it is open.
+    /// Dropped last, because files in it cannot be deleted while they are open.
     dir: tempfile::TempDir,
 }
 
@@ -31,7 +31,7 @@ impl Home {
         home
     }
 
-    /// Again, if it is open.
+    /// Opens the uploads, or closes and reopens them.
     fn open(&mut self) {
         self.uploads = None;
         let config = UploadsConfig {
@@ -69,7 +69,7 @@ impl Home {
         self.service.change(|shop| shop.stop_uploads.clear());
     }
 
-    /// Which files the service was asked to take.
+    /// The names of the files for which an upload was started.
     fn sent(&self) -> Vec<String> {
         let name = |upload: &lapis_model::Upload| {
             let name = upload.path.file_name().unwrap();
@@ -119,12 +119,12 @@ fn a_folder_is_sent_without_what_is_there_already() {
     let home = Home::new();
     home.put("deeper/a.mp3", 10);
     home.put("b.FLAC", 20);
-    // It is the same as the one before as far as anybody can tell.
+    // This has the same name and size as the file before.
     home.put("deeper/b.flac", 20);
     home.put("c.wav", 30);
     home.put("d.ogg", 40);
     home.put("notes.txt", 5);
-    // Two pages of others before it, and one that only has the name.
+    // Two pages of other files come first, and one file only has the same name.
     home.service.change(|shop| {
         for (id, name) in ["1.mp3", "2.mp3", "3.mp3"].iter().enumerate() {
             shop.drive.push(cloud_file(id as u64, name, 1));
@@ -141,7 +141,7 @@ fn a_folder_is_sent_without_what_is_there_already() {
     sent.sort();
     assert_eq!(sent, ["a.mp3", "b.FLAC", "d.ogg"]);
 
-    // Once more: now all of it is there.
+    // The second time, all files are already there.
     home.add(&[&music]);
     home.done(10);
     assert_eq!(home.sent().len(), 3);
@@ -158,7 +158,7 @@ fn the_work_of_the_service_does_not_hold_up_the_others() {
     home.until("the next one", |state| {
         states(state) == [Processing, Running, Running, Waiting]
     });
-    // It is no longer the user's to pause.
+    // A file that is being processed can no longer be paused.
     home.uploads().pause_all();
     home.until("the pause", |state| {
         states(state) == [Processing, Paused, Paused, Paused]
@@ -179,20 +179,21 @@ fn what_was_not_done_waits_for_the_user_after_a_restart() {
     home.stop_at("a.mp3", 60);
     home.stop_at("b.mp3", 200);
     home.add(&[&a, &b]);
-    home.service
-        .until("both", |shop| shop.stopped_uploads.len() == 2);
+    home.service.until("both uploads to stop", |shop| {
+        shop.stopped_uploads.len() == 2
+    });
     home.open();
     let state = home.uploads().state();
     assert_eq!(states(&state), [UploadState::Paused, UploadState::Paused]);
     assert_eq!(home.sent().len(), 2);
 
-    // Somebody else has nothing to do with it.
+    // Another account does not see these uploads.
     home.account = UserId(2);
     home.open();
     assert!(home.uploads().state().jobs.is_empty());
     home.account = UserId(1);
     home.open();
-    // The service got done with one of them in the meantime.
+    // Meanwhile, the service has finished processing one of the files.
     home.service
         .change(|shop| shop.drive.push(cloud_file(5, "b.mp3", 200)));
     home.go_on();
@@ -218,7 +219,7 @@ fn a_full_drive_stops_everything_until_there_is_room() {
     home.uploads().drive_changed();
     assert!(home.done(2).stopped.is_none());
 
-    // The other limit is only about the one file.
+    // The other limit only concerns this one file.
     let error = lapis_model::Error::new(ErrorKind::Limit, "x").with_notice("太大");
     home.service
         .change(|shop| shop.refuse_uploads.insert("c.mp3".into(), [error].into()));
@@ -282,10 +283,10 @@ fn a_cancelled_upload_can_be_taken_back() {
     home.service
         .until("the stop", |shop| shop.stopped_uploads.contains("a.mp3"));
     home.uploads().cancel(jobs.clone());
-    // Not if the same was asked for again.
+    // Nothing is restored if the same file was added again.
     let again = home.add(&[&file]).jobs;
     home.uploads().restore_jobs(jobs.clone());
-    // After this it is known what came of it.
+    // The restore request has been handled once this is answered.
     home.add(&[]);
     assert_eq!(home.uploads().state().jobs.len(), 1);
     home.uploads().cancel(again);
@@ -300,12 +301,12 @@ fn a_cancelled_upload_can_be_taken_back() {
 fn a_new_database_gets_everything_again() {
     let mut home = Home::new();
     let file = home.put("a.mp3", 100);
-    // One that is under way is written down at the end anyway.
+    // Held, because a running upload would be saved at the end anyway.
     home.uploads().hold(true);
     let jobs = home.add(&[&file]).jobs;
     let database = home.uploads().worker.ask(|hub| hub.database().clone());
     testing::damage(&block_on(database).unwrap());
-    home.until("the news", |state| {
+    home.until("the replaced database", |state| {
         matches!(state.opened, Opened::Replaced(_))
     });
     home.open();

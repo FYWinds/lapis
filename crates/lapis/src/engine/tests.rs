@@ -13,20 +13,20 @@ use super::{local::Files, *};
 
 type Outcome = std::result::Result<(), Box<dyn Error>>;
 
-/// Goes on until something is so. It is looked at again whenever `watch` tells
-/// of a change.
+/// Waits until a condition is met. Checks it again whenever `watch` reports a
+/// change.
 #[track_caller]
 fn until(what: &str, mut watch: Watch, is: impl Fn() -> bool) {
-    // Only something that never comes takes this long.
+    // Only a failure takes this long.
     const PATIENCE: Duration = Duration::from_secs(20);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build();
-    let came = runtime.expect("a clock").block_on(async {
+    let came = runtime.expect("a runtime with a timer").block_on(async {
         let came = async { while !is() && watch.changed().await {} };
         tokio::time::timeout(PATIENCE, came).await
     });
-    assert!(came.is_ok() && is(), "never came: {what}");
+    assert!(came.is_ok() && is(), "timed out waiting for {what}");
 }
 
 fn open(
@@ -39,7 +39,7 @@ fn open(
         dir: dir.join("data"),
     };
     let Taken::Ours(ground) = Ground::take(&source)? else {
-        return Err("somebody has the directory".into());
+        return Err("the directory is locked".into());
     };
     let (engine, _notices) = block_on(Engine::open(Arc::new(ground), source))?;
     Ok(Arc::new(engine))
@@ -58,7 +58,7 @@ fn current(engine: &Engine) -> Option<Track> {
 
 const PLAYLIST: Origin = Origin::Playlist(PlaylistId(2));
 
-/// Plays the fourth of some songs until a bit of it was heard.
+/// Plays the fourth of six songs until a bit of it has been heard.
 fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Box<dyn Error>> {
     let songs = lapis_fixtures::picks(SongId(100_000), 6).songs;
     let track = Track::Song(songs[3].id);
@@ -72,11 +72,10 @@ fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Bo
         .player()
         .play(list, Some(3), source)
         .map_err(|why| format!("{why:?}"))?;
-    until("that it plays", engine.player().watch(), || {
+    until("playback", engine.player().watch(), || {
         engine.player().snapshot().state == PlayState::Playing
     });
-    // The third moment from here on is at least one later. Records are in whole
-    // milliseconds.
+    // Records are in whole milliseconds, so play enough for at least one.
     let further = engine.player().position().at + Duration::from_millis(20);
     until("sound", backend.silence().watch(), || {
         engine.player().position().at > further
@@ -85,7 +84,7 @@ fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Bo
     Ok(track)
 }
 
-/// In milliseconds, by the statistics of this machine.
+/// The listening time in the local statistics, in milliseconds.
 fn heard(profile: &Profile) -> std::result::Result<u128, Box<dyn Error>> {
     let times = block_on(profile.listening_time(vec![0, i64::MAX]))?;
     Ok(times.iter().map(Duration::as_millis).sum())
@@ -114,7 +113,7 @@ fn everything_is_there_at_the_next_start() -> Outcome {
     assert_eq!(snapshot.settings.volume, 0.4);
     let is_near = |at: Duration| at.as_millis() <= engine.player().position().at.as_millis();
     assert!(is_near(at));
-    // The song that played at the end was heard as well.
+    // The song that was playing at shutdown is counted as well.
     assert!(heard(&engine.profile())? > 0);
     let lists = block_on(engine.profile().lists(5))?;
     let spot = lists.first().ok_or("no list")?;
@@ -150,10 +149,10 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     let dir = tempfile::tempdir()?;
     let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
-    let me = backend.me().ok_or("nobody")?;
+    let me = backend.me().ok_or("no account")?;
     assert!(start(&engine)? < LEFT);
     engine.player().seek(LEFT);
-    until("the place", backend.silence().watch(), || {
+    until("the seek", backend.silence().watch(), || {
         engine.player().position().at >= LEFT
     });
     let spot = engine.episode_spot().ok_or("no episode")?;
@@ -161,17 +160,17 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     engine.leave_episode(&spot, None);
     assert!(start(&engine)? >= LEFT);
 
-    // Nobody else goes on there.
+    // The position does not apply to another account.
     backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
-    let friend = backend.me().ok_or("nobody")?;
+    let friend = backend.me().ok_or("no account")?;
     let _ = block_on(engine.change(Change::SignedIn(friend)));
-    // Late news about somebody who is no longer there.
+    // Late updates for the account that is no longer signed in.
     engine.keep_episode(&spot);
     engine.leave_episode(&spot, None);
     assert!(block_on(engine.profile().unfinished_episodes(1))?.is_empty());
     assert!(start(&engine)? < LEFT);
 
-    // It is the current one again, does not play, and is left like that.
+    // The episode is current again, but paused, and is left like that.
     backend.set_scene(lapis_fixtures::Scene::Usual);
     let _ = block_on(engine.change(Change::SignedIn(me)));
     assert_eq!(engine.player().snapshot().state, PlayState::Paused);
@@ -190,13 +189,13 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     let dir = tempfile::tempdir()?;
     let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
-    let me = backend.me().ok_or("nobody")?;
+    let me = backend.me().ok_or("no account")?;
     let mine = engine.profile();
     let track = play(&engine, &backend)?;
     let at = engine.player().position().at;
 
     backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
-    let friend = backend.me().ok_or("nobody")?;
+    let friend = backend.me().ok_or("no account")?;
     let changed = block_on(engine.change(Change::SignedIn(friend.clone())));
     let new_account = Changed::Account {
         session_left: false,
@@ -207,7 +206,7 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     assert!(heard(&mine)? > 0);
     assert_eq!(heard(&engine.profile())?, 0);
 
-    // An answer about who was there before.
+    // A late answer about the previous account.
     let late = block_on(engine.change(Change::Refreshed(me.clone())));
     assert_eq!(late, Changed::Nothing);
 
@@ -225,19 +224,19 @@ fn the_queue_only_goes_when_the_service_says_so() -> Outcome {
     let engine = open(dir.path(), &backend)?;
     let track = play(&engine, &backend)?;
     backend.set_scene(lapis_fixtures::Scene::Usual);
-    let me = backend.me().ok_or("nobody")?;
+    let me = backend.me().ok_or("no account")?;
     let _ = block_on(engine.change(Change::SignedIn(me.clone())));
     assert_eq!(current(&engine), Some(track));
     assert_eq!(engine.player().snapshot().state, PlayState::Playing);
 
-    // It belongs to the account now, also at the next start.
+    // The queue now belongs to the account, also after a restart.
     Engine::close(engine);
     let engine = open(dir.path(), &backend)?;
     assert_eq!(current(&engine), Some(track));
     let _ = block_on(engine.change(Change::Ended(SessionEnd::default())));
     assert_eq!(engine.account(), None);
     assert_eq!(current(&engine), Some(track));
-    until("the downloads stop", engine.downloads().watch(), || {
+    until("the downloads to stop", engine.downloads().watch(), || {
         engine.downloads().state().held
     });
 
@@ -251,12 +250,12 @@ fn the_queue_only_goes_when_the_service_says_so() -> Outcome {
         ..SessionEnd::default()
     };
     let _ = block_on(engine.change(Change::Ended(end)));
-    // What there was when nobody was signed in.
+    // The queue from before the sign-in.
     assert_eq!(current(&engine), Some(track));
     Ok(())
 }
 
-/// A WAV file of so many seconds with a tone at half of full scale in it.
+/// A WAV file of the given length with a tone at half of full scale.
 fn tone(seconds: u32) -> Vec<u8> {
     const RATE: u32 = 8000;
     let size = seconds * RATE * 2;
@@ -299,9 +298,9 @@ fn files_play_as_loud_as_they_were_measured() -> Outcome {
         };
         Ok(files.measured(&path, file))
     };
-    let measuring = measured()?.measuring.ok_or("it is known already")?;
+    let measuring = measured()?.measuring.ok_or("already measured")?;
     block_on(measuring.recv())?;
-    // Both speakers play it at half of full scale, which is -6 LUFS.
+    // Both speakers play the tone at half of full scale, which is -6 LUFS.
     let gain = measured()?.gain.ok_or("no gain")?;
     assert!((gain - -12.0).abs() < 0.1, "{gain}");
     Ok(())
@@ -312,18 +311,18 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     let dir = tempfile::tempdir()?;
     let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
-    let me = backend.me().ok_or("nobody")?;
+    let me = backend.me().ok_or("no account")?;
     let held = || engine.downloads().state().held;
     let changes = || engine.downloads().watch();
-    until("somebody to load for", changes(), || !held());
+    until("the downloads to start", changes(), || !held());
 
     engine.heard(&lapis_model::Error::new(ErrorKind::Offline, "made up"));
     engine.follow_network();
-    until("a pause", changes(), held);
+    until("the downloads to pause", changes(), held);
     let _ = block_on(engine.change(Change::SignOut));
     block_on(engine.ask(|it| it.playlist_tags()))?;
     engine.follow_network();
-    // The network alone is not enough.
+    // Downloads need an account as well as the network.
     let _ = block_on(
         engine
             .downloads()
@@ -331,7 +330,7 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     );
     assert!(held());
     let _ = block_on(engine.change(Change::SignedIn(me)));
-    until("the way on", changes(), || !held());
+    until("the downloads to resume", changes(), || !held());
     Ok(())
 }
 
@@ -366,16 +365,16 @@ fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Out
     let track = Track::Song(song.id);
     let ask = || block_on(engine.download(vec![Item::Song(song.clone())], Quality::Standard));
     ask()?;
-    until("a file", engine.downloads().watch(), || {
+    until("the file", engine.downloads().watch(), || {
         engine.file_of(track).is_some()
     });
 
-    // With whether the user wants it, and whether the service still gives it.
+    // Whether the user wants it, and whether the service still allows it.
     for (is_wanted, is_given) in [(false, true), (true, false), (true, true)] {
         engine
             .preferences()
             .update(|settings| settings.downloads.upgrade_played = is_wanted);
-        // It would only go on otherwise.
+        // Play another song first. Otherwise this one would just continue.
         play(&engine, &backend)?;
         let source = List {
             origin: PLAYLIST,
@@ -394,7 +393,7 @@ fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Out
             now.access.keeps = None;
         }
         engine.keep_better(better, now);
-        // It goes on quietly until somebody asks for the song.
+        // The upgrade stays hidden until the song is requested.
         ask()?;
         let is_coming = !engine.downloads().state().jobs.is_empty();
         assert_eq!(is_coming, is_wanted && is_given);
@@ -402,8 +401,8 @@ fn what_plays_better_takes_the_place_of_its_file_if_the_user_wants_that() -> Out
     Ok(())
 }
 
-/// The defaults say nothing about what the user has chosen: going by them would
-/// go past their proxy, or sign them out.
+/// Until the settings can be read, only the defaults are known. Using them could
+/// bypass the user's proxy or sign them out.
 #[test]
 fn nothing_begins_before_the_settings_can_be_read() -> Outcome {
     let dir = tempfile::tempdir()?;
@@ -420,7 +419,7 @@ fn nothing_begins_before_the_settings_can_be_read() -> Outcome {
         .share_mode(0)
         .open(&file)?;
     let Locked::Ours(ours) = lapis_disk::lock(&data)? else {
-        return Err("somebody has the directory".into());
+        return Err("the directory is locked".into());
     };
     let ground = Arc::new(Ground {
         preferences: Arc::new(Preferences::open_with(&data, Duration::ZERO)),

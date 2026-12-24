@@ -1,4 +1,4 @@
-//! Measures how evenly the main window draws while it is in motion.
+//! Measures how evenly the main window draws frames during motion.
 
 use std::time::{Duration, Instant};
 
@@ -9,16 +9,16 @@ use gpui::{
 
 use crate::DevTools;
 
-/// A pause this long ends a run of frames: nothing was moving.
+/// A gap this long ends a run of frames, because nothing was moving.
 const PAUSE: Duration = Duration::from_millis(250);
-/// A frame or two are no motion.
+/// Runs with fewer gaps are too short to count as motion and are not reported.
 const LEAST: usize = 3;
 
-/// How long each part of an exercise takes.
+/// Duration of each part of an exercise.
 const PART: Duration = Duration::from_secs(4);
 
-/// Scrolls the page of the main window with a wheel and then by its scroll
-/// bar, as if by hand. A page that is hard to draw shows in the log.
+/// Scrolls the page of the main window with the wheel and then with the scroll
+/// bar, like a user would. Pages that are slow to draw show up in the log.
 pub(crate) fn exercise(cx: &mut App) {
     let Some(window) = cx.global::<DevTools>().main_window else {
         return;
@@ -31,15 +31,15 @@ pub(crate) fn exercise(cx: &mut App) {
             if begin.is_err() {
                 return;
             }
-            // Long enough to tell the two apart in the log.
+            // Long enough to separate the two parts in the log.
             cx.background_executor().timer(PART + PAUSE * 6).await;
         }
     })
     .detach();
 }
 
-/// Goes on with a part of the exercise in the next frame: input that comes by
-/// a timer would come too seldom to keep every frame busy.
+/// Continues a part of the exercise in the next frame. Input sent by a timer
+/// would not arrive often enough to keep every frame busy.
 fn step(part: Part, start: Instant, before: Option<f32>, window: &mut Window) {
     window.on_next_frame(move |window, cx| {
         let now = (start.elapsed().as_secs_f32() / PART.as_secs_f32()).min(1.);
@@ -49,19 +49,20 @@ fn step(part: Part, start: Instant, before: Option<f32>, window: &mut Window) {
         if now < 1. {
             step(part, start, Some(now), window);
         } else {
-            // What is drawn from here on is drawn for something else, and the
-            // time before that was nobody's.
+            // End the run here, so that later frames and the gap before them
+            // are not counted as part of the exercise.
             cx.global_mut::<DevTools>().frames.finish();
         }
     });
 }
 
-/// The input that takes a part of the exercise from one moment to the next,
-/// both from 0 to 1. It starts with nothing before.
+/// Returns the input that moves a part of the exercise from the previous
+/// progress to the current one, both from 0 to 1. The first call has no
+/// previous progress.
 type Part = fn(Option<f32>, f32, Size<Pixels>) -> Vec<PlatformInput>;
 
 fn wheel(before: Option<f32>, now: f32, size: Size<Pixels>) -> Vec<PlatformInput> {
-    // Some thirty notches a second: a quick hand.
+    // About 30 notches per second, which is fast scrolling by hand.
     let lines = 90. * PART.as_secs_f32() * (now - before.unwrap_or(now));
     vec![PlatformInput::Scroll(ScrollEvent {
         position: point(size.width / 2., size.height / 2.),
@@ -111,7 +112,8 @@ pub(crate) struct FrameLog {
 }
 
 impl FrameLog {
-    /// A frame begins. Prints what the run before it was like when that is over.
+    /// Records the start of a frame. If the previous run has ended, prints its
+    /// statistics.
     pub(crate) fn frame(&mut self) {
         let now = Instant::now();
         let gap = self.last.replace(now).map(|last| now - last);

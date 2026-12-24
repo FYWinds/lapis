@@ -1,4 +1,4 @@
-//! The user's own files.
+//! The user's cloud drive.
 
 use std::{
     fs,
@@ -81,7 +81,8 @@ fn deleting_tells_what_is_left() {
     let sent = bench.service.last(path).business();
     assert_eq!(sent, json!({"songIds": "[1,2]"}));
 
-    // Some went, some did not: that is an answer. Nothing went: that is none.
+    // If only some files were deleted, the rest is returned. If none were, it
+    // fails.
     bench.service.usual(path);
     bench.service.on(path, |request| {
         let ids = request.params["songIds"].as_str().expect("text");
@@ -110,13 +111,13 @@ fn files_can_be_had_whatever_is_known_of_them() {
     let path = "/api/cloud/dowonload";
     let reply = json!({"code": 200, "name": "", "size": 11, "url": "http://m7.example/a"});
     bench.service.say(path, Say::json(reply));
-    let found = block_on(bench.api.cloud_download(first)).expect("an address");
+    let found = block_on(bench.api.cloud_download(first)).expect("a URL");
     assert_eq!(found.label, Label::default());
     assert_eq!(&*found.media.url, "https://m7.example/a");
     assert_eq!(found.media.container, Some(Container::Flac));
 }
 
-/// Everything the hosts for uploads usually answer.
+/// The usual answers of the upload hosts.
 fn storage(request: &Seen, channel: i64) -> Say {
     let reply = match request.path.as_str() {
         CHECK => json!({"code": 200, "songId": "33", "needUpload": true}),
@@ -149,12 +150,12 @@ fn storage(request: &Seen, channel: i64) -> Say {
                 body: Vec::new(),
             };
         }
-        other => panic!("nobody should ask {other}"),
+        other => panic!("unexpected request to {other}"),
     };
     Say::Bytes(reply.to_string().into_bytes())
 }
 
-/// Zero when it is not in the address.
+/// Returns zero if the URL does not contain it.
 fn number(request: &Seen, name: &str) -> usize {
     let query = request
         .target
@@ -181,7 +182,7 @@ impl Uploads {
         let hosts = Arc::new(Listener::start(handler));
         let bench = Bench::with_files(&hosts);
         bench.sign_in();
-        // Between two looks at whether the service is done with a file.
+        // The interval between status requests for a file.
         bench.clock.skip(Duration::from_millis(500));
         Self {
             bench,
@@ -212,7 +213,10 @@ impl Uploads {
             match step {
                 Ok(step) => steps.push(step),
                 Err(error) => {
-                    assert!(block_on(stream.next()).is_none(), "an error is the end");
+                    assert!(
+                        block_on(stream.next()).is_none(),
+                        "an error is the last item"
+                    );
                     return (steps, Some(error));
                 }
             }
@@ -220,7 +224,7 @@ impl Uploads {
         (steps, None)
     }
 
-    /// The parameters of the latest request in the usual encryption.
+    /// The decrypted parameters of the latest request.
     fn asked(&self, path: &str) -> Value {
         let body = self.hosts.last(path).body;
         let (inner, params) = open_body(str::from_utf8(&body).expect("text"));
@@ -257,7 +261,7 @@ fn a_file_goes_there_piece_by_piece() {
         (&check["md5"], &check["length"]),
         (&json!(md5), &json!(size))
     );
-    // Forms are written in another way than parameters.
+    // Forms are encoded differently than parameters.
     let leave = String::from_utf8(uploads.hosts.last(LEAVE).body).expect("text");
     let form = format!("&filename=a%20b%26c.mp3&md5={md5}&type=audio&");
     assert!(leave.ends_with(&form), "{leave}");
@@ -276,12 +280,12 @@ fn a_file_goes_there_piece_by_piece() {
         ]
     );
     let bytes: Vec<u8> = pieces.iter().flat_map(|piece| piece.body.clone()).collect();
-    assert!(bytes == sound(size), "the file arrived changed");
+    assert!(bytes == sound(size), "the file arrived unchanged");
     for piece in pieces {
         assert_eq!(piece.header("x-nos-token"), "S3CRET-token");
         assert!(
             piece.cookie().is_empty(),
-            "the storage is no place for them"
+            "the storage must not get any cookies"
         );
     }
 
@@ -329,7 +333,7 @@ fn an_upload_goes_on_where_it_broke_off() {
     });
     let size = MIB + 100;
     let (steps, error) = uploads.upload("a.mp3", size);
-    assert_eq!(error.expect("broken off").kind, ErrorKind::Server);
+    assert_eq!(error.expect("interrupted").kind, ErrorKind::Server);
     assert_eq!(steps.last(), Some(&UploadStep::Sent(MIB as u64)));
     assert_eq!(uploads.hosts.count(ENTER), 0);
 
@@ -341,7 +345,7 @@ fn an_upload_goes_on_where_it_broke_off() {
     let begun = seen
         .iter()
         .filter(|seen| seen.target.contains("?offset=0&"));
-    assert_eq!(begun.count(), 1, "the first piece went twice");
+    assert_eq!(begun.count(), 1, "the first piece is sent only once");
 }
 
 #[test]
@@ -364,12 +368,12 @@ fn a_large_file_goes_there_in_parts() {
         .iter()
         .filter(|request| request.path == PARTS && number(request, "partNumber") > 0)
         .collect();
-    // One came twice.
+    // One part was sent twice.
     assert_eq!(parts.len(), 4);
     parts.sort_by_key(|part| number(part, "partNumber"));
     parts.dedup_by_key(|part| number(part, "partNumber"));
     let bytes: Vec<u8> = parts.iter().flat_map(|part| part.body.clone()).collect();
-    assert!(bytes == sound(size), "the file arrived changed");
+    assert!(bytes == sound(size), "the file arrived unchanged");
     for part in parts {
         assert!(part.header("authorization").starts_with("OSS id:"));
         assert_eq!(part.header("x-oss-security-token"), "S3CRET-token");
@@ -388,12 +392,12 @@ fn parts_the_storage_has_are_not_sent_again() {
     let others_arrived = Arc::new(AtomicBool::new(false));
     let arrived = others_arrived.clone();
     let uploads = Uploads::start(move |request| {
-        // Refuses the last part, and later has forgotten the whole upload.
+        // Refuses the last part, and later no longer has the upload.
         let is_third = request.path == PARTS && number(request, "partNumber") == 3;
         if is_third {
             match failing.fetch_add(1, Relaxed) {
                 0 => {
-                    eventually("the others arrive", || arrived.load(Relaxed));
+                    eventually("the other parts arrive", || arrived.load(Relaxed));
                     return Say::Status(403);
                 }
                 1 => return Say::Status(404),
@@ -423,7 +427,8 @@ fn parts_the_storage_has_are_not_sent_again() {
     assert!(is_refused);
     assert_eq!(parts(), 3);
 
-    // Goes on with the third, hears that all is lost, and sends three again.
+    // Resumes with the third part, finds the upload gone, and sends all three
+    // again.
     assert_eq!(uploads.upload("a.flac", size).1, None);
     assert_eq!(parts(), 3 + 1 + 3);
 }
@@ -441,7 +446,7 @@ fn dropping_the_steps_stops_the_upload() {
         block_on(stream.next()),
         Some(Ok(UploadStep::Sent(0)))
     ));
-    eventually("the piece is on its way", || {
+    eventually("the piece is being sent", || {
         uploads.hosts.count(PIECES) == 1
     });
     drop(stream);
@@ -483,7 +488,7 @@ fn a_file_is_not_published_before_the_service_can_use_it() {
     let service = &uploads.bench.service;
     let asked = AtomicUsize::new(0);
     service.on(STATUS, move |_| {
-        // Under way at first.
+        // Still being processed at first.
         let status = match asked.fetch_add(1, Relaxed) {
             0 => json!({"status": 1}),
             _ => json!({"status": -1, "errorMessage": "not music"}),

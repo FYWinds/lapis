@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 # Development mode: experiment overrides, debug switches, the component
-# gallery, the pick tool, and made-up data. Never part of a release build.
+# gallery, the pick tool, and mock data. Never enabled in release builds.
 devtools = ["dep:lapis-devtools", "dep:lapis-fixtures", "lapis-ui/devtools", "gpui_platform/device-loss-simulation", "gpui_platform/test-support"]
 
 [dependencies]
@@ -30,7 +30,7 @@ gpui_platform.workspace = true
 icu_collator = "2.4.1"
 icu_locale_core = "2.4.0"
 jiff.workspace = true
-# The formats covers come in.
+# Image formats used by cover art.
 image = { workspace = true, features = ["gif", "jpeg", "webp"] }
 lapis-api.workspace = true
 lapis-devtools = { workspace = true, optional = true }
@@ -82,5 +82,5 @@ lapis-text = { workspace = true, features = ["generate"] }
 lapis-fixtures.workspace = true
 sha1.workspace = true
 tempfile.workspace = true
-# A clock that can be advanced.
+# For a clock that tests can advance.
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,5 +1,5 @@
-//! How a sign-in is kept, and how it ends: looked at when the service refuses it,
-//! exchanged every now and then, forgotten here and there.
+//! Manages the session: checks it when the service refuses it, refreshes it
+//! periodically, and ends it locally and on the service.
 
 use std::{
     io,
@@ -22,17 +22,17 @@ use crate::{
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
 const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
 
-/// Failed checks in a row that end a sign-in.
+/// Number of consecutive failed checks that end a session.
 const CHECK_LIMIT: u32 = 3;
-/// How long a sign-in counts as valid after the service said so.
+/// How long a session counts as valid after the service has confirmed it.
 const CHECK_VALID: Duration = Duration::from_secs(5);
 
-/// Visitor sign-ins the service turned down shortly after each other, before
-/// this process stops asking for new ones.
+/// Number of refused visitor registrations in quick succession after which this
+/// process stops requesting new ones.
 const VISITOR_LIMIT: u32 = 4;
 const VISITOR_WINDOW: Duration = Duration::from_secs(60);
 
-/// For telling the service that somebody signed out.
+/// Timeout for telling the service that the user signed out.
 const GOODBYE: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
@@ -46,11 +46,11 @@ struct SignInVerdict {
     action: Option<i64>,
     title: Option<Arc<str>>,
     message: Option<Arc<str>>,
-    /// One: the queue is to be emptied as well.
+    /// 1 if the queue has to be cleared as well.
     follow_action: Option<i64>,
 }
 
-/// How often the service said that a sign-in is over.
+/// Results of the recent session checks.
 #[derive(Default)]
 pub struct SignInWatch {
     failures: u32,
@@ -60,11 +60,12 @@ pub struct SignInWatch {
 }
 
 impl Client {
-    /// The service said that the sign-in of a request is over. `token` is what
-    /// proved it.
+    /// Handles a request that was refused because its session is over. `token`
+    /// is the session token it was sent with.
     pub async fn refused(self: Arc<Self>, epoch: Epoch, token: Option<String>) {
         let Ok(mut watch) = self.watch.try_lock() else {
-            // Somebody is finding out already; their finding holds for this one.
+            // Another task is already checking, and its result applies here
+            // too.
             drop(self.watch.lock().await);
             return;
         };
@@ -95,7 +96,7 @@ impl Client {
             return;
         };
         if self.state().epoch() != epoch {
-            // Somebody else is signed in by now.
+            // The user has signed out or in again in the meantime.
             return;
         }
         let verdict = reply
@@ -124,7 +125,7 @@ impl Client {
 
     fn end_sign_in(&self, cause: SessionEndCause, verdict: SignInVerdict) {
         log::warn!("the service ended the session");
-        // `forget` logs failures; the service has forgotten the session anyway.
+        // `forget` logs failures; the service has ended the session anyway.
         let _ = self.forget();
         self.ending.announce(SessionEnd {
             cause,
@@ -148,11 +149,11 @@ impl Client {
         }
         self.state().end_visit();
         if let Err(error) = self.prepare().await {
-            log::warn!("the device was not registered again: {error}");
+            log::warn!("could not register the device again: {error}");
         }
     }
 
-    /// Ends the sign-in on this side.
+    /// Ends the session locally.
     pub fn forget(&self) -> io::Result<()> {
         {
             let mut state = self.state();
@@ -165,7 +166,7 @@ impl Client {
         self.save()
     }
 
-    /// Exchanges the sign-in for a new one every now and then.
+    /// Refreshes the session periodically.
     pub fn keep_signed_in(self: &Arc<Self>, first: Duration) {
         if !self.upkeep.refresh {
             return;
@@ -182,7 +183,7 @@ impl Client {
                 wait = match client.refresh_sign_in().await {
                     Ok(()) => REFRESH_INTERVAL,
                     Err(error) => {
-                        log::error!("the sign-in was not refreshed: {error}");
+                        log::error!("could not refresh the session: {error}");
                         REFRESH_RETRY
                     }
                 };
@@ -193,15 +194,15 @@ impl Client {
 
     async fn refresh_sign_in(self: &Arc<Self>) -> Result<()> {
         let _watch = self.watch.lock().await;
-        // Once only: whether the old token is still good after an answer that
-        // was lost, nobody knows.
+        // Sent only once: if the answer is lost, it is not known whether the
+        // old token is still valid.
         let request = Request::new("/api/login/token/refresh", Params::default()).once();
         let reply = self.send(&self.start().await, &request).await?;
         reply.accept().map(drop)
     }
 
-    /// Tells the service that a session is over. Nobody waits for it: without
-    /// the cookies, which are forgotten here, the session is lost either way.
+    /// Tells the service that a session has ended. Nothing waits for this: the
+    /// cookies are deleted locally, so the session is lost either way.
     pub fn say_goodbye(self: &Arc<Self>, session: Option<(Arc<Engine>, Jar)>) {
         let Some((engine, jar)) = session else {
             return;
@@ -212,8 +213,8 @@ impl Client {
             let told = client.exchange(&engine, &request, Some(&jar));
             match timeout(&*client.tuning.clock, GOODBYE, told).await {
                 Some(Ok(_)) => {}
-                Some(Err(error)) => log::warn!("the service does not know of the end: {error}"),
-                None => log::warn!("the service does not know of the end: no answer in time"),
+                Some(Err(error)) => log::warn!("could not report the sign-out: {error}"),
+                None => log::warn!("could not report the sign-out: no answer in time"),
             }
         });
     }

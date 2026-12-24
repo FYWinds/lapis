@@ -5,7 +5,7 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_
 
 static META: ComponentMeta = component_meta!("CapsuleButton");
 
-/// One of the things a floating bar of glass offers to do.
+/// An action on a floating glass bar.
 #[derive(IntoElement)]
 pub struct CapsuleButton {
     id: ElementId,
@@ -31,7 +31,7 @@ impl CapsuleButton {
         }
     }
 
-    /// Only the icon; the label is said when the pointer rests on it.
+    /// Shows only the icon and moves the label into the tooltip.
     pub fn short(mut self, short: bool) -> Self {
         self.is_short = short;
         self

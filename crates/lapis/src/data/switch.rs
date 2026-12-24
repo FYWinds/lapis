@@ -1,6 +1,5 @@
-//! Things of the account that are on or off: a song is liked, an album is
-//! saved. What one sees changes at once, and goes back if the service does not
-//! take it.
+//! Things of the account that are on or off, such as a liked song or a saved
+//! album. A change is shown at once and reverted if the service rejects it.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -8,19 +7,19 @@ use std::hash::Hash;
 use gpui::{App, Context, Task};
 use lapis_model::{Answer, Error};
 
-/// One of them.
+/// Something that can be turned on or off.
 pub trait Switch: Clone + 'static {
-    /// Who knows how it is.
+    /// The entity that holds the state.
     type Owner: 'static;
     type Key: Copy + Eq + Hash + 'static;
 
     fn key(&self) -> Self::Key;
     fn telling(owner: &mut Self::Owner) -> &mut Telling<Self::Key>;
-    /// Has it look like that. `false` if the service need not hear of it.
+    /// Updates the local state. Returns `false` if the service need not be told.
     fn turn(&self, on: bool, owner: &mut Self::Owner) -> bool;
     fn tell(&self, on: bool, cx: &App) -> Answer<()>;
-    /// The service did not take it. It has gone back already, unless the user
-    /// wanted that anyway.
+    /// Called when the service rejects a change. The local state has already
+    /// been reverted, unless the user had changed it back anyway.
     fn refused(
         &self,
         on: bool,
@@ -30,13 +29,13 @@ pub trait Switch: Clone + 'static {
     );
 }
 
-/// What the service is being told. It hears of a change that comes meanwhile
-/// when it has answered, so that the last one is what stays. Whoever clears
-/// this does not want to hear the answers.
+/// Changes that are being sent to the service. A change made in the meantime is
+/// sent after the answer arrives, so that the last one wins. Clearing this
+/// discards the pending answers.
 pub struct Telling<K>(HashMap<K, Told>);
 
 struct Told {
-    /// How the user wants it to be by now.
+    /// The state the user wants by now.
     wanted: bool,
     task: Task<()>,
 }
@@ -52,7 +51,7 @@ impl<K: Copy + Eq + Hash> Telling<K> {
         self.0.contains_key(&key)
     }
 
-    /// Each with how the user wants it to be.
+    /// Each key with the state the user wants.
     pub fn wanted(&self) -> impl Iterator<Item = (K, bool)> {
         self.0.iter().map(|(key, told)| (*key, told.wanted))
     }
@@ -81,8 +80,8 @@ fn tell<S: Switch>(what: S, on: bool, owner: &mut S::Owner, cx: &mut Context<S::
             let Some(told) = S::telling(owner).0.remove(&key) else {
                 return;
             };
-            // This is the end of that task, which must not be dropped while it
-            // runs.
+            // This code runs inside that task, which must not be dropped while
+            // it runs.
             told.task.detach();
             match answer {
                 Ok(()) if told.wanted != on => tell(what, told.wanted, owner, cx),
@@ -111,7 +110,7 @@ mod tests {
 
     use super::*;
 
-    /// What the service was told, and the way to answer that.
+    /// The changes sent to the service, each with a channel for the answer.
     type Heard = Rc<RefCell<Vec<(bool, Sender<Result<()>>)>>>;
 
     #[derive(Default)]
@@ -140,7 +139,7 @@ mod tests {
         fn tell(&self, on: bool, _: &App) -> Answer<()> {
             let (sender, answer) = async_channel::bounded(1);
             self.0.borrow_mut().push((on, sender));
-            Box::pin(async move { answer.recv().await.expect("an answer") })
+            Box::pin(async move { answer.recv().await.expect("the test should answer") })
         }
 
         fn refused(&self, _: bool, _: Error, _: &mut Lamp, _: &mut Context<Lamp>) {}
@@ -167,19 +166,19 @@ mod tests {
                 .update(&mut self.cx, |lamp, cx| set(button, on, lamp, cx));
         }
 
-        /// Answers the only open question, which has to be about `on`.
+        /// Answers the only pending request, which must be about `on`.
         #[track_caller]
         fn answer(&mut self, on: bool, answer: Result<()>) {
             let asked = std::mem::take(&mut *self.heard.borrow_mut());
             let [(told, sender)] = &asked[..] else {
-                panic!("{} questions at once", asked.len());
+                panic!("{} pending requests instead of one", asked.len());
             };
             assert_eq!(*told, on);
-            sender.try_send(answer).expect("somebody waits");
+            sender.try_send(answer).expect("the request is pending");
             self.cx.run_until_parked();
         }
 
-        /// How it looks once the service has nothing more to answer.
+        /// The local state once no request is pending.
         #[track_caller]
         fn is_on(&self) -> bool {
             assert!(self.heard.borrow().is_empty());
@@ -208,7 +207,7 @@ mod tests {
         room.press(true);
         room.answer(true, refusal());
         assert!(!room.is_on());
-        // The next one is told again.
+        // The next change is sent again.
         room.press(true);
         room.answer(true, Ok(()));
         assert!(room.is_on());

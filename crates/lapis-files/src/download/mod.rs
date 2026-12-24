@@ -71,16 +71,16 @@ pub const SCHEMA: Schema = Schema {
     ],
 };
 
-/// Loads a picture from exactly this address.
+/// Loads the picture at exactly this URL.
 pub type Pictures = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
 
 pub struct DownloadsConfig {
-    /// Has to be opened with [`SCHEMA`].
+    /// Must be opened with [`SCHEMA`].
     pub database: Database,
     pub sound: Arc<dyn Sound>,
-    /// For the lyrics beside a song.
+    /// Provides the lyrics saved next to a song.
     pub catalog: Arc<dyn Catalog>,
-    /// For the user's own files.
+    /// Provides the user's own files.
     pub cloud: Arc<dyn Cloud>,
     pub pictures: Pictures,
     pub settings: DownloadSettings,
@@ -88,16 +88,16 @@ pub struct DownloadsConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadSettings {
-    /// Unfinished files are in here, too, in a directory of their own.
+    /// The download folder. A subdirectory holds the unfinished files.
     pub folder: PathBuf,
-    /// How many are loaded at the same time, at least one.
+    /// Maximum number of simultaneous downloads, at least one.
     pub at_once: usize,
     pub file_name: FileName,
     pub subfolders: Subfolders,
-    /// Write the lyrics into a file beside the song.
+    /// Whether to save the lyrics in a file next to the song.
     pub lyrics: bool,
-    /// Pixels of the screen for a logical one of the system, without the scale
-    /// of the interface. Covers are made for it.
+    /// Physical pixels per logical pixel of the system, without the interface
+    /// scale of the app. Determines the size of covers.
     pub display_scale: f32,
 }
 
@@ -114,57 +114,59 @@ impl DownloadSettings {
     }
 }
 
-/// How the downloads are at a moment. Cheap to clone.
+/// A snapshot of all downloads. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct DownloadsState {
-    /// The records of the last time are there. Until then everything is empty.
+    /// Whether the saved records have been loaded. Until then the rest is empty.
     pub loaded: bool,
-    /// Whether they were lost, or are not kept.
+    /// Whether the saved records were lost or cannot be saved.
     pub opened: Opened,
-    /// In the order they are loaded in.
+    /// In the order in which they are downloaded.
     pub jobs: Arc<[Arc<Job>]>,
     shelf: Shelf,
-    /// Files that are taken along into another folder. Stays when all of that is
-    /// done, until [`Downloads::cancel_move`] or the next start.
+    /// The files being moved to another folder. Remains after the move is done,
+    /// until [`Downloads::cancel_move`] or the next start.
     pub moving: Option<Moving>,
-    /// Why nothing goes on although there is something waiting. It is over when
-    /// the user goes on with anything, or takes another folder; when it is the
-    /// network, it also ends by itself.
+    /// Why no download starts although some are waiting. Cleared when the user
+    /// resumes any download or chooses another folder. A network failure is also
+    /// cleared automatically after a while.
     pub stopped: Option<Failure>,
-    /// By [`Downloads::hold`].
+    /// Set with [`Downloads::hold`].
     pub held: bool,
     pub folder: PathBuf,
-    /// Music in the folder that is no download: it does not say which song it
-    /// is, or there is a better file of that. `None` before anybody has looked.
+    /// Music in the folder that is not listed as a download, because the file
+    /// does not identify its song or there is a better file of the same song.
+    /// `None` before the first scan.
     pub others: Option<Arc<[Arc<Path>]>>,
 }
 
 impl DownloadsState {
-    /// What is done, the last one at the end.
+    /// The finished downloads, the latest at the end.
     pub fn files(&self) -> &Arc<[Arc<Downloaded>]> {
         &self.shelf.files
     }
 
-    /// The file of a song or an episode, if it is there: then it can be played
-    /// without the network. Can be asked for every row of a long list.
+    /// Returns the file of a song or an episode if it exists, so that it can be
+    /// played offline. Fast enough to call for every row of a long list.
     pub fn file_of(&self, track: Track) -> Option<&Arc<Downloaded>> {
         self.shelf.files.get(*self.shelf.places.get(&track)?)
     }
 
-    /// The files that are not in the folder of today, but in one that was used
-    /// before. They play from there all the same.
+    /// Returns the files that are in a previously used folder. They can still be
+    /// played from there.
     pub fn elsewhere(&self) -> Vec<DownloadId> {
         self.outside(&self.folder)
     }
 
-    /// The files that would be left behind if this was the folder.
+    /// Returns the files that would be outside the download folder if it was
+    /// changed to `folder`.
     pub fn outside(&self, folder: &Path) -> Vec<DownloadId> {
         let files = self.files().iter();
         let outside = files.filter(|file| !file.missing && !file.is_in(folder));
         outside.map(|file| file.id).collect()
     }
 
-    /// Where those are.
+    /// Returns the paths of the files from [`Self::elsewhere`].
     pub fn paths_elsewhere(&self) -> Vec<Arc<Path>> {
         let files = self.files().iter();
         let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
@@ -172,59 +174,59 @@ impl DownloadsState {
     }
 }
 
-/// What became of a list to download.
+/// The result of adding items to the queue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
-    /// The new ones, and those of the list that go on again.
+    /// New downloads, and existing ones that were resumed.
     pub jobs: Vec<JobId>,
-    /// How many are here already.
+    /// Number of items that are already downloaded.
     pub already: usize,
-    /// How many are on their way already.
+    /// Number of items that are already queued.
     pub coming: usize,
 }
 
-/// A song that there is a file of, to have a better one of it.
+/// A song with an existing file that should be replaced with a better one.
 #[derive(Debug, Clone)]
 pub struct Upgrade {
     pub item: Item,
-    /// The quality of that file.
+    /// The quality of the existing file.
     pub from: Quality,
 }
 
-/// Reads from a place on, as [`AudioFile::read_at`](crate::AudioFile::read_at).
+/// Reads at an offset, like [`AudioFile::read_at`](crate::AudioFile::read_at).
 pub type ReadAt = Box<dyn Fn(u64, &mut [u8]) -> io::Result<usize> + Send + Sync>;
 
-/// The sound of a song that somebody has already, so that it need not be loaded
-/// again if it is what the service gives.
+/// Audio of a song that is already loaded. It is used instead of downloading the
+/// song again if it is the same file that the service offers.
 pub struct Loaded {
     pub size: u64,
     pub md5: Arc<str>,
     pub read: ReadAt,
 }
 
-/// In bytes.
+/// Disk space, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Space {
-    /// By the files that were downloaded and are still there.
+    /// Used by downloaded files that still exist.
     pub used: u64,
-    /// On the disk of the folder.
+    /// Free on the disk of the folder.
     pub free: u64,
     pub total: u64,
 }
 
-/// Loads files, a few at a time, and puts them into a folder with everything
-/// that the service's client writes into them.
+/// Downloads files, a few at a time, and saves them in a folder with the same
+/// metadata that the official client writes.
 ///
-/// Files that the service's client itself has put there count as downloads as
-/// well. The folder is followed for that; nothing in it is changed.
+/// Files that the official client saved in the folder are listed as downloads as
+/// well. The folder is watched for them, but they are never changed.
 ///
-/// All calls return at once, and what they ask for happens in the background,
-/// whether or not anybody waits for the answer. [`Downloads::watch`] tells when
-/// something came of it.
+/// All methods return immediately and their work happens in the background,
+/// whether or not the answer is awaited. [`Downloads::watch`] reports when the
+/// state changes.
 ///
-/// After a restart, what was not done is paused and goes on where it was. The
-/// address of a song is only asked for when its turn comes: that may count for
-/// a limit.
+/// After a restart, unfinished downloads are paused and continue where they
+/// stopped. The URL of a song is only requested when its download starts,
+/// because the request may count toward a quota.
 pub struct Downloads {
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
@@ -266,35 +268,36 @@ impl Downloads {
         self.shown.get()
     }
 
-    /// Tells about changes of the state from now on, though not about
+    /// Notifies about changes to the state from now on, but not to
     /// [`Downloads::progress`].
     pub fn watch(&self) -> Watch {
         self.shown.watch()
     }
 
-    /// How far all of them have come at this moment.
+    /// Returns the current progress of all downloads.
     pub fn progress(&self) -> HashMap<JobId, Progress> {
         let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         progress.clone()
     }
 
-    /// With another folder, what is on its way ends up there, with what has come
-    /// so far. The files that are here stay where they are; see
+    /// If the folder changes, unfinished downloads continue in the new one and
+    /// keep the data received so far. Finished files stay where they are; see
     /// [`Downloads::move_files`].
     pub fn set_settings(&self, settings: DownloadSettings) {
         self.worker.tell(move |hub| hub.set_settings(settings));
     }
 
-    /// Nothing is loaded while this is on, for as long as there is no network
-    /// or nobody is signed in. Turning it off goes on, also if it was not on.
+    /// Stops all downloads while `held` is true. Meant for times without a
+    /// network connection or a signed-in user. Passing false continues them and
+    /// clears [`DownloadsState::stopped`], even if they were not held.
     pub fn hold(&self, held: bool) {
         self.worker.tell(move |hub| hub.hold(held));
     }
 
-    // What is on its way.
+    // Unfinished downloads.
 
-    /// Puts songs at the end of the queue. What is here already or on its way
-    /// is left out; what was paused or has failed goes on where it stands.
+    /// Adds items to the end of the queue. Items that are already downloaded or
+    /// queued are skipped. Paused and failed ones are resumed in their place.
     pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
         self.worker.ask(move |hub| hub.add(items, quality))
     }
@@ -307,64 +310,64 @@ impl Downloads {
         self.worker.tell(|hub| hub.pause(None));
     }
 
-    /// Goes on with what is paused, and tries again what failed.
+    /// Resumes paused downloads and retries failed ones.
     pub fn resume(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.resume(Some(jobs)));
     }
 
-    /// Goes on with everything that is paused.
+    /// Resumes all paused downloads.
     pub fn resume_all(&self) {
         self.worker.tell(|hub| hub.resume(None));
     }
 
-    /// Tries everything again that failed and can end better.
+    /// Retries all failed downloads for which a retry can succeed.
     pub fn retry_all(&self) {
         self.worker.tell(|hub| hub.retry_failed());
     }
 
-    /// Loads this one now. If there is no room for one more, the last one that
-    /// began waits again.
+    /// Starts this download now. If the maximum number is already running, the
+    /// one that is last in the queue goes back to waiting.
     pub fn load_first(&self, job: JobId) {
         self.worker.tell(move |hub| hub.first(job));
     }
 
-    /// Takes them off the list. What has come so far is thrown away a little
-    /// later, or when this is closed.
+    /// Removes downloads from the list. Their partial data is deleted after a
+    /// short delay, or when this is dropped.
     pub fn cancel(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.cancel(jobs));
     }
 
-    /// Takes back a cancellation. Those go on where they were, unless that was
-    /// thrown away by now. Works until the next start.
+    /// Undoes a cancellation. The downloads continue where they stopped, unless
+    /// their partial data has been deleted. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.restore_jobs(&jobs));
     }
 
-    // What is here.
+    // Finished files.
 
-    /// Loads files again, in another quality if one is given. The old file goes
-    /// into the recycle bin once the new one is there.
+    /// Downloads files again, in another quality if one is given. The old file is
+    /// moved to the recycle bin once the new one is complete.
     pub fn redo(&self, files: Vec<DownloadId>, quality: Option<Quality>) -> Answer<Vec<JobId>> {
         self.worker.ask(move |hub| hub.redo(&files, quality))
     }
 
-    /// Loads better files of songs, if there are any. They go into the folder
-    /// like all others. Old ones that are in there go into the recycle bin once
-    /// the new ones are there; those in other places stay.
+    /// Downloads better files of songs, if there are any, into the download
+    /// folder. Old files in that folder are moved to the recycle bin once the new
+    /// ones are complete. Old files in other places are kept.
     pub fn upgrade(&self, songs: Vec<Upgrade>, quality: Quality) -> Answer<Vec<JobId>> {
         self.worker.ask(move |hub| hub.upgrade(songs, quality))
     }
 
-    /// The same for one song while nobody waits for it: it is not on the list,
-    /// and only the log tells if it comes to nothing.
+    /// Like [`Downloads::upgrade`], but for one song in the background: it does
+    /// not appear on the list, and a failure is only logged.
     pub fn upgrade_quietly(&self, song: Upgrade, quality: Quality, loaded: Option<Loaded>) {
         self.worker
             .tell(move |hub| hub.upgrade_quietly(song, quality, loaded));
     }
 
-    /// Takes files off the list. With `recycle` they go into the recycle bin,
-    /// with the lyrics that came with them. Answers with the ones that could not
-    /// go, which are still on the list.
+    /// Removes files from the list. With `recycle`, they are moved to the recycle
+    /// bin together with the lyrics that were saved with them. Returns the files
+    /// that could not be recycled, which stay on the list.
     pub fn remove(
         &self,
         files: Vec<DownloadId>,
@@ -374,27 +377,27 @@ impl Downloads {
             .ask_async(async move |hub| Ok(hub.remove(&files, recycle).await))
     }
 
-    /// Takes back [`Downloads::remove`]. The files come out of the recycle bin.
-    /// Answers with the ones that did not, which are missing then. Works until
-    /// the next start.
+    /// Undoes [`Downloads::remove`] and restores the files from the recycle bin.
+    /// Returns the ones that could not be restored, which are then marked as
+    /// missing. Works until the next start.
     pub fn restore(&self, files: Vec<DownloadId>) -> Answer<Vec<(DownloadId, Error)>> {
         self.worker
             .ask_async(async move |hub| Ok(hub.restore(files).await))
     }
 
-    /// Takes files along into the folder of the settings, with their lyrics and
-    /// with the directories they are in; names that are taken get a number. They
-    /// can be played at any time: what plays goes on, and to another disk they
-    /// are copied before the old ones go.
+    /// Moves files into the folder from the settings, together with their lyrics
+    /// and subdirectories. Names that are taken get a number. The files can be
+    /// played the whole time: current playback continues, and files moved to
+    /// another disk are copied before the originals are deleted.
     ///
-    /// One that cannot go stays where it was, and can be tried again. To take
-    /// everything back, set the old folder and move them once more. After a
-    /// restart in the middle it is paused.
+    /// A file that cannot be moved stays where it was, and moving it can be
+    /// retried. To undo the move, set the old folder and move the files again. A
+    /// move that was interrupted by a restart is paused.
     pub fn move_files(&self, files: Vec<DownloadId>) {
         self.worker.tell(move |hub| hub.move_files(files));
     }
 
-    /// How far that has come at this moment, in bytes.
+    /// Returns the current progress of the move, in bytes.
     pub fn move_progress(&self) -> Progress {
         mover::lock(&self.tally).progress()
     }
@@ -403,18 +406,18 @@ impl Downloads {
         self.worker.tell(|hub| hub.pause_move());
     }
 
-    /// Also when it was stopped by a failure.
+    /// Resumes a move that was paused or stopped by a failure.
     pub fn resume_move(&self) {
         self.worker.tell(|hub| hub.go_on_moving());
     }
 
-    /// What was moved stays there, and the rest where it is. Also for a move
-    /// that is done and needs not be shown any longer.
+    /// Cancels the move. Files that were already moved stay in the new folder, the
+    /// others stay where they are. Also dismisses a finished move.
     pub fn cancel_move(&self) {
         self.worker.tell(|hub| hub.cancel_move());
     }
 
-    /// Looks which files are still there. That also happens at the start.
+    /// Checks which files still exist. This also happens at the start.
     pub fn check_files(&self) {
         self.worker.tell(|hub| hub.spawn(Hub::check_files));
     }
@@ -432,8 +435,8 @@ impl Downloads {
     }
 }
 
-/// What the file of a song is called, from the folder of the downloads on, to
-/// show what the settings mean.
+/// Returns the path of the file of a song relative to the download folder, as a
+/// preview of the naming settings.
 pub fn name_of(
     song: &Song,
     file_name: FileName,
@@ -446,8 +449,8 @@ pub fn name_of(
     naming::numbered(&path, 0, extension)
 }
 
-/// Whether songs can be downloaded into a folder, for when the user chooses
-/// one. It is made if it is not there.
+/// Checks whether songs can be downloaded into a folder that the user is about to
+/// choose. Creates the folder if it does not exist.
 pub fn check_folder(folder: impl Into<PathBuf>) -> impl Future<Output = Result<(), Failure>> {
     let folder = folder.into();
     unblock(move || {

@@ -1,6 +1,6 @@
-//! What the catalogue has under a number, filled in as somebody shows it: the
-//! songs and the episodes seen since the last sign-in. What was seen before that
-//! is on the disk, and the service is only asked for what is not or is old.
+//! Catalog items by id, loaded as they are shown: the songs and episodes seen
+//! since the last sign-in. Items seen earlier are on disk, and the service is
+//! only asked for those that are missing there or outdated.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -13,54 +13,54 @@ use lapis_store::{Cached, Profile, Reply};
 
 use crate::services::{services, trusts_recent};
 
-/// One of them.
+/// A kind of catalog item.
 pub trait Item: Clone + Send + Sync + 'static {
     type Id: Copy + Eq + Hash + Send + 'static;
 
     fn id(&self) -> Self::Id;
-    /// The ones that are gone are left out.
+    /// Requests items. Those that no longer exist are left out of the answer.
     fn ask(backend: &dyn Backend, ids: Vec<Self::Id>) -> Answer<Vec<Self>>;
-    /// The ones that are on the disk.
+    /// Reads the items that are on disk.
     fn kept(profile: &Profile, ids: Vec<Self::Id>) -> Reply<Vec<Cached<Self>>>;
     fn keep(profile: &Profile, items: Vec<Self>) -> Reply<()>;
-    /// For how long the service need not be asked about one that is.
+    /// How long the item can be used before the service is asked again.
     fn lasts(&self) -> Duration;
-    /// Tells others about new ones.
+    /// Passes new items on to other components.
     fn tell(_: &[Arc<Self>], _: &App) {}
 }
 
-/// Rows on their way across the window are not asked for: only what is still
-/// wanted after this long.
+/// Items that are only scrolled past are not requested: they must still be
+/// wanted after this delay.
 const REST: Duration = Duration::from_millis(90);
-/// Questions open at the same time.
+/// Maximum number of parallel requests.
 const AT_ONCE: usize = 3;
-/// What somebody needs is asked for again after these times when there was no
-/// answer. After that only when the network is back, or the user wants it.
+/// Delays before needed items are requested again after a failure. After the
+/// last one, only a restored connection or the user triggers another request.
 const AGAIN: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(5),
     Duration::from_secs(20),
 ];
 
-/// What is known about one.
+/// What is known about an item.
 #[derive(Debug)]
 pub enum Known<T> {
     Here(Arc<T>),
-    /// The catalogue does not have it any more.
+    /// The item is no longer in the catalog.
     Gone,
-    /// The last question about it was not answered.
+    /// The last request for it failed.
     Failed,
 }
 
 pub struct Stock<T: Item> {
     known: HashMap<T::Id, Known<T>>,
     asked: HashSet<T::Id>,
-    /// Of each list on screen, the ones to ask for.
+    /// The items to request for each list on screen.
     on_screen: HashMap<EntityId, Vec<T::Id>>,
-    /// Wanted by somebody who says so only once: kept until they are known.
+    /// Items from callers that ask only once: kept until they are known.
     needed: HashSet<T::Id>,
     waiting: Option<Task<()>>,
-    /// How many questions in a row were not answered.
+    /// Number of consecutive failed requests.
     failures: usize,
     again: Task<()>,
     open: usize,
@@ -80,7 +80,7 @@ impl<T: Item> Stock<T> {
         }
     }
 
-    /// With all there is to know.
+    /// A stock that already has all of its items.
     pub fn given(items: impl IntoIterator<Item = Arc<T>>) -> Self {
         let mut this = Self::new();
         this.keep(items.into_iter().collect());
@@ -98,7 +98,7 @@ impl<T: Item> Stock<T> {
         }
     }
 
-    /// The ones that came along with something else.
+    /// Adds items that came with another answer.
     pub fn add<I>(&mut self, items: I, cx: &mut Context<Self>)
     where
         I: IntoIterator<Item: Into<Arc<T>>>,
@@ -120,15 +120,15 @@ impl<T: Item> Stock<T> {
         self.known.clear();
         self.asked.clear();
         self.on_screen.clear();
-        // Answers that were on their way do not count, so what is needed is
-        // asked for again.
+        // Pending answers are discarded, so needed items have to be requested
+        // again.
         self.wait(cx);
         cx.notify();
     }
 
-    /// What a list has on screen now. Call it as often as they are drawn:
-    /// only the last call of each list counts. The ones not known yet are asked
-    /// for once the list rests, or a few times a second while it moves.
+    /// Sets what a list currently has on screen. Call it on every draw: only the
+    /// last call of each list counts. Missing items are requested once the list
+    /// stops moving, or a few times a second while it moves.
     pub fn want_on_screen(
         &mut self,
         list: EntityId,
@@ -139,8 +139,8 @@ impl<T: Item> Stock<T> {
         self.wait(cx);
     }
 
-    /// For somebody who shows them and says so only once. They are not forgotten
-    /// until they are known.
+    /// For callers that show the items but ask only once. The items are
+    /// remembered until they are known.
     pub fn want(&mut self, ids: impl Iterator<Item = T::Id>, cx: &mut Context<Self>) {
         self.need(ids);
         self.wait(cx);
@@ -160,7 +160,7 @@ impl<T: Item> Stock<T> {
         self.needed.extend(ids.filter(is_open));
     }
 
-    /// Asks again for what could not be had.
+    /// Retries the items that failed to load.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         self.known
             .retain(|_, known| !matches!(known, Known::Failed));
@@ -192,7 +192,7 @@ impl<T: Item> Stock<T> {
         }
     }
 
-    /// What to ask for now.
+    /// The items to request now.
     fn next(&mut self) -> Vec<T::Id> {
         let shown = std::mem::take(&mut self.on_screen);
         let shown = shown.into_values().flatten();
@@ -201,9 +201,9 @@ impl<T: Item> Stock<T> {
         ids.into_iter().collect()
     }
 
-    /// Asks for what is not on screen: for a list that needs all of its own.
-    /// Ones that are known are asked for again if they are old. The question
-    /// goes on when the task is dropped.
+    /// Requests items that are not on screen, for a list that needs all of its
+    /// items. Known ones are requested again if they are outdated. The request
+    /// continues when the task is dropped.
     pub fn fetch(&mut self, mut ids: Vec<T::Id>, cx: &mut Context<Self>) -> Task<()> {
         ids.retain(|id| !self.asked.contains(id));
         self.request(ids, false, cx)
@@ -213,7 +213,7 @@ impl<T: Item> Stock<T> {
         !self.asked.is_empty()
     }
 
-    /// Whether it is neither known nor on its way.
+    /// Whether the item is neither known nor being requested.
     pub fn is_missing(&self, id: T::Id) -> bool {
         !self.known.contains_key(&id) && !self.asked.contains(&id)
     }
@@ -221,13 +221,13 @@ impl<T: Item> Stock<T> {
     fn request(&mut self, ids: Vec<T::Id>, on_screen: bool, cx: &mut Context<Self>) -> Task<()> {
         self.asked.extend(&ids);
         let era = services(cx).era();
-        // Somebody else may be signed in when the answer is there.
+        // Another account may be signed in by the time the answer arrives.
         let profile = services(cx).engine.profile();
         let kept = T::kept(&profile, ids.clone());
         let (done, finished) = async_channel::bounded::<()>(1);
         cx.spawn(async move |this, cx| {
             let kept = kept.await.unwrap_or_else(|error| {
-                log::warn!("what is known already cannot be read: {error}");
+                log::warn!("failed to read cached items: {error}");
                 Vec::new()
             });
             let asked = this.update(cx, |this, cx| {
@@ -259,13 +259,13 @@ impl<T: Item> Stock<T> {
         })
         .detach();
         cx.background_spawn(async move {
-            // Never sent anything: it only ends.
+            // Nothing is ever sent; this returns once the channel is closed.
             let _ = finished.recv().await;
         })
     }
 
-    /// Takes over what was on the disk. Gives what the service has to be asked
-    /// about all the same.
+    /// Adds the items that were on disk. Returns the ones that still have to be
+    /// requested from the service.
     fn recall(
         &mut self,
         mut ids: Vec<T::Id>,
@@ -299,7 +299,7 @@ impl<T: Item> Stock<T> {
         cx: &mut Context<Self>,
     ) {
         if let Ok(items) = &answer {
-            // It is written whether or not anybody waits.
+            // The write completes even if the reply is dropped.
             drop(T::keep(profile, items.clone()));
         }
         let answer = answer.map(shared);
@@ -312,8 +312,8 @@ impl<T: Item> Stock<T> {
         cx.notify();
     }
 
-    /// Takes over an answer. Without one it says when to ask again, if anybody
-    /// needs one of them.
+    /// Applies an answer. After a failure, returns when to ask again if any of
+    /// the items is needed.
     fn settle(&mut self, ids: &[T::Id], answer: Result<Vec<Arc<T>>>) -> Option<Duration> {
         let is_answered = answer.is_ok();
         self.keep(answer.unwrap_or_default());
@@ -352,7 +352,7 @@ impl<T: Item> Stock<T> {
             .retain(|id, known| !matches!(known, Known::Failed) || !needed.contains(id));
     }
 
-    /// One of them, asked for if need be.
+    /// Returns an item, requesting it if necessary.
     pub fn load(&mut self, id: T::Id, cx: &mut Context<Self>) -> Task<Option<Arc<T>>> {
         if let Some(item) = self.item(id) {
             return Task::ready(Some(item.clone()));
@@ -386,7 +386,7 @@ mod tests {
 
     use super::*;
 
-    /// What is asked for now, in order.
+    /// The items to request now, in order.
     fn asked(songs: &mut Stock<Song>) -> Vec<SongId> {
         let mut ids = songs.next();
         songs.asked.extend(&ids);
@@ -404,7 +404,7 @@ mod tests {
         songs.need(ids(0..0));
         songs.show(list(1), ids(2..4));
         songs.show(list(2), ids(4..6));
-        // This one was scrolled since.
+        // This list was scrolled in the meantime.
         songs.show(list(1), ids(3..4));
         assert_eq!(asked(&mut songs), [0, 1, 3, 4, 5].map(SongId));
         assert_eq!(asked(&mut songs), []);
@@ -455,9 +455,9 @@ mod window_tests {
             songs.read(cx).item(other).is_some()
         });
         assert!(songs.read_with(cx, |songs, _| is_kept(songs)));
-        // It is on the disk now, too.
+        // The other one is on disk now, too.
         let both = futures_lite::future::block_on(profile.cached_songs(vec![here, other]));
-        assert_eq!(both.expect("the disk works").len(), 2);
+        assert_eq!(both.expect("the store should be readable").len(), 2);
 
         songs.update(cx, |songs, cx| {
             songs.known.clear();

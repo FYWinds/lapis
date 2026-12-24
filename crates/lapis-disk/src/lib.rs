@@ -1,14 +1,14 @@
-//! What every part of lapis that keeps files needs, and nothing else.
+//! Basics for all parts of lapis that store files.
 //!
-//! - [`replace`] writes a file so that it is never seen half done.
-//! - [`protect`] and [`unprotect`] encrypt for the current Windows user;
-//!   [`read_protected`] and [`write_protected`] do it for whole files.
-//! - [`backup_path`] and [`put_aside`] are for files that cannot be understood.
-//! - [`lock`] makes sure that only one process works with a directory.
-//! - [`Signal`] tells others that something has changed.
+//! - [`replace`] writes a file atomically.
+//! - [`protect`] and [`unprotect`] encrypt data for the current Windows user;
+//!   [`read_protected`] and [`write_protected`] do the same for whole files.
+//! - [`backup_path`] and [`put_aside`] keep files that cannot be parsed.
+//! - [`lock`] ensures that only one process uses a directory.
+//! - [`Signal`] notifies others about changes.
 //!
-//! Except for [`Watch::changed`], everything here makes the caller wait for the
-//! disk.
+//! Except for [`Watch::changed`], everything here accesses the disk and blocks
+//! the caller.
 
 mod instance;
 mod protection;

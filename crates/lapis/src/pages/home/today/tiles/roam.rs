@@ -1,4 +1,4 @@
-//! The tile that roams.
+//! The Roam tile.
 
 use std::rc::Rc;
 
@@ -79,7 +79,8 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     )
     .disabled(waits)
     .on_click(|_, _, cx| services(cx).engine.player().next());
-    // Until it roams there is only play; these keep their places.
+    // Only the play button is visible until Roam starts, but the others keep
+    // their space.
     let when_on = |button: AnyElement| div().when(!is_on, |it| it.invisible()).child(button);
     let artwork = (song.album.artwork.clone(), artwork::seed(&song.album));
     let play = Play::Roam;

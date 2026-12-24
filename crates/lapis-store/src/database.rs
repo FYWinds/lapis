@@ -1,4 +1,4 @@
-//! One SQLite file for whoever needs one, and one thread that works with it.
+//! An SQLite file that can be shared, and the thread that accesses it.
 
 use std::{
     fs, io,
@@ -21,40 +21,40 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 
-/// The tables of one part of the program. Several parts share a file by being
-/// given to [`Database::open`] together; their tables must have different
+/// The tables of one part of the program. Several parts can share a file if they
+/// are passed to [`Database::open`] together. Their tables must have different
 /// names.
 #[derive(Debug, Clone, Copy)]
 pub struct Schema {
-    /// Its versions are counted under this name.
+    /// The version of the tables is stored under this name.
     pub name: &'static str,
-    /// What leads from each version to the next, beginning with an empty file.
-    /// Steps that were released stay as they are; changes are new steps.
+    /// The migrations from each version to the next, starting with an empty
+    /// file. Released steps must not be changed. Add a new step instead.
     pub steps: &'static [Step],
 }
 
 pub type Step = fn(&Transaction<'_>) -> rusqlite::Result<()>;
 
-/// How the file was found.
+/// The state of the file when it was opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
     AsLeft,
-    /// It was damaged. A new one was started; the old one is here.
+    /// The file was damaged and has been replaced. The old one is at this path.
     Replaced(PathBuf),
-    /// It cannot be used, for example because a newer version of the program
-    /// has changed it. It was not touched. Everything works, but is forgotten
-    /// at the end.
+    /// The file cannot be used, for example because a newer version of the
+    /// program has changed it. It was not modified. Everything works, but no
+    /// data is saved.
     InMemory(Arc<str>),
 }
 
-/// Work is done in the order it is handed in, on a thread of its own, so none
-/// of it should take long: what is large goes in small parts. Clones share the
-/// file; the last one to be dropped waits until everything is done.
+/// Jobs run in the order they are submitted, on a separate thread. None of them
+/// should take long, so split large ones into small parts. Clones share the
+/// file. Dropping the last one waits until all jobs are done.
 #[derive(Clone)]
 pub struct Database(Arc<Inner>);
 
 struct Inner {
-    /// Taken when dropped.
+    /// Only `None` while this is being dropped.
     jobs: Option<mpsc::Sender<Job>>,
     thread: Option<JoinHandle<()>>,
     status: Arc<Status>,
@@ -73,11 +73,11 @@ impl Status {
     }
 }
 
-/// What to do with a file that is damaged.
+/// What to do with a damaged file.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Damaged {
     Keep,
-    /// There is nothing in it that cannot be had again.
+    /// All data in it can be loaded again.
     Delete,
 }
 
@@ -85,13 +85,13 @@ enum Damaged {
 type Job = Box<dyn FnOnce(&mut Connection) -> bool + Send>;
 
 impl Database {
-    /// Does not wait until the file is open. If its tables are of an older
-    /// version they are brought up to date, all of them or none.
+    /// Does not wait until the file is open. Tables of an older version are
+    /// upgraded, either all of them or none.
     pub fn open(path: impl Into<PathBuf>, schemas: impl Into<Vec<Schema>>) -> Self {
         Self::start(path.into(), schemas.into(), Damaged::Keep)
     }
 
-    /// For what can be had again: a damaged file is not kept.
+    /// For data that can be loaded again: a damaged file is deleted.
     pub(crate) fn open_cache(path: PathBuf, schema: Schema) -> Self {
         Self::start(path, vec![schema], Damaged::Delete)
     }
@@ -114,7 +114,7 @@ impl Database {
                 let status = status.clone();
                 move || work(&place, &queue, &status)
             })
-            .expect("a thread");
+            .expect("cannot start the database thread");
         Self(Arc::new(Inner {
             jobs: Some(jobs),
             thread: Some(thread),
@@ -122,7 +122,8 @@ impl Database {
         }))
     }
 
-    /// How the file was found, or what became of it since.
+    /// Returns the state of the file, including any damage found since it was
+    /// opened.
     pub fn opened(&self) -> Reply<Opened> {
         let status = self.0.status.clone();
         self.run(move |_| {
@@ -131,18 +132,18 @@ impl Database {
         })
     }
 
-    /// How many times the file turned out to be damaged at work and an empty one
-    /// took its place. Whoever has a copy of what should be in it can write that
-    /// again: what is handed in after this number was seen goes into the file it
-    /// counts, or a later one. A file that was damaged from the start does not
-    /// count.
+    /// Returns how many times the file was found damaged while in use and was
+    /// replaced with an empty one. A caller that has a copy of the data can then
+    /// write it again: jobs submitted after reading this number run on the file
+    /// it counts, or on a later one. A file that was already damaged when it was
+    /// opened does not count.
     pub fn generation(&self) -> u64 {
         self.0.status.generation.load(Ordering::Acquire)
     }
 
-    /// Waits until [`Self::generation`] is more than `after`. False if that will
-    /// not happen any more, because the last [`Database`] is gone. Does not hold
-    /// on to one itself.
+    /// Waits until [`Self::generation`] is greater than `after`. Returns false if
+    /// that can no longer happen because the last [`Database`] was dropped. Does
+    /// not keep the database alive.
     pub fn replaced(&self, after: u64) -> impl Future<Output = bool> + Send + use<> {
         let status = Arc::downgrade(&self.0.status);
         let mut watch = self.0.status.replaced.watch();
@@ -160,8 +161,7 @@ impl Database {
         }
     }
 
-    /// Does something with the file. It happens whether or not anybody waits
-    /// for the reply.
+    /// Runs a job on the file. It runs even if the reply is dropped.
     pub fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
@@ -171,23 +171,24 @@ impl Database {
             let result = work(connection);
             let damaged = result.as_ref().is_err_and(is_damage);
             let _ = sender.send(result.map_err(|error| {
-                log::warn!("the database: {error}");
+                log::warn!("database error: {error}");
                 failure(error.to_string())
             }));
             damaged
         });
         if let Some(jobs) = &self.0.jobs {
-            // If the thread is gone, so is the sender of the reply.
+            // If the thread is gone, the sender of the reply was dropped too.
             let _ = jobs.send(job);
         }
         Reply(Waiting::For(receiver))
     }
 
-    /// Everything handed in before is done and in the file.
+    /// Completes when all previously submitted jobs are done and in the file.
     pub fn flush(&self) -> Reply<()> {
         self.run(|connection| {
-            // The main file may be behind; that is made up for when it is
-            // opened. This is about the system losing power.
+            // The main file may be behind the write-ahead log, which SQLite
+            // applies when it opens the file. The checkpoint protects against a
+            // power failure.
             connection.query_row("PRAGMA wal_checkpoint(FULL)", [], |_| Ok(()))
         })
     }
@@ -202,19 +203,18 @@ impl Drop for Inner {
     }
 }
 
-/// What became of something the database was asked to do. Can be awaited on any
-/// executor, and just as well be dropped. Fails with
+/// The result of a job. Can be awaited on any executor, or dropped. Fails with
 /// [`Storage`](ErrorKind::Storage).
 pub struct Reply<T>(Waiting<T>);
 
 enum Waiting<T> {
     For(oneshot::Receiver<Result<T>>),
-    /// More than one thing.
+    /// The combined result of several jobs.
     Several(Pin<Box<dyn Future<Output = Result<T>> + Send>>),
 }
 
 impl<T> Reply<T> {
-    /// Whatever has to be done in any case must be handed in already.
+    /// Jobs that have to run in any case must already be submitted.
     pub(crate) fn several(replies: impl Future<Output = Result<T>> + Send + 'static) -> Self {
         Self(Waiting::Several(Box::pin(replies)))
     }
@@ -242,7 +242,7 @@ fn work(place: &Place, jobs: &mpsc::Receiver<Job>, status: &Status) {
     status.set(opened);
     for job in jobs {
         if job(&mut connection) && connection.path().is_some_and(|path| !path.is_empty()) {
-            // Windows does not move a file that is open.
+            // Windows cannot rename a file that is open.
             drop(connection);
             let (next, opened) = place.start_over();
             connection = next;
@@ -253,7 +253,7 @@ fn work(place: &Place, jobs: &mpsc::Receiver<Job>, status: &Status) {
     }
 }
 
-/// Where a database is and what should be in it.
+/// The location of a database and the tables it should have.
 struct Place {
     path: PathBuf,
     schemas: Vec<Schema>,
@@ -275,32 +275,32 @@ impl Place {
             Err(error) => return self.in_memory(error.to_string()),
         };
         if self.damaged == Damaged::Delete {
-            log::warn!("the cache is damaged and starts again");
+            log::warn!("the cache is damaged and will be recreated");
             for file in PARTS.map(|part| beside(&backup, part)) {
                 let _ = fs::remove_file(file);
             }
         } else {
-            log::warn!("the database is damaged; the file is kept beside a new one");
+            log::warn!("the database is damaged; it was renamed and a new one is created");
         }
         match connect(&self.path, &self.schemas) {
             Ok(connection) => (connection, Opened::Replaced(backup)),
-            Err(Trouble::Damaged) => self.in_memory("damaged again".into()),
+            Err(Trouble::Damaged) => self.in_memory("the new file is damaged as well".into()),
             Err(Trouble::Other(why)) => self.in_memory(why),
         }
     }
 
     fn in_memory(&self, why: String) -> (Connection, Opened) {
-        log::error!("nothing will be kept, the database cannot be used: {why}");
+        log::error!("the database cannot be used, so nothing will be saved: {why}");
         let connection = connect(Path::new(":memory:"), &self.schemas);
         let Ok(connection) = connection else {
-            panic!("the tables cannot be made");
+            panic!("cannot create the tables in memory");
         };
         (connection, Opened::InMemory(why.into()))
     }
 }
 
-/// What SQLite adds to the name for each of its files. The main one goes last: a
-/// log without it would be taken for the one of the file that follows.
+/// The suffixes of the files that SQLite creates. The main file is last, because
+/// SQLite would apply a leftover log to the next file with the same name.
 const PARTS: [&str; 3] = ["-wal", "-shm", ""];
 
 fn beside(path: &Path, part: &str) -> PathBuf {
@@ -344,19 +344,19 @@ fn is_damage(error: &rusqlite::Error) -> bool {
 
 fn connect(path: &Path, schemas: &[Schema]) -> std::result::Result<Connection, Trouble> {
     if let Some(dir) = path.parent() {
-        // If this fails, so does the next step, and that says more.
+        // If this fails, so does the next step, with a better error message.
         let _ = fs::create_dir_all(dir);
     }
     let mut connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
-    // One that reads first and then wants to write fails at once when somebody
-    // else is writing. This way it waits.
+    // By default, a transaction that reads first and then writes fails
+    // immediately if another connection is writing. This way it waits.
     connection.set_transaction_behavior(TransactionBehavior::Immediate);
-    // Only works before there is anything in the file, the journal mode
-    // included.
+    // Only works while the file is empty, so it has to come before the journal
+    // mode.
     connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
-    // With a write-ahead log a small change is one small write, without waiting
-    // for the disk. Losing power can cost the last changes, but not more.
+    // With a write-ahead log, a small change is one small write that does not
+    // wait for the disk. A power failure can only lose the most recent changes.
     connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     connection.pragma_update(None, "synchronous", "NORMAL")?;
     upgrade(&mut connection, schemas)?;
@@ -383,7 +383,7 @@ fn upgrade(connection: &mut Connection, schemas: &[Schema]) -> std::result::Resu
         let Some(steps) = schema.steps.get(version..) else {
             let name = schema.name;
             return Err(Trouble::Other(format!(
-                "\"{name}\" has version {version}, which is newer than this program"
+                "\"{name}\" has version {version}, which is newer than this program supports"
             )));
         };
         for step in steps {
@@ -466,7 +466,7 @@ mod tests {
 
         let older = Database::open(&path, [schema(&[FIRST])]);
         assert!(matches!(block_on(older.opened()), Ok(Opened::InMemory(_))));
-        // It works all the same.
+        // It still works in memory.
         insert(&older, 5).unwrap();
         assert_eq!(sum(&older, SUM), Ok(Some(5)));
         drop(older);
@@ -481,7 +481,7 @@ mod tests {
         fs::write(&path, garbage).unwrap();
         let database = Database::open(&path, [schema(&[FIRST])]);
         let Ok(Opened::Replaced(backup)) = block_on(database.opened()) else {
-            panic!("it was taken for a database");
+            panic!("the garbage was accepted as a database");
         };
         assert_eq!(fs::read(backup).unwrap(), garbage);
         insert(&database, 3).unwrap();
@@ -500,7 +500,7 @@ mod tests {
             drop(database.run(move |file| file.execute("INSERT INTO a VALUES (?)", [x])));
         }
         drop(database);
-        // The beginning, with the list of the tables, stays.
+        // The beginning, which contains the list of tables, stays intact.
         let mut bytes = fs::read(&path).unwrap();
         let from = bytes.len() / 2;
         bytes[from..].fill(0xff);

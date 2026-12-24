@@ -6,13 +6,13 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_
 
 static META: ComponentMeta = component_meta!("Checkbox");
 
-/// Group the box's hover fill follows, so the label hovers it too.
+/// Hover group of the box and its label, so hovering either highlights the box.
 const GROUP: &str = "lapis-checkbox";
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 
-/// A box that is ticked or not, with an optional label that toggles it too.
-/// The owner holds the value and passes it back in.
+/// A checkbox with an optional label that toggles it too. The owner holds the
+/// value and passes it back in.
 #[derive(IntoElement)]
 pub struct Checkbox {
     id: ElementId,
@@ -38,8 +38,8 @@ impl Checkbox {
         }
     }
 
-    /// Shows a dash instead of the tick: some of what the box stands for is
-    /// chosen. Activating it checks it.
+    /// Shows a dash instead of the tick, for when only some of the items the
+    /// box represents are selected. Clicking it checks the box.
     pub fn indeterminate(mut self, indeterminate: bool) -> Self {
         self.indeterminate = indeterminate;
         self
@@ -55,7 +55,7 @@ impl Checkbox {
         self
     }
 
-    /// Called with the value the box should take next.
+    /// Called with the new value when the user toggles the box.
     pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Box::new(handler));
         self
@@ -109,11 +109,11 @@ impl RenderOnce for Checkbox {
                 indicator.group_hover(GROUP, move |style| style.border_color(lit))
             })
             .children(ring.map(|ring| {
-                // Around the border, which what is inside does not reach.
+                // `inset` is measured from inside the border.
                 ring.inset(px(-4.5))
             }))
             .child(
-                // Laid over the border, so a checked box is one solid square.
+                // Covers the border, so a checked box is one solid square.
                 div()
                     .absolute()
                     .top(px(-1.5))

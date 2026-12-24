@@ -1,4 +1,4 @@
-//! Text as Windows and old files have it.
+//! Text encodings used by Windows and old files.
 
 use windows_sys::Win32::Globalization::{
     GetACP, IsDBCSLeadByteEx, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
@@ -6,7 +6,7 @@ use windows_sys::Win32::Globalization::{
 
 const UTF_8: u32 = 65001;
 
-/// Text from a file that does not say how it is encoded.
+/// Decodes text from a file of unknown encoding.
 pub fn decode(bytes: &[u8]) -> String {
     let utf16 = |bytes: &[u8], unit: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes.as_chunks().0.iter().map(|pair| unit(*pair)).collect();
@@ -30,8 +30,8 @@ fn decode_unmarked(bytes: &[u8], code_page: u32) -> String {
         .unwrap_or_else(|| latin1(bytes))
 }
 
-/// Tags of a fixed length are cut anywhere, and one wrong byte says nothing
-/// about the rest. With more of them, it is some other encoding.
+/// Fixed-length tags can be cut in the middle of a character, and one invalid
+/// byte says nothing about the rest. With many of them, the encoding is wrong.
 fn is_mostly_right(right: usize, wrong: usize) -> bool {
     right > 0 && right >= wrong * 10
 }
@@ -62,7 +62,7 @@ fn damaged_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
             continue;
         }
         let pair = after.first().and_then(|second| {
-            // SAFETY: only looks into a table.
+            // SAFETY: the function only looks up a table.
             let leads = unsafe { IsDBCSLeadByteEx(code_page, *first) } != 0;
             from_code_page(&[*first, *second], code_page).filter(|_| leads)
         });
@@ -78,8 +78,8 @@ fn damaged_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     is_mostly_right(right, wrong).then_some(text)
 }
 
-/// Old programs wrote whatever the computer used and called it Latin-1.
-/// `text` was read as that.
+/// Repairs `text` that was decoded as Latin-1. Old programs wrote tags in the
+/// code page of the system and marked them as Latin-1.
 pub fn mend(text: &str) -> String {
     mend_from(text, code_page())
 }
@@ -92,8 +92,8 @@ fn mend_from(text: &str, code_page: u32) -> String {
     let Some(bytes) = bytes else {
         return text.into();
     };
-    // Accents stand alone between plain letters; the characters that code pages
-    // of more than one byte were made for do not.
+    // Accented letters appear alone between ASCII letters. Characters of
+    // multi-byte code pages never do.
     let mut foreign = bytes.split(u8::is_ascii).filter(|run| !run.is_empty());
     if foreign.all(|run| run.len() == 1) {
         return text.into();
@@ -106,7 +106,7 @@ fn latin1(bytes: &[u8]) -> String {
 }
 
 fn code_page() -> u32 {
-    // SAFETY: takes nothing and only reads a setting.
+    // SAFETY: the function has no parameters and only reads a setting.
     unsafe { GetACP() }
 }
 
@@ -116,8 +116,8 @@ fn from_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     }
     let length = i32::try_from(bytes.len()).ok()?;
     let mut wide = vec![0_u16; bytes.len()];
-    // SAFETY: both lengths are those of the buffers, and there is never more
-    // than one unit for a byte.
+    // SAFETY: both lengths match the buffers, and a byte never decodes to more
+    // than one UTF-16 unit.
     let count = unsafe {
         MultiByteToWideChar(
             code_page,
@@ -132,7 +132,7 @@ fn from_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     String::from_utf16(&wide[..count]).ok()
 }
 
-/// The same for texts that differ only in case.
+/// Folds the case, for comparisons that ignore it.
 pub fn fold(text: &str) -> String {
     text.to_lowercase()
 }
@@ -146,7 +146,7 @@ mod tests {
     use super::*;
 
     const GBK: u32 = 936;
-    /// "test" in Chinese, as a Chinese Windows writes it.
+    /// "测试" (test) in GBK, as written by a Chinese Windows.
     const TEST: [u8; 4] = [0xB2, 0xE2, 0xCA, 0xD4];
 
     #[test]
@@ -166,14 +166,14 @@ mod tests {
 
     #[test]
     fn a_wrong_byte_does_not_spoil_the_rest() {
-        // Cut in the middle of the last one, as old tags are.
+        // Cut in the middle of the last character, as in old tags.
         let cut = [&TEST[..], &[0xB2]].concat();
         assert_eq!(decode_unmarked(&cut, GBK), "测试");
         assert_eq!(decode_unmarked(&"测试".as_bytes()[..5], GBK), "测");
         let long = [&TEST.repeat(5)[..], b"\xFF\n", &TEST].concat();
         let text = format!("{}\u{FFFD}\n测试", "测试".repeat(5));
         assert_eq!(decode_unmarked(&long, GBK), text);
-        // This is no Chinese at all.
+        // Not Chinese text.
         assert_eq!(decode_unmarked(b"caf\xE9, \xFCber", GBK), "café, über");
     }
 }

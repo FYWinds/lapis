@@ -1,5 +1,5 @@
-//! A large box over the whole application, which is blurred behind it: for
-//! something one goes to and comes back from, such as signing in.
+//! A large box over the whole application, which is blurred behind it. For
+//! temporary views such as signing in.
 
 use std::rc::Rc;
 
@@ -16,12 +16,12 @@ type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 static META: ComponentMeta = component_meta!("Overlay");
 
-/// What the box leaves of the window at least, on both sides together.
+/// Minimum space around the box (horizontal, vertical), both sides together.
 const AROUND: (f32, f32) = (96., 112.);
 
-/// The owner holds whether it is open and closes it from `on_close`. The
-/// content fills the box; what may not fit into a low window has to scroll by
-/// itself.
+/// The owner keeps the open state and closes the overlay in `on_close`. The
+/// content fills the box, and has to scroll by itself if it may not fit into a
+/// low window.
 #[derive(IntoElement)]
 pub struct Overlay {
     id: ElementId,
@@ -35,7 +35,7 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// `label` is what it is called for those who cannot see it.
+    /// `label` is the name announced by screen readers.
     #[track_caller]
     pub fn new(id: impl Into<ElementId>, open: bool, label: impl Into<SharedString>) -> Self {
         Self {
@@ -50,13 +50,13 @@ impl Overlay {
         }
     }
 
-    /// The box is this large wherever the window has the room.
+    /// Size of the box; it gets smaller if the window has not enough room.
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.size = gpui::size(px(width), px(height));
         self
     }
 
-    /// What is in it. Only made while there is something of it to see.
+    /// The content of the box. Only built while the overlay is visible.
     pub fn content<E: IntoElement>(
         mut self,
         content: impl FnOnce(&mut Window, &mut App) -> E + 'static,
@@ -67,14 +67,14 @@ impl Overlay {
         self
     }
 
-    /// Called when it asks to close: Esc, or a press outside of the box.
+    /// Called when the user presses Esc or clicks outside the box.
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(handler));
         self
     }
 
-    /// For something inside that Esc ends first. If this returns `true`, it
-    /// did, and the overlay stays.
+    /// Lets something inside handle Esc first. If the handler returns `true`,
+    /// the overlay stays open.
     pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
         self.on_escape = Some(Rc::new(handler));
         self
@@ -86,7 +86,7 @@ impl RenderOnce for Overlay {
         let open = self.open;
         let focus = hold_focus(&self.id, open, None, window, cx);
         let shown = shown(&self.id, open, motion::enter(), window, cx);
-        // Out of the flow, so that it takes no room while it is closed.
+        // Absolute, so that it takes up no space while it is closed.
         let mut root = div().id(self.id.clone()).absolute();
         if let Some(Shown { opacity, grown }) = shown {
             let content = self.content.map(|content| content(window, cx));
@@ -108,7 +108,7 @@ impl RenderOnce for Overlay {
                 .id("behind")
                 .absolute()
                 .inset_0()
-                // Nothing under it takes the pointer, scrolling included.
+                // Blocks the pointer for everything below, including scrolling.
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     if let Some(close) = &press_close {
@@ -119,7 +119,7 @@ impl RenderOnce for Overlay {
 
             let panel = div()
                 .id("box")
-                // Presses on it stay off what is behind.
+                // Keeps presses on the box from reaching `behind`.
                 .occlude()
                 .relative()
                 .w(self.size.width.min(viewport.width - px(AROUND.0)))
@@ -146,7 +146,7 @@ impl RenderOnce for Overlay {
                     .translate(point(px(0.), px(14. * (1. - grown)))),
             );
 
-            // Above what is behind, so the window can still be moved and closed.
+            // Above `behind`, so the window can still be moved and closed.
             let title_bar = window_controls::title_bar_overlay(window, cx);
             let parts = [
                 Some(behind.into_any_element()),
@@ -168,7 +168,7 @@ impl RenderOnce for Overlay {
                             close(window, cx);
                         }
                     })
-                    // Nothing in it is there for Enter to agree to.
+                    // Enter has nothing to confirm here.
                     .on_ok(|_, _, cx| {
                         cx.propagate();
                         false

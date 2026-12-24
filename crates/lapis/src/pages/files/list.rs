@@ -1,4 +1,4 @@
-//! What the lists of files have in common.
+//! Columns and options shared by the file lists.
 
 use std::rc::Rc;
 
@@ -11,17 +11,17 @@ use crate::song_list::{BatchAct, Columns, ListSpec, TakingOut, TakingOutRun};
 use crate::text::{common, files_local};
 use crate::things::song_actions::Pick;
 
-/// Rows drawn while nothing is known.
+/// Number of placeholder rows shown while a list is loading.
 const PENDING: usize = 12;
-/// From this width of the list on it says how large they are.
+/// Minimum list width for the size column.
 const SIZE: f32 = 720.;
 
-/// Where the files are, as far as that changes the columns.
+/// How the columns differ depending on where the files are stored.
 #[derive(Clone, Copy)]
 pub struct Shape {
-    /// From this width of the list on it says when they came there.
+    /// Minimum list width for the date column.
     added: f32,
-    /// What that is called.
+    /// The label of the date column.
     time: fn() -> &'static str,
 }
 
@@ -58,7 +58,7 @@ impl Shape {
         (TrackColumn::Added, (self.time)().into())
     }
 
-    /// Bars where the rows will be.
+    /// Placeholder rows for a list that is still loading.
     pub fn pending(self, scroll: &PageScroll) -> AnyElement {
         let columns = self.columns();
         TrackTable::new("pending", PENDING, scroll, |index, _, _| {
@@ -70,7 +70,7 @@ impl Shape {
     }
 }
 
-/// What a list of songs of the library can do.
+/// The list options for songs in the library.
 pub fn library(source: Source) -> ListSpec {
     let mut spec = ListSpec::new(source.clone());
     spec.columns = LIBRARY.columns();

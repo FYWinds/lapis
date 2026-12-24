@@ -6,28 +6,28 @@ use serde_json::Value;
 use super::Profile;
 use crate::Reply;
 
-/// How an account has arranged the sidebar and the home pages. Not among the
-/// settings, because it names playlists.
+/// How an account has arranged the sidebar and the home pages. Not part of the
+/// settings, because it refers to playlists.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
     #[serde(deserialize_with = "known")]
     pub pins: Vec<Pin>,
-    /// The order of the playlists in the sidebar, as far as the user has moved
-    /// them. Others come after these.
+    /// The order of the playlists that the user has moved in the sidebar. All
+    /// others come after them.
     #[serde(deserialize_with = "known")]
     pub playlists: Vec<PlaylistId>,
     #[serde(deserialize_with = "known")]
     pub folded: Vec<SidebarSection>,
-    /// Of the home page with shelves, all of them from top to bottom.
+    /// All shelves of the home page with shelves, from top to bottom.
     #[serde(deserialize_with = "shelves")]
     pub shelves: Vec<ShelfPlace>,
-    /// Of the home page about today: two large, three wide and two small ones.
+    /// Tiles of the "today" home page: two large, three wide and two small ones.
     #[serde(deserialize_with = "tiles")]
     pub tiles: [HomeTile; 7],
 }
 
-/// Something the sidebar leads to.
+/// An item in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pin {
@@ -65,7 +65,7 @@ pub struct ShelfPlace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HomeShelf {
-    /// What to go on with.
+    /// Things to continue listening to.
     Resume,
     Playlists,
     SimilarSongs,
@@ -83,7 +83,7 @@ pub enum HomeTile {
     Roam,
     Resume,
     NewReleases,
-    /// The first of the charts.
+    /// The first chart.
     TopChart,
     Podcasts,
     /// The last seven days.
@@ -136,7 +136,7 @@ impl Default for Layout {
     }
 }
 
-/// A shelf that is not in the list yet comes after the others.
+/// Adds all shelves that are not in the list yet after the others.
 fn all_shelves(mut places: Vec<ShelfPlace>) -> Vec<ShelfPlace> {
     for shelf in HomeShelf::ALL {
         if places.iter().all(|place| place.shelf != shelf) {
@@ -146,7 +146,7 @@ fn all_shelves(mut places: Vec<ShelfPlace>) -> Vec<ShelfPlace> {
     places
 }
 
-/// Leaves out what this version does not know.
+/// Skips values that this version does not know.
 fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
     let values = Vec::<Value>::deserialize(from)?;
     Ok(values
@@ -159,7 +159,7 @@ fn shelves<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<ShelfPlace>, D::Err
     known(from).map(all_shelves)
 }
 
-/// The place of an unknown tile gets the one that is there by default.
+/// An unknown tile is replaced with the default tile for its position.
 fn tiles<'de, D: Deserializer<'de>>(from: D) -> Result<[HomeTile; 7], D::Error> {
     let mut tiles = TILES;
     let values = Vec::<Value>::deserialize(from)?;
@@ -184,7 +184,7 @@ impl Profile {
     }
 
     pub fn save_layout(&self, layout: &Layout) -> Reply<()> {
-        let data = serde_json::to_string(layout).expect("a layout has nothing that is not JSON");
+        let data = serde_json::to_string(layout).expect("a layout can always be serialized");
         self.run(move |file, owner| {
             file.execute(
                 "REPLACE INTO layouts VALUES (?, ?)",

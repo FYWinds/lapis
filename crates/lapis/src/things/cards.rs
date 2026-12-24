@@ -1,5 +1,5 @@
-//! Cards of what the service has, with everything one can do to them. A page
-//! says which one, and how wide; the rest is the same on all pages.
+//! Cards for playlists, albums, artists and other items, with all their actions.
+//! A page only chooses the item and the width; the rest is the same everywhere.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use crate::things::episodes::Group;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::things::{episodes, song_marks};
 
-/// A card of anything: it opens it, plays it, and has its menu.
+/// A card for any item, with its open, play and menu actions.
 pub fn of(
     thing: Thing,
     shape: CardShape,
@@ -44,7 +44,7 @@ pub fn of(
     card.menu(move |_, cx| things::menu(&thing, cx))
 }
 
-/// The picture of anything.
+/// The cover of any item.
 pub fn art(thing: &Thing, side: Pixels, window: &mut Window, cx: &mut App) -> CoverArt {
     match thing.kind {
         Kind::Podcast(_) => episodes::art(&thing.artwork, side, window, cx),
@@ -52,7 +52,7 @@ pub fn art(thing: &Thing, side: Pixels, window: &mut Window, cx: &mut App) -> Co
     }
 }
 
-/// What sets one apart from all others, also for a picture it does not have.
+/// Identifies an item among all others. Also the seed of its placeholder cover.
 fn key(kind: Kind) -> (&'static str, u64) {
     match kind {
         Kind::Playlist(id) => ("playlist", id.0),
@@ -86,7 +86,7 @@ pub fn playlist(
     }
 }
 
-/// One of the suggested ones, about which little is known.
+/// A suggested playlist, for which only a few details are known.
 pub fn suggestion(
     playlist: &PlaylistCard,
     shape: CardShape,
@@ -116,8 +116,8 @@ pub fn artist(artist: &ArtistSummary, width: Pixels, window: &mut Window, cx: &m
     card.details(text::albums(artist.album_count))
 }
 
-/// `fresh` is how many episodes came since one last looked. Lists of podcasts
-/// do not tell who makes them, so `host` is for those who know.
+/// `fresh` is the number of new episodes since the user last looked. Podcast
+/// lists do not include the host, so callers that know it pass `host`.
 pub fn podcast(
     podcast: &PodcastSummary,
     host: Option<SharedString>,
@@ -137,7 +137,7 @@ pub fn podcast(
     }
 }
 
-/// One of a group of episodes, with whose it is and how long it takes.
+/// One episode of a group, with its podcast and duration.
 pub fn episode(
     group: &Group,
     at: usize,
@@ -148,7 +148,7 @@ pub fn episode(
 ) -> Card {
     let episode = group.episodes[at].clone();
     let id = episode.id;
-    // Where it was left, for when it is played.
+    // Load the saved position, which is needed when the episode is played.
     let listened = services(cx).listened.clone();
     listened.update(cx, |listened, cx| listened.want([id], cx));
     let side = Card::cover_size(shape, width);
@@ -161,7 +161,7 @@ pub fn episode(
         .on_play(move |_, _, cx| played.play(at, cx))
         .menu(move |_, cx| group.menu(at, cx));
     let card = if shape == CardShape::Row {
-        // A small picture has no room for words on it.
+        // A small cover has no space for text on it.
         let words = time.into_iter().chain(price.map(str::to_owned));
         card.links(episodes::line(&episode, words))
     } else {
@@ -188,7 +188,7 @@ pub fn chart(
     of(Thing::from(chart), shape, width, window, cx).details(chart.schedule.clone())
 }
 
-/// A chart with its first songs.
+/// A chart with its first songs next to it.
 pub fn chart_with_songs(
     chart: &Chart,
     top: &[ChartEntry],
@@ -211,7 +211,7 @@ pub fn chart_with_songs(
     )
 }
 
-/// Anything with the first of its songs beside it.
+/// Any item with its first songs next to it.
 pub fn with_songs(
     thing: Thing,
     note: impl Into<SharedString>,

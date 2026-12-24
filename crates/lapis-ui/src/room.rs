@@ -1,17 +1,17 @@
-//! What stands over a page besides the bars that are always there. The shell
-//! says how much its panel takes, the pages keep out of the way, and so does
-//! everything that floats at the bottom.
+//! Space on a page that is taken up by something other than the bars that are
+//! always there. The shell sets the width of its panel; the pages and
+//! everything that floats at the bottom adjust to it.
 
 use gpui::{App, Global, Pixels};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PageRoom {
-    /// What the page gives up at its right side to a panel beside it.
+    /// Width that a panel beside the page takes from its right side.
     pub right: Pixels,
-    /// How much of its right side lies under a panel instead, in a window too
-    /// narrow to share.
+    /// Width of the page that a panel covers on the right instead, in a window
+    /// too narrow for both.
     pub covered: Pixels,
-    /// The bar for several rows is out, at the bottom of the page.
+    /// Whether the bar for several selected rows is shown at the bottom.
     pub batch: bool,
 }
 
@@ -22,8 +22,8 @@ impl PageRoom {
         cx.try_global().copied().unwrap_or_default()
     }
 
-    /// Everything is drawn again if that changes something. It may be called
-    /// for every frame of a panel on its way.
+    /// Redraws all windows, but only if the value changes. Can be called for
+    /// every frame of a panel animation.
     pub fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {
         let before = Self::get(cx);
         let mut room = before;

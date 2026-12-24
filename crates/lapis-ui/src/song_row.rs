@@ -1,5 +1,5 @@
-//! Songs beside other things, where a whole table is too much: a few of them,
-//! or the first places of a chart.
+//! Rows for a few songs, such as the top of a chart, where a whole table would
+//! be too much.
 
 use std::rc::Rc;
 
@@ -25,7 +25,7 @@ const COVER: f32 = 44.;
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// Where a song of a chart stood before.
+/// How the position of a song on a chart has changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Move {
     Up(u32),
@@ -34,7 +34,7 @@ pub enum Move {
     New,
 }
 
-/// Up, down, the same or new: how a song came to its place on a chart.
+/// Shows how the position of a song on a chart has changed.
 #[derive(IntoElement)]
 pub struct Moved(pub Move);
 
@@ -70,7 +70,7 @@ impl RenderOnce for Moved {
     }
 }
 
-/// One of a few songs. Its cover plays it.
+/// A row for a song. Clicking the cover plays it.
 #[derive(IntoElement)]
 pub struct SongRow {
     id: ElementId,
@@ -130,19 +130,19 @@ impl SongRow {
         px(COVER)
     }
 
-    /// For rows that share out the height there is.
+    /// For rows that divide the available height.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height.as_f32();
         self
     }
 
-    /// With a smaller picture than [usual](Self::cover_size).
+    /// Uses a smaller cover than [usual](Self::cover_size).
     pub fn cover_side(mut self, side: Pixels) -> Self {
         self.side = side.as_f32();
         self
     }
 
-    /// Its place on a chart, from one.
+    /// Its position on a chart, starting at one.
     pub fn rank(mut self, rank: u32) -> Self {
         self.rank = Some(rank);
         self
@@ -158,7 +158,7 @@ impl SongRow {
         self
     }
 
-    /// A short mark before the artists, and what it means.
+    /// Adds a badge before the artists, with a tooltip that explains it.
     pub fn mark(mut self, mark: Badge, tip: Option<SharedString>) -> Self {
         self.marks.push((mark.small(), tip));
         self
@@ -169,19 +169,19 @@ impl SongRow {
         self
     }
 
-    /// There is a file of it on this machine.
+    /// Shows that there is a file of the song on this computer.
     pub fn on_disk(mut self, file: Option<OnDisk>) -> Self {
         self.kept.on_disk = file;
         self
     }
 
-    /// It does not play, and why.
+    /// Marks the song as not playable, with the reason.
     pub fn blocked(mut self, why: Option<SharedString>) -> Self {
         self.blocked = why;
         self
     }
 
-    /// It is the current one; `moving` while that is not paused.
+    /// Marks the current song: `true` while it is playing, `false` while paused.
     pub fn playing(mut self, playing: Option<bool>) -> Self {
         self.playing = playing;
         self
@@ -192,7 +192,7 @@ impl SongRow {
         self
     }
 
-    /// What stands at its right end: how long it is.
+    /// Text at the right end: the length of the song.
     pub fn end(mut self, end: impl Into<SharedString>) -> Self {
         self.end = end.into();
         self
@@ -203,7 +203,7 @@ impl SongRow {
         self
     }
 
-    /// Plays it, or pauses it where it is the one playing. A double click on
+    /// Plays the song, or pauses it if it is the one playing. A double click on
     /// the row does the same.
     pub fn on_play(
         mut self,
@@ -214,7 +214,7 @@ impl SongRow {
     }
 }
 
-/// The number of a place on a chart. The first three stand out.
+/// The position on a chart. The first three stand out.
 pub(crate) fn place(rank: u32, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     div()
@@ -233,8 +233,8 @@ pub(crate) fn place(rank: u32, cx: &App) -> gpui::Div {
         .child(rank.to_string())
 }
 
-/// Bars in the places of a picture and two lines. `index` tells how long they
-/// are.
+/// Placeholder bars for a cover and two lines of text. `index` varies their
+/// length.
 pub(crate) fn waiting(row: gpui::Div, side: Pixels, index: usize) -> gpui::Div {
     let part = |offset: usize| 0.36 + 0.09 * ((index * 2 + offset) % 5) as f32;
     let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
@@ -283,8 +283,7 @@ impl RenderOnce for SongRow {
             None => theme.text,
         };
         let title = self.title.clone();
-        // The marks go before the artists are cut; the name has a line of its
-        // own.
+        // The badges share a line with the artists; the title has its own.
         let words = div()
             .flex_1()
             .min_w_0()

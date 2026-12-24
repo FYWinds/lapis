@@ -2,15 +2,15 @@ use std::{fmt, sync::Arc};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Why something could not be had or done, as far as the interface has to tell
-/// cases apart.
+/// Why a request or operation failed, with as much detail as the interface needs
+/// to distinguish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
-    /// For logs and the "copy details" action, not for reading.
+    /// For logs and the "copy details" action, not shown directly.
     pub detail: Arc<str>,
-    /// What the service wants the user to be told. It knows more about the case
-    /// than `kind` does, so it goes before words of one's own.
+    /// A message from the service for the user. It is more specific than `kind`,
+    /// so it takes precedence over our own text.
     pub notice: Option<Arc<str>>,
 }
 
@@ -18,41 +18,42 @@ pub struct Error {
 pub enum ErrorKind {
     /// The service cannot be reached.
     Offline,
-    /// It was reached and did not give a usable answer; trying again may help.
+    /// The service was reached but did not return a usable response. A retry may
+    /// succeed.
     Server,
-    /// Needs an account, or the sign-in is no longer valid.
+    /// Requires an account, or the session is no longer valid.
     SignedOut,
-    /// Exists, but not for this account.
+    /// Exists, but is not available to this account.
     Denied,
     /// Deleted, or never existed.
     NotFound,
-    /// The address no longer works; a new one may.
+    /// The URL has expired. A new one may work.
     Expired,
-    /// The service wants a human check first.
+    /// The service requires a CAPTCHA or similar verification first.
     Verification,
-    /// The service wants a phone number on the account first.
+    /// The account needs a phone number first.
     PhoneNeeded,
-    /// It is there already.
+    /// The item already exists.
     Duplicate,
-    /// No more of this for the account: it follows too many people, the cloud
-    /// drive is full, the downloads of the month are used up.
+    /// The account has reached a limit, such as the number of followed users,
+    /// the cloud drive capacity or the monthly downloads.
     Limit,
-    /// It was changed elsewhere meanwhile, and the change asked for was made for
-    /// how it was before.
+    /// The item was changed elsewhere in the meantime, so the requested change
+    /// is based on an outdated version.
     Outdated,
-    /// The service understood and will not do it. Trying again does not help.
+    /// The service rejected the request. A retry will not help.
     Refused,
-    /// Not a kind of file that is taken.
+    /// The file type is not supported.
     Unsupported,
-    /// A larger file than is taken.
+    /// The file exceeds the size limit.
     TooLarge,
-    /// This client does not understand the answer.
+    /// The client could not parse the response.
     Protocol,
-    /// Something on this machine could not be read or written.
+    /// Reading or writing local data failed.
     Storage,
-    /// There is nothing to play sound on.
+    /// No audio output device is available.
     NoOutput,
-    /// The program is about to end, and the answer does not come any more.
+    /// The application is shutting down and the request will not complete.
     Closed,
 }
 
@@ -72,8 +73,8 @@ impl Error {
         }
     }
 
-    /// There is no such thing, at least not for this account. What was kept of
-    /// it is of no use either.
+    /// The item does not exist, or not for this account. Any cached copy of it
+    /// is obsolete as well.
     pub fn is_gone(&self) -> bool {
         matches!(self.kind, ErrorKind::NotFound | ErrorKind::Denied)
     }

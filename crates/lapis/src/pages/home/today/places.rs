@@ -1,11 +1,11 @@
-//! Where the tiles are: one large one and seven others in fixed places, of
-//! which there are three arrangements for the width there is.
+//! The positions of the tiles: one large tile and seven others in a fixed grid,
+//! with three layouts for different page widths.
 
 use gpui::{Bounds, Pixels, point, px, size};
 use lapis_ui::metrics;
 
 pub const GAP: f32 = 12.;
-/// The large one and the others.
+/// The large tile and the seven others.
 pub const COUNT: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,18 +15,17 @@ pub enum Form {
     Small,
 }
 
-/// How much a tile has room for.
+/// How much room a tile has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
-    /// Two by two, for several rows.
+    /// At least two by two cells, for several rows.
     Large,
-    /// Two beside each other, for one thing with its picture.
+    /// Two cells side by side, for one item with its picture.
     Wide,
     Small,
 }
 
-/// Of every tile: the column and the row it starts in, and how many it takes
-/// of each.
+/// The start column, start row, column span and row span of every tile.
 type Cells = [[u8; 4]; COUNT];
 
 const LARGE: Cells = [
@@ -68,7 +67,7 @@ pub struct Places {
 }
 
 impl Places {
-    /// `width` is that of the content, `window` how high the window is.
+    /// `width` is the width of the content, `window` the height of the window.
     pub fn of(width: f32, window: f32) -> Self {
         let form = match width {
             1100.0.. => Form::Large,
@@ -80,7 +79,7 @@ impl Places {
             Form::Middle => 6.,
             Form::Small => 4.,
         };
-        // Four rows fill the window, under the line of words on top.
+        // Four rows fill the window below the heading.
         let room = window - metrics::TOP_BAR - metrics::BAR_ROOM - 16. - 48.;
         let row = match form {
             Form::Small => 126.,
@@ -106,7 +105,7 @@ impl Places {
         rows * (self.row + GAP) - GAP
     }
 
-    /// From the upper left corner of all of them. Zero is the large one.
+    /// Relative to the top left corner of the grid. Index 0 is the large tile.
     pub fn bounds(&self, at: usize) -> Bounds<Pixels> {
         let [x, y, wide, high] = self.cells()[at].map(f32::from);
         let (column, row) = (self.column + GAP, self.row + GAP);
@@ -117,7 +116,7 @@ impl Places {
     }
 }
 
-/// Of one of the seven, whatever the arrangement.
+/// The size of one of the seven smaller tiles. It is the same in every layout.
 pub fn size_of(slot: usize) -> Size {
     match slot {
         0 | 1 => Size::Large,

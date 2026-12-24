@@ -1,6 +1,6 @@
 [package]
 name = "lapis-player"
-description = "What plays, what plays after it, and how the sound gets there"
+description = "Playback queue, audio loading and the player"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,7 +22,7 @@ lapis-disk.workspace = true
 lapis-model.workspace = true
 log.workspace = true
 md-5.workspace = true
-# "rc": sources and text are shared as Arc.
+# "rc": sources and text are stored in Arc.
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 

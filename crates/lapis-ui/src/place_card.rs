@@ -1,4 +1,4 @@
-//! One of the first places of a chart, larger than a row.
+//! A card for one of the top places of a chart, larger than a row.
 
 use std::rc::Rc;
 
@@ -25,15 +25,14 @@ type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type LikeHandler = Box<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// How large it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlaceSize {
     /// The first place, larger than the other two.
     First,
     Other,
-    /// All of them alike, for less room.
+    /// All places in the same size, where there is less room.
     Small,
-    /// The words under a cover this wide.
+    /// The text goes below a cover of this width.
     Below(Pixels),
 }
 
@@ -141,7 +140,7 @@ impl PlaceCard {
         self
     }
 
-    /// With `locked` the heart only says that.
+    /// With `locked`, the heart only shows the reason.
     pub fn on_like(
         mut self,
         liked: bool,
@@ -219,7 +218,7 @@ impl RenderOnce for PlaceCard {
             .signs(20., 18.)
             .on_play(self.on_play.clone());
 
-        // Both show under the pointer; a heart that is given always does.
+        // Both appear on hover; the heart of a liked song is always visible.
         let quiet = |shown: bool, button: gpui::AnyElement| {
             div()
                 .when(!shown && !held, |button| {

@@ -1,5 +1,5 @@
-//! Tags by category, of which one picks some. It is put into a popover and
-//! stays open meanwhile.
+//! A picker for tags grouped by category. It is shown in a popover, which stays
+//! open while the user picks several.
 
 use std::sync::Arc;
 
@@ -11,18 +11,18 @@ use crate::text::common;
 
 pub struct PickerGroup {
     pub name: Arc<str>,
-    /// Each with how much there is under it, where that is known.
+    /// Tags with the number of items under each, if known.
     pub tags: Vec<(Arc<str>, Option<usize>)>,
 }
 
 pub struct TagPicker {
     groups: Vec<PickerGroup>,
     picked: Vec<Arc<str>>,
-    /// The others are out of reach once so many are picked.
+    /// Maximum number of picked tags. The others are disabled once it is reached.
     most: usize,
 }
 
-/// Other tags are picked now.
+/// Emitted when the picked tags change.
 pub struct PickedTags;
 
 impl EventEmitter<PickedTags> for TagPicker {}

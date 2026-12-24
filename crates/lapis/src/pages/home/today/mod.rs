@@ -1,6 +1,6 @@
-//! The home page about today: one large tile that says what to listen to now,
-//! and seven others that play right there. What stands in each is the user's
-//! choice, and where; how the places lie is not.
+//! The home page for today: one large tile that suggests what to listen to now
+//! and seven smaller tiles that can be played directly. Users choose what the
+//! small tiles show and in which order, but the slots themselves are fixed.
 
 mod choose;
 mod hero;
@@ -37,15 +37,14 @@ use crate::services::services;
 use crate::shell::{account, navigator};
 use crate::text::{common, home_today as text};
 
-/// How long tiles take to where they go.
+/// How long tiles take to move to a new position.
 const GLIDE: Duration = Duration::from_millis(300);
-/// How long something takes to go before something else comes, and that.
+/// How long old content takes to fade out, and new content to fade in after it.
 const GO: Duration = Duration::from_millis(120);
 const COME: Duration = Duration::from_millis(360);
-/// Farther than this it is carried, and not pressed.
+/// Moving the pointer farther than this starts a drag instead of a click.
 const CARRY: f32 = 5.;
 
-/// Which part of the day it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Period {
     Morning,
@@ -86,16 +85,16 @@ impl Period {
         self == Self::Night
     }
 
-    /// When people rather listen to somebody talk.
+    /// Times of day when people tend to prefer spoken content.
     fn is_quiet(self) -> bool {
         matches!(self, Self::Morning | Self::Night)
     }
 }
 
-/// What gives way to something else in its place.
+/// Content that fades out and back in when it changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Turning {
-    /// What is said in the large tile.
+    /// The text in the large tile.
     Words,
     All,
     Tile(usize),
@@ -103,34 +102,35 @@ enum Turning {
 
 struct Turn {
     since: Instant,
-    /// The old one is gone.
+    /// The old content is gone and the new content is fading in.
     is_new: bool,
     then: Task<()>,
 }
 
-/// What glides when the places change.
+/// A tile that glides to its new position when the layout changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Piece {
     Hero,
     Tile(Tile),
 }
 
-/// A tile in the hand.
+/// The tile the user is pressing or dragging.
 struct Held {
     slot: usize,
     from: Point<Pixels>,
     now: Point<Pixels>,
     is_carried: bool,
-    /// The one it is over.
+    /// The slot it is being dragged over.
     over: Option<usize>,
 }
 
 pub struct Today {
     data: Entity<HomeData>,
     period: Period,
-    /// Which of the things to listen to now the large tile shows, counted on.
+    /// Which suggestion the large tile shows. This only counts up, so it has to
+    /// be taken modulo the number of suggestions.
     shown: usize,
-    /// The one of them that plays.
+    /// The suggestion that is playing.
     playing: Option<usize>,
     pile: Pile,
     /// The cover under the pointer.
@@ -138,7 +138,7 @@ pub struct Today {
     release: usize,
     is_editing: bool,
     held: Option<Held>,
-    /// It was carried, and this click is only the end of that.
+    /// Set after a drag so that the click event that follows is ignored.
     was_carried: bool,
     form: Option<Form>,
     seen: HashMap<Piece, Point<Pixels>>,
@@ -171,7 +171,7 @@ impl Today {
         cx.observe(&songs, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&arrangement, |_, _, cx| cx.notify()).detach();
-        // Escape stops arranging before it does anything else.
+        // Escape leaves edit mode before it does anything else.
         let this = cx.entity().downgrade();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let key = &event.keystroke;
@@ -213,13 +213,13 @@ impl Today {
         }
     }
 
-    /// Somebody comes back to the page: it may be another part of the day.
+    /// Called when the user returns to the page. The time of day may have changed.
     pub fn look_again(&mut self, cx: &mut Context<Self>) {
         self.edit(false, cx);
         let now = Period::now();
         if self.period != now {
             (self.period, self.shown) = (now, 0);
-            // The service has something else in front at another time.
+            // The service makes different suggestions at other times of day.
             let today = self
                 .data
                 .update(cx, |data, cx| data.section(HomeKind::Today, cx));
@@ -228,7 +228,7 @@ impl Today {
         cx.notify();
     }
 
-    /// What can be wrong with the song it roams at.
+    /// The reasons to choose from when the user dislikes the current Roam song.
     fn reasons(&mut self, song: SongId, cx: &mut Context<Self>) -> roaming::Reasons {
         if let Some((known, reasons)) = &self.reasons
             && *known == song
@@ -240,7 +240,7 @@ impl Today {
         reasons
     }
 
-    /// Has the old one go, changes it, and has the new one come.
+    /// Fades out the old content, applies `change` and fades in the new content.
     fn turn(
         &mut self,
         which: Turning,
@@ -274,7 +274,7 @@ impl Today {
         cx.notify();
     }
 
-    /// How much of something is seen, and how far below its place.
+    /// Returns the opacity of `which` and how far it is below its final position.
     fn turning(&self, which: Turning, window: &mut Window, cx: &App) -> (f32, f32) {
         match self.turns.get(&which) {
             None => (1., 0.),
@@ -293,19 +293,19 @@ impl Today {
         self.turn(Turning::Tile(slot), |this, _| this.release += 1, cx);
     }
 
-    // The user's own arrangement.
+    // Customizing the tiles.
 
     fn is_fixed(cx: &App) -> bool {
         !account::is_signed_in(cx) || services(cx).network.read(cx).is_offline()
     }
 
-    /// What stands in the seven places.
+    /// The tiles in the seven slots.
     fn tiles(&self, cx: &App) -> [Tile; 7] {
         let own = services(cx).arrangement.read(cx).layout().tiles;
         if !account::is_signed_in(cx) && !services(cx).network.read(cx).is_offline() {
             let cards = self.data.read(cx).cards(cx);
             let list = |at: usize, other: HomeTile| {
-                // The large tile has the first three.
+                // The large tile uses the first three.
                 let card = cards.get(at + 3);
                 Tile::Own(card.map_or(other, |card| HomeTile::Playlist(card.id)))
             };
@@ -322,7 +322,7 @@ impl Today {
         if !services(cx).network.read(cx).is_offline() {
             return own.map(Tile::Own);
         }
-        // What needs the network lends its place to what is here.
+        // Offline, tiles that need the network are replaced by local content.
         let mut albums: Vec<_> = Vec::new();
         for pick in &*self.data.read(cx).downloads().picks {
             if let Some(id) = pick.song.album.id
@@ -350,7 +350,7 @@ impl Today {
         }
     }
 
-    /// Everything goes to its new place from where it is now.
+    /// Animates every tile from its current position to its new one.
     fn glide(&mut self) {
         self.before = Some((self.seen.clone(), Instant::now()));
     }
@@ -366,8 +366,8 @@ impl Today {
         cx.notify();
     }
 
-    /// Puts something into a place. What stands on the page already trades
-    /// places.
+    /// Puts `tile` into a slot. If it is already on the page, the two tiles
+    /// swap places.
     fn put(&mut self, slot: usize, tile: HomeTile, cx: &mut Context<Self>) {
         let tiles = services(cx).arrangement.read(cx).layout().tiles;
         let was = tiles[slot];
@@ -424,7 +424,6 @@ impl Today {
         dialogs::mount(choose, cx);
     }
 
-    /// What can be done with a tile.
     fn menu(this: &WeakEntity<Self>, slot: usize, cx: &mut App) -> Menu {
         let Some(today) = this.upgrade() else {
             return Menu::new();
@@ -463,7 +462,7 @@ impl Today {
             )
     }
 
-    // Carrying.
+    // Dragging.
 
     fn moved(&mut self, event: &MouseMoveEvent, places: Places, cx: &mut Context<Self>) {
         let origin = self.area.get().origin;
@@ -492,7 +491,7 @@ impl Today {
         cx.notify();
     }
 
-    // Drawing.
+    // Rendering.
 
     fn top(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_fixed = Self::is_fixed(cx);
@@ -559,7 +558,7 @@ impl Today {
         line.children(edit.map(|edit| div().mr(px(-12.)).child(edit)))
     }
 
-    /// Where a piece is seen now, on the way to its place.
+    /// Returns the current position of a piece that may still be moving to `to`.
     fn place(
         &mut self,
         piece: Piece,
@@ -580,7 +579,7 @@ impl Today {
         seen
     }
 
-    /// What lies over a tile while the tiles are arranged.
+    /// The overlay on a tile in edit mode.
     fn cover(&self, slot: usize, tile: Tile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (icon, name) = tiles::sign(tile, self.data.read(cx), cx);
         let is_target = (self.held.as_ref()).is_some_and(|held| held.over == Some(slot));
@@ -652,7 +651,7 @@ impl Today {
             .child(pill)
     }
 
-    /// How far the one in the hand is from where it was taken.
+    /// How far a tile has been dragged from its slot.
     fn carried(&self, slot: usize) -> Option<Point<Pixels>> {
         let held = self.held.as_ref()?;
         (held.slot == slot && held.is_carried).then(|| held.now - held.from)
@@ -682,7 +681,7 @@ impl Today {
             .when(self.is_editing, |hero| {
                 hero.child(div().absolute().inset_0().occlude())
             });
-        // It fades as a whole, and is not to be arranged.
+        // The large tile cannot be moved, so dim all of it in edit mode.
         let faded = if self.is_editing { 0.4 } else { 1. };
         let hero = gpui::with_effect(hero, gpui::Effect::new().opacity(faded));
         div().absolute().left(at.x).top(at.y).child(hero)
@@ -715,7 +714,7 @@ impl Today {
             offline: services(cx).network.read(cx).is_offline(),
             release: self.release,
         };
-        // It is asked about this page, which is being drawn.
+        // `draw` must not read `frame.today`, which is borrowed while it renders.
         let drawn = tiles::draw(tile, self.period, &frame, window, cx);
         let (opacity, below) = self.turning(Turning::Tile(slot), window, cx);
         let theme = cx.theme();
@@ -726,7 +725,7 @@ impl Today {
         };
         let shadow = hand.map(|_| theme.shadow_floating());
         let face = div()
-            // Tiles name their buttons alike.
+            // The buttons in different tiles share the same IDs.
             .id(("tile", slot))
             .group(tiles::GROUP)
             .relative()
@@ -766,8 +765,8 @@ impl Today {
         div().absolute().left(at.x).top(at.y).child(face)
     }
 
-    /// Follows the pointer with a tile in the hand, and knows where the tiles
-    /// are.
+    /// Tracks the pointer while a tile is dragged, and records the bounds of the
+    /// grid.
     fn follow(&self, places: Places, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, area) = (cx.entity(), self.area.clone());
         let follows = self.held.is_some();
@@ -796,13 +795,13 @@ impl Today {
     }
 }
 
-/// Something that plays is a little brighter.
+/// The background of a tile, slightly brighter while it is playing.
 fn ground(playing: Option<bool>, cx: &App) -> Hsla {
     cx.theme()
         .ink(if playing.is_some() { 0.085 } else { 0.045 })
 }
 
-/// How far what plays has come, at the lower edge of where it plays.
+/// The playback progress along the bottom edge of the tile that is playing.
 fn line(playing: Option<bool>, progress: Option<Progress>) -> Option<Div> {
     let progress = progress.filter(|_| playing.is_some())?;
     let line = div().absolute().left(px(6.)).right(px(6.)).bottom_0();
@@ -830,7 +829,7 @@ impl Render for Today {
             self.is_editing = false;
         }
         if !account::is_signed_in(cx) {
-            // They stand where one's own would.
+            // Recommended playlists fill some of the slots when signed out.
             let kind = HomeKind::Playlists;
             self.data.update(cx, |data, cx| data.section(kind, cx));
         }

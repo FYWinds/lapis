@@ -1,15 +1,15 @@
-//! Everything behind the interface: the service, the player, the records and the
-//! settings, the files on this machine, and what they have to do with each
-//! other. Nothing in here knows about gpui.
+//! Everything behind the interface: the service, the player, the database, the
+//! settings, the files on this machine, and how they work together. Nothing in
+//! here depends on gpui.
 //!
-//! [`Ground`] comes before the first window, [`Engine::open`] while that is
-//! drawn, and [`Engine::close`] after the last one is gone. In between the
-//! interface calls what it needs, tells about changes of the account with
-//! [`Engine::change`], and watches: the engine starts nothing by itself. Who
-//! calls what, and when, is in `services`.
+//! [`Ground`] is created before the first window, [`Engine::open`] runs while
+//! that window is drawn, and [`Engine::close`] runs after the last one is
+//! closed. In between, the interface calls what it needs, reports account
+//! changes with [`Engine::change`], and watches for updates: the engine starts
+//! nothing by itself. `services` defines who calls what, and when.
 //!
-//! What is marked as "not for the interface thread" waits for the disk or for
-//! another thread. Everything else returns at once.
+//! Functions marked "do not call on the UI thread" block on the disk or on
+//! another thread. All others return at once.
 
 mod around;
 pub mod changes;
@@ -64,7 +64,7 @@ use local::Files;
 use network::Line;
 use settings::Applied;
 
-/// What is kept in the file with the records.
+/// The tables in the database file.
 const SCHEMAS: [Schema; 5] = [
     SCHEMA,
     LIBRARY_SCHEMA,
@@ -73,16 +73,16 @@ const SCHEMAS: [Schema; 5] = [
     LOUDNESS_SCHEMA,
 ];
 
-/// Where everything comes from.
+/// Where the data comes from.
 #[derive(Clone)]
 pub enum Source {
     Service,
-    /// The service, for looking at real data: nothing is heard, and what is kept
-    /// is kept in a directory of its own.
+    /// The service, for looking at real data: without sound, and with a separate
+    /// data directory.
     #[cfg(feature = "devtools")]
     Quiet(PathBuf),
-    /// Nothing is sent and nothing is heard, and what is kept is kept in a
-    /// directory of its own. All else is as it always is.
+    /// Sends nothing, plays no sound, and uses a separate data directory.
+    /// Everything else works as usual.
     #[cfg(any(test, feature = "devtools"))]
     MadeUp {
         backend: Arc<FakeBackend>,
@@ -91,9 +91,9 @@ pub enum Source {
 }
 
 impl Source {
-    /// Where the files are, and where downloads usually go.
+    /// Returns the data directory and the default download folder.
     fn places(&self) -> io::Result<(PathBuf, PathBuf)> {
-        let none = || io::Error::new(io::ErrorKind::NotFound, "this user has no folders");
+        let none = || io::Error::new(io::ErrorKind::NotFound, "user folders not found");
         match self {
             Self::Service => {
                 if let Some(data) = setup::Home::here().and_then(setup::Home::data) {
@@ -102,8 +102,8 @@ impl Source {
                 }
                 let music = dirs::audio_dir().or_else(dirs::home_dir);
                 Ok((
-                    // Never where it is installed to: that goes when it is
-                    // uninstalled. See `packaging/pack.ps1`.
+                    // Never the install directory, which is deleted when lapis
+                    // is uninstalled. See `packaging/pack.ps1`.
                     dirs::data_local_dir().ok_or_else(none)?.join("lapis"),
                     music.ok_or_else(none)?.join("lapis"),
                 ))
@@ -116,25 +116,25 @@ impl Source {
     }
 }
 
-/// The data directory, for this process alone, and the settings in it.
+/// The data directory, locked for this process, and the settings in it.
 pub struct Ground {
     preferences: Arc<Preferences>,
     dir: PathBuf,
-    /// Where downloads go when nothing else was chosen.
+    /// The default download folder.
     music: PathBuf,
-    /// Free again when everything else is gone.
+    /// Released after everything else is dropped.
     _lock: InstanceLock,
 }
 
 pub enum Taken {
     Ours(Ground),
-    /// Another process works with this directory. It must not be touched.
+    /// Another process is using this directory. It must not be touched.
     Running(PathBuf),
 }
 
 impl Ground {
-    /// Waits for the disk. The first window would have the wrong looks without
-    /// the settings.
+    /// Blocks on the disk, because the first window needs the settings for its
+    /// appearance.
     pub fn take(source: &Source) -> io::Result<Taken> {
         let (dir, music) = source.places()?;
         Ok(match lapis_disk::lock(&dir)? {
@@ -156,60 +156,60 @@ impl Ground {
         &self.preferences
     }
 
-    /// Until the file can be read, the settings are not the ones of the user.
-    /// Going by them could sign them out, or send something past their proxy.
+    /// Waits until the settings file can be read. The defaults used until then
+    /// could sign the user out, or send requests past their proxy.
     async fn settled(&self) {
         let mut watch = self.preferences.watch();
         while self.preferences.unread().is_some() && watch.changed().await {}
     }
 }
 
-/// Something the user has to be told that they did not ask for.
+/// Something to tell the user that is not a response to their action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Notice {
-    /// The file was damaged. What could not be understood is only in this one.
+    /// The file was damaged. This backup is the only copy of what could not be
+    /// parsed.
     SettingsReplaced(PathBuf),
-    /// The same for the records.
+    /// The same for the database.
     RecordsReplaced(PathBuf),
-    /// The records cannot be used, so nothing is kept for the next time.
+    /// The database cannot be used, so nothing is saved for the next start.
     RecordsUnusable,
-    /// Nothing can be loaded: what is set up as a proxy is none.
+    /// Nothing can be loaded because the configured proxy is invalid.
     BadProxy,
 }
 
-/// All the files there were: the user's own, and what was downloaded.
+/// All known files: the user's own and the downloaded ones.
 type Metered = (Arc<Songs>, Arc<[Arc<Downloaded>]>);
 
 pub struct Engine {
-    // The order matters: they are dropped one after the other. The player hands
-    // the last reports to the service and what was heard to the records; all of
-    // them write to the database, which writes what is left when it goes.
+    // The order matters, because fields are dropped in this order. The player
+    // hands its last reports to the service and the last plays to the database.
+    // All of them write to the database, which flushes when it is dropped.
     player: Player,
-    /// Of who is signed in.
+    /// Uploads of the signed-in account.
     uploads: Mutex<Option<Uploads>>,
     downloads: Arc<Downloads>,
     local: Arc<Library>,
-    /// Knows how loud the files are.
     meter: Arc<Meter>,
-    /// The files it was given last.
+    /// The files last passed to `meter`.
     metered: Mutex<Option<Metered>>,
     backend: Arc<dyn Backend>,
     connection: Arc<dyn Connection>,
     pictures: Arc<Pictures>,
     account: Mutex<Option<Account>>,
-    /// Of the account, or of nobody.
+    /// The profile of the account, or the one used while signed out.
     profile: Arc<Mutex<Profile>>,
-    /// The queue that was written down last. Held while the queue and the
-    /// profile it is kept in change together.
+    /// The queue that was saved last. The lock is held while the queue and the
+    /// profile it is saved in change together.
     kept: Mutex<Option<Arc<Queue>>>,
     line: Arc<Line>,
     applied: Mutex<Applied>,
     files: Arc<Files>,
-    /// What the music library goes by.
+    /// The options last passed to `local`.
     library_options: Mutex<LibraryOptions>,
-    /// Songs that are all there in a better quality than their files have.
+    /// Songs that were fully loaded in a better quality than their files have.
     better: Receiver<Better>,
-    /// Looks up where the service's own client puts its downloads.
+    /// Finds the download folder of the official client.
     official: Official,
     notices: Sender<Notice>,
     store: Store,
@@ -227,8 +227,8 @@ fn listener(account: &Account) -> Listener {
     }
 }
 
-/// What was downloaded is not the user's own music as well. All else in the
-/// folder of the downloads is.
+/// Excludes the downloaded files from the music library. Other files in the
+/// download folder still belong to it.
 fn library_options(downloads: &DownloadsState) -> LibraryOptions {
     let folder = &downloads.folder;
     LibraryOptions {
@@ -242,7 +242,7 @@ fn library_options(downloads: &DownloadsState) -> LibraryOptions {
     }
 }
 
-/// The downloads, once their records are read.
+/// Returns the state of the downloads once it has been read from the database.
 async fn loaded(downloads: &Downloads) -> Arc<DownloadsState> {
     let mut watch = downloads.watch();
     while !downloads.state().loaded && watch.changed().await {}
@@ -252,7 +252,7 @@ async fn loaded(downloads: &Downloads) -> Arc<DownloadsState> {
 #[derive(Clone)]
 enum Official {
     OfThisMachine,
-    /// A folder that is as good as that of the client, if it is there.
+    /// A folder that stands in for the one of the client, if it exists.
     #[cfg(any(test, feature = "devtools"))]
     MadeUp(PathBuf),
 }
@@ -289,7 +289,7 @@ fn failed(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Storage, error.to_string())
 }
 
-/// The player, on the devices of this computer or on none.
+/// Starts the player with the audio devices of this computer, or without sound.
 fn start_player(source: &Source, config: Config) -> std::result::Result<Player, OutputError> {
     match source {
         Source::Service => Player::new(config),
@@ -304,11 +304,11 @@ fn start_player(source: &Source, config: Config) -> std::result::Result<Player, 
 }
 
 impl Engine {
-    /// Starts everything, as whoever was signed in the last time. Then asks for
-    /// [`Engine::change`] with what [`Accounts::refresh_account`] answers.
-    /// Not for the interface thread.
+    /// Starts the engine with the account from the last run. The caller must
+    /// then pass the result of [`Accounts::refresh_account`] to
+    /// [`Engine::change`]. Do not call on the UI thread.
     ///
-    /// The notices are for the user, now and later.
+    /// The receiver yields notices for the user as long as the engine runs.
     ///
     /// [`Accounts::refresh_account`]: lapis_model::Accounts::refresh_account
     pub async fn open(ground: Arc<Ground>, source: Source) -> Result<(Self, Receiver<Notice>)> {
@@ -316,7 +316,7 @@ impl Engine {
         let settings = ground.preferences.get();
         let (notices, told) = async_channel::unbounded();
         let tell = |notice| {
-            // Fails only when nobody is there to be told.
+            // Fails only when the receiver is gone.
             let _ = notices.try_send(notice);
         };
         let backup = ground.preferences.backup();
@@ -330,7 +330,7 @@ impl Engine {
             Opened::AsLeft => {}
             Opened::Replaced(old) => tell(Notice::RecordsReplaced(old)),
             Opened::InMemory(why) => {
-                log::error!("the records cannot be used: {why}");
+                log::error!("the database cannot be used: {why}");
                 tell(Notice::RecordsUnusable);
             }
         }
@@ -373,11 +373,11 @@ impl Engine {
         let account = backend.account().await?;
         let profile = store.profile(account.as_ref().map(|account| account.user.id));
         if let Err(error) = backend.set_reporting(settings.privacy.report_plays).await {
-            log::warn!("what is played goes unreported: {error}");
+            log::warn!("play reporting cannot be set up: {error}");
         }
         let queue = queue::restore(&profile).await;
 
-        // Until there is a window, nobody knows on which screen.
+        // The screen is unknown until there is a window.
         let display_scale = 1.0;
         let downloads = Arc::new(Downloads::open(DownloadsConfig {
             database: database.clone(),
@@ -411,7 +411,7 @@ impl Engine {
             }),
             files: Some(files.clone()),
             on_better: Some(Box::new(move |song| {
-                // Fails only when the engine is about to be gone.
+                // Fails only while the engine is shutting down.
                 let _ = better.try_send(song);
             })),
             on_heard: Some(note_plays(profile.clone())),
@@ -457,41 +457,39 @@ impl Engine {
         Ok((engine, told))
     }
 
-    /// Ends everything in the right order, with all that is to be kept written
-    /// down. Whoever else holds the engine keeps it from ending in time: then
-    /// only what was heard last is lost. Not for the interface thread, unless
-    /// there is no window any more.
+    /// Saves everything and shuts the engine down in the right order. If another
+    /// reference keeps it alive for too long, only the latest plays are lost. Do
+    /// not call on the UI thread while there is still a window.
     pub fn close(engine: Arc<Self>) {
         engine.keep_all();
         if let Err(error) = block_on(engine.store.database().flush()) {
-            log::error!("the last records are lost: {error}");
+            log::error!("the last database changes are lost: {error}");
         }
         if let Err(error) = block_on(engine.preferences().flush()) {
-            log::error!("the last settings are lost: {error}");
+            log::error!("the last settings changes are lost: {error}");
         }
-        // Something in the background may be using it at this moment.
+        // A background task may still be using it.
         for _ in 0..100 {
             if Arc::strong_count(&engine) == 1 {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
         }
-        log::error!("somebody still uses the engine");
+        log::error!("the engine is still in use");
     }
 
-    /// Tells when the engine is gone and nobody has its records open any more.
+    /// Resolves when the engine is gone and its database is closed.
     #[cfg(all(test, feature = "devtools"))]
     pub fn closed(&self) -> impl Future<Output = ()> + use<> {
         self.store.closed()
     }
 
-    /// Who is signed in.
+    /// The signed-in account.
     pub fn account(&self) -> Option<Account> {
         lock(&self.account).clone()
     }
 
-    /// For what goes on by itself. To ask for something there is
-    /// [`Self::ask`].
+    /// For background work. Use [`Self::ask`] for requests from the interface.
     pub fn backend(&self) -> &Arc<dyn Backend> {
         &self.backend
     }
@@ -501,7 +499,7 @@ impl Engine {
         &self.player
     }
 
-    /// Where everything is kept.
+    /// The data directory.
     pub fn dir(&self) -> &Path {
         &self.ground.dir
     }
@@ -518,9 +516,8 @@ impl Engine {
         &self.downloads
     }
 
-    /// Has the player know what was downloaded, and the music library leave that
-    /// alone. To be called when the downloads tell about a change. Goes through
-    /// all of them.
+    /// Tells the player about the downloads and excludes them from the music
+    /// library. Call when the downloads change. Goes through all of them.
     pub fn follow_downloads(&self) {
         self.follow_files();
         let options = library_options(&self.downloads.state());
@@ -531,19 +528,19 @@ impl Engine {
         }
     }
 
-    /// Has the player know which songs there are files of. To be called when
-    /// the music library tells about a change.
+    /// Tells the player which songs have local files. Call when the music
+    /// library changes.
     pub fn follow_files(&self) {
         self.player.files_changed();
     }
 
-    /// The file that plays for a song or an episode of the service. Can be
-    /// asked for every row of a long list.
+    /// The local file that is played for a song or an episode from the service.
+    /// Cheap enough to call for every row of a long list.
     pub fn file_of(&self, track: Track) -> Option<OwnFile> {
         self.files.of(track)
     }
 
-    /// Downloads what there is no file of yet.
+    /// Downloads the items that are not in the music library yet.
     pub fn download(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
         let is_there = |item: &Item| {
             let file = self.file_of(item.track());
@@ -558,21 +555,21 @@ impl Engine {
         })
     }
 
-    /// Where the service's own client puts its downloads; `None` if that cannot
-    /// be told.
+    /// The download folder of the official client; `None` if it cannot be
+    /// found.
     pub fn official_folder(&self) -> impl Future<Output = Option<OfficialFolder>> + use<> {
         self.official.clone().find()
     }
 
-    /// Songs that play in a better quality than their files have. For
-    /// [`Self::keep_better`].
+    /// Songs that are playing in a better quality than their files have. Pass
+    /// them to [`Self::keep_better`].
     pub fn better(&self) -> Receiver<Better> {
         self.better.clone()
     }
 
-    /// Puts a song that was loaded to be played in the place of its file, if
-    /// the user wants that and the service lets them have it. `song` is what
-    /// that says about it now.
+    /// Replaces the file of a song with the better version loaded for playback,
+    /// if the user wants that and the service allows it. `song` is the current
+    /// data from the service.
     pub fn keep_better(&self, better: Better, song: Song) {
         let is_wanted = self.preferences().get().downloads.upgrade_played;
         let is_given = song.access.keeps.is_some_and(|keeps| keeps > better.file);
@@ -592,12 +589,12 @@ impl Engine {
         self.downloads.upgrade_quietly(upgrade, quality, loaded);
     }
 
-    /// The uploads of who is signed in.
+    /// Gives access to the uploads of the signed-in account.
     pub fn uploads<T>(&self, use_them: impl FnOnce(&Uploads) -> T) -> Option<T> {
         lock(&self.uploads).as_ref().map(use_them)
     }
 
-    /// Tells of changes to them, as long as nobody else signs in.
+    /// Watches the uploads until another account signs in.
     pub fn watch_uploads(&self) -> Option<Watch> {
         self.uploads(Uploads::watch)
     }
@@ -612,8 +609,8 @@ impl Engine {
         self.local.state().songs.get(song).map(|local| local.song())
     }
 
-    /// The records of who is signed in now. Not to be kept: it stays with that
-    /// account.
+    /// The profile of the signed-in account. Do not store it: it stays bound to
+    /// that account.
     pub fn profile(&self) -> Profile {
         lock(&self.profile).clone()
     }
@@ -630,16 +627,16 @@ impl Engine {
     }
 
     fn tell(&self, notice: Notice) {
-        // Fails only when nobody is there to be told.
+        // Fails only when the receiver is gone.
         let _ = self.notices.try_send(notice);
     }
 }
 
-/// The statistics on this machine. They have nothing to do with what the
-/// service is told.
+/// Records plays for the local statistics, which are independent of the reports
+/// to the service.
 fn note_plays(profile: Arc<Mutex<Profile>>) -> OnHeard {
     Box::new(move |heard: Heard| {
-        // It is written whether or not anybody waits.
+        // It is saved whether or not the result is awaited.
         drop(lock(&profile).add_play(heard.track, heard.listened, heard.duration));
     })
 }

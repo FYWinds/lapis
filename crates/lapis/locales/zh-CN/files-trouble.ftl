@@ -1,15 +1,15 @@
-### Files of the local music that need attention: lost ones, those without names,
-### and those that do not play.
+### Local music files that need attention: missing files, files without a title or
+### artist, and files that cannot be played.
 
-# When there are none.
+# Shown when there are none.
 files-trouble-none = 没有待处理的文件
     .text = 扫描时无法识别的文件会显示在这里
 
-# Titles of the groups, and how many files are in one.
+# Group headings, and the number of files in a group.
 files-trouble-unnamed = 缺少歌名和歌手
 files-trouble-count = { $count } 个
 
-# Below a group: more of it, or less. Very long ones never show all.
+# Expands or collapses a group. Very long groups are never shown in full.
 files-trouble-more = 显示其余 { $count } 个
 files-trouble-less = 收起（另有 { $count } 个未列出）
 
@@ -25,5 +25,5 @@ files-trouble-find = 找回…
 files-trouble-match-song = 匹配…
 files-trouble-open-place = 打开位置
 
-# Where a lost file was. $path is a whole path.
+# The previous location of a missing file. $path is the full path.
 files-trouble-was-in = 原位置：{ $path }

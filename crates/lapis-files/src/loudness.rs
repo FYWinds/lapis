@@ -1,4 +1,4 @@
-//! How loud the files on this machine are. Hardly any file says so itself.
+//! Loudness of local files. Hardly any file contains this information itself.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -23,8 +23,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::{ncm::AudioFile, paths, walk::Stamp};
 
-/// The table of [`Meter`]. A file without a loudness was tried, and it cannot be
-/// told. Its course is a byte for every tenth of a second; see [`packed`].
+/// The table of [`Meter`]. Files without a loudness could not be measured. The
+/// course has one byte per tenth of a second; see [`packed`].
 pub const SCHEMA: Schema = Schema {
     name: "loudness",
     steps: &[
@@ -42,33 +42,34 @@ pub const SCHEMA: Schema = Schema {
                 )",
             )
         },
-        // HE-AAC can be decoded since then.
+        // HE-AAC could not be decoded before.
         |file| file.execute_batch("DELETE FROM loudness WHERE integrated IS NULL"),
     ],
 };
 
-/// To be counted up when files would get other values than before. All are
-/// measured again then. If only some that could not be measured now can, a step of
-/// [`SCHEMA`] forgets those.
+/// Increase this when files would get different values than before, so that all
+/// are measured again. If only files that could not be measured before are
+/// affected, delete those in a new step of [`SCHEMA`] instead.
 const METHOD: u32 = 1;
 
-/// The files change often while a folder is looked through. They are gone
-/// through no more often than this.
+/// The list of files changes often during a folder scan. It is processed at most
+/// this often.
 const SETTLE: Duration = Duration::from_secs(2);
 
-/// What there is to say about a file.
+/// The loudness of a file, as far as it is known.
 pub enum Known {
-    /// `None` when it cannot be told.
+    /// `None` if it cannot be determined.
     Loudness(Option<Loudness>),
-    /// It is being measured, before all others. Nothing comes when it cannot be
-    /// told.
+    /// The file is being measured with priority. The channel closes without a
+    /// value if the loudness cannot be determined.
     Soon(Receiver<Loudness>),
 }
 
-/// Measures files, one after the other, whenever the computer has nothing better
-/// to do, and remembers what came of it. What is about to be played goes first.
+/// Measures files one at a time while the computer is idle and saves the results.
+/// Files that are about to be played have priority.
 ///
-/// Nobody is told when a file of many is done. Whoever plays one asks for it.
+/// There is no notification when a file is done. Players ask for the loudness of
+/// the file they play.
 pub struct Meter {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -82,14 +83,14 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    /// The records of the last time are there.
+    /// Whether the saved records have been loaded.
     loaded: bool,
     closed: bool,
-    /// By the keys of the paths.
+    /// Keyed by [`paths::key`].
     known: HashMap<String, Entry>,
-    /// What cannot wait, the most urgent one at the end.
+    /// Requests with priority, the most urgent one last.
     urgent: Vec<Request>,
-    /// Other files than before, since the thread has looked.
+    /// A new list of files that the thread has not processed yet.
     files: Option<Vec<Arc<Path>>>,
 }
 
@@ -134,7 +135,7 @@ impl Shared {
 }
 
 impl Meter {
-    /// `database` has to be opened with [`SCHEMA`].
+    /// `database` must be opened with [`SCHEMA`].
     pub fn open(database: Database) -> Self {
         Self::build(database, SETTLE)
     }
@@ -152,22 +153,22 @@ impl Meter {
         let thread = thread::Builder::new()
             .name("lapis loudness".into())
             .spawn(move || worker.run())
-            .expect("a thread");
+            .expect("failed to spawn a thread");
         Self {
             shared,
             thread: Some(thread),
         }
     }
 
-    /// All the files there are to measure, also those that are not here at the
-    /// moment. What is known of others is forgotten. To be called whenever one
-    /// of them may be another one.
+    /// Sets the list of all files to measure, including those that are currently
+    /// unavailable. Records of other files are deleted. Call this whenever a file
+    /// may have changed.
     pub fn set_files(&self, files: Vec<Arc<Path>>) {
         self.shared.change(|state| state.files = Some(files));
     }
 
-    /// Of a file that is about to be played. Reads from the disk while the
-    /// caller waits.
+    /// Returns the loudness of a file that is about to be played. Reads from disk
+    /// and blocks the caller.
     pub fn loudness(&self, path: &Path) -> Known {
         let Ok(stamp) = stamp(path) else {
             return Known::Loudness(None);
@@ -189,8 +190,9 @@ impl Meter {
         }
     }
 
-    /// Of any file, if it was measured already. Minus infinity for one that
-    /// nothing is heard of. Goes by what is remembered, not by the disk.
+    /// Returns the loudness of a file if it was measured already, or minus
+    /// infinity if that found no sound. Uses the saved records without checking
+    /// the file.
     pub fn known(&self, path: &Path) -> Option<Loudness> {
         let state = self.shared.state();
         let entry = state.known.get(&paths::key(path))?;
@@ -201,9 +203,9 @@ impl Meter {
         entry.loudness.or(entry.is_final().then_some(silence))
     }
 
-    /// Of something that is played and not a file of the user's. All of its
-    /// bytes have to be there. Given up when nobody waits any more, and nothing
-    /// comes when it cannot be told.
+    /// Measures audio that is being played and is not a file of the user. All of
+    /// its bytes must be available. Stops when the receiver is dropped. The
+    /// channel closes without a value if the loudness cannot be determined.
     pub fn measure(&self, source: Arc<dyn ByteSource>) -> Receiver<Loudness> {
         self.ask(What::Source(source))
     }
@@ -233,7 +235,7 @@ struct Worker {
     database: Database,
     settle: Duration,
     queue: VecDeque<Arc<Path>>,
-    /// When the files were gone through last.
+    /// When the list of files was processed last.
     looked: Option<Instant>,
     is_background: bool,
 }
@@ -244,7 +246,7 @@ enum Task {
     File(Arc<Path>),
 }
 
-/// What became of a file.
+/// The result of measuring a file.
 enum Outcome {
     Done(Option<Loudness>),
     Stopped,
@@ -253,8 +255,8 @@ enum Outcome {
 impl Worker {
     fn run(mut self) {
         set_priority(THREAD_PRIORITY_BELOW_NORMAL);
-        // Should the file be lost while this runs, everything is measured again
-        // the next time.
+        // If the database is lost while this runs, everything is measured again
+        // after the next start.
         let known = block_on(self.database.run(|file| load(file))).unwrap_or_default();
         self.shared.change(|state| {
             state.known = known;
@@ -279,7 +281,7 @@ impl Worker {
         }
     }
 
-    /// Waits for something to do. `None` when it is over.
+    /// Waits for the next task. Returns `None` when the meter is closed.
     fn next(&mut self) -> Option<Task> {
         let mut state = self.shared.state();
         loop {
@@ -313,7 +315,7 @@ impl Worker {
     }
 
     fn take(&mut self, files: Vec<Arc<Path>>) {
-        // Several songs can be in one file.
+        // Several songs can share one file.
         let mut keys = HashSet::new();
         self.queue = files
             .into_iter()
@@ -347,21 +349,21 @@ impl Worker {
                     Ok(Measured::Nothing) => Outcome::Done(None),
                     Ok(Measured::Stopped) => Outcome::Stopped,
                     Err(error) => {
-                        log::warn!("the loudness of what plays cannot be told: {error}");
+                        log::warn!("the current track could not be measured: {error}");
                         Outcome::Done(None)
                     }
                 }
             }
         };
         if let Outcome::Done(Some(loudness)) = outcome {
-            // Fails when nobody waits any more.
+            // Fails if the receiver was dropped.
             let _ = request.answer.try_send(loudness);
         }
     }
 
-    /// Unless it is known already.
+    /// Measures a file unless its loudness is already known.
     fn measure_file(&self, path: &Arc<Path>, go_on: impl FnMut() -> bool) -> Outcome {
-        // From before it is read: whoever changes it meanwhile gives it another.
+        // Taken before reading, so that a change in the meantime is noticed later.
         let Ok(stamp) = stamp(path) else {
             return Outcome::Done(None);
         };
@@ -378,15 +380,15 @@ impl Worker {
             Ok(Measured::Sound(sound)) => Some(sound),
             Ok(Measured::Nothing) => None,
             Ok(Measured::Stopped) => return Outcome::Stopped,
-            // It may be there another time.
+            // The file may be readable later, so nothing is saved.
             Err(lapis_audio::Error::Source(error))
                 if error.kind() != io::ErrorKind::InvalidData =>
             {
-                log::warn!("a file cannot be read for its loudness: {error}");
+                log::warn!("a file could not be read to measure its loudness: {error}");
                 return Outcome::Done(None);
             }
             Err(error) => {
-                log::info!("the loudness of a file cannot be told: {error}");
+                log::info!("the loudness of a file could not be measured: {error}");
                 None
             }
         };
@@ -404,7 +406,7 @@ impl Worker {
         Outcome::Done(entry.loudness)
     }
 
-    /// Everything else goes first then, also at the disk.
+    /// In background mode, other programs have priority for the CPU and the disk.
     fn go_to_background(&mut self, is_background: bool) {
         if self.is_background != is_background {
             self.is_background = is_background;
@@ -421,9 +423,12 @@ fn stamp(path: &Path) -> io::Result<Stamp> {
 }
 
 fn set_priority(priority: i32) {
-    // SAFETY: it is about this thread, and only takes a number.
+    // SAFETY: the call only affects the current thread and takes a number.
     if unsafe { SetThreadPriority(GetCurrentThread(), priority) } == 0 {
-        log::warn!("the priority stays: {}", io::Error::last_os_error());
+        log::warn!(
+            "the thread priority could not be set: {}",
+            io::Error::last_os_error()
+        );
     }
 }
 
@@ -434,8 +439,8 @@ fn loudness(sound: &Measurement) -> Loudness {
     }
 }
 
-/// Zero for silence, and from one on 0.3 LU each from -70 LUFS up, below which
-/// nothing counts.
+/// Packs each value into a byte. Zero is silence. Values from 1 are steps of
+/// 0.3 LU above -70 LUFS, the threshold below which sound is ignored.
 fn packed(course: &[f32]) -> Vec<u8> {
     let pack = |loudness: &f32| match (loudness + 70.0) / 0.3 {
         above if above >= 0.0 => (above.round() + 1.0).min(255.0) as u8,

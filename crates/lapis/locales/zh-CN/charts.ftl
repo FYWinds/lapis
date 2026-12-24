@@ -1,6 +1,6 @@
-### The page with all charts.
+### The page that lists all charts.
 
-# Those the service makes itself, and the rest.
+# Charts made by the service itself, and all other charts.
 charts-official = 官方榜
 charts-others = 更多榜单
 

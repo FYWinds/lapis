@@ -1,6 +1,6 @@
 //! Design tokens and components of the lapis client.
 //!
-//! Behaviour (focus, keyboard, pressed and disabled states) comes from
+//! Behavior (focus, keyboard, pressed and disabled states) comes from
 //! `gpui-base`; everything visible is defined here.
 
 mod ambient;
@@ -190,7 +190,7 @@ pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
 pub use wording::{Scripted, Wording};
 
-/// State types of the controls that keep their value in an entity.
+/// State types of the controls that store their value in an entity.
 pub use gpui_base::input::{InputState, TextareaState};
 pub use gpui_base::slider::{SliderEvent, SliderState};
 
@@ -202,15 +202,15 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
     floating::init(cx);
 }
 
-/// Call while building a window: what is in the middle of something is there to
-/// the pixel, whatever the scale.
+/// Call while building a window. Makes centered content exact to the pixel at any
+/// scale factor.
 pub fn center_exactly(window: &mut gpui::Window) {
     window.set_even_boxes(true);
     window.text_system().set_middle(Some(metrics::MIDDLE));
 }
 
-/// Call while building a window that shows the shell: compiles its shaders in
-/// the background, so the first frame does not wait for them.
+/// Call while building a window that shows the shell. Compiles its shaders in
+/// the background, so that the first frame does not wait for them.
 pub fn prepare_window(window: &mut gpui::Window, cx: &gpui::App) {
     center_exactly(window);
     ambient::prepare(window, cx);

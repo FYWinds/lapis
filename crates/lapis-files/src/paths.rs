@@ -1,4 +1,4 @@
-//! Paths as Windows compares them, and moving files about.
+//! Path comparison as Windows does it, and moving files.
 
 use std::{
     collections::HashMap,
@@ -13,7 +13,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetVolumePathNameW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 
-/// Milliseconds since the epoch.
+/// Milliseconds since the Unix epoch.
 pub(crate) fn now() -> i64 {
     millis(SystemTime::now())
 }
@@ -25,10 +25,10 @@ pub(crate) fn millis(time: SystemTime) -> i64 {
     }
 }
 
-/// An id that was never given before, also not by another process that works
-/// with the same records.
+/// Returns an id that was never used before, not even by another process that
+/// works on the same records.
 pub(crate) fn next_id(last: &mut u64) -> u64 {
-    /// The time goes above these bits, which are different everywhere.
+    /// Number of random low bits. The bits above them hold the time.
     const RANDOM: u32 = 20;
     let time = now().max(0) as u64;
     let new = time << RANDOM | fastrand::u64(..1 << RANDOM);
@@ -36,23 +36,23 @@ pub(crate) fn next_id(last: &mut u64) -> u64 {
     *last
 }
 
-/// The same for all ways to write the case of a path.
+/// Returns a key that is the same for paths that differ only in case.
 pub(crate) fn key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Whether a path is this one or somewhere below it. Both are keys.
+/// Whether a path equals `root` or lies below it. Both are keys from [`key`].
 pub(crate) fn is_within(key: &str, root: &str) -> bool {
     key.strip_prefix(root)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || root.ends_with('\\'))
 }
 
-/// Complete, and without what makes no difference.
+/// Makes a path absolute and removes redundant parts.
 pub(crate) fn tidy(path: &Path) -> io::Result<PathBuf> {
     Ok(std::path::absolute(path)?.components().collect())
 }
 
-/// For functions of the system that would not take a long path otherwise.
+/// Converts a path for system calls that reject long paths without a prefix.
 fn wide(path: &Path) -> io::Result<Vec<u16>> {
     let path = std::path::absolute(path)?;
     let text = path.as_os_str();
@@ -70,14 +70,14 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 }
 
 /// Moves a file within a disk. Fails with [`io::ErrorKind::AlreadyExists`] if
-/// there is something at the other end, which `fs::rename` would replace.
+/// the target exists, whereas `fs::rename` would replace it.
 pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(test)]
     if !is_same_disk(from, to) {
         return Err(io::ErrorKind::CrossesDevices.into());
     }
     let (from, to) = (wide(from)?, wide(to)?);
-    // SAFETY: both end with a zero.
+    // SAFETY: both strings are null-terminated.
     let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
     if moved == 0 {
         return Err(io::Error::last_os_error());
@@ -85,11 +85,11 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Tests have one disk. What is in a directory of this name counts as another.
+/// Tests only have one disk. Directories with this name count as another one.
 #[cfg(test)]
 pub(crate) const OTHER_DISK: &str = "other disk";
 
-/// Whether files can be moved from one place to another without copying them.
+/// Whether files can be moved between two paths without copying.
 pub(crate) fn is_same_disk(one: &Path, other: &Path) -> bool {
     #[cfg(test)]
     {
@@ -102,11 +102,12 @@ pub(crate) fn is_same_disk(one: &Path, other: &Path) -> bool {
     disk(one) == disk(other)
 }
 
-/// Where the disk of a path begins, which can be in a directory of another one.
+/// Returns the mount point of the volume of a path, which can be a directory on
+/// another volume.
 fn disk_of(path: &Path) -> io::Result<String> {
     let path = wide(path)?;
     let mut root = vec![0; path.len().max(260)];
-    // SAFETY: the path ends with a zero, and the length is that of the buffer.
+    // SAFETY: the path is null-terminated, and the length matches the buffer.
     let found = unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
     if found == 0 {
         return Err(io::Error::last_os_error());
@@ -115,13 +116,14 @@ fn disk_of(path: &Path) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&root[..end.unwrap_or(root.len())]))
 }
 
-/// Bytes on the disk of a directory: what is free for this user, and all.
+/// Returns the bytes available to this user and the total size of the disk that
+/// contains a directory.
 pub(crate) fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
-    // It may not have been made yet.
+    // The directory may not have been created yet.
     let dir = dir.ancestors().find(|dir| dir.is_dir());
     let dir = wide(dir.ok_or(io::ErrorKind::NotFound)?)?;
     let (mut free, mut total) = (0, 0);
-    // SAFETY: the path ends with a zero, and the numbers outlive the call.
+    // SAFETY: the path is null-terminated, and the numbers outlive the call.
     let known = unsafe {
         GetDiskFreeSpaceExW(
             dir.as_ptr(),
@@ -140,8 +142,8 @@ pub(crate) fn storage(error: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Storage, error.to_string())
 }
 
-/// Puts files into the recycle bin and says which ones did not go, and why.
-/// What is not there counts as gone.
+/// Moves files to the recycle bin and returns the ones that failed. Files that do
+/// not exist count as recycled.
 pub(crate) fn recycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
     let gone = |(key, path): (K, PathBuf)| {
         let result = path.exists().then(|| bin::put(&path));
@@ -150,8 +152,8 @@ pub(crate) fn recycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
     files.into_iter().filter_map(gone).collect()
 }
 
-/// Takes files out of the recycle bin again, the one that was put there last if
-/// there are several, and says which ones did not come, and why.
+/// Restores files from the recycle bin and returns the ones that failed. If there
+/// are several with the same path, the one deleted last is restored.
 pub(crate) fn unrecycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
     let gone = files.into_iter().filter(|(_, path)| !path.exists());
     let gone: Vec<_> = gone.collect();
@@ -161,8 +163,8 @@ pub(crate) fn unrecycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
     bin::take(gone)
 }
 
-/// The directory of a file that comes back may have become empty and been
-/// removed.
+/// Creates the directory of a file to restore. It may have been empty and removed
+/// since.
 fn make_way(path: &Path) -> Result<(), Error> {
     let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
     dir.map_err(storage)
@@ -195,7 +197,7 @@ mod real_bin {
             .collect();
         let take = |(of, path): (K, PathBuf)| {
             let item = last.remove(&key(&path)).ok_or_else(not_in_the_bin);
-            // One by one: a failure ends the whole call.
+            // Restored one at a time, because a failure aborts the whole call.
             let taken = item.and_then(|item| {
                 make_way(&path)?;
                 trash::os_limited::restore_all([item]).map_err(storage)
@@ -209,7 +211,7 @@ mod real_bin {
 #[cfg(not(test))]
 use real_bin as bin;
 
-/// Tests must not fill the recycle bin of whoever runs them.
+/// Keeps tests out of the real recycle bin.
 #[cfg(test)]
 mod bin {
     use std::sync::{LazyLock, Mutex};
@@ -267,7 +269,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lapis test.txt");
         fs::write(&path, "content").unwrap();
-        // Somebody plays it.
+        // The file is open, as during playback.
         let mut playing = fs::File::open(&path).unwrap();
         real_bin::put(&path).unwrap();
         assert!(!path.exists());
@@ -283,7 +285,7 @@ mod tests {
 
     #[test]
     fn ids_only_grow() {
-        // The clock may have been put back since.
+        // The clock may have been set back.
         let mut last = u64::MAX >> 1;
         assert_eq!(next_id(&mut last), (u64::MAX >> 1) + 1);
     }

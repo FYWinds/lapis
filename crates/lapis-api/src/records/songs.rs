@@ -11,8 +11,8 @@ use super::{
 };
 use crate::client::Client;
 
-/// A song. Some endpoints use the older names for the same things, some have been
-/// seen with both.
+/// A song. Some endpoints use older names for the same fields, and some have
+/// been seen with both.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongRecord {
@@ -37,22 +37,22 @@ pub struct SongRecord {
     pub no: u32,
     #[serde(default, deserialize_with = "moment")]
     pub publish_time: Option<i64>,
-    /// The number of its video.
+    /// The ID of its video.
     #[serde(default, deserialize_with = "loose")]
     pub mv: u64,
     #[serde(default, deserialize_with = "loose")]
     pub fee: i32,
-    /// The user's own file, when there is one.
+    /// The user's own file, if there is one.
     #[serde(default, deserialize_with = "loose")]
     pub pc: Option<FileOfSong>,
-    /// What there is in its place, if it cannot be played.
+    /// What to play instead if the song cannot be played.
     #[serde(default, deserialize_with = "loose")]
     pub no_copyright_rcmd: Option<InItsPlace>,
-    /// Not zero for a file of the user's that is no song of the catalogue. What is
-    /// said about its loudness is something else.
+    /// Not zero for a user's file that is not a song of the catalog. The
+    /// loudness values of such a file have a different meaning.
     #[serde(default, deserialize_with = "loose")]
     pub t: i64,
-    /// Its files, from CD quality down.
+    /// The song's files, from CD quality down.
     #[serde(default, deserialize_with = "loose")]
     sq: Option<Encoding>,
     #[serde(default, deserialize_with = "loose")]
@@ -61,7 +61,7 @@ pub struct SongRecord {
     m: Option<Encoding>,
     #[serde(default, deserialize_with = "loose")]
     l: Option<Encoding>,
-    /// Comes along in search results and recommendations.
+    /// Included in search results and recommendations.
     #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
 
@@ -90,11 +90,11 @@ pub struct SongRecord {
 
 #[derive(Deserialize)]
 struct Encoding {
-    /// In ten thousandths of a decibel, what brings it to [`Self::REFERENCE`].
-    /// About zero when nobody has measured it.
+    /// The gain that brings the file to [`Self::REFERENCE`], in ten-thousandths
+    /// of a decibel. About zero if it was not measured.
     #[serde(default, deserialize_with = "loose")]
     vd: f64,
-    /// The older name.
+    /// The older name of `vd`.
     #[serde(default, deserialize_with = "loose", rename = "volumeDelta")]
     volume_delta: f64,
 }
@@ -102,7 +102,7 @@ struct Encoding {
 impl Encoding {
     const REFERENCE: f64 = -14.0;
 
-    /// In hundredths of a LUFS.
+    /// Returns the loudness in hundredths of a LUFS.
     fn loudness(&self) -> Option<i16> {
         let correction = if self.vd == 0.0 {
             self.volume_delta
@@ -110,7 +110,7 @@ impl Encoding {
             self.vd
         };
         let loudness = Self::REFERENCE - correction / 10_000.0;
-        // Anything else is a mistake.
+        // Other values are missing or wrong.
         let is_told = correction.abs() >= 100.0 && (-70.0..=10.0).contains(&loudness);
         is_told.then_some((loudness * 100.0).round() as i16)
     }
@@ -126,7 +126,7 @@ pub struct InItsPlace {
 }
 
 impl InItsPlace {
-    /// The others are something similar, or a video.
+    /// The other kinds are similar songs and videos.
     const SAME_RECORDING: i64 = 1;
 
     fn stand_in(&self) -> Option<SongId> {
@@ -150,15 +150,15 @@ pub struct AlbumOfSong {
     pub name: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose", rename = "picUrl")]
     pub pic_url: Option<Arc<str>>,
-    /// The number of the picture.
+    /// The ID of the picture.
     #[serde(default, deserialize_with = "loose")]
     pub pic: u64,
-    /// Only here in the older form.
+    /// Only present in the older format.
     #[serde(default, deserialize_with = "moment", rename = "publishTime")]
     publish_time: Option<i64>,
 }
 
-/// What the uploaded file says about itself.
+/// The metadata of the uploaded file.
 #[derive(Deserialize)]
 pub struct FileOfSong {
     /// The title.
@@ -174,8 +174,8 @@ pub struct FileOfSong {
 }
 
 impl SongRecord {
-    /// What a downloaded file says besides what the song does. Whether it is
-    /// sealed, and its flags, are for the answer with the address to tell: see
+    /// The metadata that a downloaded file contains in addition to the song's.
+    /// `sealed` and `flag` have to be set from the answer with the URL: see
     /// [`is_sealed`](super::access::is_sealed).
     pub fn label(&self) -> Label {
         Label {
@@ -190,7 +190,7 @@ impl SongRecord {
         }
     }
 
-    /// `access` is what the privilege was turned into; `in_cloud` what it said.
+    /// `access` and `in_cloud` both come from the privilege.
     fn into_song(self, access: Access, in_cloud: bool) -> Song {
         let in_cloud = in_cloud || self.pc.is_some();
         let files = [&self.sq, &self.h, &self.m, &self.l];
@@ -198,7 +198,7 @@ impl SongRecord {
         let mut files = files.into_iter().chain(older).flatten();
         let is_of_catalogue = self.t == 0;
         let loudness = is_of_catalogue.then(|| files.find_map(Encoding::loudness));
-        // A file the catalogue does not know is described by nothing but itself.
+        // If the file is not in the catalog, its own metadata is all there is.
         let (file_title, file_artist, file_album) = match self.pc {
             Some(file) => (
                 text(file.sn).or(text(file.file)),
@@ -250,12 +250,13 @@ impl SongRecord {
     }
 }
 
-/// A song the service suggests. Why it does stands among the fields of the song.
+/// A song the service recommends. The reason is sent among the song's own
+/// fields.
 pub struct SuggestedSong {
     pub song: SongRecord,
-    /// The service's name for the reason, which it wants back.
+    /// The service's name for the reason, which has to be sent back.
     pub alg: Option<Arc<str>>,
-    /// In words.
+    /// The reason as text.
     pub reason: Option<Arc<str>>,
 }
 
@@ -271,7 +272,7 @@ impl<'de> Deserialize<'de> for SuggestedSong {
             #[serde(default, deserialize_with = "loose")]
             reason: Option<Arc<str>>,
         }
-        // Not flattened, for the same reason.
+        // `#[serde(flatten)]` does not support the raw values in `SongRecord`.
         let record = <&'de RawValue>::deserialize(deserializer)?.get();
         let why: Why = serde_json::from_str(record).map_err(D::Error::custom)?;
         Ok(Self {
@@ -282,7 +283,7 @@ impl<'de> Deserialize<'de> for SuggestedSong {
     }
 }
 
-/// Written `1`, `01` or `1/2`.
+/// The disc is sent as `1`, `01` or `1/2`.
 fn disc(text: Option<&str>) -> u32 {
     let text = text.unwrap_or_default().trim_start();
     let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
@@ -290,16 +291,16 @@ fn disc(text: Option<&str>) -> u32 {
 }
 
 impl Client {
-    /// Turns records into songs, one for each and in the same order. What the
+    /// Converts records to songs, one for each and in the same order. What the
     /// account may do with them is in the records themselves or in the list
-    /// that came next to them.
+    /// that was sent with them.
     pub fn songs_from(&self, records: Vec<SongRecord>, privileges: List<Privilege>) -> Vec<Song> {
         if privileges.skipped > 0 {
             // Their songs count as playable until the service says otherwise.
-            log::warn!("{} unreadable privileges left out", privileges.skipped);
+            log::warn!("skipped {} unreadable privileges", privileges.skipped);
         }
-        // By number, not by position: songs the catalogue has lost leave a gap
-        // in only one of the two lists.
+        // Matched by ID and not by position: songs that are gone from the
+        // catalog are missing in only one of the two lists.
         let mut privileges: HashMap<u64, Privilege> = privileges
             .items
             .into_iter()
@@ -329,7 +330,8 @@ impl Client {
             .collect()
     }
 
-    /// The same for songs that have something else with them.
+    /// Like [`songs_from`](Self::songs_from), for songs that come with other
+    /// data.
     pub fn songs_with<T>(
         &self,
         records: impl IntoIterator<Item = (SongRecord, T)>,
@@ -376,7 +378,7 @@ mod tests {
         let new = r#""sq":{"vd":-73000.0},"h":{"vd":-72980},"l":{"vd":-68000}"#;
         assert_eq!(loudness(new), Some(-670));
         assert_eq!(loudness(r#""hMusic":{"volumeDelta":21000}"#), Some(-1610));
-        // About zero says nothing, and an uploaded file means something else.
+        // Values near zero are ignored, and uploaded files use another meaning.
         assert_eq!(
             loudness(r#""sq":null,"h":{"vd":-2},"l":{"vd":18600}"#),
             Some(-1586)
@@ -395,7 +397,7 @@ mod tests {
         let song = record.into_song(Access::FREE, false);
         assert_eq!((&*song.title, song.album.id), ("n", None));
         assert!(song.artists.is_empty() && !song.in_cloud);
-        // Without its number it would be another song.
+        // The ID is required, because it identifies the song.
         assert!(serde_json::from_str::<SongRecord>(r#"{"id":null,"name":"n"}"#).is_err());
     }
 

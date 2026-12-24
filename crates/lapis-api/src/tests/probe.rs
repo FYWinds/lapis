@@ -1,4 +1,4 @@
-//! What keeps the tools that look at answers from doing harm.
+//! The safeguards of the probe tools.
 
 use std::time::Duration;
 
@@ -28,6 +28,6 @@ fn the_tools_change_nothing_and_stop_at_an_alarm() {
     block_on(bench.api.my_playlists()).expect_err("a refusal");
     assert!(bench.api.pace().alarm.is_some());
     let sent = bench.service.seen().len();
-    block_on(bench.api.liked_songs()).expect_err("nothing goes out");
+    block_on(bench.api.liked_songs()).expect_err("nothing is sent");
     assert_eq!(bench.service.seen().len(), sent);
 }

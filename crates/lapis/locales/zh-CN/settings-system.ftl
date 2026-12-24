@@ -1,9 +1,9 @@
-### Settings, 系统. `.hint` is below the name of an item; `.words` are other words
-### it is found by, and nobody sees them.
+### Settings, 系统. `.hint` is shown below the name of an item. `.words` are hidden
+### keywords for the settings search.
 
 settings-system-start-and-close = 启动和关闭
 
-# `.turned-off` is the hint after somebody turned it off in the task manager.
+# `.turned-off` is the hint when autostart was disabled in Task Manager.
 settings-system-autostart = 开机时启动
     .turned-off = 已在任务管理器中禁用，在此处打开即可恢复
     .words = 自启动 开机启动
@@ -21,10 +21,10 @@ settings-system-taskbar-progress = 在图标上显示播放进度
     .hint = 暂停时显示为黄色
     .words = 任务栏 进度条
 
-# When there is a notification.
+# When to show notifications.
 settings-system-notices = 通知
 
-settings-system-notify-song = 换歌时
+settings-system-notify-song = 切换歌曲时
     .hint = 窗口在前台时不显示
     .words = 通知 弹窗 提醒
 
@@ -38,7 +38,7 @@ settings-system-proxy = 代理
     .custom = 自定义
     .words = 网络 HTTP SOCKS5 proxy
 
-# What is filled in for a proxy. The name of the form is only for the search.
+# The proxy form. Its name is used only by the settings search.
 settings-system-proxy-form = 代理地址
     .words = 端口 HTTP SOCKS5
 
@@ -51,11 +51,11 @@ settings-system-proxy-port = 端口
 
 settings-system-proxy-user = 用户名（选填）
 
-# `.unreadable` is in the empty field.
+# `.unreadable` is the placeholder of the empty field.
 settings-system-proxy-password = 密码（选填）
     .unreadable = 已保存的密码无法读取，请重新填写
 
-# Whether the proxy works. `$took` is in milliseconds.
+# The proxy test. $took is in milliseconds.
 settings-system-proxy-try = 测试连接
 settings-system-proxy-trying = 正在测试
 settings-system-proxy-works = 连接成功，{ $took } 毫秒
@@ -63,13 +63,13 @@ settings-system-proxy-denied = 代理拒绝了用户名或密码
 settings-system-proxy-refused = 不支持此代理
 settings-system-proxy-unreachable = 无法连接，请检查地址和端口
 
-# While the form is not complete.
+# Shown while the form is incomplete.
 settings-system-proxy-meanwhile = 填写完成前仍使用 { $host }:{ $port }
 settings-system-proxy-incomplete = 填写地址和端口后生效
 
 settings-system-differences = 与官方客户端的差异
 
-# Requests say that they come from there.
+# Makes requests appear to come from mainland China.
 settings-system-from-mainland = 使用中国大陆的地址
     .hint = 请求会附带一个中国大陆的 IP 地址，在海外也能播放有地区限制的歌曲
     .words = 海外 地区 限制 国外 IP 版权 灰色

@@ -1,4 +1,4 @@
-//! Taking hold of something in a list and putting it down elsewhere.
+//! Drag and drop of list items.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,17 +12,17 @@ struct Held<T> {
     what: T,
     from: Point<Pixels>,
     now: Point<Pixels>,
-    /// The pointer has gone far enough for this to be more than a click.
+    /// Whether the pointer has moved far enough for a drag instead of a click.
     moving: bool,
 }
 
 struct State<T> {
     held: Option<Held<T>>,
-    /// The click that comes with letting go is not one on the item.
+    /// Set when a drag ends, so that the click event that follows is ignored.
     spent: bool,
 }
 
-/// Something of a list in the user's hand. The owner of the list keeps it.
+/// State of a drag in a list. Owned by the view that owns the list.
 pub struct Carry<T>(Rc<RefCell<State<T>>>);
 
 impl<T> Clone for Carry<T> {
@@ -40,7 +40,7 @@ impl<T> Default for Carry<T> {
     }
 }
 
-/// What is carried, where it was picked up and where it is.
+/// The dragged item, where the drag started, and the current position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Carried<T> {
     pub what: T,
@@ -49,7 +49,7 @@ pub struct Carried<T> {
 }
 
 impl<T: Clone + 'static> Carry<T> {
-    /// The left button went down on `what`.
+    /// Call when the left button is pressed on `what`.
     pub fn press(&self, what: T, at: Point<Pixels>) {
         *self.0.borrow_mut() = State {
             held: Some(Held {
@@ -72,14 +72,14 @@ impl<T: Clone + 'static> Carry<T> {
         })
     }
 
-    /// Whether a click is only the end of carrying something.
+    /// Whether the current click only ends a drag and should be ignored.
     pub fn is_spent(&self) -> bool {
         self.0.borrow().spent
     }
 
-    /// Follows the pointer wherever it goes. Put it anywhere into the list,
-    /// whose view is drawn again with every step. It counts once the pointer
-    /// is `reach` away from where it went down.
+    /// Returns an invisible element that tracks the pointer across the window.
+    /// Place it anywhere in the list; its view is redrawn on every move. The
+    /// drag starts once the pointer is `reach` away from where it was pressed.
     pub fn watch<F: Fn(Carried<T>, &mut Window, &mut App) + 'static>(
         &self,
         reach: Pixels,
@@ -104,7 +104,7 @@ impl<T: Clone + 'static> Carry<T> {
                             return;
                         }
                         if event.pressed_button != Some(MouseButton::Left) {
-                            // It was let go outside of the window.
+                            // The button was released outside the window.
                             state.held = None;
                             cx.notify(view);
                             return;

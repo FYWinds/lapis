@@ -1,4 +1,4 @@
-//! Private roaming as the pages see it: the home pages and its own.
+//! Private roaming for the pages that show it: the home pages and its own page.
 
 use std::sync::Arc;
 
@@ -14,28 +14,28 @@ use crate::shell::account;
 use crate::shell::navigator;
 use crate::text::{common, playing as text};
 
-/// How one song came to follow another.
+/// How roaming moved from one song to the next.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Way {
     On,
     Disliked,
-    /// The one before is taken back.
+    /// The user undid a dislike, which returns to the previous song.
     Back,
 }
 
-/// What the player does not tell about its roaming.
+/// Roaming state that the player does not provide.
 #[derive(Default)]
 struct About {
-    /// What was done to which song.
+    /// The song that roaming left, and how.
     way: Option<(SongId, Way)>,
-    /// The first song was asked for by a page and not by the user.
+    /// The first song was requested by a page and not by the user.
     is_quiet: bool,
     failure: Option<Error>,
 }
 
 impl Global for About {}
 
-/// How it went on from this song.
+/// How roaming moved on from this song.
 pub fn way(from: SongId, cx: &App) -> Way {
     match cx.try_global::<About>().and_then(|about| about.way) {
         Some((song, way)) if song == from => way,
@@ -43,25 +43,25 @@ pub fn way(from: SongId, cx: &App) -> Way {
     }
 }
 
-/// Why there is no song to begin with.
+/// Why no first song could be loaded.
 pub fn failure(cx: &App) -> Option<Error> {
     cx.try_global::<About>()?.failure.clone()
 }
 
-/// There were no songs. Says whether the user is to be told, or a page shows
-/// it where the song would be.
+/// Records that no songs could be loaded. Returns whether to notify the user;
+/// if not, a page shows the error in place of the song.
 pub fn failed(error: Error, cx: &mut App) -> bool {
     let about = cx.default_global::<About>();
     about.failure = Some(error);
     !std::mem::take(&mut about.is_quiet)
 }
 
-/// Somebody else is signed in.
+/// Resets the state after the account has changed.
 pub fn forget(cx: &mut App) {
     cx.set_global(About::default());
 }
 
-/// How many of the liked songs stand for all of them.
+/// How many liked songs are sent to represent all of them.
 const LIKE: usize = 3;
 
 pub fn is_on(playback: &Playback) -> bool {
@@ -72,7 +72,7 @@ pub fn roam(playback: &Playback) -> &Roam {
     playback.snapshot().queue.roam()
 }
 
-/// The song it stands at, whether or not it is what plays.
+/// The current song of roaming, even while something else is playing.
 pub fn song(cx: &App) -> Option<SongId> {
     match roam(services(cx).playback.read(cx)).current()?.track {
         Track::Song(id) => Some(id),
@@ -80,7 +80,7 @@ pub fn song(cx: &App) -> Option<SongId> {
     }
 }
 
-/// Gets the first song, so that one can see it before it plays.
+/// Loads the first song, so that pages can show it before it plays.
 pub fn prepare(cx: &mut App) {
     if !account::is_signed_in(cx) {
         return;
@@ -95,7 +95,7 @@ pub fn prepare(cx: &mut App) {
     services(cx).engine.player().prepare_roam(like);
 }
 
-/// Finds out about the song it stands at.
+/// Loads the details of the current roaming song.
 pub fn know(cx: &mut App) {
     let Some(song) = song(cx) else {
         return;
@@ -111,7 +111,7 @@ pub fn know(cx: &mut App) {
     });
 }
 
-/// Begins, or goes on where it was left. What plays from it is paused.
+/// Starts roaming or continues where it left off. Pauses it if it is playing.
 pub fn toggle(cx: &mut App) {
     let playback = services(cx).playback.read(cx);
     if is_on(playback) {
@@ -122,13 +122,14 @@ pub fn toggle(cx: &mut App) {
     services(cx).engine.player().start_roam(like);
 }
 
-/// Whether the songs are to be like those the account likes.
+/// Whether roaming picks songs similar to the ones the user likes.
 pub fn is_familiar(cx: &App) -> bool {
     !roam(services(cx).playback.read(cx)).like().is_empty()
 }
 
-/// From the next song on they are like the liked ones, or like anything. This
-/// one stays. Without a liked song it says so and nothing changes.
+/// Sets whether the songs after the current one are similar to the user's liked
+/// songs. If there are no liked songs, shows a message, changes nothing and
+/// returns `false`.
 pub fn set_familiar(familiar: bool, cx: &mut App) -> bool {
     let like = if familiar {
         let mut liked: Vec<SongId> = services(cx).library.read(cx).liked().collect();
@@ -152,11 +153,11 @@ pub fn set_familiar(familiar: bool, cx: &mut App) -> bool {
     true
 }
 
-/// What a dislike can be about.
+/// The reasons the user can give for a dislike.
 pub type Reasons = Entity<Asked<Vec<DislikeReason>>>;
 
-/// They are asked for before the menu opens, for a menu cannot wait. One that is
-/// open by then gets them when they are there.
+/// Requests the reasons before the menu opens, because a menu cannot wait for
+/// them. A menu that is already open is refreshed when they arrive.
 pub fn dislike_reasons<V: 'static>(song: SongId, met: MetIn, cx: &mut Context<V>) -> Reasons {
     let ask = move |service: &Arc<dyn Backend>| service.dislike_reasons(song, met);
     let reasons = cx.new(|cx| Asked::fleeting(ask, cx));
@@ -167,7 +168,7 @@ pub fn dislike_reasons<V: 'static>(song: SongId, met: MetIn, cx: &mut Context<V>
     reasons
 }
 
-/// The menu that asks for the reason.
+/// The menu for choosing the reason of a dislike.
 pub fn reasons_menu(
     reasons: &Reasons,
     choose: impl Fn(DislikeReason, &mut App) + Clone + 'static,
@@ -206,7 +207,7 @@ pub fn reasons_menu(
     menu.item(MenuItem::new(text::reasons_loading()).disabled(true))
 }
 
-/// Tells the service, goes on to the next one, and lets the user take it back.
+/// Sends the dislike, skips to the next song, and offers to undo it.
 pub fn dislike(reason: DislikeReason, cx: &mut App) {
     let Some(disliked) = song(cx) else {
         return;
@@ -242,14 +243,14 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
     );
 }
 
-/// The same where nobody can be asked for the reason.
+/// Dislikes the current song from places that cannot show the reasons menu.
 pub fn dislike_song(cx: &mut App) {
     let Some(disliked) = song(cx) else {
         return;
     };
     let reasons = services(cx).ask(|it| it.dislike_reasons(disliked, MetIn::Roam));
     cx.spawn(async move |cx| {
-        // The first one is about the song alone.
+        // The first reason is about the song itself.
         let reason = reasons.await.ok().and_then(|all| all.into_iter().next());
         cx.update(|cx| {
             if let Some(reason) = reason.filter(|_| song(cx) == Some(disliked)) {

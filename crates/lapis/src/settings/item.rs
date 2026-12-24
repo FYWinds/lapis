@@ -1,6 +1,5 @@
-//! What a section of the settings is made of. A section says what it has, and
-//! the dialog draws it, finds it, and puts it back to what it was in the
-//! beginning.
+//! The building blocks of a settings section. A section describes its items, and
+//! the dialog draws them, searches them and resets them to their defaults.
 
 use std::rc::Rc;
 
@@ -10,14 +9,14 @@ use lapis_ui::SelectOption;
 
 use super::parts;
 
-/// What can be put back among the settings: whether it is another one, and how
-/// to take it over.
+/// A part of the settings that can be reset: it can be compared and copied
+/// between two [`Settings`].
 pub trait Setting {
     fn differs(&self, one: &Settings, other: &Settings) -> bool;
     fn copy(&self, from: &Settings, to: &mut Settings);
 }
 
-/// One value among the settings. Made with [`setting!`].
+/// A single value in the settings. Created with [`setting!`].
 pub struct Field<T> {
     pub get: fn(&Settings) -> &T,
     pub set: fn(&mut Settings, T),
@@ -52,48 +51,47 @@ macro_rules! setting {
 pub(super) use setting;
 
 pub type Draw = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
-/// Does something when it is asked to.
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
 fn draws<E: IntoElement>(build: impl FnOnce(&mut Window, &mut App) -> E + 'static) -> Draw {
     Box::new(|window, cx| build(window, cx).into_any_element())
 }
 
-/// How an item fills its part of the card.
+/// The layout of an item in its card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    /// Its name, and a control at the end.
+    /// The label, with a control at the end.
     Line,
-    /// The same for one of many that are read as a table.
+    /// A lower `Line`, for long lists that look like a table.
     LowLine,
-    /// It draws everything itself.
+    /// The item draws all of its content itself.
     Block,
-    /// That without room around it.
+    /// A `Block` without padding.
     Flush,
 }
 
 pub struct Item {
-    /// What the search and whoever else leads to.
+    /// Used to jump to the item, for example from the search.
     pub id: SharedString,
     pub label: SharedString,
     pub hint: SharedString,
-    /// Other words it is found by.
+    /// Additional search terms.
     pub words: &'static str,
     pub draw: Draw,
     pub form: Form,
-    /// Not found by the search: it has nothing to change.
+    /// Excluded from the search because there is nothing to change.
     pub is_silent: bool,
     pub is_dim: bool,
-    /// What is wrong, in place of the hint.
+    /// An error message, shown instead of the hint.
     pub trouble: Option<SharedString>,
     pub settings: Vec<Rc<dyn Setting>>,
-    /// Going back to the beginning takes more than changing the setting. It is
-    /// left alone then when all of them are put back together.
+    /// For items where resetting requires more than changing the setting. They
+    /// are skipped when several items are reset together.
     pub undo: Option<Act>,
 }
 
 impl Item {
-    /// A line with a name, and what changes it at the end.
+    /// A line with a label, and a control at the end.
     pub fn row<E: IntoElement>(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
@@ -118,7 +116,7 @@ impl Item {
         Self::row(id, label, move |_, cx| parts::switch(id, field, cx)).of(field)
     }
 
-    /// One of a few.
+    /// A choice between a few options, all of them visible.
     pub fn segments<T: Copy + PartialEq + 'static>(
         id: &'static str,
         label: &'static str,
@@ -132,7 +130,7 @@ impl Item {
         .of(field)
     }
 
-    /// One of many.
+    /// A choice from a longer list of options.
     pub fn pick<T: Clone + PartialEq + 'static>(
         id: &'static str,
         label: &'static str,
@@ -146,7 +144,7 @@ impl Item {
         .of(field)
     }
 
-    /// Something of its own. The label is only for the search.
+    /// Custom content. The label is only used by the search.
     pub fn block<E: IntoElement>(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
@@ -158,7 +156,7 @@ impl Item {
         }
     }
 
-    /// What it means, under the name. Nothing is shown for an empty one.
+    /// The explanation below the label. Nothing is shown if it is empty.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = hint.into();
         self
@@ -169,8 +167,8 @@ impl Item {
         self
     }
 
-    /// A value it changes. It can be put back once that is another than in the
-    /// beginning.
+    /// Adds a setting that the item changes. The item can be reset if one of them
+    /// differs from its default.
     pub fn of(mut self, setting: impl Setting + 'static) -> Self {
         self.settings.push(Rc::new(setting));
         self
@@ -181,13 +179,13 @@ impl Item {
         self
     }
 
-    /// A block without room around it.
+    /// Removes the padding around a block.
     pub fn flush(mut self) -> Self {
         self.form = Form::Flush;
         self
     }
 
-    /// A line that takes less room.
+    /// Reduces the height of a line.
     pub fn low(mut self) -> Self {
         self.form = Form::LowLine;
         self
@@ -198,19 +196,19 @@ impl Item {
         self
     }
 
-    /// Cannot be used now.
+    /// Grays the item out and disables it if `dim` is true.
     pub fn dim(mut self, dim: bool) -> Self {
         self.is_dim = dim;
         self
     }
 
-    /// What is wrong, if anything is.
+    /// Shows an error message instead of the hint, if there is one.
     pub fn bad(mut self, why: Option<impl Into<SharedString>>) -> Self {
         self.trouble = why.map(Into::into);
         self
     }
 
-    /// What stands under the name.
+    /// The text below the label.
     pub fn about(&self) -> &SharedString {
         self.trouble.as_ref().unwrap_or(&self.hint)
     }
@@ -224,11 +222,11 @@ impl Item {
 #[derive(Default)]
 pub struct Group {
     pub title: SharedString,
-    /// Small, after the title.
+    /// Small text after the title.
     pub note: SharedString,
-    /// At the end of the line with the title.
+    /// At the end of the title line.
     pub tools: Option<AnyElement>,
-    /// Inside of the card, above the items.
+    /// Inside the card, above the items.
     pub head: Option<AnyElement>,
     pub items: Vec<Item>,
 }

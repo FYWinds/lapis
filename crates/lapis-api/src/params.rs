@@ -1,4 +1,4 @@
-//! How request parameters are turned into text.
+//! Serialization of request parameters.
 
 use std::{borrow::Cow, fmt::Display};
 
@@ -18,12 +18,12 @@ const ESCAPED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'(')
     .remove(b')');
 
-/// The parameters of one request in sending order, each already in the text
-/// form it is sent in.
+/// The parameters of one request in sending order, already converted to the
+/// text that is sent.
 #[derive(Clone, Default)]
 pub struct Params(Vec<(Cow<'static, str>, String)>);
 
-/// What the request layer adds behind the parameters.
+/// Values that the request layer appends to the parameters.
 #[derive(Clone, Copy, Default)]
 pub struct Extras<'a> {
     pub check_token: Option<&'a str>,
@@ -36,7 +36,7 @@ impl Params {
         self
     }
 
-    /// The query string signed requests carry.
+    /// The query string for signed requests.
     pub fn query(&self, extras: Extras) -> String {
         let mut out = String::new();
         for (name, value) in self.entries(extras) {
@@ -45,7 +45,8 @@ impl Params {
         out
     }
 
-    /// The text a cache key is computed from: every parameter sorted by name.
+    /// The input for a cache key: the query string with all parameters sorted
+    /// by name.
     pub fn sorted_query(&self, extras: Extras) -> String {
         let mut entries: Vec<_> = self.entries(extras).collect();
         entries.sort_unstable();
@@ -56,7 +57,7 @@ impl Params {
         out
     }
 
-    /// The JSON object unsigned requests carry. `header` describes the device.
+    /// The JSON object for unsigned requests. `header` describes the device.
     pub fn json(&self, extras: Extras, header: &str) -> String {
         struct Object<'a>(&'a Params, Extras<'a>, &'a str);
 
@@ -67,7 +68,7 @@ impl Params {
                 for (name, value) in &params.0 {
                     map.serialize_entry(name, value)?;
                 }
-                // The one value that keeps its type.
+                // The only value that is not converted to text.
                 map.serialize_entry("e_r", &true)?;
                 if let Some(token) = extras.check_token {
                     map.serialize_entry("checkToken", token)?;
@@ -98,7 +99,7 @@ pub fn escape(text: &str) -> impl Iterator<Item = &str> {
     utf8_percent_encode(text, ESCAPED)
 }
 
-/// Numbers the way most endpoints want a list of them: JSON, and each as text.
+/// Formats IDs as a JSON array of strings, which most endpoints expect.
 pub fn id_list(ids: impl IntoIterator<Item = impl Display>) -> String {
     let ids: Vec<String> = ids.into_iter().map(|id| format!(r#""{id}""#)).collect();
     format!("[{}]", ids.join(","))
@@ -113,8 +114,8 @@ fn push_pair(out: &mut String, name: &str, value: &str) {
     out.extend(escape(value));
 }
 
-/// Lists are not JSON here: their items are joined without quotes. An endpoint
-/// that wants JSON gets it as text the caller wrote.
+/// Lists are not converted to JSON: their items are joined without quotes. For
+/// endpoints that expect JSON, the caller passes it as text.
 fn text(value: Value) -> String {
     match value {
         Value::String(text) => text,

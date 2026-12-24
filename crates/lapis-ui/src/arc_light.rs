@@ -1,5 +1,5 @@
-//! Light along the rim of something round, the same light that shows on the
-//! player bar how far a song is.
+//! A glowing arc along the edge of a circle, in the same style as the progress
+//! light on the player bar.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::LazyLock;
@@ -11,23 +11,23 @@ use gpui::{
 
 use crate::ActiveTheme;
 
-/// The shader draws this far beyond the circle, for the glow.
+/// How far the shader draws beyond the circle, to leave room for the glow.
 const MARGIN: f32 = 72.;
-/// How wide the light is, and how wide and how soft the glow, in parts of the
+/// Width of the line, and width and softness of the glow, as fractions of the
 /// diameter.
 const CORE: f32 = 0.0042;
 const GLOW: f32 = 0.015;
 const SOFT: f32 = 0.05;
-/// How soft the light itself is around its line.
+/// Softness of the edge of the line itself, in logical pixels.
 const HALO: f32 = 4.;
 
 static SHADER: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
         r#"
-// params[0]: middle and radius of the circle, device pixels per logical pixel;
-// params[1]: the angle the light starts at, how far it goes from there, half
-// the width of the light and of its glow; params[2]: how soft the glow is, how
-// soft the light, and opacity; params[3]: the colour of the light; params[4]: that of the glow.
+// params[0]: center and radius of the circle, device pixels per logical pixel;
+// params[1]: start angle, sweep, half the width of the line and of its glow;
+// params[2]: softness of the glow and of the line, opacity; params[3]: color
+// of the line; params[4]: color of the glow.
 
 static const float ARC_TURN = 6.28318531;
 
@@ -35,7 +35,8 @@ float2 arc_point(float angle) {
     return params[0].xy + params[0].z * float2(cos(angle), sin(angle));
 }
 
-// How much of a line `half_width` wide to each side is left after a blur.
+// Coverage at distance `d` from a blurred line that is `half_width` wide on
+// each side.
 float arc_blurred(float d, float half_width, float sigma) {
     float k = 1.2 / (sigma * 1.41421356);
     return 0.5 * (tanh((half_width - d) * k) + tanh((half_width + d) * k));
@@ -52,14 +53,14 @@ float4 shade(ShaderInput input) {
     float2 v = p - params[0].xy;
     float lit = params[1].y;
     float along = atan2(v.y, v.x) - params[1].x;
-    // The far side of the circle belongs to the nearer end.
+    // Points on the far side of the circle belong to the nearer end of the arc.
     float opposite = 0.5 * (ARC_TURN + lit);
     along -= ARC_TURN * floor((along + ARC_TURN - opposite) / ARC_TURN);
     float d = abs(length(v) - params[0].z);
     if (along < 0.0) d = distance(p, arc_point(params[1].x));
     if (along > lit) d = distance(p, arc_point(params[1].x + lit));
 
-    // The light brightens towards its head.
+    // The line gets brighter towards its leading end.
     float strength = lerp(0.45, 1.0, saturate(along / (0.7 * lit)));
     float4 result = 0.0;
     arc_over(result, params[4].rgb, arc_blurred(d, params[1].w, params[2].x) * strength);
@@ -75,8 +76,8 @@ float4 shade(ShaderInput input) {
     )
 });
 
-/// Mount it in something `relative` that is round; it lies over it and catches
-/// nothing.
+/// Place it inside a round element with `relative` positioning. It covers that
+/// element and does not receive mouse events.
 #[derive(IntoElement)]
 pub struct ArcLight {
     progress: f32,
@@ -85,8 +86,8 @@ pub struct ArcLight {
 }
 
 impl ArcLight {
-    /// The light goes clockwise along the top, over `turn` of the whole circle
-    /// once `progress` is 1.
+    /// The arc runs clockwise and is centered on the top. At a `progress` of 1
+    /// it covers `turn` of the full circle.
     pub fn new(turn: f32, progress: f32) -> Self {
         Self {
             progress,
@@ -100,7 +101,7 @@ impl ArcLight {
         self
     }
 
-    /// Compiles the shader in the background, before the first frame needs it.
+    /// Compiles the shader in the background ahead of the first frame.
     pub fn prepare(window: &Window, cx: &App) {
         window.prepare_shader(&SHADER, cx);
     }
@@ -133,7 +134,7 @@ impl RenderOnce for ArcLight {
                 }
                 let width = bounds.size.width.as_f32();
                 let radius = width / 2.;
-                // Only the strip the light can reach.
+                // Only cover the part of the circle the arc can reach.
                 let height = radius * (1. - (sweep / 2.).cos()) + 2. * MARGIN;
                 let mut params = [[0.; 4]; gpui::SHADER_PARAMS];
                 params[0] = [

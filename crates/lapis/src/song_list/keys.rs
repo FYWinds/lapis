@@ -1,5 +1,5 @@
-//! What the keyboard does in a list, and to the picks of the list on screen
-//! wherever the focus is.
+//! Keyboard handling for a focused list, and the shortcuts that change the
+//! selection of the list on screen wherever the focus is.
 
 use std::collections::HashSet;
 
@@ -10,7 +10,7 @@ use crate::app::keys::SHELL;
 use crate::shell::navigator;
 use crate::{desktop, player, settings};
 
-/// The lists there are, for the keys that work outside of them.
+/// All existing lists, for the shortcuts that work without focus.
 struct Lists {
     all: Vec<WeakEntity<SongList>>,
     _keys: Subscription,
@@ -18,7 +18,7 @@ struct Lists {
 
 impl Global for Lists {}
 
-/// Where keys mean something else: whoever has the focus gets them.
+/// Contexts that handle these keys themselves while they have the focus.
 const ELSEWHERE: [&str; 3] = ["Input", "Menu", "Dialog"];
 
 pub(super) fn listen(cx: &mut Context<SongList>) {
@@ -42,8 +42,9 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
     lists.all.push(this);
 }
 
-/// Whether the keys are not for the page on screen: they are pressed in another
-/// window, something covers it, or whoever has the focus has a use for them.
+/// Whether key presses are not meant for the page on screen: they come from
+/// another window, something covers the page, or the focused element handles
+/// them itself.
 pub fn is_elsewhere(window: &Window, cx: &App) -> bool {
     !desktop::is_main(window, cx)
         || player::is_open(cx)
@@ -51,14 +52,14 @@ pub fn is_elsewhere(window: &Window, cx: &App) -> bool {
         || !is_page(&window.context_stack())
 }
 
-/// Whether what has the focus is, or stands beside, the page of the shell.
+/// Whether the focus is in the shell, but not in an [`ELSEWHERE`] context.
 fn is_page(stack: &[KeyContext]) -> bool {
     let is_in = |name: &str| stack.iter().any(|context| context.contains(name));
     is_in(SHELL) && !ELSEWHERE.into_iter().any(is_in)
 }
 
-/// Picks everything in the list on screen, or drops what is picked. Whether
-/// there was something to do.
+/// Selects every row of the list on screen, or cancels its drag or selection.
+/// Returns whether there was anything to do.
 fn on_page(select_all: bool, cx: &mut App) -> bool {
     let Some(navigator) = navigator::installed(cx) else {
         return false;
@@ -99,7 +100,7 @@ impl SongList {
         let at = self.cursor.and_then(|cursor| self.row_of(cursor));
         let screen = self.scroll.rows_in_view().saturating_sub(1).max(1);
         let to = match &*event.keystroke.key {
-            // The first press only shows where the keyboard is.
+            // Without a cursor, the first press goes to the first row.
             "up" => at.map_or(0, |at| at.saturating_sub(1)),
             "down" => at.map_or(0, |at| (at + 1).min(last)),
             "home" => 0,
@@ -136,14 +137,14 @@ impl SongList {
         if modifiers.shift {
             self.pick_to(entry, cx);
         } else if self.is_picking {
-            // Ticks stay as they are until they are changed.
+            // Moving the cursor does not change the checkboxes.
             (self.anchor, self.cursor) = (Some(entry), Some(entry));
             cx.notify();
         } else {
             self.pick_only(entry, cx);
         }
-        // The names of the columns are in here, too. One of them would go on
-        // to look like where the keyboard is, and enter would sort.
+        // The column headers are inside this element too. If one of them kept
+        // the focus, it would still look focused, and Enter would sort.
         self.focus.focus(window, cx);
         self.scroll.show_row(to);
     }
@@ -163,7 +164,7 @@ impl SongList {
     }
 }
 
-/// The list on screen in a few lines, to check it without looking.
+/// Summarizes the list on screen as text, to check it without a screenshot.
 #[cfg(feature = "devtools")]
 pub fn report(cx: &App) -> String {
     let lists = cx.try_global::<Lists>().into_iter().flat_map(|it| &it.all);
@@ -224,7 +225,7 @@ mod tests {
     use super::*;
     use crate::made_up;
 
-    /// A page with nothing but a list.
+    /// A page that contains only a list.
     struct Alone(gpui::Entity<SongList>);
 
     impl gpui::Render for Alone {
@@ -257,7 +258,7 @@ mod tests {
         });
         let list = page.read_with(cx, |page, _| page.0.clone());
         cx.run_until_parked();
-        // The first name is the next stop after the rows.
+        // The first column header is the next tab stop after the rows.
         list.update_in(cx, |_, window, cx| window.focus_next(cx));
         let is_on_rows = |cx: &mut gpui::VisualTestContext| {
             list.update_in(cx, |list, window, _| list.focus.is_focused(window))

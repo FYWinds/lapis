@@ -1,10 +1,10 @@
-//! A critically damped spring, for things the pages move themselves: many at
-//! once, or let go of by a hand.
+//! A critically damped spring, for elements that the pages animate themselves:
+//! many at once, or after a drag.
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Spring {
     pub x: f32,
-    /// A second.
+    /// Per second.
     pub speed: f32,
 }
 
@@ -13,8 +13,9 @@ impl Spring {
         Self { x, speed: 0. }
     }
 
-    /// Goes on for a time towards `to`, exactly, so that any length of a frame
-    /// will do. Closer than `still` it is there. Whether it still moves.
+    /// Advances the spring towards `to` by `time` seconds. The solution is
+    /// exact, so any frame duration works. Within `still` of the target it
+    /// stops there. Returns whether it is still moving.
     pub fn step(&mut self, to: f32, pull: f32, time: f32, still: f32) -> bool {
         let away = self.x - to;
         let y = self.speed + pull * away;

@@ -9,7 +9,7 @@ use super::{
     pictures::picture,
 };
 
-/// An album's own record. Songs mostly come with less: see
+/// An album's own record. Songs mostly contain a shorter one: see
 /// [`AlbumOfSong`](super::songs::AlbumOfSong).
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +18,7 @@ pub struct AlbumRecord {
     pub id: u64,
     #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
-    /// In words.
+    /// As text.
     #[serde(default, deserialize_with = "loose", rename = "type")]
     pub kind: Option<Arc<str>>,
     #[serde(default, deserialize_with = "moment")]
@@ -64,7 +64,7 @@ impl AlbumRecord {
     }
 }
 
-/// Without those that have no page.
+/// Leaves out albums that have no page.
 pub fn summaries(albums: Vec<AlbumRecord>) -> Vec<AlbumSummary> {
     let albums = albums.into_iter().filter(|album| album.id != 0);
     albums.map(AlbumRecord::into_summary).collect()

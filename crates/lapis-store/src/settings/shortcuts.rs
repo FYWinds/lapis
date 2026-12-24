@@ -12,10 +12,10 @@ macro_rules! actions {
         }
 
         impl Action {
-            /// In the order to show them.
+            /// In the order in which they are shown.
             pub const ALL: [Self; COUNT] = [$(Self::$action,)*];
 
-            /// Of the settings in the file.
+            /// The name in the settings file.
             fn name(self) -> &'static str {
                 match self { $(Self::$action => $name,)* }
             }
@@ -26,7 +26,7 @@ macro_rules! actions {
                     Reach::App => app,
                     Reach::Global => global,
                 };
-                (!text.is_empty()).then(|| text.parse().expect("one of the table above"))
+                (!text.is_empty()).then(|| text.parse().expect("the default shortcuts are valid"))
             }
         }
 
@@ -52,8 +52,9 @@ actions! {
 }
 
 impl Action {
-    /// Whether it can have a shortcut there at all: a window that is not in
-    /// front cannot go back a page, and hiding it needs no key of its own.
+    /// Whether the action can have a shortcut there at all. For example, a window
+    /// in the background cannot go back a page, and there is no need for an
+    /// in-app shortcut to hide the window.
     pub fn has(self, reach: Reach) -> bool {
         self.default(reach).is_some()
     }
@@ -62,7 +63,7 @@ impl Action {
 /// Where a shortcut works.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reach {
-    /// While a window of lapis is in front.
+    /// While a window of lapis is focused.
     App,
     /// Everywhere.
     Global,
@@ -79,14 +80,15 @@ impl Reach {
     }
 }
 
-/// A key and what is held down with it. As text: `Ctrl+Alt+P`.
+/// A key and its modifiers. Written as text: `Ctrl+Alt+P`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shortcut {
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
     pub win: bool,
-    /// One character, in upper case if it has one, or one of [`Shortcut::KEYS`].
+    /// A single character, in upper case if it has one, or one of
+    /// [`Shortcut::KEYS`].
     pub key: Box<str>,
 }
 
@@ -94,7 +96,7 @@ pub struct Shortcut {
 pub struct InvalidShortcut;
 
 impl Shortcut {
-    /// The keys that have a name instead of a character.
+    /// Keys that have a name instead of a character.
     pub const KEYS: [&str; 39] = [
         "Space",
         "Enter",
@@ -137,7 +139,8 @@ impl Shortcut {
         "F24",
     ];
 
-    /// Everywhere else the key alone, or with Shift, is for typing.
+    /// Without a modifier, or only with Shift, other programs need the key for
+    /// typing.
     fn may_be_global(&self) -> bool {
         let function = self
             .key
@@ -152,7 +155,7 @@ impl FromStr for Shortcut {
 
     fn from_str(text: &str) -> Result<Self, InvalidShortcut> {
         let text = text.trim();
-        // The key may be the plus itself.
+        // The key may be `+` itself.
         let (held, key) = match text.strip_suffix('+') {
             Some(rest) => (rest, "+"),
             None => match text.rfind('+') {
@@ -189,7 +192,7 @@ fn key_named(name: &str) -> Option<Box<str>> {
     if let (Some(character), None) = (characters.next(), characters.next()) {
         let fits = !character.is_whitespace() && !character.is_control();
         let mut upper = character.to_uppercase();
-        // Some have none that is a single character.
+        // Some characters have no upper case that is a single character.
         let key = match (upper.next(), upper.next()) {
             (Some(upper), None) => upper,
             _ => character,
@@ -228,22 +231,22 @@ impl Value for Shortcut {
     }
 }
 
-/// Which keys do what. No two actions have the same.
+/// The shortcuts of all actions. No two actions have the same one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shortcuts {
-    /// Whether the global ones work.
+    /// Whether the global shortcuts are enabled.
     pub global_enabled: bool,
     pub media_keys: bool,
-    /// By reach, then by action.
+    /// Indexed by reach, then by action.
     keys: [[Option<Shortcut>; COUNT]; 2],
 }
 
-/// Why an action does not get a shortcut.
+/// Why an action cannot have a shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoShortcut {
     /// See [`Action::has`].
     NotThere,
-    /// Everywhere needs Ctrl, Alt or Win, or a function key.
+    /// A global shortcut needs Ctrl, Alt or Win, or a function key.
     NeedsModifier,
 }
 
@@ -252,8 +255,8 @@ impl Shortcuts {
         self.keys[reach as usize][action as usize].as_ref()
     }
 
-    /// Gives an action a shortcut, or takes it away. Another one that had it
-    /// loses it and is returned.
+    /// Sets or removes the shortcut of an action. If another action had the same
+    /// shortcut, it loses it and is returned.
     pub fn set(
         &mut self,
         action: Action,
@@ -279,7 +282,7 @@ impl Shortcuts {
         Ok(loser)
     }
 
-    /// What a shortcut is for.
+    /// Returns the action that has this shortcut.
     fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
         places().find(|(action, reach)| self.get(*action, *reach) == Some(shortcut))
     }
@@ -313,8 +316,8 @@ impl Group for Shortcuts {
         if let Some(value) = read_value(name, "media_keys", table) {
             group.media_keys = value;
         }
-        // The file goes before the defaults: one of them may be new and be what
-        // the user has chosen for something else.
+        // The file takes priority over the defaults: a new default may be a
+        // shortcut that the user has assigned to another action.
         for (action, reach) in places() {
             let keys = table.get(reach.name()).and_then(Item::as_table_like);
             let chosen: Option<Option<Shortcut>> =
@@ -323,7 +326,7 @@ impl Group for Shortcuts {
                 && let Err(problem) = group.set(action, reach, shortcut)
             {
                 log::warn!(
-                    "no shortcut for {name}.{}.{}: {problem:?}",
+                    "ignoring the shortcut {name}.{}.{}: {problem:?}",
                     reach.name(),
                     action.name()
                 );

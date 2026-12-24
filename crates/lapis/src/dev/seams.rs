@@ -1,5 +1,5 @@
-//! Where a development build steps into the app. A release has the same
-//! functions, in `seams.rs` beside `main.rs`, and there they do nothing.
+//! Hooks for development builds. Release builds use the functions of the same
+//! name in `seams.rs` next to `main.rs`, which do nothing.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -30,9 +30,9 @@ use crate::shell::route::Route;
 
 pub use super::{init, source};
 
-/// The page that was open when the last run ended.
+/// The page that was open when the program last exited.
 pub fn saved_route(source: &Source, cx: &App) -> Option<Route> {
-    // Made-up pages mean nothing to the service, and the other way round.
+    // Only restored with mock data: its page IDs do not exist in the service.
     let is_made_up = matches!(source, Source::MadeUp { .. });
     let saved = lapis_devtools::saved_route(cx).filter(|_| is_made_up)?;
     Route::from_id(&saved)
@@ -42,17 +42,19 @@ pub fn set_route(route: Route, cx: &mut App) {
     lapis_devtools::set_route(cx, &route.id());
 }
 
-/// Whoever uses the computer meanwhile wants their keys for themselves.
+/// Whether to register global hotkeys. Not in the background, because somebody
+/// may be using the computer at the same time.
 pub fn takes_hotkeys() -> bool {
     !is_in_background() || std::env::var_os("LAPIS_DEV_HOTKEYS").is_some()
 }
 
-/// Whether something is to be taken to fill the screen.
+/// Whether to act as if a program were running in full screen.
 pub fn is_covered(cx: &App) -> bool {
     pretend(cx).is_covered
 }
 
-/// Writes down what would leave the window, if nothing is to.
+/// Whether this target must not be opened in another program. If so, it is
+/// written to `opened.txt` instead.
 pub fn keeps_inside(target: &str, cx: &App) -> bool {
     use std::io::Write as _;
 
@@ -65,12 +67,12 @@ pub fn keeps_inside(target: &str, cx: &App) -> bool {
         .append(true)
         .open(notes);
     if let Err(error) = notes.and_then(|mut notes| writeln!(notes, "{target}")) {
-        log::warn!("what would open cannot be noted: {error}");
+        log::warn!("cannot write opened.txt: {error}");
     }
     true
 }
 
-/// What was chosen, if the system is not to be asked.
+/// The files listed in `pick.txt`, instead of showing the system's file dialog.
 pub fn picks(cx: &App) -> Option<Task<Vec<PathBuf>>> {
     if !pretend(cx).stays_inside {
         return None;
@@ -92,10 +94,10 @@ pub fn space(real: Space, cx: &App) -> Space {
     Space { free, ..real }
 }
 
-/// Where Discord is told what plays, as this application. `None` if nowhere.
-/// `LAPIS_DEV_DISCORD_ID` names another application, and
-/// `LAPIS_DEV_DISCORD_PIPE` what the pipe is called before its number. What is
-/// made up only goes to a pipe that was named.
+/// Where to send the current track to Discord, for this application ID. `None`
+/// disables it. `LAPIS_DEV_DISCORD_ID` overrides the application ID, and
+/// `LAPIS_DEV_DISCORD_PIPE` the pipe name without its number. Mock data is only
+/// sent if a pipe name is set.
 pub fn discord(application: &str, cx: &App) -> Option<Place> {
     let named = std::env::var("LAPIS_DEV_DISCORD_ID").ok();
     let usual = Place::usual(named.as_deref().unwrap_or(application));
@@ -105,26 +107,26 @@ pub fn discord(application: &str, cx: &App) -> Option<Place> {
     }
 }
 
-/// What was heard on this machine, for a profile that has nothing yet.
+/// Mock listening history for a profile that has none yet.
 pub fn past(cx: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
     let MadeUp(backend) = cx.try_global()?;
     let (lists, days, top, episodes) = backend.has_past().then(lapis_fixtures::past)?;
     Some((HomePast { lists, days, top }, episodes))
 }
 
-/// Where new versions are asked for: at a server that answers like GitHub does,
-/// if `LAPIS_DEV_RELEASES` names one.
+/// The base URL for update checks, from `LAPIS_DEV_RELEASES`. The server must
+/// respond like the GitHub API. `None` disables the checks.
 pub fn releases() -> Option<String> {
     std::env::var("LAPIS_DEV_RELEASES").ok()
 }
 
-/// Whether this copy gets new versions by itself.
+/// Whether this copy can update itself.
 pub fn updates_itself(cx: &App) -> bool {
     let releases = pretend(cx).releases;
     releases.map_or(Home::here().is_some(), |it| it != Releases::Elsewhere)
 }
 
-/// What to take for the answer to that.
+/// A simulated result of the update check.
 pub fn newest_release(cx: &App) -> Option<Task<Result<Found, Trouble>>> {
     let releases = pretend(cx).releases?;
     let timer = cx.background_executor().timer(Duration::from_millis(1_100));
@@ -164,7 +166,7 @@ const NEWS_BEFORE: &str = "\
 ### 性能
 - Open large playlists faster";
 
-/// What to take for loading one.
+/// A simulated download of a release.
 pub fn load_release(package: &Package, cx: &App) -> Option<Load> {
     let breaks = pretend(cx).releases? == Releases::Breaks;
     let (tell, progress) = async_channel::bounded(1);
@@ -176,7 +178,7 @@ pub fn load_release(package: &Package, cx: &App) -> Option<Load> {
                 return Err(Trouble::Offline);
             }
             let loaded = size / 12 * step;
-            // Fails when nobody waits any more.
+            // Fails if the receiver is gone.
             let _ = tell.send(Progress { size, loaded }).await;
             executor.timer(Duration::from_millis(160)).await;
         }
@@ -188,7 +190,7 @@ pub fn load_release(package: &Package, cx: &App) -> Option<Load> {
     })
 }
 
-/// Whether there is no other version to go over to.
+/// Whether updates are simulated, so that there is no new version to start.
 pub fn is_update_made_up(cx: &App) -> bool {
     pretend(cx).releases.is_some()
 }

@@ -16,24 +16,24 @@ static META: ComponentMeta = component_meta!("QueueRow");
 type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
-/// What a row of the queue says.
+/// The contents of a row in the queue.
 #[derive(Clone, Default)]
 pub struct QueueEntry {
     pub cover: CoverArt,
     pub title: Wording,
     pub by: Wording,
     pub length: std::time::Duration,
-    /// A word about it before who made it.
+    /// A badge before the artists.
     pub mark: Option<Badge>,
 }
 
-/// A track of the queue. Fill the width of the list with it.
+/// A track in the queue. The row fills the width of the list.
 #[derive(IntoElement)]
 pub struct QueueRow {
     id: ElementId,
-    /// Not there until it is known.
+    /// `None` until the track is loaded.
     entry: Option<QueueEntry>,
-    /// It is the current one, and whether it plays.
+    /// Set for the current track; `true` while it is playing.
     current: Option<bool>,
     held: bool,
     selected: bool,
@@ -67,37 +67,37 @@ impl QueueRow {
         }
     }
 
-    /// It is the current track.
+    /// Marks the row as the current track.
     pub fn current(mut self, playing: bool) -> Self {
         self.current = Some(playing);
         self
     }
 
-    /// Its menu is open.
+    /// Set while the menu of the row is open.
     pub fn held(mut self, held: bool) -> Self {
         self.held = held;
         self
     }
 
-    /// The keyboard is at it.
+    /// Set while the keyboard selection is on the row.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
     }
 
-    /// It is being taken elsewhere.
+    /// Fades the row while it is being dragged.
     pub fn faint(mut self, faint: bool) -> Self {
         self.faint = faint;
         self
     }
 
-    /// Does not answer to the pointer, while another one is being moved.
+    /// Ignores the pointer, while another row is being dragged.
     pub fn still(mut self, still: bool) -> Self {
         self.still = still;
         self
     }
 
-    /// Lit up to be found, from 0 to 1.
+    /// Highlights the row so that the user can find it, from 0 to 1.
     pub fn light(mut self, light: f32) -> Self {
         self.light = light;
         self
@@ -108,7 +108,7 @@ impl QueueRow {
         self
     }
 
-    /// Called when the left button goes down on the row.
+    /// Called when the left mouse button is pressed on the row.
     pub fn on_press(
         mut self,
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -151,7 +151,7 @@ impl RenderOnce for QueueRow {
             .items_center()
             .gap(px(12.))
             .ground(if live {
-                // One that is held stays that under the pointer.
+                // A highlighted row keeps its color under the pointer.
                 ground.hover(rest.unwrap_or(hover)).pressed(pressed)
             } else {
                 ground
@@ -247,7 +247,7 @@ impl RenderOnce for QueueRow {
                 .when(live, |remove| {
                     remove.group_hover(group, |style| style.visible())
                 })
-                // Not a press on the row, which could be the start of moving it.
+                // Keeps the press off the row, where it could start a drag.
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(button)
         });
@@ -256,7 +256,7 @@ impl RenderOnce for QueueRow {
     }
 }
 
-/// Two lines of text and the space between them fit beside the cover.
+/// Line height at which two lines of text and their gap fit beside the cover.
 fn relative_line() -> gpui::DefiniteLength {
     gpui::relative(1.3)
 }

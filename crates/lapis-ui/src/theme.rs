@@ -15,22 +15,22 @@ use crate::{GlassTheme, LogoPaint, LogoStyle, motion};
 /// medium and semibold text would come out bold.
 const CHINESE: [&str; 2] = ["Noto Sans SC", "Microsoft YaHei UI"];
 
-/// One that is not installed is passed over.
+/// Fonts that are not installed are skipped.
 fn fallbacks(names: impl IntoIterator<Item = &'static str>) -> FontFallbacks {
     FontFallbacks::from_fonts(names.into_iter().map(str::to_owned).collect())
 }
 
-/// The Japanese sister of Noto Sans SC first, then the ones that come with
-/// Windows. The Chinese ones have the letters all of those lack.
+/// Noto Sans JP, the Japanese counterpart of Noto Sans SC, comes before the fonts
+/// that ship with Windows. The Chinese fonts cover characters all of those lack.
 fn japanese(own: [&'static str; 2]) -> FontFallbacks {
     let names = ["Segoe UI", "Noto Sans JP"].into_iter().chain(own);
     fallbacks(names.chain(CHINESE).chain(["Malgun Gothic"]))
 }
 
-/// The accent colour of a theme. Everything else follows from the base palette.
+/// The accent color of a theme. Everything else comes from the base palette.
 #[derive(Debug, Clone, Copy, Eq)]
 pub struct ColorScheme {
-    /// Stable identifier, for storing the choice.
+    /// Stable identifier for saving the choice.
     pub id: &'static str,
     name: fn() -> &'static str,
     /// `0xRRGGBB`.
@@ -105,7 +105,7 @@ impl ColorScheme {
     }
 }
 
-/// By the identifier: a function has no address of its own to compare.
+/// Compares the identifiers, because function addresses are not unique.
 impl PartialEq for ColorScheme {
     fn eq(&self, other: &Self) -> bool {
         self.id == other.id
@@ -125,10 +125,10 @@ pub enum Appearance {
     Light,
 }
 
-/// What decides the [`Appearance`].
+/// The setting that determines the [`Appearance`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppearanceMode {
-    /// Whatever the system is set to, following it when it changes.
+    /// Follows the system setting, also when it changes.
     #[default]
     System,
     Dark,
@@ -138,7 +138,7 @@ pub enum AppearanceMode {
 impl AppearanceMode {
     pub const ALL: &[Self] = &[Self::System, Self::Dark, Self::Light];
 
-    /// Stable identifier, for storing the choice.
+    /// Stable identifier for saving the choice.
     pub fn id(self) -> &'static str {
         match self {
             Self::System => "system",
@@ -171,14 +171,14 @@ impl AppearanceMode {
     }
 }
 
-/// What the user chooses about the looks of everything.
+/// The appearance settings of the user.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Looks {
     pub mode: AppearanceMode,
     pub scheme: ColorScheme,
-    /// How many times as large as usual words are.
+    /// Text size as a multiple of the default.
     pub text_scale: f32,
-    /// Whether lists of songs have lower rows, with small covers.
+    /// Whether song lists use lower rows with small covers.
     pub dense_rows: bool,
     pub logo: LogoStyle,
 }
@@ -196,39 +196,39 @@ impl Default for Looks {
 }
 
 impl Looks {
-    /// What the logo is drawn with. While the colours of the theme are on
-    /// their way, this is where they go.
+    /// How to draw the logo. While the theme fades to new colors, this already
+    /// returns the new ones.
     pub fn logo(&self) -> LogoPaint {
         let ground = self.logo.ground.unwrap_or(self.scheme.accent);
         LogoPaint::new(self.logo.mark, ground)
     }
 }
 
-/// The design tokens components read. One instance is the active theme.
+/// The design tokens that components read. One instance is the active theme.
 ///
-/// Surfaces are opaque. Hover, pressed, border and track colours are
+/// Surfaces are opaque. Hover, pressed, border and track colors are
 /// translucent ink (white on dark, black on light), so they work on every
-/// surface and a component need not know which one it sits on.
+/// surface, and components do not need to know which one they are on.
 #[derive(Clone)]
 pub struct Theme {
     pub mode: AppearanceMode,
     pub appearance: Appearance,
     pub scheme: ColorScheme,
-    /// What the glass surfaces are made of.
+    /// Appearance of the glass surfaces.
     pub glass: GlassTheme,
-    /// White on dark, black on light. Laid over anything at low opacity for a
-    /// quiet block, see [`Theme::ink`].
+    /// White on dark, black on light. Used at low opacity for subtle blocks,
+    /// see [`Theme::ink`].
     ink: Hsla,
     text_scale: f32,
     pub(crate) dense_rows: bool,
     font_family: &'static str,
 
-    /// The window behind the page.
+    /// The window background behind the page.
     pub window: Hsla,
     pub sidebar: Hsla,
     /// Cards and grouped content.
     pub raised: Hsla,
-    /// What floats above the page: menus, popovers, dialogs, tooltips.
+    /// Surfaces above the page: menus, popovers, dialogs, tooltips.
     pub floating: Hsla,
     /// Laid over a surface under the pointer.
     pub hover: Hsla,
@@ -240,9 +240,9 @@ pub struct Theme {
     pub divider: Hsla,
     /// The groove of a switch, a slider or a segmented control.
     pub track: Hsla,
-    /// The part of a control that moves in its groove.
+    /// The moving part of a control with a groove.
     pub thumb: Hsla,
-    /// The marker of the chosen option in a segmented control.
+    /// The marker of the selected option in a segmented control.
     pub marker: Hsla,
     /// Dims the window behind a dialog.
     pub scrim: Hsla,
@@ -250,8 +250,8 @@ pub struct Theme {
     pub text: Hsla,
     pub text_secondary: Hsla,
     pub text_tertiary: Hsla,
-    /// Secondary text on the large glass surfaces. Firmer than on a page,
-    /// because a cover of any brightness may be passing underneath.
+    /// Secondary text on the large glass surfaces. It has more contrast than on
+    /// a page, because a cover of any brightness may be underneath.
     pub text_on_glass: Hsla,
 
     pub accent: Hsla,
@@ -262,12 +262,12 @@ pub struct Theme {
     /// Text and icons on `accent`.
     pub on_accent: Hsla,
     pub logo_style: LogoStyle,
-    /// Behind the mark of the logo, and the mark itself.
+    /// Background of the logo, and the mark on it.
     pub logo: Hsla,
     pub on_logo: Hsla,
     pub danger: Hsla,
     pub success: Hsla,
-    /// Marks of audio quality.
+    /// Audio quality badges.
     pub gold: Hsla,
 
     pub radius_xs: Pixels,
@@ -275,7 +275,7 @@ pub struct Theme {
     pub radius_md: Pixels,
     pub radius_lg: Pixels,
     pub radius_xl: Pixels,
-    /// The player bar and what opens over it in the same shape.
+    /// The player bar, and what opens over it in the same shape.
     pub radius_bar: Pixels,
 
     pub text_caption: Pixels,
@@ -302,7 +302,7 @@ impl Theme {
         let text = |size: f32| px(size * text_scale);
         let accent: Hsla = rgb(scheme.accent).into();
         let logo = looks.logo();
-        // Mixes the accent with white or black; neither has a hue of its own.
+        // Mixes the accent with white or black, neither of which has a hue.
         let mixed = |other: f32, amount: f32| Hsla {
             s: accent.s * (1. - amount),
             l: accent.l * (1. - amount) + other * amount,
@@ -373,8 +373,8 @@ impl Theme {
         }
     }
 
-    /// For a surface made of a cover, blurred and tinted: what is laid over it
-    /// has to be firmer than on a page.
+    /// For a surface made of a blurred and tinted cover, which needs more
+    /// contrast than a page.
     pub fn on_artwork(&self) -> Self {
         Self {
             hover: self.ink(0.1),
@@ -387,7 +387,7 @@ impl Theme {
         }
     }
 
-    /// For what stands on a cover itself: white, whatever the interface is.
+    /// For content directly on a cover: white in both light and dark mode.
     pub fn on_picture(&self) -> Self {
         let dark = Self::new(self.looks(), Appearance::Dark);
         Self {
@@ -402,7 +402,7 @@ impl Theme {
         }
     }
 
-    /// The same font, drawn for large titles.
+    /// The variant of the interface font for large titles.
     pub const DISPLAY: &str = "Segoe UI Variable Display";
 
     /// The interface font with its fallbacks for scripts it lacks.
@@ -410,8 +410,8 @@ impl Theme {
         self.font_for(Script::Usual)
     }
 
-    /// The same for a text in this script. The height of a line and where the
-    /// letters stand in it come from the interface font and do not change.
+    /// The font for text in this script. Line height and baseline come from the
+    /// interface font and do not change.
     pub fn font_for(&self, script: Script) -> Font {
         Font {
             fallbacks: Some(Self::fallbacks(script)),
@@ -419,10 +419,10 @@ impl Theme {
         }
     }
 
-    /// The same for lyrics, which can also stand top to bottom.
+    /// The font for lyrics in this script, which can also be set vertically.
     pub fn lyric_font(&self, script: Script) -> Font {
-        // The kana of a font for interfaces are narrow. One below the other they
-        // would overlap.
+        // The kana of user interface fonts are narrow, and would overlap in
+        // vertical text.
         static JAPANESE: LazyLock<FontFallbacks> =
             LazyLock::new(|| japanese(["Yu Gothic", "Meiryo"]));
         match script {
@@ -434,7 +434,7 @@ impl Theme {
         }
     }
 
-    /// The fonts for letters that the interface font lacks.
+    /// The fallback fonts for characters that the interface font lacks.
     pub(crate) fn fallbacks(script: Script) -> FontFallbacks {
         static USUAL: LazyLock<FontFallbacks> = LazyLock::new(|| {
             fallbacks(
@@ -453,12 +453,12 @@ impl Theme {
         }
     }
 
-    /// The size of words that no other size is for.
+    /// Scales a text size that has no field of its own.
     pub fn text_of(&self, size: f32) -> Pixels {
         px(size * self.text_scale)
     }
 
-    /// How many times as large as usual words are.
+    /// Text size as a multiple of the default.
     pub fn text_scale(&self) -> f32 {
         self.text_scale
     }
@@ -473,7 +473,7 @@ impl Theme {
         }
     }
 
-    /// On the way from the colours of one theme to those of another.
+    /// Interpolates between the colors of two themes.
     fn mix(from: &Self, to: &Self, amount: f32) -> Self {
         let mut mixed = to.clone();
         macro_rules! colors {
@@ -490,13 +490,12 @@ impl Theme {
         mixed
     }
 
-    /// The same on the ground of the window, for what nothing is to show
-    /// through.
+    /// Like [`Self::ink`], but opaque: blended with the window background.
     pub fn over_window(&self, strength: f32) -> Hsla {
         self.window.blend(self.ink(strength))
     }
 
-    /// The ink at an opacity: 0.04 to 0.07 for blocks inside a page, which
+    /// The ink at an opacity. Use 0.04 to 0.07 for blocks inside a page, which
     /// never use glass.
     pub fn ink(&self, opacity: f32) -> Hsla {
         self.ink.opacity(opacity)
@@ -562,7 +561,7 @@ impl Theme {
         ]
     }
 
-    /// Shadow around a thumb. It has no offset, so the thumb looks centred
+    /// Shadow around a thumb. It has no offset, so the thumb looks centered
     /// in its groove. On light surfaces it is the thumb's only outline, so
     /// it is tighter and darker there.
     pub fn shadow_thumb(&self) -> Vec<BoxShadow> {
@@ -579,8 +578,8 @@ impl Theme {
         }]
     }
 
-    /// Shadow under the marker of a chosen option that stands still. On dark
-    /// surfaces its colour is enough.
+    /// Shadow under the marker of a selected option that does not slide. On
+    /// dark surfaces its color is enough.
     pub fn shadow_marker(&self) -> Vec<BoxShadow> {
         if self.is_dark() {
             return Vec::new();
@@ -594,7 +593,7 @@ impl Theme {
         }]
     }
 
-    /// Glow of an accent-coloured line or dot.
+    /// Glow of an accent-colored line or dot.
     pub fn glow(&self) -> Vec<BoxShadow> {
         vec![BoxShadow {
             color: self.accent.opacity(0.55),
@@ -616,11 +615,11 @@ impl ActiveTheme for App {
     }
 }
 
-/// How long everything takes to get its new colours.
+/// Duration of the fade to new colors.
 const FADE: Duration = Duration::from_millis(200);
 
-/// The way there. Without a window that is drawn it would not get anywhere, so
-/// the task arrives in any case.
+/// A running fade to new colors. It only advances while a window is drawn, so
+/// the task makes sure that it finishes.
 struct Fading {
     from: Theme,
     to: Theme,
@@ -630,7 +629,7 @@ struct Fading {
 
 impl Global for Fading {}
 
-/// Switches the colour scheme and redraws every window.
+/// Switches the color scheme and redraws every window.
 pub fn set_color_scheme(cx: &mut App, scheme: ColorScheme) {
     let looks = cx.theme().looks();
     set_looks(cx, Looks { scheme, ..looks });
@@ -643,7 +642,7 @@ pub fn set_appearance_mode(cx: &mut App, mode: AppearanceMode) {
     set_looks(cx, Looks { mode, ..looks });
 }
 
-/// Takes over what the user has chosen, and redraws every window.
+/// Applies the user's settings and redraws every window.
 pub fn set_looks(cx: &mut App, looks: Looks) {
     if cx.has_global::<Fading>() {
         cx.remove_global::<Fading>();
@@ -652,7 +651,7 @@ pub fn set_looks(cx: &mut App, looks: Looks) {
     cx.refresh_windows();
 }
 
-/// The same, but the colours go over to the new ones.
+/// Like [`set_looks`], but fades to the new colors.
 pub fn fade_to_looks(cx: &mut App, looks: Looks) {
     let from = cx.theme().clone();
     set_looks(cx, looks);
@@ -684,7 +683,7 @@ pub fn fade_to_looks(cx: &mut App, looks: Looks) {
 }
 
 impl Fading {
-    /// From 0 to 1.
+    /// Progress from 0 to 1.
     fn done(&self) -> f32 {
         let gone = self.since.elapsed().as_secs_f32() / motion::paced(FADE).as_secs_f32();
         let gone = gone.min(1.);
@@ -692,14 +691,14 @@ impl Fading {
     }
 }
 
-/// While the colours go over to new ones: what they come from, and how far they
-/// are from 0 to 1. For colours that are not of the theme.
+/// During a fade to new colors, returns the previous appearance and the progress
+/// from 0 to 1. For colors that are not part of the theme.
 pub fn fading_from(cx: &App) -> Option<(Appearance, f32)> {
     let fading = cx.try_global::<Fading>()?;
     Some((fading.from.appearance, fading.done()))
 }
 
-/// A colour of its own that goes over together with those of the theme.
+/// Returns a color that is not part of the theme, but fades together with it.
 pub fn on_dark_or_light(dark: Hsla, light: Hsla, cx: &App) -> Hsla {
     let of = |appearance| match appearance {
         Appearance::Dark => dark,
@@ -753,8 +752,8 @@ pub fn system_appearance_changed(cx: &mut App) {
 
 pub(crate) fn install(cx: &mut App, looks: Looks) {
     let theme = Theme::new(looks, looks.mode.resolve(cx));
-    // gpui-base falls back to its own palette for what a component leaves
-    // unstyled: the ink, caret and selection of text inputs, and scrollbars.
+    // gpui-base uses its own palette for what a component leaves unstyled: the
+    // text, caret and selection of text inputs, and scrollbars.
     let base = gpui_base::Theme::global_mut(cx);
     base.appearance = match theme.appearance {
         Appearance::Dark => gpui_base::ThemeAppearance::Dark,

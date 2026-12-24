@@ -1,6 +1,6 @@
-//! The home page. There are three of them, and the settings say which: one
-//! thing at a time as a large cover, tiles about today, or shelves. They are
-//! put together from the same answers.
+//! The home page. The settings select one of three variants: large covers that
+//! show one item at a time, tiles for today, or shelves. All of them use the
+//! same data.
 
 mod arrange;
 pub(super) mod below;
@@ -48,7 +48,7 @@ pub struct HomePage {
 }
 
 impl HomePage {
-    /// The one that the settings say.
+    /// Shows the variant selected in the settings.
     pub fn new(cx: &mut Context<Self>) -> Self {
         let data = cx.new(HomeData::new);
         let settings = services(cx).settings.clone();
@@ -64,7 +64,7 @@ impl HomePage {
         Self::of(settings.read(cx).appearance.home, data, cx)
     }
 
-    /// This one, whatever the settings say.
+    /// Shows the given variant, regardless of the settings.
     pub fn of(which: Home, data: Entity<HomeData>, cx: &mut Context<Self>) -> Self {
         cx.observe(&data, |_, _, cx| cx.notify()).detach();
         let scroll = PageScroll::new();
@@ -76,7 +76,7 @@ impl HomePage {
         }
     }
 
-    /// Something was heard meanwhile, and it may be later in the day.
+    /// Refreshes the listening history and whatever depends on the time of day.
     fn come_back(&mut self, cx: &mut Context<Self>) {
         self.data.update(cx, |data, cx| data.look_back(cx));
         match &self.form {
@@ -104,9 +104,10 @@ impl HomePage {
         Form::Covers(covers)
     }
 
-    /// In place of all of it, where there is nothing to be shown.
+    /// A message that replaces the whole page if there is nothing to show.
     fn instead(&self, cx: &App) -> Option<Message> {
-        // Their parts say each for itself how it is, and some need nobody.
+        // These variants show the state of each section separately, and some
+        // of their sections do not depend on the service.
         let speaks = matches!(self.form, Form::Today(_) | Form::Shelves(_));
         if speaks || services(cx).network.read(cx).is_offline() {
             return None;

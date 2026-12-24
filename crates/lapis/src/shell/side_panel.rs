@@ -1,5 +1,5 @@
-//! The panel beside the page: what plays, and under its tabs the lyrics, the
-//! queue and the comments.
+//! The panel next to the page: the current track, with tabs for the lyrics, the
+//! queue and the comments below it.
 
 use std::time::{Duration, Instant};
 
@@ -33,10 +33,11 @@ use crate::text::{common, shell as text};
 static META: ComponentMeta = component_meta!("SidePanel");
 
 const CORNER: f32 = 18.;
-/// Narrower than this, the page and the panel do not both fit: the panel lies
-/// over the page.
+/// In windows narrower than this, the page and the panel do not both fit, and the
+/// panel overlays the page.
 const SHARED: f32 = 1040.;
-/// What the page keeps beside a panel, or uncovered under one.
+/// Page width to leave next to the panel, and to leave uncovered when the panel
+/// overlays the page.
 const PAGE: f32 = 520.;
 const UNCOVERED: f32 = 140.;
 
@@ -53,38 +54,38 @@ pub struct SidePanel {
     playback: Entity<Playback>,
     queue: Entity<QueuePane>,
     open: bool,
-    /// What the user chose last. While there are no lyrics the queue stands in
-    /// for them.
+    /// The tab the user chose last. Without lyrics, the queue is shown in place
+    /// of [`Tab::Lyrics`].
     tab: Tab,
-    /// The tab before, and when it was left.
+    /// The previous tab and when it was left.
     left: Option<(Tab, Instant)>,
-    /// As the user made it.
+    /// The width set by the user.
     width: Option<Pixels>,
     lyrics: Entity<CurrentLyrics>,
     verses: Entity<LyricsView>,
     island: Entity<Island>,
-    /// What is there instead while an episode plays.
+    /// Shown in place of the lyrics while an episode plays.
     about_episode: Entity<EpisodeView>,
-    /// Made when it is first looked at.
+    /// Created on first use.
     written: Option<Entity<CommentsPane>>,
     reactions: Option<Entity<Asked<Reactions>>>,
-    /// The track that is about.
+    /// The track that `reactions` belongs to.
     about: Option<Track>,
     palette: Palette,
-    /// How high the head is, for the colours behind it.
+    /// Height of the head, for the colors behind it.
     head: Pixels,
-    /// Where it was drawn last, and its cover; that is not drawn while it is on
-    /// its way to the full page.
+    /// Where the panel and its cover were last drawn. The cover is hidden while
+    /// it animates to or from the full player page.
     place: FloatRegion,
     cover_place: FloatRegion,
     is_away: bool,
-    /// How much of the lyrics is seen: on the way, those of the full page are
-    /// in their place.
+    /// Opacity of the lyrics. During the transition to the full player page, its
+    /// own lyrics are drawn in their place.
     verses_seen: f32,
     _watching: [Subscription; 5],
 }
 
-/// Opens the comments on what plays.
+/// Opens the comments on the current track.
 pub fn show_comments(cx: &mut App) {
     installed::with(cx, |panel: &mut SidePanel, cx| {
         if panel.playback.read(cx).track().is_some() {
@@ -139,7 +140,8 @@ impl SidePanel {
             playback,
             lyrics,
         };
-        // The state changes without a turn as well: loading, a failure.
+        // The playback state also changes without a `Turned` event, for example
+        // while loading or after a failure.
         cx.observe(&this.playback, |this, playback, cx| {
             if playback.read(cx).track().is_none() && this.open {
                 this.open = false;
@@ -155,7 +157,7 @@ impl SidePanel {
         self.open
     }
 
-    /// Where the panel and its cover were drawn last.
+    /// Where the panel and its cover were last drawn.
     pub fn place(&self) -> Bounds<Pixels> {
         self.place.bounds()
     }
@@ -174,13 +176,13 @@ impl SidePanel {
         self.verses_seen = seen;
     }
 
-    /// Where the current line is, if there are lyrics to be seen.
+    /// Position of the current line, if the lyrics are visible.
     pub fn focus_point(&self, cx: &App) -> Option<FocusPoint> {
         let is_seen = self.tab(cx) == Tab::Lyrics && self.lyrics.read(cx).sheet().is_some();
         is_seen.then(|| self.verses.read(cx).focus_point())
     }
 
-    /// The tab on screen.
+    /// The tab that is actually shown.
     pub fn tab(&self, cx: &App) -> Tab {
         match self.tab {
             Tab::Lyrics if self.lyrics.read(cx).lack().is_some() => Tab::Queue,
@@ -188,12 +190,13 @@ impl SidePanel {
         }
     }
 
-    /// Whether the queue is what is seen.
+    /// Whether the queue is visible.
     pub fn shows_queue(&self, cx: &App) -> bool {
         self.open && self.tab(cx) == Tab::Queue
     }
 
-    /// Opens at the queue, goes there from another tab, or closes.
+    /// Opens the panel on the queue, switches to it from another tab, or closes
+    /// the panel.
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.shows_queue(cx) {
             self.open = false;
@@ -215,17 +218,17 @@ impl SidePanel {
         }
     }
 
-    /// Whether it lies over the page in a window this wide.
+    /// Whether the panel overlays the page at this window width.
     pub fn covers(window: Pixels) -> bool {
         window < px(SHARED)
     }
 
-    /// How wide it is in a window this wide.
+    /// The panel's width at this window width.
     pub fn width(&self, window: Pixels) -> Pixels {
         width(self.width, window)
     }
 
-    /// Asks for what the service has about the track that plays now.
+    /// Requests the reactions to the current track.
     fn ask(&mut self, cx: &mut Context<Self>) {
         let track = self.playback.read(cx).track();
         if track == self.about {
@@ -287,7 +290,7 @@ impl SidePanel {
             )
     }
 
-    /// The cover, which plays and pauses.
+    /// The cover, which toggles playback when clicked.
     fn cover(
         &self,
         now: &Now,
@@ -538,14 +541,15 @@ impl SidePanel {
         )
     }
 
-    /// What people write about what plays. What one writes here is there on the
-    /// full page as well.
+    /// The comments on the current track. The full player page shows the same
+    /// entity, so text typed here appears there as well.
     pub fn comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Comments> {
         let pane = self.written(window, cx);
         pane.read(cx).comments().clone()
     }
 
-    /// The list knows best, as the user may have added to it.
+    /// Prefers the count from the comment list, which includes comments the user
+    /// has just added.
     pub fn comment_count(&self, cx: &App) -> Option<u64> {
         let listed = self
             .written
@@ -620,7 +624,7 @@ impl Render for SidePanel {
                 .child(head)
                 .child(div().mt(px(14.)).mx(px(20.)).child(tabs))
         });
-        // The old one leaves aside while the new one is already coming.
+        // The old tab slides out while the new one is already sliding in.
         let side = |tab: Tab| if tab == Tab::Lyrics { -14. } else { 14. };
         let leaving = self.left.and_then(|(tab, since)| {
             let gone = motion::since(since, OUT, Easing::EaseIn, window, cx);
@@ -681,7 +685,7 @@ impl Render for SidePanel {
             .child(
                 Glass::large(px(CORNER))
                     .backing(0.35)
-                    // The page goes on below it.
+                    // The page continues below the panel when it overlays it.
                     .shaded(if covers { 0.2 } else { 0. })
                     .pane(cx),
             )
@@ -737,17 +741,18 @@ impl Render for SidePanel {
     }
 }
 
-/// How far the panel goes to be out of the window.
+/// How far the panel moves to leave the window completely.
 pub fn away(width: Pixels) -> Pixels {
     width + px(40.)
 }
 
-/// What the page gives up while the panel is beside it, with the gaps.
+/// The width the page loses while the panel is next to it, including the gaps.
 pub fn room(width: Pixels) -> Pixels {
     width + px(2. * FLOAT_GAP)
 }
 
-/// How wide the panel is, if it is to be `wanted`.
+/// The panel's width within the limits of the window. `wanted` is the width set
+/// by the user.
 fn width(wanted: Option<Pixels>, window: Pixels) -> Pixels {
     let page = window - px(PAGE_LEFT);
     let least = px(300.);

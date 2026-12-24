@@ -32,12 +32,12 @@ fn page<P: Page>(route: Route, build: impl FnOnce(&mut Context<P>) -> P, cx: &mu
     OpenPage::new(route, page, cx)
 }
 
-/// One of the home pages, made of what is there already.
+/// Builds a home page of the given type from existing data.
 pub fn home(which: Home, data: Entity<HomeData>, cx: &mut App) -> OpenPage {
     page(Route::Home, |cx| home::HomePage::of(which, data, cx), cx)
 }
 
-/// Builds the page of a route.
+/// Builds the page for a route.
 pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
     match route {
         Route::Liked => page(route, liked::LikedPage::new, cx),

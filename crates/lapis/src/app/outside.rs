@@ -1,5 +1,5 @@
-//! What leads out of the window: folders and web pages that open in other
-//! programs, and the dialog of the system for choosing a file.
+//! Opens folders and web pages in other programs, and shows the system's file
+//! dialog.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use lapis_ui::{Toast, ToastTone, toast};
 use crate::seams;
 use crate::text::app as text;
 
-/// Shows what is in a folder. One that was not needed so far is made.
+/// Opens a folder in the file manager. Creates it if it does not exist yet.
 pub fn open_folder(folder: PathBuf, cx: &App) {
     let made = {
         let folder = folder.clone();
@@ -21,7 +21,7 @@ pub fn open_folder(folder: PathBuf, cx: &App) {
             Ok(()) if seams::keeps_inside(&folder.to_string_lossy(), cx) => {}
             Ok(()) => cx.open_with_system(&folder),
             Err(error) => {
-                log::warn!("a folder cannot be opened: {error}");
+                log::warn!("cannot open a folder: {error}");
                 let failed = Toast::new(text::folder_not_opened())
                     .description(folder.display().to_string())
                     .tone(ToastTone::Error);
@@ -54,8 +54,8 @@ pub enum Wanted {
     Files,
 }
 
-/// Has the user choose. `label` is on the button that does it. Nothing comes if
-/// they did not.
+/// Asks the user to choose files or folders. `label` is the text of the confirm
+/// button. Returns an empty list if the user cancels.
 pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf>> {
     if let Some(picked) = seams::picks(cx) {
         return picked;
@@ -69,7 +69,7 @@ pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf
     cx.spawn(async move |cx| match answer.await {
         Ok(Ok(chosen)) => chosen.unwrap_or_default(),
         Ok(Err(error)) => {
-            log::error!("the system does not let one choose: {error}");
+            log::error!("cannot show the file dialog: {error}");
             cx.update(|cx| {
                 toast(
                     cx,
@@ -78,7 +78,7 @@ pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf
             });
             Vec::new()
         }
-        // It went away with its window.
+        // The dialog was closed together with its window.
         Err(_) => Vec::new(),
     })
 }

@@ -1,5 +1,4 @@
-//! What takes room on the disk: the songs that were downloaded, and what is only
-//! kept to be there faster.
+//! Disk usage: the downloaded songs and the cache.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,26 +24,27 @@ use crate::seams;
 use crate::services::services;
 use crate::text::{common, files_official, settings_storage as text};
 
-/// A disk with less than this is about to be full.
+/// Below this much free space, the disk is shown as almost full.
 const LITTLE: u64 = 2 << 30;
-/// How often it is looked how far the files on their way are.
+/// How often the progress is updated while files are being moved.
 const LOOK: Duration = Duration::from_millis(200);
-/// So many of the files that stayed behind are named.
+/// The number of files listed by name if they could not be moved.
 const NAMED: usize = 5;
 
 pub struct Content {
-    /// `None` before it was measured, and an error if there is no such disk.
+    /// `None` until it has been measured, and an error if the disk is missing.
     space: Option<Result<Space, ()>>,
     cached: Option<Cached>,
     limits: (u32, u32),
     is_clearing: bool,
-    /// What was left the last time all of it was removed: a song that plays.
+    /// The bytes left after the cache was last cleared: the song being played
+    /// cannot be removed.
     stayed: Option<u64>,
-    /// How many of the files are in another folder than the one of today.
+    /// The number of files that are not in the current download folder.
     elsewhere: usize,
-    /// Why a folder cannot be used.
+    /// Why the chosen folder cannot be used.
     refused: Option<SharedString>,
-    /// Of the service's own client, if downloads do not go there already.
+    /// The download folder of the official client, if it was found.
     official: Option<OfficialFolder>,
     measuring: Task<()>,
     asking: Task<()>,
@@ -59,7 +59,8 @@ impl Content {
         let settings = services.settings.clone();
         let mut watch = services.engine.downloads().watch();
         let following = cx.spawn(async move |this, cx| {
-            // Otherwise it catches up when it is opened.
+            // While the settings are closed, nothing is updated. `entered` catches
+            // up when they are opened.
             let follow = |this: &mut Self, cx: &mut Context<Self>| {
                 if is_open(cx) {
                     this.follow(cx);
@@ -90,7 +91,7 @@ impl Content {
         }
     }
 
-    /// Something is different with the downloads.
+    /// Called when the state of the downloads has changed.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let state = services(cx).engine.downloads().state();
         self.elsewhere = state.elsewhere().len();
@@ -106,7 +107,7 @@ impl Content {
         let (space, cached) = (engine.downloads().space(), engine.cached());
         self.measuring = cx.spawn(async move |this, cx| {
             let space = space.await.map_err(|error| {
-                log::warn!("the disk of the downloads cannot be measured: {error}");
+                log::warn!("cannot measure the disk of the downloads: {error}");
             });
             let cached = cached.await;
             let _ = this.update(cx, |this, cx| {
@@ -117,7 +118,7 @@ impl Content {
         });
     }
 
-    /// Draws again while files are on their way, as long as somebody sees it.
+    /// Redraws regularly while files are being moved and the settings are open.
     fn look(&mut self, cx: &mut Context<Self>) {
         if self.looking.is_some() {
             return;
@@ -143,13 +144,13 @@ impl Content {
         }));
     }
 
-    /// Has the user choose another folder.
+    /// Lets the user choose another folder.
     fn choose(&mut self, cx: &mut Context<Self>) {
         let chosen = download_folder::choose(cx);
         self.go_to(chosen, cx);
     }
 
-    /// Waits for whether the folder will do.
+    /// Waits for the result of the change, and shows why a folder was refused.
     fn go_to(&mut self, chosen: Task<Result<(), SharedString>>, cx: &mut Context<Self>) {
         self.refused = None;
         cx.notify();
@@ -162,7 +163,7 @@ impl Content {
         });
     }
 
-    /// Looks for the folder of the service's own client.
+    /// Looks for the download folder of the official client.
     fn find_official(&mut self, cx: &mut Context<Self>) {
         let found = services(cx).engine.official_folder();
         self.finding = cx.spawn(async move |this, cx| {
@@ -174,7 +175,7 @@ impl Content {
         });
     }
 
-    /// Going over to that folder.
+    /// The item for switching to the folder of the official client.
     fn official(&self, cx: &mut Context<Self>) -> Option<Item> {
         let folder = self.official.as_ref()?;
         if official::is_used(&folder.path, cx) {
@@ -239,8 +240,8 @@ impl Content {
         .of(setting!(downloads.folder))
     }
 
-    /// The files that are not in the folder: on their way there, or left where
-    /// they were.
+    /// The files outside of the download folder: either being moved there or
+    /// still in their old folder.
     fn others(&self, cx: &mut Context<Self>) -> Option<Item> {
         let downloads = services(cx).engine.downloads();
         let state = downloads.state();
@@ -262,7 +263,7 @@ impl Content {
         let files = state.files().clone();
         let block = Item::block("move-files", "", move |_, cx| {
             let part = progress.done as f32 / progress.size.max(1) as f32;
-            // Of a move from before the start it is not known yet.
+            // Not known yet for a move that was started before the last restart.
             let amount = (progress.size > 0)
                 .then(|| format!("{} / {}", size(progress.done), size(progress.size)));
             move_card(&moving, &files, part, amount, cx)
@@ -271,7 +272,7 @@ impl Content {
     }
 }
 
-/// How much the songs in the cache may take, and the pictures.
+/// The size limits of the song cache and the picture cache, in GB.
 fn limits(cx: &App) -> (u32, u32) {
     let settings = parts::now(cx);
     (settings.cache.limit_gb, settings.cache.pictures_gb)
@@ -287,7 +288,7 @@ fn title(file: &Downloaded) -> SharedString {
     .into()
 }
 
-/// How it goes with the files on their way to another folder.
+/// The progress and the result of moving files to another folder.
 fn move_card(
     moving: &Moving,
     files: &[Arc<Downloaded>],
@@ -402,7 +403,7 @@ fn move_card(
         .into_any_element()
 }
 
-/// What takes how much of the disk that the downloads are on.
+/// How the space on the download disk is used.
 fn usage(
     space: Option<Result<Space, ()>>,
     cached: Option<Cached>,
@@ -413,14 +414,14 @@ fn usage(
     let known = space.and_then(Result::ok);
     let kept = cached.map(Cached::all);
     let is_beside = downloads == cache;
-    // Of three shades, so that they can be told apart in every accent.
+    // Three shades of the same color can be told apart with any accent.
     let (first, second, third) = (theme.ink(0.72), theme.ink(0.4), theme.ink(0.13));
     let parts = known.map(|space| {
         let here = if is_beside { kept.unwrap_or(0) } else { 0 };
         let other = space.total.saturating_sub(space.free + space.used + here);
         let part = |bytes: u64, color: Hsla| {
             let part = bytes as f32 / space.total.max(1) as f32;
-            // The least is still seen.
+            // Keeps even the smallest part visible.
             let part = if bytes > 0 { part.max(0.012) } else { 0. };
             div().flex_none().h_full().w(relative(part)).bg(color)
         };
@@ -506,7 +507,7 @@ fn usage(
         .into_any_element()
 }
 
-/// An invented song, to show what a file will be called.
+/// A made-up song for the example file name.
 fn sample() -> Song {
     Song {
         id: SongId(0),

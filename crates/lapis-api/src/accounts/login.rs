@@ -1,4 +1,4 @@
-//! Signing in by scanning a code with the phone.
+//! Signing in by scanning a QR code with the phone.
 
 use std::{sync::Arc, time::Instant};
 
@@ -16,7 +16,7 @@ use crate::{
     transport::Request,
 };
 
-/// The kind of client, as the login endpoints count them: Windows.
+/// The client type in the login endpoints: Windows.
 const CLIENT_KIND: &str = "3";
 
 const EXPIRED: i64 = 800;
@@ -29,7 +29,7 @@ struct LoginKey {
     unikey: Arc<str>,
 }
 
-/// Who scanned the code.
+/// The user who scanned the code.
 #[derive(Deserialize)]
 struct ScannedReply {
     #[serde(default, deserialize_with = "lax")]
@@ -38,17 +38,17 @@ struct ScannedReply {
     avatar_url: Option<Arc<str>>,
 }
 
-/// A code that is on the screen.
+/// A login code that is being shown.
 pub struct Attempt {
     key: Arc<str>,
-    /// Those of a visitor, also while somebody is signed in: whoever that is
+    /// The cookies of a visitor, even while a user is signed in: that user
     /// stays signed in until the attempt succeeds.
     jar: Jar,
-    /// When the service may be asked again.
+    /// When the status may be requested again.
     next: Instant,
     scanned: bool,
-    /// The cookies that came with the confirmation. The service hands them out
-    /// once, so they are kept until it is known whose they are.
+    /// The cookies from the confirmation. The service issues them only once, so
+    /// they are kept until the account they belong to is known.
     confirmed: Option<Vec<String>>,
 }
 
@@ -75,7 +75,7 @@ impl Client {
         let content = format!("https://music.163.com/login?codekey={key}").into();
         let mut state = self.state();
         if !Arc::ptr_eq(&state.device, &device) {
-            let detail = "the device is another one by now";
+            let detail = "the device has changed";
             return Err(Error::new(ErrorKind::Server, detail));
         }
         state.attempt = Some(Attempt {
@@ -89,8 +89,8 @@ impl Client {
     }
 
     pub async fn login_step(self: Arc<Self>, key: Arc<str>) -> Result<LoginStep> {
-        // One at a time: a second question about a code that was just confirmed
-        // would be told that it is used up.
+        // One request at a time: if the code was just confirmed, a second
+        // request would be told that the code has been used.
         let turn = self.login.clone().lock_owned().await;
         let attempt = self.of_attempt(&key, |attempt| (attempt.next, attempt.confirmed.is_some()));
         let Some((next, confirmed)) = attempt else {
@@ -104,9 +104,9 @@ impl Client {
         let _turn = if confirmed {
             turn
         } else {
-            // From here on giving up on the answer must not stop the question:
-            // it may be the one that brings the confirmation. The next step
-            // waits for it.
+            // From here on, dropping the answer must not cancel the request,
+            // because it may be the one that returns the confirmation. The next
+            // step waits for it.
             let poll = tokio::spawn(self.clone().poll(key.clone(), turn));
             let (turn, step) = poll.await.map_err(|_| closed())?;
             if let Some(step) = step? {
@@ -117,7 +117,7 @@ impl Client {
         self.finish_login(key).await
     }
 
-    /// Asks how it is going. `None` when it is confirmed.
+    /// Requests the status of the code. Returns `None` if it was confirmed.
     async fn poll(
         self: Arc<Self>,
         key: Arc<str>,
@@ -149,7 +149,7 @@ impl Client {
                 let user: ScannedReply = reply.read()?;
                 self.of_attempt(&key, |attempt| {
                     if !std::mem::replace(&mut attempt.scanned, true) {
-                        // The service's own client starts counting anew here.
+                        // The official client restarts its interval here.
                         attempt.next = self.tuning.clock.now() + self.tuning.poll_interval;
                     }
                 });
@@ -166,23 +166,23 @@ impl Client {
             _ => {
                 return Err(match reply.accept() {
                     Err(error) => error,
-                    Ok(_) => Error::new(ErrorKind::Protocol, "a login step without a state"),
+                    Ok(_) => Error::new(ErrorKind::Protocol, "a login step without a status"),
                 });
             }
         };
-        // Another code may have taken its place in the meantime.
+        // Another code may have replaced this one in the meantime.
         let current = self.of_attempt(&key, |_| ()).is_some();
         Ok(Some(if current { step } else { LoginStep::Expired }))
     }
 
-    /// Does something with the attempt, unless another one has replaced it.
+    /// Runs `work` on the attempt, unless another one has replaced it.
     fn of_attempt<T>(&self, key: &str, work: impl FnOnce(&mut Attempt) -> T) -> Option<T> {
         let mut state = self.state();
         let attempt = state.attempt.as_mut()?;
         (*attempt.key == *key).then(|| work(attempt))
     }
 
-    /// Finds out who confirmed, and signs them in.
+    /// Loads the account that confirmed the code and signs it in.
     async fn finish_login(self: Arc<Self>, key: Arc<str>) -> Result<LoginStep> {
         let engine = self.start().await;
         let now = cookies::now();
@@ -228,7 +228,8 @@ impl Client {
             state.saved.account = Some(account.clone());
         }
         self.ending.forget();
-        // Signed in either way, only not beyond this run; `save` logs failures.
+        // If this fails, the user is signed in only until the app is closed;
+        // `save` logs failures.
         let _ = self.save();
         self.keep_signed_in(REFRESH_INTERVAL);
         self.reports.look_again();

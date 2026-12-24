@@ -1,5 +1,5 @@
-//! Somebody's page, or one's own: playlists, what they play most, whom they
-//! follow.
+//! A user's profile page, or the signed-in user's own: playlists, most played
+//! songs and followed users.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -43,10 +43,10 @@ use crate::things::{cards, people};
 
 static META: ComponentMeta = component_meta!("PersonPage");
 
-/// So many playlists of a kind at first; the others behind a button.
+/// Playlists shown per section until the user expands it.
 const FEW: usize = 12;
-/// How long each of the others takes to appear, and how many of them do one
-/// after another.
+/// Duration of the fade-in of each additional playlist, and how many of them
+/// are staggered.
 const APPEAR: Duration = Duration::from_millis(220);
 const ONE_BY_ONE: usize = 10;
 const PENDING: usize = 14;
@@ -75,14 +75,14 @@ fn spans() -> [(RankingSpan, &'static str); 2] {
 
 struct Ranking {
     songs: Entity<Asked<Arc<Vec<RankedSong>>>>,
-    /// What the list was made of.
+    /// The songs that `listing` was built from.
     listed: Option<Arc<Vec<RankedSong>>>,
     listing: Listing,
 }
 
 pub struct PersonPage {
     id: UserId,
-    /// It was the page of who is signed in when it was opened.
+    /// Whether this was the signed-in user's page when it was opened.
     is_mine: bool,
     profile: Entity<Asked<UserProfile>>,
     playlists: Entity<Asked<Vec<PlaylistSummary>>>,
@@ -91,8 +91,7 @@ pub struct PersonPage {
     span: RankingSpan,
     tab: Tab,
     turned: Option<Instant>,
-    /// When all playlists of one kind were asked for: those they made, and the
-    /// others.
+    /// When the sections were expanded: created playlists, then saved ones.
     unfolded: [Option<Instant>; 2],
     find: Entity<InputState>,
     scroll: PageScroll,
@@ -156,7 +155,7 @@ impl PersonPage {
         self.lists_changed(cx);
     }
 
-    /// Tells the lists which of them is on screen.
+    /// Tells each list whether it is on screen.
     fn lists_changed(&mut self, cx: &mut Context<Self>) {
         let shown = (self.tab == Tab::Ranking).then_some(self.span);
         for (span, ranking) in &mut self.rankings {
@@ -234,7 +233,7 @@ impl PersonPage {
             spec.most_plays = most;
             spec
         };
-        // How often the first one was played is part of that.
+        // `most_plays` is part of the spec, so the list has to be recreated.
         ranking.listing.clear();
         ranking.listing.show(entries, spec, cx);
         cx.notify();
@@ -245,11 +244,11 @@ impl PersonPage {
         Some(profile.person.user.name.clone())
     }
 
-    /// Whom they follow by now, the user of this application also in this
-    /// minute.
+    /// The number of followed users. On the signed-in user's own page, changes
+    /// made in this application are counted immediately.
     fn follow_count(&self, profile: &UserProfile, cx: &App) -> u64 {
         let follows = self.follows.as_ref().map(|it| it.read(cx));
-        // Those from last time may be fewer or more than the profile says.
+        // The cached list may be out of date compared to the profile.
         let follows = follows.filter(|it| !it.is_old()).and_then(Asked::value);
         match follows {
             Some(all) if self.is_mine => {
@@ -260,7 +259,7 @@ impl PersonPage {
         }
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(
         &self,
@@ -319,7 +318,8 @@ impl PersonPage {
                         .on_click(move |_, _, cx| share(cx)),
                 )
         };
-        // The user themselves is one of them, or was.
+        // Adjust the count if the user has followed or unfollowed this person
+        // since it was loaded.
         let fans = person.fan_count.unwrap_or(0) + u64::from(is_followed && !person.followed);
         let fans = fans.saturating_sub(u64::from(!is_followed && person.followed));
         let narrow = lapis_ui::page_width(window, cx) < px(700.);
@@ -381,7 +381,7 @@ impl PersonPage {
         common::section().child(row)
     }
 
-    /// What stands in a tab that could not be filled.
+    /// The error message of a tab that failed to load.
     fn failed<T: Clone + Send + 'static>(records: &Entity<Asked<T>>, error: &Error) -> AnyElement {
         let records = records.clone();
         let retry = move |_: &mut Window, cx: &mut App| {
@@ -393,7 +393,7 @@ impl PersonPage {
     }
 
     fn playlists(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // Those of the user are the ones of the sidebar, as they are now.
+        // For the signed-in user, use the up-to-date playlists of the sidebar.
         let library = services(cx).library.read(cx);
         let mine = library.playlists().value().filter(|_| self.is_mine);
         let Some(all) = mine.or_else(|| self.playlists.read(cx).value()).cloned() else {
@@ -434,7 +434,7 @@ impl PersonPage {
             .children(self.group(1, kept, None, window, cx))
     }
 
-    /// The playlists they made, or those they collected.
+    /// A section with the created (0) or saved (1) playlists.
     fn group(
         &self,
         which: usize,
@@ -456,7 +456,7 @@ impl PersonPage {
         let all: Rc<[PlaylistSummary]> = all.into();
         let names = all.clone();
         let is_mine = self.is_mine;
-        // Asks for the next frame here: cards out of view are not drawn.
+        // Request the next frame here: cards out of view are not rendered.
         let last = motion::stagger(ONE_BY_ONE - 1, ONE_BY_ONE);
         let runs = unfolded
             .filter(|at| motion::since(*at, last + APPEAR, Easing::Linear, window, cx) < 1.);
@@ -645,8 +645,8 @@ impl PersonPage {
     }
 }
 
-/// The room of the header and the tabs, for what stands in the middle of the
-/// rest.
+/// Height of the header and the tabs, for centering messages in the space
+/// below them.
 const HEADER: f32 = 250.;
 
 fn numbers_pending() -> impl IntoElement {
@@ -676,7 +676,7 @@ impl Page for PersonPage {
 
     fn returned(this: &Entity<Self>, cx: &mut App) {
         let this = this.read(cx);
-        // Whom one stopped following is gone from the list by then.
+        // Reload the list so that it no longer contains unfollowed users.
         if let Some(follows) = this.follows.clone().filter(|_| this.is_mine) {
             follows.update(cx, |follows, cx| follows.again(cx));
         }

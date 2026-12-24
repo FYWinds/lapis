@@ -3,10 +3,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use lapis_model::SessionEnd;
 use tokio::sync::Notify;
 
-/// Tells whoever listens that the service ended the session.
+/// Reports that the service has ended the session.
 ///
-/// The news stays here until it is handed over, so it does not matter whether
-/// anybody listens when it comes.
+/// The event is kept until it is received, so it is not lost if nothing is
+/// listening when it occurs.
 #[derive(Default)]
 pub struct Ending {
     news: Mutex<News>,
@@ -25,7 +25,7 @@ impl Ending {
         self.changed.notify_waiters();
     }
 
-    /// Somebody signed in: how the session before that ended is no news.
+    /// Discards the end of the previous session after a new sign-in.
     pub fn forget(&self) {
         self.news().end = None;
     }
@@ -35,12 +35,13 @@ impl Ending {
         self.changed.notify_waiters();
     }
 
-    /// Has to be awaited where the news is wanted, not in a task that passes it
-    /// on: it is taken out in the very step that returns it, so giving up on
-    /// this at any point loses nothing. `None` once the client is closed.
+    /// Waits until the session ends. Await this where the event is used, not in
+    /// a task that forwards it: the event is removed in the same poll that
+    /// returns it, so canceling this future never loses it. Returns `None` once
+    /// the client is closed.
     pub async fn next(&self) -> Option<SessionEnd> {
         loop {
-            // Made before looking: it notices changes from here on.
+            // Created before the check so that no later change is missed.
             let changed = self.changed.notified();
             {
                 let mut news = self.news();

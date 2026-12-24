@@ -1,4 +1,4 @@
-//! The podcasts of one category, or of a part of it.
+//! The podcasts in one category or one of its subcategories.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -29,10 +29,10 @@ use crate::text::{common, podcasts};
 static META: ComponentMeta = component_meta!("PodcastCategoryPage");
 
 const PENDING: usize = 14;
-/// The title and the parts.
+/// Height of the title and the subcategory filter.
 const HEADER: f32 = 100.;
-/// How long new cards take to come up, how far apart they begin, and how many
-/// do that.
+/// Entrance animation of new cards: the duration for each card, the delay
+/// between cards, and the number of cards that are staggered.
 const COME: Duration = Duration::from_millis(360);
 const APART: Duration = Duration::from_millis(30);
 const COMING: usize = 10;
@@ -41,15 +41,15 @@ const BELOW: f32 = 10.;
 pub struct CategoryPage {
     number: CategoryNumber,
     categories: Entity<Asked<Vec<PodcastCategory>>>,
-    /// `None` for all of it.
+    /// `None` for the whole category.
     part: Option<PodcastCategoryId>,
     podcasts: Entity<Pieces<PodcastSummary>>,
     count: usize,
-    /// Which of them it was last looked for news in.
+    /// Revision of `podcasts` that was last checked for new episodes.
     looked_at: usize,
-    /// How many new episodes there are of those the user subscribed to.
+    /// Number of new episodes for each subscribed podcast.
     news: HashMap<PodcastId, u32>,
-    /// From which one on they were just added, and when.
+    /// Index of the first card in the last batch, and when it was added.
     added: Option<(usize, Instant)>,
     turned: Option<Instant>,
     scroll: PageScroll,
@@ -116,8 +116,8 @@ impl CategoryPage {
         podcasts
     }
 
-    /// Finds out how much came out since the user last saw the subscriptions
-    /// among them.
+    /// Looks up how many episodes were released since the user last saw each of
+    /// the subscribed podcasts in the list.
     fn look_for_news(&mut self, cx: &mut Context<Self>) {
         let services = services(cx);
         let shelf = services.collection.read(cx).shelf::<PodcastSummary>();
@@ -130,7 +130,7 @@ impl CategoryPage {
         let updates = services.engine.profile().updates(mine);
         cx.spawn(async move |this, cx| {
             let updates = updates.await.unwrap_or_else(|error| {
-                log::warn!("nobody knows what is new in them: {error}");
+                log::warn!("failed to check the podcasts for new episodes: {error}");
                 Vec::new()
             });
             let _ = this.update(cx, |this, cx| {
@@ -163,7 +163,7 @@ impl CategoryPage {
         self.podcasts.update(cx, |podcasts, cx| podcasts.retry(cx));
     }
 
-    // Drawing.
+    // Rendering.
 
     fn filters(
         &self,
@@ -173,7 +173,7 @@ impl CategoryPage {
     ) -> impl IntoElement + use<> {
         let parts = this.map_or(&[][..], |this| &this.parts);
         let chips = parts.iter().enumerate().map(|(at, part)| {
-            // The first one stands for all of them.
+            // The first part stands for the whole category.
             let id = (at > 0).then(|| part.id.clone());
             let chosen = self.part == id;
             Chip::new(ElementId::from(("part", at)), part.name.clone())

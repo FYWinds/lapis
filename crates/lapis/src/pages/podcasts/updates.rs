@@ -1,5 +1,4 @@
-//! What came out lately of the podcasts the account subscribed to, a day at a
-//! time.
+//! Recent episodes of the subscribed podcasts, grouped by day.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -34,32 +33,33 @@ use crate::things::episodes::{self, Group};
 static META: ComponentMeta = component_meta!("PodcastUpdatesPage");
 
 const ROW: f32 = 64.;
-/// The day stands left of its episodes, above them in a narrow page.
+/// Width of the day column to the left of the episodes, and height of the day
+/// heading above them on narrow pages.
 const DAY: f32 = 96.;
 const DAY_ABOVE: f32 = 36.;
 const BETWEEN: f32 = 12.;
 const NARROW: f32 = 560.;
-/// What counts as lately, in days.
+/// How many days back an episode counts as recent.
 const MONTH: i32 = 31;
-/// No more podcasts are offered before somebody asks for all.
+/// Number of podcast chips shown until the user asks for all of them.
 const CHIPS: usize = 16;
 const PENDING: usize = 8;
-/// The title, the button and what one can filter by.
+/// Height of the title, the button and the filters.
 const HEADER: f32 = 150.;
-/// So close to the end more is asked for.
+/// Distance from the end at which the next page is requested.
 const AHEAD: f32 = 800.;
 
 pub struct UpdatesPage {
     pieces: Entity<Pieces<Episode>>,
-    /// Only those of this podcast.
+    /// Shows only the episodes of this podcast.
     only: Option<PodcastId>,
-    /// Only those that were not heard to their end.
+    /// Shows only unfinished episodes.
     unheard: bool,
     shows_all: bool,
     shown: Group,
-    /// The rows that begin a day, and what it is called.
+    /// The first row of each day, with the label of the day.
     days: Rc<[(usize, SharedString)]>,
-    /// When it was chosen what is shown.
+    /// When the filter was last changed.
     turned: Option<Instant>,
     scroll: PageScroll,
 }
@@ -84,7 +84,7 @@ impl UpdatesPage {
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         if account::is_signed_in(cx) {
-            // Some may have been subscribed to elsewhere.
+            // The user may have subscribed to podcasts elsewhere.
             collection.update(cx, |collection, cx| collection.reload::<PodcastSummary>(cx));
             pieces.update(cx, |pieces, cx| pieces.more(cx));
         }
@@ -100,7 +100,7 @@ impl UpdatesPage {
         }
     }
 
-    /// All of them, as far as they are there.
+    /// All episodes loaded so far, without the filter applied.
     fn all<'a>(&'a self, cx: &'a App) -> &'a [Episode] {
         &self.pieces.read(cx).items
     }
@@ -122,7 +122,7 @@ impl UpdatesPage {
             }
         }
         (self.shown, self.days) = (shown, days.into());
-        // How far they were heard is known only once it is asked for.
+        // The playback progress is only loaded on request.
         let ids: Vec<_> = self.all(cx).iter().map(|episode| episode.id).collect();
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want(ids, cx));
@@ -146,7 +146,7 @@ impl UpdatesPage {
         }
     }
 
-    /// Whether the last of them is older than what counts as lately.
+    /// Whether the last loaded episode is older than `MONTH`.
     fn goes_far(&self, cx: &App) -> bool {
         let mut all = self.all(cx).iter().rev();
         let last = all.find_map(|episode| episode.published_at);
@@ -166,7 +166,7 @@ impl UpdatesPage {
         left.play(0, cx);
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(
         &self,
@@ -196,7 +196,7 @@ impl UpdatesPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        // Those with something new come first.
+        // Podcasts with new episodes come first.
         let new: HashSet<_> = self.all(cx).iter().map(|it| it.podcast.id).collect();
         let (first, last): (Vec<_>, Vec<_>) = podcasts.iter().partition(|it| new.contains(&it.id));
         let ordered = first.into_iter().chain(last);
@@ -309,7 +309,7 @@ impl UpdatesPage {
         })
     }
 
-    /// What there is instead of rows, if there are none.
+    /// The message shown instead of the rows when there are none.
     fn nothing(&self, cx: &mut Context<Self>) -> Option<Message> {
         if !self.shown.episodes.is_empty() {
             return None;
@@ -324,7 +324,7 @@ impl UpdatesPage {
             return Some(trouble.below(px(HEADER)));
         }
         if !pieces.is_whole() && !self.goes_far(cx) {
-            // There may be some further on.
+            // Later pages may still contain matching episodes.
             return None;
         }
         Some(if self.unheard {
@@ -338,11 +338,12 @@ impl UpdatesPage {
         })
     }
 
-    /// What stands below the rows, and gets more of them.
+    /// The area below the rows, which loads more of them.
     fn end(&self, cx: &mut Context<Self>) -> gpui::Div {
         let is_filtered = self.unheard || self.only.is_some();
         let pieces = self.pieces.read(cx);
-        // What is looked for may be rare: after a month one has to ask for it.
+        // Matches may be rare, so the user has to request episodes older than
+        // a month.
         if is_filtered && self.goes_far(cx) && !pieces.is_whole() && pieces.error().is_none() {
             if pieces.is_asking() {
                 return div().children(end_row(&self.pieces, cx));

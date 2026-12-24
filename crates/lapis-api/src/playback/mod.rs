@@ -1,4 +1,4 @@
-//! Sound, songs for the queue, and telling the service what became of them.
+//! Audio, recommendations for the queue, and playback reports.
 
 pub mod audio;
 mod dislikes;
@@ -91,7 +91,7 @@ impl Reporting for Api {
     }
 }
 
-/// What the service calls a kind of track, and the number of this one.
+/// Returns the service's name for the type of a track, and the track's ID.
 fn named(track: Track) -> Result<(&'static str, u64)> {
     match track {
         Track::Song(id) => Ok(("song", id.0)),
@@ -100,15 +100,15 @@ fn named(track: Track) -> Result<(&'static str, u64)> {
     }
 }
 
-/// The service has never heard of the files on this machine.
+/// The error for local files, which the service does not know.
 pub fn local_file() -> Error {
     Error::new(
         ErrorKind::NotFound,
-        "a file of this machine, not of the service",
+        "local files are unknown to the service",
     )
 }
 
-/// How the service counts the places songs are played or listed from.
+/// The service's number for the place songs are played or listed from.
 pub fn scene_number(scene: Scene) -> i64 {
     match scene {
         Scene::Daily => 35,
@@ -120,7 +120,7 @@ pub fn scene_number(scene: Scene) -> i64 {
     }
 }
 
-/// What a quality counts as in kbps, whatever the file has.
+/// The nominal bit rate of a quality in kbps, regardless of the actual file.
 fn nominal_rate(quality: Quality) -> u32 {
     match quality {
         Quality::Standard => 128,
@@ -136,7 +136,7 @@ fn nominal_rate(quality: Quality) -> u32 {
     }
 }
 
-/// How the service writes down what kind of member somebody is.
+/// The service's number for a membership type.
 fn member_number(membership: Membership) -> i32 {
     match membership {
         Membership::None => -1,

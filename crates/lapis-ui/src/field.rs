@@ -1,5 +1,5 @@
-//! Controls that hold a value: text fields and the slider. Each renders a state
-//! entity its owner creates and keeps.
+//! Input controls: text fields and the slider. Each renders a state entity
+//! that its owner creates and keeps.
 
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -45,7 +45,7 @@ impl SearchField {
         }
     }
 
-    /// A short note at the trailing edge, such as the shortcut that focuses the field.
+    /// A short note at the right end, such as the shortcut that focuses the field.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
@@ -53,7 +53,7 @@ impl SearchField {
 }
 
 impl SearchField {
-    /// A capsule of the top bar rather than a field in a page.
+    /// Uses the glass capsule style of the top bar.
     pub fn glass(mut self) -> Self {
         self.glass = true;
         self
@@ -93,7 +93,7 @@ impl RenderOnce for SearchField {
             .on_key_down(leave)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 state.update(cx, |state, cx| state.focus(window, cx));
-                // Keeps a focusable ancestor from taking the focus back.
+                // Keeps a focusable ancestor from taking the focus.
                 window.prevent_default();
             })
             .when(self.glass, |field| {
@@ -123,8 +123,8 @@ impl RenderOnce for SearchField {
     }
 }
 
-/// The first Esc only leaves the field. A dialog around it takes the key before
-/// this does.
+/// Esc removes the focus from the field. Inside a dialog, the dialog handles
+/// the key first.
 fn leave(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     if event.keystroke.key == "escape" {
         cx.stop_propagation();
@@ -132,11 +132,10 @@ fn leave(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The box around text that is typed, how much of it there is, and what is
-/// wrong with it.
+/// The frame around a text input, with its character counter and error message.
 struct Frame {
     focus: FocusHandle,
-    /// How many characters there are, and how many there may be.
+    /// Current and maximum number of characters.
     count: Option<(usize, usize)>,
     error: Option<SharedString>,
     area: bool,
@@ -188,7 +187,7 @@ impl Frame {
             .on_key_down(leave)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focus.focus(window, cx);
-                // Keeps a focusable ancestor from taking the focus back.
+                // Keeps a focusable ancestor from taking the focus.
                 window.prevent_default();
             })
             .children(
@@ -223,8 +222,8 @@ impl Frame {
     }
 }
 
-/// A field for one line of text, as wide as what it is in. Create the state
-/// with `InputState::new(window, cx).placeholder(..)`.
+/// A single-line text field that fills the width of its parent. Create the
+/// state with `InputState::new(window, cx).placeholder(..)`.
 #[derive(IntoElement)]
 pub struct TextField {
     id: ElementId,
@@ -250,25 +249,25 @@ impl TextField {
         }
     }
 
-    /// What kind of thing is typed.
+    /// An icon before the text that shows what the field is for.
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
         self
     }
 
-    /// A button empties it, once there is something.
+    /// Shows a clear button when the field is not empty.
     pub fn clears(mut self) -> Self {
         self.clears = true;
         self
     }
 
-    /// Takes no more characters than this, and says how many there are.
+    /// Limits the number of characters and shows a counter.
     pub fn max(mut self, max: usize) -> Self {
         self.max = Some(max);
         self
     }
 
-    /// What is wrong with the text, under it.
+    /// An error message shown below the field.
     pub fn error(mut self, error: Option<impl Into<SharedString>>) -> Self {
         self.error = error.map(Into::into);
         self
@@ -320,7 +319,7 @@ impl RenderOnce for TextField {
     }
 }
 
-/// A field for several lines of text. Create the state with
+/// A multi-line text field. Create the state with
 /// `TextareaState::new(window, cx).placeholder(..)`.
 #[derive(IntoElement)]
 pub struct TextArea {
@@ -345,20 +344,20 @@ impl TextArea {
         }
     }
 
-    /// How many lines it shows; 4 unless set. More of them scroll.
+    /// Number of visible lines, 4 by default. Longer text scrolls.
     pub fn rows(mut self, rows: usize) -> Self {
         self.rows = rows;
         self
     }
 
-    /// Says how many characters there are of this many. More can be typed, so
-    /// that a long text can be shortened: mark that as an [error](Self::error).
+    /// Shows a character counter with this limit. Longer text can still be
+    /// entered and then shortened; report it as an [error](Self::error).
     pub fn max(mut self, max: usize) -> Self {
         self.max = Some(max);
         self
     }
 
-    /// What is wrong with the text, under it.
+    /// An error message shown below the field.
     pub fn error(mut self, error: Option<impl Into<SharedString>>) -> Self {
         self.error = error.map(Into::into);
         self
@@ -376,7 +375,7 @@ impl RenderOnce for TextArea {
             icon: None,
             clear: None,
         };
-        // The lines of 13 with a height of 1.55.
+        // For 13 px text with a line height of 1.55.
         let input = clipboard::serve(div(), &self.state, cx)
             .h(px(20.) * self.rows as f32)
             .line_height(px(20.))
@@ -409,14 +408,13 @@ impl Slider {
         }
     }
 
-    /// For one that is a setting: the thumb is larger, and has a halo under the
-    /// pointer.
+    /// For sliders on a settings page: a larger thumb, with a halo on hover.
     pub fn large(mut self) -> Self {
         self.large = true;
         self
     }
 
-    /// Small lines at these values.
+    /// Draws tick marks at these values.
     pub fn marks(mut self, marks: impl IntoIterator<Item = f32>) -> Self {
         self.marks = marks.into_iter().collect();
         self
@@ -435,7 +433,7 @@ impl RenderOnce for Slider {
         let (height, thumb) = if self.large { (24., 14.) } else { (16., 12.) };
         let rail = centering(px(height), px(4.), window);
         let halo = theme.accent_soft;
-        // The value is where the pointer is, so the ends are those of the track.
+        // The thumb's center is at the value, so the marks span the full track.
         let marks = self.marks.iter().map(|mark| {
             div()
                 .absolute()
@@ -505,7 +503,7 @@ impl RenderOnce for Slider {
             );
         self.usage
             .props(|| format!("fraction={fraction:.2}"))
-            // The arrows are for it while it has the focus.
+            // Reserves the arrow keys for the slider while it has the focus.
             .tag(div().w_full().key_context(STEERED).child(slider))
     }
 }

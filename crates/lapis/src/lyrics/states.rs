@@ -1,4 +1,4 @@
-//! What stands where the words would be while there are none.
+//! Placeholders shown when there are no lyrics to display.
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use lapis_ui::{ActiveTheme, Icon, IconName, Levels};
 use crate::text::{common, lyrics as text};
 use crate::{services::services, words};
 
-/// Why there is nothing to sing along with.
+/// Why there are no lyrics to follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lack {
     Missing,
@@ -33,7 +33,7 @@ impl Lack {
         }
     }
 
-    /// The small bars dance only while there is something to dance to.
+    /// The bars for instrumental tracks only move during playback.
     fn sign(self, size: f32, ink: gpui::Hsla, cx: &App) -> AnyElement {
         match self {
             Self::Missing => Icon::new(IconName::MicVocal)
@@ -49,7 +49,7 @@ impl Lack {
     }
 }
 
-/// The column of the text in the view, and where the eye rests in it.
+/// The text column of the view and the vertical position of the current line.
 #[derive(Clone, Copy)]
 pub(super) struct Place {
     pub left: f32,
@@ -62,7 +62,7 @@ pub(super) struct Place {
 }
 
 impl Place {
-    /// A column of things in the place of the words, aligned as they are.
+    /// Returns a column in place of the lyrics, with the same alignment.
     fn stand(self, top: f32) -> gpui::Div {
         let column = div()
             .absolute()
@@ -157,7 +157,7 @@ pub(super) fn failure(place: Place, error: &Error, cx: &App) -> AnyElement {
     )
 }
 
-/// Bars where the lines will be, the brightest where the current one goes.
+/// Skeleton bars in place of the lines, brightest at the current line.
 pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
     const WIDTHS: [f32; 9] = [0.46, 0.62, 0.71, 0.5, 0.66, 0.42, 0.58, 0.68, 0.48];
     const ROUND: Duration = Duration::from_millis(1800);
@@ -217,7 +217,7 @@ pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One line over a picture or under a cover.
+/// A one-line notice for use over a picture or under a cover.
 pub fn lack_chip(lack: Lack, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -245,7 +245,7 @@ pub fn lack_chip(lack: Lack, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Only its name, for where there is little room.
+/// A notice with only the name, for places with little room.
 pub fn lack_tag(lack: Lack, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -265,7 +265,7 @@ pub fn lack_tag(lack: Lack, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A row of the panel.
+/// The notice as a row in the side panel.
 pub fn lack_row(lack: Lack, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let ink = match lack {
@@ -305,7 +305,7 @@ pub fn lack_row(lack: Lack, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// On the stage the words would have.
+/// The notice for the full page, in place of the lyrics.
 pub fn lack_stage(lack: Lack, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()

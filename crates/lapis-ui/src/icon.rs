@@ -1,6 +1,6 @@
-//! Icons. The drawings are from Lucide (ISC licence, `assets/LICENSE-lucide`);
+//! Icons. The drawings are from Lucide (ISC license, `assets/LICENSE-lucide`);
 //! the `*-filled` ones are the Lucide outlines with the fill turned on. The
-//! `window-*` ones are our own, with heavier lines.
+//! `window-*` ones are our own, with thicker lines.
 
 use std::borrow::Cow;
 
@@ -13,7 +13,7 @@ use crate::logo;
 
 macro_rules! icons {
     ($($variant:ident => $file:literal),+ $(,)?) => {
-        /// An icon of the set embedded in the client.
+        /// An icon from the set embedded in the client.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum IconName {
             $($variant),+
@@ -207,8 +207,8 @@ icons! {
 }
 
 impl IconName {
-    /// The drawing, for code that takes its lines apart, and for the system,
-    /// which wants pictures.
+    /// The SVG source, for code that parses its paths and for system APIs that
+    /// need a bitmap.
     pub fn source(self) -> &'static str {
         let path = self.path();
         FILES
@@ -218,8 +218,8 @@ impl IconName {
             .unwrap_or_default()
     }
 
-    /// How far the middle of what is drawn is from that of its box, to the
-    /// right and downwards, of 24.
+    /// Offset of the drawing's center from the center of its box, to the right
+    /// and down, for a box size of 24.
     fn off_center(self) -> (f32, f32) {
         use IconName::*;
 
@@ -245,14 +245,14 @@ impl IconName {
         }
     }
 
-    /// What brings the drawing into the middle, for a box of this size.
+    /// The offset that centers the drawing in a box of this size.
     pub(crate) fn centering(self, size: Pixels) -> Point<Pixels> {
         let (x, y) = self.off_center();
         point(size * (-x / 24.), size * (-y / 24.))
     }
 
-    /// The icon in the middle of the box it takes. The way there is one of whole
-    /// pixels, so that its lines stay as sharp as they are.
+    /// The icon, centered in its box. Layout rounds the offset to whole pixels, so
+    /// the lines stay sharp.
     pub(crate) fn drawing(self, size: Pixels) -> Svg {
         let way = self.centering(size);
         svg()
@@ -264,11 +264,11 @@ impl IconName {
     }
 }
 
-/// One bar of the moving level that marks what is playing. Not an icon of the
-/// set: it is stretched.
+/// One bar of the animated level indicator that marks the current track. It is
+/// not part of the icon set because it is stretched.
 pub(crate) const LEVEL_BAR: &str = "shapes/level-bar.svg";
 
-/// Serves the files embedded in the client. Give it to the application:
+/// Serves the files embedded in the client. Pass it to the application:
 /// `gpui_platform::application().with_assets(lapis_ui::Assets)`.
 pub struct Assets;
 
@@ -296,7 +296,7 @@ impl AssetSource for Assets {
     }
 }
 
-/// An icon, drawn in one colour: its own, or the surrounding text colour.
+/// A single-color icon. The default is the surrounding text color.
 #[derive(IntoElement)]
 pub struct Icon {
     name: IconName,
@@ -327,13 +327,13 @@ impl Icon {
         self
     }
 
-    /// Another colour while the pointer is over `group`.
+    /// Uses another color while the pointer is over `group`.
     pub fn hovered(mut self, group: &'static str, color: Hsla) -> Self {
         self.hovered = Some((group, color));
         self
     }
 
-    /// Turns the drawing clockwise by this fraction of a full turn.
+    /// Rotates the drawing clockwise by this fraction of a full turn.
     pub fn turn(mut self, turn: f32) -> Self {
         self.turn = turn;
         self
@@ -342,7 +342,7 @@ impl Icon {
 
 impl RenderOnce for Icon {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        // An svg paints nothing without a text colour of its own.
+        // gpui does not paint an SVG without an explicit text color.
         let color = self.color.unwrap_or_else(|| window.text_style().color);
         self.name
             .drawing(self.size)

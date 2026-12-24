@@ -1,4 +1,4 @@
-//! Whether requests are signed, and with what.
+//! Decides whether requests are signed, and with which key.
 
 use std::{
     collections::VecDeque,
@@ -19,16 +19,16 @@ const SPARE_KEY_LIFE: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     Normal,
-    /// Nothing to sign with on this side.
+    /// There is no key, or the signer has failed.
     Local,
-    /// The server asked everybody to stop.
+    /// The server asked all clients to stop signing.
     Global,
-    /// Too many signed requests were turned down.
+    /// Too many signed requests were rejected.
     Auto,
 }
 
 impl Health {
-    /// How an unsigned request explains itself.
+    /// The reason that unsigned requests send to the server.
     pub fn reason(self) -> &'static str {
         match self {
             Self::Normal => "SingleDegrade",
@@ -39,12 +39,13 @@ impl Health {
     }
 }
 
-/// What the server made of a signed request.
+/// The server's response to a signed request.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
     pub accepted: bool,
     pub refresh_key: bool,
-    /// Signing was just given up; somebody has to find out when it works again.
+    /// Signing was just suspended. The caller has to probe until it works
+    /// again.
     pub start_probing: bool,
 }
 
@@ -53,14 +54,14 @@ pub struct Gate {
     failures: VecDeque<Instant>,
     key: Option<Arc<str>>,
     session: Option<Session>,
-    /// Stands in for a session until the server hands one out.
+    /// Used instead of a session until the server issues one.
     spare: Option<(String, Instant)>,
     key_requested: Option<Instant>,
-    /// The signer failed: nothing brings signing back in this process.
+    /// The signer failed. Signing cannot resume in this process.
     broken: bool,
-    /// Since when it is as it is.
+    /// When the current health state began.
     since: SystemTime,
-    /// When the first key was refused.
+    /// When the first key request failed.
     keyless: Option<SystemTime>,
 }
 
@@ -105,15 +106,15 @@ impl Gate {
         }
     }
 
-    /// Asking for a key has failed.
+    /// Records that a key request has failed.
     pub fn no_key(&mut self) {
         if self.key.is_none() {
             self.keyless.get_or_insert_with(SystemTime::now);
         }
     }
 
-    /// The key material, and what to encrypt the next request with. `None` when
-    /// there is nothing to sign with, whatever the state of health.
+    /// Returns the key material and the key to encrypt the next request with,
+    /// or `None` if there is nothing to sign with. Does not check `health`.
     pub fn keys(&mut self, now: Instant) -> Option<(Arc<str>, SealKey)> {
         let blob = self.key.clone().filter(|_| !self.broken)?;
         let key = match &self.session {
@@ -123,7 +124,7 @@ impl Gate {
         Some((blob, key))
     }
 
-    /// One key serves every request without a session for a minute, however
+    /// Requests without a session share one key for a minute, no matter how
     /// often it is used.
     fn spare(&mut self, now: Instant) -> Option<String> {
         if let Some((key, made)) = &self.spare
@@ -142,7 +143,7 @@ impl Gate {
         self.key.as_deref()
     }
 
-    /// Whether fresh key material may be asked for now. Counts the attempt.
+    /// Whether new key material may be requested now. Records the attempt.
     pub fn may_request_key(&mut self, now: Instant) -> bool {
         let soon = self
             .key_requested
@@ -155,7 +156,7 @@ impl Gate {
     }
 
     pub fn set_key(&mut self, key: Arc<str>) {
-        // Without a key the state is `Local` only for want of one.
+        // Without a key, a missing key is the only reason for `Local`.
         if self.key.is_none() && self.health == Health::Local && !self.broken {
             self.recover();
         }
@@ -176,7 +177,7 @@ impl Gate {
         self.enter(Health::Local);
     }
 
-    /// Takes in the status header of an answer to a signed request.
+    /// Processes the status header of the answer to a signed request.
     pub fn judge(&mut self, status: Option<i64>, now: Instant) -> Verdict {
         let mut verdict = Verdict::default();
         let before = self.health;
@@ -261,7 +262,7 @@ mod tests {
     fn three_failures_in_a_minute_stop_signing() {
         let start = Instant::now();
         let mut gate = gate();
-        // The first two are forgotten by the time the next ones come.
+        // The first two have expired by the time the next ones arrive.
         for seconds in [0, 1, 61, 62] {
             let verdict = gate.judge(Some(20_000), after(start, seconds));
             assert_eq!(verdict, Verdict::default());
@@ -271,12 +272,12 @@ mod tests {
         assert!(verdict.refresh_key && verdict.start_probing && !verdict.accepted);
         assert_eq!(gate.health(), Health::Auto);
 
-        // Already stopped: no second probe.
+        // Already suspended: no second probe.
         assert!(!gate.judge(Some(22_230), after(start, 64)).start_probing);
 
         gate.judge(Some(200), after(start, 65));
         assert_eq!(gate.health(), Health::Normal);
-        // The count starts over.
+        // The failure count was reset.
         gate.judge(Some(20_000), after(start, 66));
         assert_eq!(gate.health(), Health::Normal);
     }
@@ -306,7 +307,7 @@ mod tests {
         let now = Instant::now();
         let mut gate = gate();
         gate.give_up();
-        // Answers to requests signed earlier still come in.
+        // Answers to requests signed earlier can still arrive.
         gate.judge(Some(22_230), now);
         gate.judge(Some(200), now);
         gate.set_key("new".into());
@@ -325,7 +326,7 @@ mod tests {
         };
         let first = spare(0);
         assert_eq!(first, spare(59));
-        // Using it does not make it last longer.
+        // Using the key does not extend its lifetime.
         let second = spare(60);
         assert_ne!(first, second);
         assert_eq!(second, spare(61));

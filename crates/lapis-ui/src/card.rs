@@ -1,4 +1,4 @@
-//! Things shown by their picture: a playlist, an album, an artist.
+//! Cards that show a playlist, album or artist by its cover.
 
 use std::rc::Rc;
 
@@ -23,12 +23,12 @@ static META: ComponentMeta = component_meta!("Card");
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// A line of a name, and the quiet one under it.
+/// Line height of the title, and of the details line under it.
 pub(crate) const TITLE_LINE: f32 = 18.;
 pub(crate) const DETAILS_LINE: f32 = 17.;
 
-/// A picture with a name under it. It opens what it shows, and plays it from
-/// the button on the picture.
+/// A cover with a title under it. Clicking the card opens the item, and the
+/// button on the cover plays it.
 #[derive(IntoElement)]
 pub struct Card {
     id: ElementId,
@@ -39,12 +39,12 @@ pub struct Card {
     details: Option<LinkText>,
     corner: Option<(Option<IconName>, SharedString)>,
     badge: Option<SharedString>,
-    /// There is something new in it.
+    /// Whether the item has new content.
     fresh: bool,
-    /// What plays is from it; `true` while that is not paused.
+    /// Set if the current track is from this item; `true` unless it is paused.
     playing: Option<bool>,
     loading: Option<usize>,
-    /// Of a row, if it is not as high as its picture asks for.
+    /// Height of a row card, if it differs from the one its cover gives it.
     height: Option<Pixels>,
     on_open: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
@@ -80,8 +80,7 @@ impl Card {
         }
     }
 
-    /// Of the same size, before it is known what it shows. `index` tells the
-    /// lengths of its bars.
+    /// A placeholder of the same size. `index` varies the lengths of its bars.
     #[track_caller]
     pub fn loading(shape: CardShape, width: Pixels, index: usize) -> Self {
         Self {
@@ -90,7 +89,8 @@ impl Card {
         }
     }
 
-    /// The side of the picture of a card so wide, for loading one of that size.
+    /// Side length of the cover on a card of this width, for requesting an image
+    /// of the right size.
     pub fn cover_size(shape: CardShape, width: Pixels) -> Pixels {
         match shape {
             CardShape::Row => px(60.),
@@ -98,7 +98,7 @@ impl Card {
         }
     }
 
-    /// For rows that share out the height there is.
+    /// Sets the height of a row card, for rows that share the available height.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = Some(height);
         self
@@ -109,7 +109,7 @@ impl Card {
         self
     }
 
-    /// The quiet line under the name.
+    /// The secondary line under the title.
     pub fn details(mut self, details: impl Into<Wording>) -> Self {
         let details = details.into();
         if !details.is_empty() {
@@ -122,32 +122,32 @@ impl Card {
         self
     }
 
-    /// The same with links in it.
+    /// Like [`Self::details`], but with links in the text.
     pub fn links(mut self, links: LinkText) -> Self {
         self.details = (!links.is_empty()).then_some(links);
         self
     }
 
-    /// A few words on the corner of the picture.
+    /// A short label in the top right corner of the cover.
     pub fn corner(mut self, icon: Option<IconName>, text: impl Into<SharedString>) -> Self {
         self.corner = Some((icon, text.into()));
         self
     }
 
-    /// The same, but it is to be seen: `新`.
+    /// A more prominent label in the top left corner, such as `新`.
     pub fn badge(mut self, text: impl Into<SharedString>) -> Self {
         self.badge = Some(text.into());
         self
     }
 
-    /// Puts a dot before the name: there is something new in it. For a round
-    /// picture, on whose corner nothing can be written.
+    /// Shows a dot before the title when the item has new content. For round
+    /// covers, which have no corner for a badge.
     pub fn fresh(mut self, fresh: bool) -> Self {
         self.fresh = fresh;
         self
     }
 
-    /// What plays is from it; `moving` while that is not paused.
+    /// Set if the current track is from this item; `true` unless it is paused.
     pub fn playing(mut self, playing: Option<bool>) -> Self {
         self.playing = playing;
         self
@@ -198,7 +198,8 @@ impl Card {
             let card = card.p(px(6.)).flex().items_center().gap(px(12.));
             card.when_some(self.height, |card, height| card.py_0().h(height))
         } else {
-            // Bars are not as high as the lines they stand for.
+            // The bars are lower than the text lines they stand for, so the
+            // difference is added as spacing.
             card.flex().flex_col().gap(px(13.)).pb(px(9.))
         };
         self.usage
@@ -207,7 +208,7 @@ impl Card {
     }
 }
 
-/// Whether the pointer is over something, and what keeps that up to date.
+/// Keyed hover state of an element, to be updated by [`note_hover`].
 pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> gpui::Entity<bool> {
     window.use_keyed_state((id.clone(), "hovered"), cx, |_, _| false)
 }
@@ -225,7 +226,7 @@ pub(crate) fn note_hover(
     }
 }
 
-/// The dark veil over a picture under the pointer.
+/// The dark overlay on a cover while the pointer is over it.
 pub(crate) fn veil(
     id: &ElementId,
     shown: bool,
@@ -353,7 +354,7 @@ impl RenderOnce for Card {
             .map(|title| at_most(lines, title))
             .when(is_from, |title| title.text_color(theme.accent))
             .child(self.title.clone());
-        // A line is not always broken where it is full.
+        // Text can wrap before a line is full, so allow some tolerance.
         let is_cut = full > room * (lines as f32 - 0.15);
         let title = if is_cut {
             div()

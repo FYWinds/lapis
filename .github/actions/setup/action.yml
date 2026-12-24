@@ -1,8 +1,8 @@
 name: setup
-description: The toolchain of the repository, and what was built of others before.
+description: Installs the Rust toolchain and restores the build cache.
 inputs:
   cache:
-    description: Which cache to use. Jobs that build differently need different ones.
+    description: Cache key. Jobs with different build settings need different keys.
     required: true
 runs:
   using: composite
@@ -16,8 +16,8 @@ runs:
 
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        # It is saved when the job succeeds, or once CACHE_ON_FAILURE is set. It
-        # cannot be added to before Cargo.lock changes, so no job sets that
-        # before everything of others is built.
+        # Saved when the job succeeds, or on failure if CACHE_ON_FAILURE is set.
+        # A saved cache is not updated until Cargo.lock changes, so jobs set
+        # CACHE_ON_FAILURE only after all dependencies are built.
         shared-key: ${{ inputs.cache }}
         save-if: ${{ github.ref == 'refs/heads/main' }}

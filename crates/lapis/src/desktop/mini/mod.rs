@@ -1,5 +1,5 @@
-//! The mini player: a small card that stays above other windows, as a strip, as
-//! the cover, or as the cover with the lyrics or the queue.
+//! The mini player: a small card that stays above other windows. It is shown as
+//! a strip, as the cover, or as the cover with the lyrics or the queue.
 
 mod card;
 mod frame;
@@ -39,14 +39,14 @@ use crate::seams;
 use crate::services::services;
 use crate::text::desktop_mini as text;
 
-/// How long the card takes to come, and to go.
+/// Duration of the opening and closing animations.
 const COME: Duration = Duration::from_millis(300);
 const GO: Duration = Duration::from_millis(160);
-/// The pointer is gone for so long before the buttons go.
+/// Delay before the buttons disappear after the pointer has left the card.
 const LINGER: Duration = Duration::from_millis(220);
-/// How long the card says what was done.
+/// How long a message stays on the card.
 const SAID: Duration = Duration::from_secs(2);
-/// How often it is looked where the pointer is, while that goes through.
+/// How often the pointer position is polled while the window is click-through.
 const LOOK: Duration = Duration::from_millis(30);
 
 struct Opened {
@@ -56,25 +56,26 @@ struct Opened {
 
 #[derive(Default)]
 struct Current {
-    /// Also while it is not in its place yet.
+    /// Set as soon as the window exists, even before it is in its place.
     opened: Option<Opened>,
     is_opening: bool,
 }
 
 impl Global for Current {}
 
-/// The window, if there is one.
+/// The window of the mini player, if it is open.
 pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     let opened = cx.try_global::<Current>()?.opened.as_ref();
     opened.map(|opened| opened.window)
 }
 
-/// Draws again when the mini player comes or goes.
+/// Redraws the entity when the mini player opens or closes.
 pub fn observe<T: 'static>(cx: &mut Context<T>) -> Subscription {
     cx.observe_global::<Current>(|_, cx| cx.notify())
 }
 
-/// Opens the mini player as it was last, or closes it. Not for its own window.
+/// Opens the mini player in its last view, or closes it. Must not be called
+/// from the mini player's own window.
 pub fn toggle(cx: &mut App) {
     let current = cx.try_global::<Current>();
     let Some(Opened { window, mini }) = current.and_then(|it| it.opened.as_ref()) else {
@@ -87,8 +88,8 @@ pub fn toggle(cx: &mut App) {
     });
 }
 
-/// Opens the mini player. One that is open changes to this view and comes to
-/// the front.
+/// Opens the mini player. If it is already open, switches it to this view and
+/// brings it to the front.
 pub fn open(view: MiniView, cx: &mut App) {
     crate::settings::change(cx, |settings| settings.mini_player.view = view);
     if cx.try_global::<Desktop>().is_none() {
@@ -100,7 +101,7 @@ pub fn open(view: MiniView, cx: &mut App) {
     }
     if let Some(Opened { window, mini }) = opened {
         let (window, mini) = (*window, mini.clone());
-        // Called from one of its own handlers, perhaps.
+        // This may be called from one of the window's own event handlers.
         return cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = mini.update(cx, |mini, cx| {
@@ -133,7 +134,7 @@ pub fn open(view: MiniView, cx: &mut App) {
     cx.default_global::<Current>().is_opening = true;
     cx.spawn(async move |cx| {
         if let Err(error) = window.await {
-            log::error!("the mini player does not open: {error}");
+            log::error!("failed to open the mini player: {error}");
         } else {
             place_first(cx).await;
         }
@@ -145,7 +146,7 @@ pub fn open(view: MiniView, cx: &mut App) {
     .detach();
 }
 
-/// Works on the mini player from outside of its window.
+/// Runs `work` on the mini player from outside its window.
 fn with<R>(
     cx: &mut gpui::AsyncApp,
     work: impl FnOnce(&mut Mini, &mut Window, &mut Context<Mini>) -> R,
@@ -160,19 +161,21 @@ fn with<R>(
     })
 }
 
-/// Puts the new window where the card was when it was closed, and shows it.
+/// Moves the new window to where the card was when it was last closed, and
+/// shows it.
 async fn place_first(cx: &mut gpui::AsyncApp) {
     let Some(handle) = with(cx, |mini, _, _| mini.handle) else {
         return;
     };
     if let Err(error) = handle.make_layered().and_then(|()| handle.remove_frame()) {
-        log::warn!("the mini player has a frame: {error}");
+        log::warn!("failed to remove the frame of the mini player: {error}");
     }
-    // Shown, but nothing of it to be seen: a window that is hidden and gets
-    // another size paints without an end.
+    // Show it with an empty region instead of hiding it: a hidden window keeps
+    // repainting endlessly after its size has changed.
     limit(handle, &[]);
     handle.show(false);
-    // On a screen of another scale it only gets that when it is there.
+    // On a screen with a different scale, the window only gets that scale once
+    // it is there, so the placement has to be done twice.
     for _ in 0..2 {
         let Some((at, parts)) = with(cx, |mini, window, cx| {
             let scale = window.scale_factor();
@@ -197,11 +200,11 @@ async fn place_first(cx: &mut gpui::AsyncApp) {
 
 fn set_on_top(handle: Handle, on_top: bool) {
     if let Err(error) = handle.set_on_top(on_top) {
-        log::warn!("the mini player is not where it should be among others: {error}");
+        log::warn!("failed to change whether the mini player is on top: {error}");
     }
 }
 
-/// Something that was done, for the user to read.
+/// A message about an action that was just carried out.
 struct Said {
     icon: IconName,
     text: SharedString,
@@ -213,14 +216,15 @@ pub struct Mini {
     handle: Handle,
     view: MiniView,
     placement: Entity<Placement>,
-    /// The press was on something that is no place to press twice.
+    /// The last press was on an element where a double click must not open the
+    /// main window.
     is_quiet: bool,
     /// The pointer is on the card.
     is_over: bool,
     leaving: Task<()>,
-    /// It goes through the shadow.
+    /// The window is click-through because the pointer is over the shadow.
     is_passing: bool,
-    /// From when it was there, and from when it goes.
+    /// When the card was first shown, and when it started to close.
     came: Option<Instant>,
     going: Option<(Instant, Task<()>)>,
     said: Option<Said>,
@@ -229,7 +233,7 @@ pub struct Mini {
 
     focus: FocusHandle,
     room: FloatRoom,
-    /// All of the card, and the row of buttons on it.
+    /// The bounds of the whole card, and of the row of buttons on it.
     whole: FloatRegion,
     row: FloatRegion,
     ground: Entity<Ground>,
@@ -237,14 +241,14 @@ pub struct Mini {
     verses: Entity<LyricsView>,
     island: Entity<Island>,
     queue: Entity<QueuePane>,
-    /// The size the cover was asked for last.
+    /// The size at which the cover was last requested.
     picture: f32,
     on_top: bool,
     _watching: Vec<Subscription>,
 }
 
-/// Whether the queue can be shown: the one of the radio is nobody's to see, and
-/// a podcast has its own page.
+/// Whether the queue can be shown. While roaming, the user does not get to see
+/// the queue, and a podcast has its own page.
 fn has_queue(cx: &App) -> bool {
     let playback = services(cx).playback.read(cx);
     let is_plain = matches!(playback.track(), Some(Track::Song(_) | Track::File(_)));
@@ -253,7 +257,7 @@ fn has_queue(cx: &App) -> bool {
 
 impl Mini {
     fn new(view: MiniView, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let handle = Handle::of(window).expect("windows of this system have a handle");
+        let handle = Handle::of(window).expect("windows on this platform have a handle");
         let (playback, library, thumbs, settings, lyrics) = {
             let services = services(cx);
             (
@@ -300,7 +304,8 @@ impl Mini {
             }),
             cx.observe_window_activation(window, |_, window, cx| {
                 super::tell_player(cx);
-                // Not what is open in another window, which may be why.
+                // Leave menus in other windows open; opening one there may be
+                // why this window lost the focus.
                 if !window.is_window_active() && is_anything_open(window, cx) {
                     close_menu(window, cx);
                 }
@@ -336,7 +341,7 @@ impl Mini {
         }
     }
 
-    /// The queue gives way where there is none to show.
+    /// Falls back to the lyrics if there is no queue to show.
     fn seen(view: MiniView, cx: &App) -> MiniView {
         match view {
             MiniView::Queue if !has_queue(cx) => MiniView::Lyrics,
@@ -357,7 +362,7 @@ impl Mini {
         }
     }
 
-    /// Goes on to another view.
+    /// Switches to another view.
     fn show(&mut self, view: MiniView, window: &mut Window, cx: &mut Context<Self>) {
         if Self::seen(view, cx) == MiniView::Lyrics && Self::seen(self.view, cx) != MiniView::Lyrics
         {
@@ -368,19 +373,19 @@ impl Mini {
         cx.notify();
     }
 
-    /// The same, for good.
+    /// Switches to another view and saves the choice.
     fn choose(&mut self, view: MiniView, window: &mut Window, cx: &mut Context<Self>) {
         crate::settings::change(cx, |settings| settings.mini_player.view = view);
         self.show(view, window, cx);
     }
 
-    /// The card on the desktop.
+    /// The rectangle of the card on the desktop.
     fn on_desktop(&self, window: &Window, cx: &App) -> RECT {
         let placement = self.placement.read(cx);
         placement.on_desktop(window.scale_factor(), cx)
     }
 
-    /// Gives the card the form it is to have now.
+    /// Updates the layout of the card for the current view and track.
     fn lay_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = Self::layout_of(self.view, cx);
         let scale = window.scale_factor();
@@ -389,8 +394,8 @@ impl Mini {
         }
     }
 
-    /// Follows the scale of the interface. The window goes along in the same
-    /// step: the next change starts from where that is.
+    /// Applies a change of the interface scale. The window is moved in the same
+    /// step, because the next change starts from its position.
     fn rescale(&mut self, cx: &mut Context<Self>) {
         let handle = self.handle;
         cx.spawn(async move |_, cx| {
@@ -412,7 +417,7 @@ impl Mini {
         .detach();
     }
 
-    // ------------------------------------------------------------ by hand
+    // ----------------------------------------------------------- dragging
 
     fn grab(&mut self, at: Point<Pixels>, count: usize, window: &Window, cx: &mut Context<Self>) {
         let is_second = !std::mem::take(&mut self.is_quiet) && count == 2;
@@ -429,7 +434,7 @@ impl Mini {
         if !self.placement.read(cx).is_held() {
             self.pointer_at(event, window, cx);
         } else if event.pressed_button.is_none() {
-            // The button came up where nobody saw it.
+            // The button was released, but the mouse-up event never arrived.
             self.put_down(window, cx);
         } else {
             let scale = window.scale_factor();
@@ -437,7 +442,7 @@ impl Mini {
         }
     }
 
-    /// The end of what a hand did. Says whether that was more than a click.
+    /// Ends a click, drag or resize. Returns whether the card was changed.
     fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let scale = window.scale_factor();
         let done = (self.placement).update(cx, |placement, cx| placement.put_down(scale, cx));
@@ -455,12 +460,12 @@ impl Mini {
             let scale = window.scale_factor();
             let at = self.handle.on_desktop(event.position, scale);
             self.set_over(contains(self.on_desktop(window, cx), at), cx);
-            // The click that ends it is not one on what is below.
+            // Releasing the card must not click the element under the pointer.
             cx.stop_propagation();
         }
     }
 
-    /// Follows the pointer while no button is down.
+    /// Tracks the pointer while the card is not being dragged or resized.
     fn pointer_at(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         let at = self
             .handle
@@ -493,9 +498,9 @@ impl Mini {
         }
     }
 
-    /// The shadow is nothing to press on: the pointer goes through to what is
-    /// below. The window hears nothing of it then, so it has to look when that
-    /// is over.
+    /// Makes the window click-through while the pointer is over the shadow. The
+    /// window gets no mouse events during that time, so it polls the pointer
+    /// position to find out when that is over.
     fn let_through(&mut self, window: &Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.is_passing, true) {
             return;
@@ -515,7 +520,7 @@ impl Mini {
                     break;
                 }
             }
-            // Unless the window is gone.
+            // Skip this if the window is gone.
             if this.update(cx, |this, _| this.is_passing = false).is_ok() {
                 handle.set_click_through(false);
             }
@@ -523,14 +528,14 @@ impl Mini {
         .detach();
     }
 
-    /// Whether the buttons are there.
+    /// Whether the buttons are shown.
     fn is_awake(&self, window: &Window, cx: &App) -> bool {
         self.is_over || self.placement.read(cx).is_held() || is_anything_open(window, cx)
     }
 
     // ------------------------------------------------------------ the rest
 
-    /// Says something along the lower edge for a moment.
+    /// Shows a message along the lower edge for a moment.
     fn say(&mut self, icon: IconName, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.said = Some(Said {
             icon,
@@ -555,7 +560,8 @@ impl Mini {
         self.leave(window, cx);
     }
 
-    /// Closes it and says that the music goes on, unless that is known.
+    /// Closes the mini player. The first time, tells the user that playback
+    /// continues.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave(window, cx);
         let view = self.view;
@@ -597,7 +603,7 @@ impl Mini {
         cx.notify();
     }
 
-    /// It was to go, and is wanted again.
+    /// Cancels closing, because the mini player was opened again.
     fn stay(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.going.take().is_some() {
             let card = self.on_desktop(window, cx);

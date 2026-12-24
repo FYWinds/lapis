@@ -1,4 +1,5 @@
-//! A private playlist of its own, and one song liked for a moment.
+//! A private playlist made for the test, and one song that is liked for a short
+//! time.
 
 use lapis_model::{Catalog, ErrorKind, Library, NewPlaylist, PlaylistEdit, SongId};
 
@@ -12,7 +13,7 @@ const WORDS: &str = "made by lapis";
 const LIKED: &str = "read   /api/v6/playlist/detail     (liked songs)";
 
 pub const CREATE: Step = Step {
-    what: "Make the private playlist \"lapis test\"",
+    what: "Create the private playlist \"lapis test\"",
     requests: &["CHANGE /api/playlist/create", LIST, LISTS, DEVICES],
     run: Walk::create,
 };
@@ -25,7 +26,7 @@ pub const DELETE: Step = Step {
 
 pub const STEPS: [Step; 8] = [
     Step {
-        what: "Look at how things are, and choose four songs from a chart",
+        what: "Check the current state, and choose four songs from a chart",
         requests: &[
             LISTS,
             LIKED,
@@ -43,14 +44,14 @@ pub const STEPS: [Step; 8] = [
             LIST,
             "CHANGE /api/v1/playlist/manipulate/tracks  op=add, songs B and C",
             LIST,
-            "CHANGE /api/v1/playlist/manipulate/tracks  op=add, song A; to be declined",
+            "CHANGE /api/v1/playlist/manipulate/tracks  op=add, song A; should be declined",
             LIST,
             LISTS,
         ],
         run: Walk::add,
     },
     Step {
-        what: "Turn the order of its songs round",
+        what: "Reverse the order of its songs",
         requests: &[
             LIST,
             LIST,
@@ -61,7 +62,7 @@ pub const STEPS: [Step; 8] = [
         run: Walk::order,
     },
     Step {
-        what: "Take song B out",
+        what: "Remove song B",
         requests: &[
             "CHANGE /api/v1/playlist/manipulate/tracks  op=del, song B",
             LIST,
@@ -70,7 +71,7 @@ pub const STEPS: [Step; 8] = [
         run: Walk::remove,
     },
     Step {
-        what: "Give it another title and a description, then neither again",
+        what: "Change its title and add a description, then undo both",
         requests: &[
             "CHANGE /api/batch                  title and description",
             LIST,
@@ -83,7 +84,7 @@ pub const STEPS: [Step; 8] = [
         run: Walk::edit,
     },
     Step {
-        what: "Like a song from the chart that is not liked yet, then no longer",
+        what: "Like a song from the chart that is not liked yet, then unlike it",
         requests: &[
             LIKED,
             "CHANGE /api/song/like              like=true",
@@ -126,7 +127,7 @@ impl Walk {
         self.undos.push(Undo::DeletePlaylist(made.id));
         let read = self.get(self.api.playlist(made.id))?;
         expect(read.summary.private, "it is private")?;
-        expect(&*read.summary.title == TITLE, "it has its title")?;
+        expect(&*read.summary.title == TITLE, "it has the right title")?;
         expect(read.entries.is_empty(), "it is empty")?;
         self.others_are_the_same(0)?;
         self.no_new_devices()
@@ -151,18 +152,18 @@ impl Walk {
 
         match wait(self.api.add_to_playlist(list, vec![a])) {
             Err(error) if error.kind == ErrorKind::Duplicate => {
-                println!("    ok: A was declined for being in it");
+                println!("    ok: A was declined as a duplicate");
             }
             Ok(()) => println!("    note: A was accepted a second time"),
             Err(error) => return Err(error.into()),
         }
         self.no_alarm()?;
-        expect(self.songs_there()? == there, "nothing changed by that")?;
+        expect(self.songs_there()? == there, "the playlist did not change")?;
         self.others_are_the_same(0)
     }
 
     fn order(&mut self) -> Outcome<()> {
-        // Known from the last step, and asked for again on the way.
+        // Loaded here, and then again by `order_playlist` itself.
         let mut songs = self.songs_there()?;
         songs.reverse();
         self.get(self.api.order_playlist(self.list()?, songs.clone()))?;
@@ -191,13 +192,16 @@ impl Walk {
             Ok((list.summary.title, list.description))
         };
         let (title, words) = change(Some(OTHER_TITLE), Some(WORDS))?;
-        expect(&*title == OTHER_TITLE, "it has the other title")?;
+        expect(&*title == OTHER_TITLE, "it has the new title")?;
         expect(words.as_deref() == Some(WORDS), "it has a description")?;
         let (title, words) = change(Some(TITLE), None)?;
-        expect(&*title == TITLE, "it has its title again")?;
-        expect(words.as_deref() == Some(WORDS), "the description stayed")?;
+        expect(&*title == TITLE, "it has the old title again")?;
+        expect(
+            words.as_deref() == Some(WORDS),
+            "the description is unchanged",
+        )?;
         let (title, words) = change(None, Some(""))?;
-        expect(&*title == TITLE, "the title stayed")?;
+        expect(&*title == TITLE, "the title is unchanged")?;
         expect(words.is_none(), "the description is gone")?;
         self.others_are_the_same(0)
     }
@@ -205,18 +209,18 @@ impl Walk {
     fn like(&mut self) -> Outcome<()> {
         let song = self.songs[3];
         let liked = self.get(self.api.liked_songs())?;
-        expect(liked == self.before.liked, "the liked songs are the same")?;
+        expect(liked == self.before.liked, "the liked songs are unchanged")?;
         self.undos.push(Undo::Unlike(song));
         self.get(self.api.set_liked(song, true))?;
         let liked = self.get(self.api.liked_songs())?;
         expect(
             liked.first() == Some(&song) && liked[1..] == self.before.liked,
-            "the song is in front of the others",
+            "the song comes before the others",
         )?;
         self.others_are_the_same(1)?;
         self.get(self.api.set_liked(song, false))?;
         let liked = self.get(self.api.liked_songs())?;
-        expect(liked == self.before.liked, "they are as they were")?;
+        expect(liked == self.before.liked, "the liked songs are as before")?;
         self.undos.pop();
         self.others_are_the_same(0)
     }

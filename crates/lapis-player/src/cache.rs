@@ -1,10 +1,10 @@
-//! Complete audio files on disk, the ones not heard for longest going first.
+//! On-disk cache for complete audio files, with least-recently-used eviction.
 //!
-//! Every file has a small one beside it that tells what it is. A file is only
-//! there under its final name once it is complete and verified, and after the
-//! small one. How long ago it was used is its time of modification.
+//! Every audio file has a JSON file with its metadata next to it. An audio file
+//! gets its final name only after it is complete and verified and the JSON file
+//! has been written. The modification time records when it was last used.
 //!
-//! Everything here reads and writes files while the caller waits.
+//! All functions in this module block on file I/O.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -26,16 +26,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::data::Data;
 
-/// The service may have something better for a track by now. After this many
-/// milliseconds a file of less quality than wanted is no longer taken for the
-/// best there is.
+/// The service may offer a better quality for a track over time. After this many
+/// milliseconds, a cached file below the requested quality no longer counts as
+/// the best available.
 const BEST_FOR: i64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Clone)]
 pub struct CacheConfig {
-    /// Holds nothing else.
+    /// Must not contain any other files.
     pub dir: PathBuf,
-    /// Bytes. What plays stays, even if that is more.
+    /// In bytes. Files in use are never evicted, even above the limit.
     pub limit: u64,
 }
 
@@ -48,15 +48,15 @@ impl CacheConfig {
     }
 }
 
-/// Who listens. What the service gives for a track, and whether it gives all of
-/// it, depends on that.
+/// The account a file was requested for. The quality the service returns, and
+/// whether it returns the full track, depend on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listener {
     pub user: UserId,
     pub membership: Membership,
 }
 
-/// What a file was the answer to.
+/// The request that returned a cached file.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Asked {
     pub by: Option<Listener>,
@@ -70,7 +70,7 @@ impl Asked {
     }
 }
 
-/// What is known about a file.
+/// Metadata of an audio file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Meta {
     pub track: Track,
@@ -84,11 +84,11 @@ pub(crate) struct Meta {
 }
 
 impl Meta {
-    /// `None` for what must not be kept: an excerpt is not the song, and
-    /// without a digest nobody can tell whether the file is right.
+    /// `None` for files that must not be cached: excerpts, and files without an
+    /// MD5 digest, which cannot be verified.
     pub fn new(media: &Media) -> Option<Self> {
         let md5 = media.md5.clone().filter(|md5| {
-            // It becomes part of a file name.
+            // The digest becomes part of a file name.
             md5.len() == 32 && md5.bytes().all(|byte| byte.is_ascii_hexdigit())
         })?;
         media.trial.is_none().then_some(Self {
@@ -107,7 +107,8 @@ impl Meta {
         (self.track, self.quality, &self.md5) == (other.track, other.quality, &other.md5)
     }
 
-    /// Whether asking would lead to this file, going by an earlier answer.
+    /// Whether a request for `wanted` would return this file, judging by an
+    /// earlier request.
     fn answers(&self, wanted: Quality, before: &Asked, now: i64) -> bool {
         let still = before.is_recent(now);
         self.quality == wanted || still && (self.quality..=before.quality).contains(&wanted)
@@ -117,14 +118,14 @@ impl Meta {
         let track = match self.track {
             Track::Song(id) => id.to_string(),
             Track::Episode(id) => format!("e{id}"),
-            // Never comes here, and must not look like the others if it did.
+            // Local files are never cached. Use a prefix anyway to avoid clashes.
             Track::File(id) => format!("f{id}"),
         };
         format!("{track}-{:?}-{}", self.quality, self.md5).to_lowercase()
     }
 }
 
-/// A file in the cache. It stays there as long as somebody holds this.
+/// A cached file. It is not evicted while a reference to it exists.
 #[derive(Debug)]
 pub(crate) struct Entry {
     pub meta: Meta,
@@ -133,13 +134,13 @@ pub(crate) struct Entry {
 
 struct Slot {
     entry: Arc<Entry>,
-    /// The best question of each listener. What one was given is not there for
-    /// the others.
+    /// The highest-quality request of each listener. A file returned to one
+    /// listener is not available to the others.
     asked: Vec<Asked>,
     used: SystemTime,
 }
 
-/// What the small file says.
+/// The content of the JSON file.
 #[derive(Serialize)]
 struct Note<'a> {
     #[serde(flatten)]
@@ -159,7 +160,7 @@ impl Slot {
         self.asked.iter().find(|asked| asked.by == by)
     }
 
-    /// Notes that the file was the answer once more.
+    /// Records another request that returned this file.
     fn answer(&mut self, new: Asked) -> io::Result<()> {
         match self.asked.iter_mut().find(|asked| asked.by == new.by) {
             Some(old) if old.quality > new.quality && old.is_recent(new.at) => return Ok(()),
@@ -173,7 +174,7 @@ impl Slot {
 pub(crate) struct Cache {
     dir: PathBuf,
     limit: AtomicU64,
-    /// Read from the directory when it is first needed.
+    /// Loaded from the directory on first use.
     slots: Mutex<Option<Vec<Slot>>>,
 }
 
@@ -186,8 +187,8 @@ impl Cache {
         }
     }
 
-    /// Reads the directory, unless that was done, and removes what an earlier
-    /// run left unfinished, or is too much by now.
+    /// Scans the directory if that has not been done yet, removes incomplete
+    /// files from earlier runs and enforces the size limit.
     pub fn prepare(&self) {
         self.with(|slots| shrink(slots, self.limit()));
     }
@@ -196,17 +197,18 @@ impl Cache {
         self.limit.load(Ordering::Relaxed)
     }
 
-    /// Takes effect with the next [`Cache::prepare`].
+    /// Takes effect on the next call to [`Cache::prepare`].
     pub fn set_limit(&self, limit: u64) {
         self.limit.store(limit, Ordering::Relaxed);
     }
 
-    /// How many bytes the files have.
+    /// Total size of the cached files in bytes.
     pub fn size(&self) -> u64 {
         self.with(|slots| size(slots))
     }
 
-    /// Removes all files but those that play. Tells how many bytes are left.
+    /// Removes all files that are not in use. Returns the remaining size in
+    /// bytes.
     pub fn clear(&self) -> u64 {
         self.with(|slots| {
             shrink(slots, 0);
@@ -215,12 +217,12 @@ impl Cache {
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut Vec<Slot>) -> T) -> T {
-        // Every step of a change leaves the list usable.
+        // The list stays consistent even if a change panics halfway through.
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         work(slots.get_or_insert_with(|| scan(&self.dir)))
     }
 
-    /// The file that asking for a track in this quality would lead to.
+    /// Finds the file that a request for this track and quality would return.
     pub fn find(
         &self,
         track: Track,
@@ -235,20 +237,20 @@ impl Cache {
         })
     }
 
-    /// Any file of a track that this listener was given, for when there is no
-    /// asking.
+    /// Finds any file of a track that was returned to this listener before. Used
+    /// when the service cannot be reached.
     pub fn find_any(&self, track: Track, by: Option<Listener>) -> Option<Hit> {
         self.best(|slot| slot.entry.meta.track == track && slot.asked_by(by).is_some())
     }
 
-    /// Exactly this file, which is the answer to a question.
+    /// Finds the file that matches a response from the service.
     pub fn find_same(&self, wanted: &Meta, asked: Asked) -> Option<Hit> {
         self.with(|slots| {
             let at = slots
                 .iter()
                 .position(|slot| slot.entry.meta.is_same_file(wanted))?;
             if let Err(error) = slots[at].answer(asked) {
-                log::warn!("an answer was not noted in the audio cache: {error}");
+                log::warn!("failed to update an audio cache entry: {error}");
             }
             open(slots, at)
         })
@@ -261,7 +263,7 @@ impl Cache {
                 let (at, _) = fitting
                     .filter(|(_, slot)| fits(slot))
                     .max_by_key(|(_, slot)| slot.entry.meta.quality)?;
-                // One that cannot be opened is gone from the list.
+                // `open` removes files that cannot be opened from the list.
                 if let Some(hit) = open(slots, at) {
                     return Some(hit);
                 }
@@ -269,30 +271,30 @@ impl Cache {
         })
     }
 
-    /// Room for a file that is about to be loaded. In memory if the disk has
-    /// none.
+    /// Allocates space for a file that is about to be loaded. Falls back to
+    /// memory if the disk is full.
     pub fn part(&self, size: u64) -> io::Result<Data> {
-        // Not before unfinished files were cleared away, and what played when the
-        // cache was made smaller.
+        // Make room first by removing incomplete files, and files that were
+        // still in use when the limit was lowered.
         self.prepare();
-        // More than one player may use the same directory.
+        // Several players may use the same directory.
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let path = self.dir.join(format!("{}-{number}.part", process::id()));
         Data::create(path, size).or_else(|error| {
-            log::warn!("no room in the audio cache: {error}");
+            log::warn!("cannot allocate space in the audio cache: {error}");
             Data::memory(size)
         })
     }
 
-    /// Takes a complete file in. `None` if it is not what it should be, or
-    /// cannot be kept.
+    /// Adds a complete file to the cache. Returns `None` if it is damaged or
+    /// cannot be cached.
     pub fn keep(&self, data: &Data, meta: Meta, asked: Asked) -> io::Result<Option<Arc<Entry>>> {
         if meta.size > self.limit() || !data.is_file() {
             return Ok(None);
         }
         if !data.digest()?.eq_ignore_ascii_case(&meta.md5) {
-            log::warn!("an audio file arrived damaged");
+            log::warn!("checksum mismatch in a downloaded audio file");
             return Ok(None);
         }
         data.sync()?;
@@ -319,7 +321,7 @@ impl Cache {
         })
     }
 
-    /// Removes a file that turned out not to play.
+    /// Removes a file that turned out not to be playable.
     pub fn remove(&self, entry: &Entry) {
         self.with(|slots| {
             slots.retain(|slot| slot.entry.path != entry.path);
@@ -332,7 +334,7 @@ fn size(slots: &[Slot]) -> u64 {
     slots.iter().map(|slot| slot.entry.meta.size).sum()
 }
 
-/// Removes what was not used for longest, but nothing that plays.
+/// Evicts the least recently used files, except those in use.
 fn shrink(slots: &mut Vec<Slot>, limit: u64) {
     let mut size = size(slots);
     slots.sort_by_key(|slot| slot.used);
@@ -346,14 +348,14 @@ fn shrink(slots: &mut Vec<Slot>, limit: u64) {
     });
 }
 
-/// A file in the cache, open to be played.
+/// A cached file that has been opened for playback.
 pub(crate) struct Hit {
     pub entry: Arc<Entry>,
     pub source: FileSource,
 }
 
-/// Opens a file and notes that it was used. Takes it out if it is not there as
-/// it was left.
+/// Opens a file and updates its last-used time. Removes the entry if the file is
+/// missing or its size has changed.
 fn open(slots: &mut Vec<Slot>, at: usize) -> Option<Hit> {
     let slot = &mut slots[at];
     let entry = slot.entry.clone();
@@ -377,7 +379,7 @@ fn open(slots: &mut Vec<Slot>, at: usize) -> Option<Hit> {
 fn scan(dir: &Path) -> Vec<Slot> {
     let mut slots = Vec::new();
     if let Err(error) = fs::create_dir_all(dir) {
-        log::warn!("no audio cache: {error}");
+        log::warn!("audio cache unavailable: {error}");
         return slots;
     }
     let files = fs::read_dir(dir).into_iter().flatten().flatten();
@@ -386,7 +388,7 @@ fn scan(dir: &Path) -> Vec<Slot> {
             Some("part") if is_left_over(&path) => {
                 let _ = fs::remove_file(&path);
             }
-            // Half of a small file.
+            // A partially written JSON file.
             Some("tmp") => {
                 let _ = fs::remove_file(&path);
             }
@@ -401,7 +403,7 @@ fn scan(dir: &Path) -> Vec<Slot> {
     slots
 }
 
-/// Whether nobody loads into it any more. Another process may.
+/// Whether no process, including other players, is still loading into the file.
 fn is_left_over(part: &Path) -> bool {
     let file = OpenOptions::new().write(true).open(part);
     file.is_ok_and(|file| file.try_lock().is_ok())
@@ -428,15 +430,15 @@ fn write_note(entry: &Entry, asked: &[Asked]) -> io::Result<()> {
     replace(entry.path.with_extension("json"), &json)
 }
 
-/// The audio file goes first: without the other one it would be removed at the
-/// next start, the other way round it would be found.
+/// Deletes the audio file first. If the program ends in between, the next start
+/// removes the remaining JSON file.
 fn delete(path: &Path) {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(path.with_extension("json"));
 }
 
 fn touch(path: &Path, time: SystemTime) {
-    // At worst it is thrown out too early.
+    // If this fails, the file is evicted too early at worst.
     let _ = OpenOptions::new()
         .write(true)
         .open(path)
@@ -464,7 +466,7 @@ pub(crate) fn digest(
         .collect())
 }
 
-/// How long a file of `size` bytes plays at `bitrate`.
+/// The playing time of a file of `size` bytes at `bitrate`.
 pub(crate) fn length(size: u64, bitrate: u32) -> Option<Duration> {
     (bitrate > 0).then(|| Duration::from_secs_f64(size as f64 * 8.0 / f64::from(bitrate)))
 }
@@ -506,7 +508,7 @@ mod tests {
         Asked { by, quality, at }
     }
 
-    /// Loads a file of 100 bytes in the usual quality.
+    /// Caches a file of 100 bytes in the default quality.
     fn put(cache: &Cache, track: Track, asked: Asked) -> Meta {
         let file = [crate::testing::number(track) as u8; 100];
         let data = cache.part(100).unwrap();
@@ -532,7 +534,7 @@ mod tests {
         let finds = |quality, now| cache.find(song(1), quality, None, now).is_some();
         assert!(finds(QUALITY, NOW) && finds(Quality::HiRes, NOW));
         assert!(!finds(Quality::Higher, NOW) && !finds(Quality::JyMaster, NOW));
-        // After a while there may be something better.
+        // After `BEST_FOR`, the service may offer a better quality.
         assert!(finds(QUALITY, NOW + BEST_FOR) && !finds(Quality::HiRes, NOW + BEST_FOR));
     }
 
@@ -554,8 +556,8 @@ mod tests {
             assert!(first.find_any(song(1), by).is_none());
         }
 
-        // It need not be loaded again. A lesser question does not take away what
-        // is known from a better one.
+        // The file does not have to be loaded again. A request for a lower
+        // quality does not overwrite the record of a higher one.
         assert!(first.find_same(&meta, asked(HiRes, other)).is_some());
         assert!(first.find_same(&meta, asked(QUALITY, other)).is_some());
         let second = cache(&dir, 1000);
@@ -576,9 +578,9 @@ mod tests {
         let playing = cache.find_any(song(2), None).unwrap();
         drop(cache.find_any(song(1), None));
         put(&cache, song(4), asked(QUALITY, None));
-        assert!(!has(3), "3 was used before 1 and 2");
+        assert!(!has(3), "3 is the least recently used");
         put(&cache, song(5), asked(QUALITY, None));
-        assert!(has(2) && !has(1), "2 is older, but plays");
+        assert!(has(2) && !has(1), "2 is older but still in use");
         assert_eq!(cache.clear(), playing.source.size());
         assert!(has(2) && !has(4) && !has(5));
     }
@@ -592,7 +594,7 @@ mod tests {
     fn a_start_clears_away_what_is_not_whole_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
         let first = cache(&dir, 1000);
-        // Another player is still loading this one.
+        // Another player is still loading this file.
         let data = first.part(100).unwrap();
         for id in 1..=2 {
             put(&first, song(id), asked(QUALITY, None));
@@ -614,7 +616,8 @@ mod tests {
         data.write_at(0, &[4; 100]).unwrap();
         let meta = Meta::new(&media(song(4), QUALITY, &[4; 100])).unwrap();
         let kept = first.keep(&data, meta, asked(QUALITY, None)).unwrap();
-        // Others can read it even while the one who loaded it has it open.
+        // Others can read the file even while the player that loaded it still
+        // has it open.
         assert_eq!(fs::read(&kept.unwrap().path).unwrap(), [4; 100]);
     }
 

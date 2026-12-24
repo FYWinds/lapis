@@ -1,5 +1,5 @@
-//! What is made of a cover for behind the full page. It is only moved about
-//! afterwards.
+//! Blurred images made from a cover for the backgrounds of the full page. They
+//! are created once and only moved or scaled afterwards.
 
 use std::sync::Arc;
 
@@ -12,21 +12,23 @@ use lapis_ui::Palette;
 
 use crate::data::baking::{Baked, finished, tune};
 
-/// Behind the page with the cover beside the lyrics.
+/// Side length in pixels of the background images for the layout with the cover
+/// beside the lyrics.
 const DRIFT: u32 = 160;
-/// The light around the cover there; this much of it on each side is around.
+/// Side length of the glow around the cover in that layout, and how much of it
+/// extends beyond the cover on each side.
 const GLOW: u32 = 128;
 const AROUND: u32 = 26;
-/// The cover going on beyond its edges: as high as the cover, and five times as
-/// wide.
+/// The cover extended beyond its left and right edges. The strip is as high as
+/// the cover and five times as wide.
 const STRIP: u32 = 96;
 pub const STRIP_WIDTH: f32 = 5.;
 
 pub struct Backdrops {
-    /// Two layers that drift against each other.
+    /// Two layers that drift independently of each other.
     pub drifts: [Arc<RenderImage>; 2],
     pub glow: Arc<RenderImage>,
-    /// For the dark theme and for the light one.
+    /// For the dark and the light theme.
     pub strips: [Arc<RenderImage>; 2],
 }
 
@@ -69,8 +71,8 @@ impl Backdrops {
     }
 }
 
-/// The middle of the cover, `scale` times as large as what is seen of it, and
-/// turned.
+/// Returns a rotated section from the middle of the cover. The whole cover is
+/// `scale` times as large as the section.
 fn drift(cover: &RgbaImage, scale: f32, turn: f32, blur: f32, saturation: f32) -> RgbaImage {
     let whole = (DRIFT as f32 * scale) as u32;
     let large = imageops::resize(cover, whole, whole, FilterType::Triangle);
@@ -83,7 +85,7 @@ fn drift(cover: &RgbaImage, scale: f32, turn: f32, blur: f32, saturation: f32) -
         let (x, y) = (from(x), from(y));
         let place = |at: f32| (at + whole as f32 / 2. - 0.5).clamp(0., last);
         let (x, y) = (place(x * cos + y * sin), place(y * cos - x * sin));
-        // So smooth that the nearest one is right.
+        // The image is so blurred that the nearest pixel is good enough.
         *blurred.get_pixel(x.round() as u32, y.round() as u32)
     })
 }
@@ -92,7 +94,7 @@ fn glow(cover: &RgbaImage) -> RgbaImage {
     const BLUR: f32 = 14.;
     let inner = GLOW - 2 * AROUND;
     let small = imageops::resize(cover, inner, inner, FilterType::Triangle);
-    // The colours go on beyond the cover, and only the strength ends there.
+    // The colors extend beyond the cover. Only the alpha channel fades out.
     let mut colors = RgbaImage::from_fn(GLOW, GLOW, |x, y| {
         let inside = |at: u32| at.saturating_sub(AROUND).min(inner - 1);
         *small.get_pixel(inside(x), inside(y))
@@ -110,8 +112,7 @@ fn glow(cover: &RgbaImage) -> RgbaImage {
     colors
 }
 
-/// The outer columns of the cover stretched sideways, with the cover itself in
-/// the middle.
+/// Returns the cover with its outer columns stretched to the left and right.
 fn strip(cover: &RgbaImage, saturation: f32, brightness: f32) -> RgbaImage {
     const BLUR: f32 = 3.6;
     let small = imageops::resize(cover, STRIP, STRIP, FilterType::Triangle);

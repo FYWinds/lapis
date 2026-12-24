@@ -1,4 +1,4 @@
-//! What plays, kept for the next time.
+//! Saves and restores the queue and the playback positions.
 
 use std::{sync::Arc, time::Duration};
 
@@ -8,19 +8,19 @@ use lapis_store::{EpisodeProgress, ListSpot, Profile};
 
 use super::{Engine, lock};
 
-/// Episodes that are known to go on where they were left. Whoever begins more
-/// than this has forgotten the first ones as well.
+/// How many unfinished episodes resume where they were left. Someone who has
+/// started more than this no longer remembers the oldest ones.
 const PLACES: u32 = 200;
 
-/// The queue to go on with, or an empty one.
+/// Returns the saved queue, or an empty one.
 pub async fn restore(profile: &Profile) -> Paused {
     let saved = profile.queue().await.unwrap_or_else(|error| {
-        log::error!("the queue of the last time cannot be read: {error}");
+        log::error!("the saved queue cannot be read: {error}");
         None
     });
     let read = saved.and_then(|saved| {
         let queue = serde_json::from_slice::<Queue>(&saved.data)
-            .inspect_err(|error| log::error!("the saved queue makes no sense: {error}"))
+            .inspect_err(|error| log::error!("the saved queue is invalid: {error}"))
             .ok()?;
         Some(Paused {
             queue: queue.into(),
@@ -30,30 +30,29 @@ pub async fn restore(profile: &Profile) -> Paused {
     read.unwrap_or_else(|| Queue::new(fastrand::u64(..)).into())
 }
 
-/// Writes it down for whoever `profile` belongs to.
+/// Saves the queue in `profile`.
 pub fn save(profile: &Profile, queue: &Queue, at: Duration) {
     match serde_json::to_vec(queue) {
-        // It is written whether or not anybody waits.
+        // It is saved whether or not the result is awaited.
         Ok(data) => drop(profile.save_queue(data, at)),
         Err(error) => log::error!("the queue cannot be saved: {error}"),
     }
 }
 
-/// How far an episode was heard, and by whom.
+/// The playback position of an episode, and the user who listened to it.
 #[derive(Debug, Clone, Copy)]
 pub struct EpisodeSpot {
     pub episode: EpisodeId,
     podcast: Option<PodcastId>,
     pub at: Duration,
-    /// Not known before there is something to hear.
+    /// Unknown until the audio is loaded.
     length: Option<Duration>,
     user: Option<UserId>,
 }
 
 impl Engine {
-    /// Writes the queue down if it is another one by now. To be called when the
-    /// player tells about a change. A long queue takes a moment: not for the
-    /// interface thread.
+    /// Saves the queue if it has changed. Call when the player reports a change.
+    /// Do not call on the UI thread, because a long queue takes a moment.
     pub fn keep_queue(&self) {
         let mut kept = lock(&self.kept);
         let queue = self.player.snapshot().queue;
@@ -64,8 +63,8 @@ impl Engine {
         }
     }
 
-    /// Writes down how far everything has come: the queue, the episode, the
-    /// list. To be called every few seconds while something plays.
+    /// Saves the position in the current track, episode and list. Call every few
+    /// seconds during playback.
     pub fn keep_position(&self) {
         let _kept = lock(&self.kept);
         let snapshot = self.player.snapshot();
@@ -84,8 +83,8 @@ impl Engine {
         {
             drop(profile.save_episode(episode, podcast, position.at, length));
         }
-        // One that was added by hand has no place, and says nothing about how
-        // far the list has come.
+        // A track the user added has no place in the list, and says nothing
+        // about the progress through it.
         if let (Some((index, count)), Some(source)) = (snapshot.queue.place(), current.source)
             && matches!(source.origin, Origin::Playlist(_) | Origin::Album(_))
         {
@@ -107,26 +106,26 @@ impl Engine {
         }
     }
 
-    /// Has every episode that was begun go on where it was left, however it
-    /// comes to be played.
+    /// Makes every unfinished episode resume where it was left, no matter how
+    /// its playback is started.
     pub(super) async fn recall_episodes(&self) {
         let begun = match self.profile().unfinished_episodes(PLACES).await {
             Ok(begun) => begun,
-            Err(error) => return log::error!("nobody knows where episodes were left: {error}"),
+            Err(error) => return log::error!("the episode positions cannot be read: {error}"),
         };
         let snapshot = self.player.snapshot();
         let current = snapshot.queue.current().map(|entry| entry.track);
         let plays = matches!(snapshot.state, PlayState::Playing | PlayState::Loading);
         for one in begun {
             let track = Track::Episode(one.progress.episode);
-            // What plays is on its way already.
+            // A track that is already playing keeps its position.
             if Some(track) != current || !plays {
                 self.player.set_start(track, Some(one.progress.resume_at()));
             }
         }
     }
 
-    /// How far the current episode is at this moment, if it is one.
+    /// The position in the current track if it is an episode.
     pub fn episode_spot(&self) -> Option<EpisodeSpot> {
         let position = self.player.position();
         let queue = self.player.snapshot().queue;
@@ -143,21 +142,21 @@ impl Engine {
         })
     }
 
-    /// Writes down how far an episode was heard.
+    /// Saves the position in an episode.
     pub fn keep_episode(&self, spot: &EpisodeSpot) {
         let (Some(podcast), Some(length)) = (spot.podcast, spot.length) else {
             return;
         };
         let profile = lock(&self.profile);
-        // Somebody else may have signed in since.
+        // Another account may have signed in since.
         if profile.user() == spot.user {
             drop(profile.save_episode(spot.episode, podcast, spot.at, length));
         }
     }
 
-    /// The same once another track is the current one, and has the episode go
-    /// on there. One that was left right at its beginning is where it was
-    /// `before`.
+    /// Does the same once another track is the current one, and makes the
+    /// episode resume there. If it was left right after its beginning, it
+    /// resumes at `before` instead.
     pub fn leave_episode(&self, spot: &EpisodeSpot, before: Option<Duration>) {
         if lock(&self.profile).user() != spot.user {
             return;
@@ -172,7 +171,7 @@ impl Engine {
         self.player.set_start(Track::Episode(spot.episode), start);
     }
 
-    /// Both, before the end.
+    /// Saves the queue and the position before the engine shuts down.
     pub(super) fn keep_all(&self) {
         self.keep_queue();
         self.keep_position();

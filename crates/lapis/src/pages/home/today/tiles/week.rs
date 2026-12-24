@@ -1,4 +1,4 @@
-//! How long one listened in the last days.
+//! The tile with the listening time of the last seven days.
 
 use std::{sync::Arc, time::Duration};
 
@@ -68,7 +68,7 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     };
     let today = days::now().date().weekday().to_monday_zero_offset() as usize;
     let is_small = frame.size == Size::Small;
-    // What is left for them beside the words.
+    // The height available for the bars.
     let room = match frame.size {
         Size::Small => frame.h - 94.,
         Size::Wide => frame.h - 70.,

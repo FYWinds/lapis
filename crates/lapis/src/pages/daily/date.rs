@@ -1,6 +1,6 @@
-//! The day of the month as large as a cover, cut out of the covers of its
-//! songs. A mask like that cannot be drawn, so it is made as one picture, once
-//! for a day.
+//! The day of the month as a cover-sized number, filled with the covers of the
+//! day's songs. Such a mask cannot be drawn directly, so it is rendered to an
+//! image once per day.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -17,30 +17,30 @@ use lapis_ui::{ActiveTheme, format, metrics};
 
 use crate::data::artwork;
 
-/// So many covers, in three rows.
+/// Number of covers, arranged in three rows.
 const COVERS: usize = 12;
 const ACROSS: usize = 4;
-/// Digits stand closer than the font has them.
+/// Letter spacing added between the digits, in ems, to set them closer.
 const TIGHTER: f32 = -0.055;
-/// Of what the covers are loaded as.
+/// Size at which the covers are loaded.
 const PIXELS: u32 = 180;
 
-/// The digits, and where each of them begins.
+/// The digits, each with its left offset.
 #[derive(Clone, PartialEq)]
 pub struct Number {
     day: i8,
     size: f32,
     digits: Vec<(char, f32)>,
     pub width: f32,
-    /// From the top of the box to the line they stand on.
+    /// Distance from the top of the box to the baseline.
     baseline: f32,
     family: SharedString,
 }
 
 impl Number {
-    /// Laid out in a box as high as the font is large.
+    /// The height of the box is the font size.
     pub fn new(day: i8, size: f32, window: &Window, cx: &App) -> Self {
-        // The picture of it is made in the size it is drawn in.
+        // The image is rendered at the size it is drawn at.
         let size = window.box_length(px(size)).as_f32();
         let font = gpui::Font {
             weight: FontWeight::BOLD,
@@ -76,7 +76,7 @@ impl Number {
         }
     }
 
-    /// Until there are covers it is a shade of the page.
+    /// Draws the number in a tint of the page color until the image is ready.
     pub fn draw(&self, picture: Option<Arc<RenderImage>>, cx: &App) -> gpui::Div {
         let face = div().relative().w(px(self.width)).h(px(self.size));
         if let Some(picture) = picture {
@@ -97,8 +97,7 @@ impl Number {
             }))
     }
 
-    /// As a drawing in which the digits are the only part one sees of the
-    /// covers.
+    /// Returns an SVG that clips the covers to the digits.
     fn drawing(&self, covers: &[Bytes]) -> String {
         let (width, height) = (self.width, self.size);
         let mut svg = format!(
@@ -119,7 +118,7 @@ impl Number {
         for (at, cover) in covers.iter().enumerate() {
             let (column, row) = (at % ACROSS, at / ACROSS);
             let (x, y) = (column as f32 * across, row as f32 * down);
-            // A little larger, so that no seam shows between them.
+            // Slightly larger, so that no seams show between the covers.
             let _ = write!(
                 svg,
                 r#"<image x="{x}" y="{y}" width="{}" height="{}" preserveAspectRatio="xMidYMid slice" href="data:text/plain;base64,"#,
@@ -134,7 +133,7 @@ impl Number {
     }
 }
 
-/// The last one that was made.
+/// The last image that was rendered.
 struct Made {
     of: (Number, Vec<Artwork>, f32),
     picture: Arc<RenderImage>,
@@ -142,7 +141,7 @@ struct Made {
 
 impl Global for Made {}
 
-/// How far the picture is from being neither bright nor dark.
+/// How far the average brightness of the image is from medium.
 fn extreme(file: &[u8]) -> Option<f32> {
     let picture = image::load_from_memory(file)
         .ok()?
@@ -164,11 +163,11 @@ fn covers_of<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Vec<Artwork> {
     covers
 }
 
-/// The picture for these songs if it was made already.
+/// The image for these songs, if it is already rendered.
 pub fn made(number: &Number, songs: &[&Song], scale: f32, cx: &App) -> Option<Arc<RenderImage>> {
     let made = cx.try_global::<Made>()?;
     let (of, covers, at) = &made.of;
-    // One song in place of another does not change what the day looks like.
+    // Replacing a single song does not change the image.
     let same = of == number && *at == scale && {
         let now = covers_of(songs.iter().copied());
         now.iter().filter(|cover| covers.contains(cover)).count() >= COVERS
@@ -176,7 +175,7 @@ pub fn made(number: &Number, songs: &[&Song], scale: f32, cx: &App) -> Option<Ar
     same.then(|| made.picture.clone())
 }
 
-/// Makes the picture, if there are enough covers, and draws `V` again.
+/// Renders the image if there are enough covers, and redraws `V` afterwards.
 pub fn make<V: 'static>(
     number: Number,
     songs: &[&Song],
@@ -215,7 +214,7 @@ pub fn make<V: 'static>(
                 .parse_svg(svg.as_bytes())
                 .and_then(|drawing| renderer.render_parsed(&drawing, size));
             picture
-                .inspect_err(|error| log::warn!("the day was not drawn: {error}"))
+                .inspect_err(|error| log::warn!("failed to render the day number: {error}"))
                 .ok()
         });
         if let Some(picture) = picture.await {

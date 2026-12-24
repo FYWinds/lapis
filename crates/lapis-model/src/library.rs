@@ -9,65 +9,66 @@ use crate::{
     Page, PlaylistId, PlaylistSummary, PodcastSummary, Song, SongId, TrackEntry,
 };
 
-/// What the account collected and what it played.
+/// The account's collection and play history.
 pub trait Library: Send + Sync + 'static {
-    /// The account's own playlists, the liked songs first, then the ones it
-    /// subscribed to.
+    /// The account's own playlists, starting with the liked songs, followed by
+    /// the ones it subscribed to.
     fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>>;
 
-    /// Every song the account likes, the latest first. For the hearts, and for
-    /// the heartbeat mode to choose from.
+    /// Every song the account likes, newest first. Used for the heart icons and
+    /// to pick a seed for heartbeat mode.
     fn liked_songs(&self) -> Answer<Vec<SongId>>;
 
     fn set_liked(&self, song: SongId, liked: bool) -> Answer<()>;
 
     fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary>;
 
-    /// The service takes the parts one by one, so a failure can leave some of
-    /// them changed.
+    /// Each field is updated with a separate request, so a failure can leave
+    /// some of them changed.
     fn edit_playlist(&self, id: PlaylistId, edit: PlaylistEdit) -> Answer<()>;
 
     fn delete_playlist(&self, id: PlaylistId) -> Answer<()>;
 
-    /// What a playlist can be tagged with, in groups.
+    /// The tags available for playlists, in groups.
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>>;
 
-    /// They go to the beginning of the playlist, in the order given here: the
-    /// first one becomes its first song. Whoever adds many in several calls has
-    /// to begin with the last ones. Fails with
-    /// [`Duplicate`](crate::ErrorKind::Duplicate) for songs that are in it.
+    /// Inserts the songs at the top of the playlist in the given order, so the
+    /// first one becomes the first song of the playlist. When adding many songs
+    /// in several calls, start with the last batch. Fails with
+    /// [`Duplicate`](crate::ErrorKind::Duplicate) if the playlist already
+    /// contains the songs.
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()>;
 
     fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()>;
 
-    /// `songs` is the whole playlist in its new order, not only what moved.
+    /// `songs` is the whole playlist in its new order, not only the moved songs.
     fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()>;
 
-    /// For other people's playlists.
+    /// Only for playlists of other users.
     fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()>;
 
-    /// `picture` is a square JPEG. The answer is the new cover as everybody
-    /// sees it.
+    /// `picture` is a square JPEG. Returns the new cover as it is publicly
+    /// visible.
     fn set_playlist_cover(&self, id: PlaylistId, picture: Bytes) -> Answer<Artwork>;
 
-    /// Lets everybody see a private playlist. There is no way back.
+    /// Makes a private playlist public. This cannot be undone.
     fn publish_playlist(&self, id: PlaylistId) -> Answer<()>;
 
-    /// The albums in the collection.
+    /// The albums in the account's collection.
     fn saved_albums(&self, from: Option<Cursor>) -> Answer<Page<AlbumSummary>>;
 
     fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()>;
 
-    /// Without the people the account follows who are no artists.
+    /// The followed artists. Followed users who are not artists are excluded.
     fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>>;
 
     fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()>;
 
-    /// By which tags the songs of a playlist can be narrowed down. `entries`
-    /// are all of its entries.
+    /// The tags for filtering the songs of a playlist. `entries` must contain
+    /// all of its entries.
     fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>>;
 
-    /// What the account played lately on any device, the latest first.
+    /// Recently played songs from all devices, latest first.
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>>;
     fn recent_playlists(&self) -> Answer<Vec<Played<PlaylistSummary>>>;
     fn recent_albums(&self) -> Answer<Vec<Played<AlbumSummary>>>;
@@ -79,15 +80,15 @@ pub trait Library: Send + Sync + 'static {
 pub struct NewPlaylist {
     pub title: Arc<str>,
     /// A private playlist can be made public later, but not the other way
-    /// round.
+    /// around.
     pub private: bool,
 }
 
-/// What to change about a playlist; what is missing stays as it is.
+/// Changes to a playlist. Fields that are `None` stay unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlaylistEdit {
     pub title: Option<Arc<str>>,
-    /// Empty for none.
+    /// An empty string removes the description.
     pub description: Option<Arc<str>>,
     pub tags: Option<Vec<Arc<str>>>,
 }
@@ -110,11 +111,11 @@ pub struct SongTag {
     pub songs: Vec<SongId>,
 }
 
-/// Something that was played, and when that was last.
+/// An item together with the time it was last played.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Played<T> {
     pub item: T,
     pub at: i64,
-    /// Missing where the service does not tell.
+    /// `None` if the service does not provide it.
     pub device: Option<DeviceKind>,
 }

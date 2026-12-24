@@ -1,5 +1,5 @@
-//! What runs on the output thread: it mixes the tracks that sound and shapes
-//! the result. Nothing here allocates, frees, locks or waits.
+//! The code that runs on the output thread. It mixes the active tracks and
+//! processes the result. Nothing here allocates, frees, locks or blocks.
 
 mod clock;
 mod equalizer;
@@ -35,23 +35,23 @@ pub use self::{
 
 /// Frames mixed at a time.
 const BLOCK: usize = 128;
-/// Tracks that can fade out at once. More only happen when somebody skips
-/// again and again within a few milliseconds.
+/// Maximum number of tracks that fade out at once. There are only more if the
+/// user skips repeatedly within a few milliseconds.
 const FADING: usize = 4;
 
 pub(crate) enum Command {
-    /// This and nothing else, at once.
+    /// Immediately replaces everything with this voice.
     Cut(Option<Voice>),
-    /// Without this voice, should it be the current one already.
+    /// Removes this voice if it is already the current one.
     Withdraw(u64),
-    /// What comes after the current voice.
+    /// Sets what comes after the current voice.
     Next(Option<Next>),
     Pause,
     Resume,
     Equalizer(Tuning),
-    /// The highest amplitude that comes out.
+    /// Sets the maximum output amplitude.
     Ceiling(f32),
-    /// Loudness correction of one voice.
+    /// Sets the loudness normalization gain of one voice.
     Gain {
         serial: u64,
         gain: f32,
@@ -59,12 +59,12 @@ pub(crate) enum Command {
     },
 }
 
-/// How fast a voice that can be heard comes to another gain.
+/// How fast the gain of an audible voice changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pace {
-    /// The user wants it that way.
+    /// The user changed a setting.
     Quick,
-    /// Nobody asked for it, so that nobody should notice.
+    /// The user did not cause the change and should not notice it.
     Slow,
 }
 
@@ -74,7 +74,7 @@ pub(crate) struct Next {
 }
 
 impl Next {
-    /// Whether this one starts no matter what becomes of the one before.
+    /// Whether this voice starts regardless of what happens to the previous one.
     fn is_told_to_start(&self) -> bool {
         matches!(self.how, Entry::FadeNow { .. })
     }
@@ -82,53 +82,53 @@ impl Next {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Entry {
-    /// When the current voice is over, without a gap. With a `seam` this one
-    /// starts with the last frames of the current one. One that `joins` is as
-    /// loud as the current one at first.
+    /// Starts when the current voice ends, without a gap. With `seam`, it begins
+    /// with the last frames of the current voice. With `joins`, it starts with
+    /// the gain of the current voice.
     Splice { seam: bool, joins: bool },
-    /// Over the last `frames` of the current voice.
+    /// Crossfades over the last `frames` of the current voice.
     FadeAtEnd { curve: Curve, frames: u32 },
-    /// As soon as it is ready.
+    /// Crossfades as soon as the new voice is ready.
     FadeNow { curve: Curve, frames: u32 },
 }
 
-/// What happened, for the engine. Voices go by their serial.
+/// Notifies the engine of what happened. Voices are identified by their serial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Notice {
-    /// This voice is the current one now and can be heard.
+    /// This voice is now the current one and is audible.
     Started(u64),
-    /// The current voice came to its end.
+    /// The current voice played to its end.
     Ended(u64),
-    /// The current voice broke off.
+    /// The current voice ended early because of an error.
     Broken(u64),
     /// The current voice has to wait for data.
     Starved(u64),
-    /// It goes on.
+    /// The current voice has enough data again.
     Flowing(u64),
 }
 
-/// The ends of the queues that lead to and from a renderer.
+/// The renderer's ends of the queues to and from the engine.
 pub(crate) struct Lines {
     pub commands: Consumer<Command>,
     pub notices: Producer<Notice>,
-    /// Voices that are done, to be freed elsewhere.
+    /// Finished voices, which have to be freed on another thread.
     pub retired: Producer<Voice>,
 }
 
-/// Produces the samples an output asks for.
+/// Renders the samples for an output.
 pub struct Renderer {
     rate: u32,
     lines: Lines,
     shared: Arc<Shared>,
     current: Option<Voice>,
-    /// The state of `current` the engine was told last.
+    /// The state of `current` that was last reported to the engine.
     told: Option<Notice>,
     next: Option<Next>,
-    /// The last current voice broke off: nothing follows until the engine says
-    /// what to do.
+    /// The last current voice ended because of an error. Nothing follows until
+    /// the engine sends a command.
     broken: bool,
     fading: [Option<Voice>; FADING],
-    /// Of the last voice that came to its end.
+    /// The gain of the last voice that ended.
     last_gain: f32,
     tempo: Tempo,
     /// Zero when paused.
@@ -173,8 +173,8 @@ impl Renderer {
         }
     }
 
-    /// Fills `out`, which has `channels` interleaved channels. The first frame
-    /// of it will be heard after `latency`.
+    /// Fills `out`, which has `channels` interleaved channels. Its first frame
+    /// will be heard after `latency`.
     pub fn render(&mut self, out: &mut [f32], channels: usize, latency: Duration) {
         self.obey();
         let before = self
@@ -198,11 +198,12 @@ impl Renderer {
             rest = later;
         }
 
-        // Only what moved: while nothing plays, the last position stays.
+        // Only written if the position moved. While nothing plays, the last
+        // position stays.
         if let Some(voice) = &self.current
             && voice.played() > 0
             && (before != Some((voice.serial, voice.played()))
-                // It may live on what was taken from the voice earlier.
+                // `tempo` may still play what it took from the voice earlier.
                 || !self.tempo.is_idle() && !self.is_halted() && voice.is_flowing())
         {
             let speed = self.tempo.speed();
@@ -217,18 +218,18 @@ impl Renderer {
         }
     }
 
-    /// For outputs that notice that the device ran out of samples.
+    /// Called by outputs that detect that the device ran out of samples.
     pub fn count_underrun(&self) {
         self.shared.underruns.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Whether the next `frames` can be rendered without waiting for data.
-    /// Outputs that do not run in real time go by this.
+    /// Used by outputs that do not run in real time.
     pub fn is_ready(&mut self, frames: usize) -> bool {
         self.obey();
         let frames = self.tempo.intake(frames);
-        // The next one may itself be waiting for the current one to get close to
-        // its end.
+        // The next voice may itself be waiting for the current one to get close
+        // to its end.
         let next = self.next.as_ref().filter(|next| {
             self.current.as_ref().is_none_or(|current| {
                 let reach = match next.how {
@@ -245,7 +246,7 @@ impl Renderer {
                 .iter()
                 .chain(next)
                 .all(|voice| voice.can_play(frames, self.lengths))
-                // One that is cut off may never get more than it has.
+                // A voice that was cut off may never get more data.
                 && self
                     .fading
                     .iter()
@@ -257,8 +258,8 @@ impl Renderer {
         self.transport.value() == 0.0 && self.transport.target() == 0.0
     }
 
-    /// Up to where the next block can go. A pause must not swallow frames, so a
-    /// block ends where it takes hold.
+    /// Returns the length of the next block. A block ends where a pause takes
+    /// effect, so that the pause does not swallow any frames.
     fn block_size(&self, wanted: usize) -> usize {
         let block = wanted.min(BLOCK);
         if self.transport.target() == 0.0 && self.transport.left() > 0 {
@@ -284,7 +285,7 @@ impl Renderer {
         self.limiter.process(out);
     }
 
-    /// Mixes as much as it takes to fill `out` at the speed that is set.
+    /// Mixes as many frames as it takes to fill `out` at the current speed.
     fn play(&mut self, out: &mut [f32]) {
         let mut rest = out;
         while !rest.is_empty() {
@@ -311,8 +312,8 @@ impl Renderer {
         for slot in &mut self.fading {
             if let Some(voice) = slot {
                 voice.mix(out, false, self.lengths);
-                // One that runs dry is not waited for: it would come back in the
-                // middle of something else.
+                // A voice that runs out of data is dropped. Otherwise it would
+                // come back in the middle of something else.
                 if voice.fade.is_silent() || voice.is_over() || !voice.is_flowing() {
                     retire(&mut self.lines.retired, slot.take());
                 }
@@ -343,13 +344,13 @@ impl Renderer {
                 tell(&mut self.lines.notices, notice);
             }
             retire(&mut self.lines.retired, voice);
-            // Goes on in the same block, right after the last frame.
+            // The next voice continues in this block, right after the last frame.
             self.follow();
         }
         self.follow();
     }
 
-    /// Makes the next voice the current one when there is none.
+    /// Makes the next voice the current one if there is none.
     fn follow(&mut self) {
         if self.current.is_some() || self.broken {
             return;
@@ -359,7 +360,7 @@ impl Renderer {
         };
         match next.how {
             Entry::FadeAtEnd { curve, frames } | Entry::FadeNow { curve, frames } => {
-                // It comes late: the one before is on its way out already.
+                // The voice is late: the previous one is already fading out.
                 let fading = self.fading.iter().flatten().map(|voice| voice.fade.left());
                 next.voice.fade = Fade::rising(curve, frames.min(fading.max().unwrap_or(0)));
             }
@@ -373,7 +374,7 @@ impl Renderer {
         self.current = Some(next.voice);
     }
 
-    /// Starts a crossfade if it is time.
+    /// Starts a crossfade if one is due.
     fn cross_over(&mut self) {
         let Some(current) = &self.current else {
             return;
@@ -483,7 +484,7 @@ impl Renderer {
         self.let_fade(old);
         let halted = self.is_halted();
         for slot in &mut self.fading {
-            // Paused, there is nothing to hear and nothing to fade.
+            // While paused, nothing is audible and no fade is needed.
             if halted {
                 retire(&mut self.lines.retired, slot.take());
             } else if let Some(voice) = slot {
@@ -501,7 +502,8 @@ fn scale(frames: &mut [f32], gain: &mut Ramp) {
     }
 }
 
-/// From stereo to however many channels the device has: the rest stays silent.
+/// Converts stereo to the channel count of the device. Additional channels stay
+/// silent.
 fn spread(stereo: &[f32], out: &mut [f32], channels: usize) {
     if channels == 2 {
         out.copy_from_slice(stereo);
@@ -522,14 +524,14 @@ fn retire(retired: &mut Producer<Voice>, voice: Option<Voice>) {
     if let Some(voice) = voice
         && let Err(PushError::Full(voice)) = retired.push(voice)
     {
-        // The engine empties the queue long before it can fill up. Should it
-        // hang, leaking is better than freeing memory on this thread.
+        // The engine empties the queue long before it can fill up. If the engine
+        // hangs, leaking memory is better than freeing it on this thread.
         std::mem::forget(voice);
     }
 }
 
 fn tell(notices: &mut Producer<Notice>, notice: Notice) {
-    // Full only if the engine hangs, and then nobody is listening anyway.
+    // Only full if the engine hangs, and then nothing reads the notices anyway.
     let _ = notices.push(notice);
 }
 

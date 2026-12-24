@@ -1,4 +1,4 @@
-//! Other people, and what they say.
+//! Users and comments.
 
 use lapis_model::{AlbumId, CommentId, CommentOrder, ErrorKind, Social, SongId, Thread, UserId};
 use serde_json::{Value, json};
@@ -37,7 +37,8 @@ fn hot_comments_go_on_elsewhere() {
     let second = hot(first.page.next).expect("comments");
     let path = "/api/v1/resource/hotcomments/R_AL_3_2";
     assert_eq!(bench.service.last(path).params["offset"], "2");
-    // Of these alone there are fewer.
+    // The total in the second answer is lower, because it is only for hot
+    // comments.
     assert_eq!((second.page.items[0].id, second.count), (CommentId(5), 70));
 }
 
@@ -59,9 +60,9 @@ fn a_comment_is_written_once_and_known_afterwards() {
         (&json!("R_SO_4_1"), &json!("words"))
     );
 
-    // It is there, though nobody can say what it is called.
+    // The comment was posted, but the answer does not contain its ID.
     bench.service.say(path, Say::json(json!({"code": 200})));
-    assert_eq!(add().expect_err("no number").kind, ErrorKind::Server);
+    assert_eq!(add().expect_err("no ID").kind, ErrorKind::Server);
 
     let reply = json!({"code": 480, "msg": "a phone first"});
     bench.service.say(path, Say::json(reply));

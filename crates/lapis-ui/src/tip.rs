@@ -7,8 +7,8 @@ use gpui::{
 
 use crate::{Wording, floating};
 
-/// Something that explains itself when the pointer rests on it. For what is no
-/// button: those have tooltips of their own.
+/// Shows a tooltip when the pointer rests on the child. Not needed for buttons,
+/// which have tooltips of their own.
 #[derive(IntoElement)]
 pub struct Tipped {
     id: ElementId,

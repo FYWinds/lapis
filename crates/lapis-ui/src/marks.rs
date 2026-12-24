@@ -1,22 +1,22 @@
-//! The small signs beside what a row or a card is about.
+//! Badges and small icons shown next to the title of a row or card.
 
 use gpui::{AnyElement, App, SharedString, prelude::*, px};
 
 use crate::text::parts as text;
 use crate::{ActiveTheme, Badge, Icon, IconName, tipped};
 
-/// Short words, and what each means.
+/// Badges, each with an optional tooltip.
 pub(crate) type Marks = Vec<(Badge, Option<SharedString>)>;
 
-/// A file of a song on this machine.
+/// Where the file of a song is on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnDisk {
     Downloaded,
-    /// In another folder of the user's.
+    /// In another of the user's folders.
     InFolder,
 }
 
-/// Where else a song is than with the service.
+/// Where a song is available besides the streaming service.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Kept {
     pub in_cloud: bool,
@@ -24,7 +24,7 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
-    /// The width of a sign and of the gap before it.
+    /// Width of one icon, including the gap before it.
     const SIGN: f32 = 19.;
 
     pub fn width(self) -> f32 {
@@ -33,7 +33,7 @@ impl Kept {
     }
 }
 
-/// All of them, and at the end the signs for where else it is.
+/// Draws the badges, followed by the icons for the copies in `kept`.
 pub(crate) fn draw(marks: Marks, kept: Kept, cx: &App) -> impl Iterator<Item = AnyElement> {
     let ink = cx.theme().text_tertiary;
     let sign = move |id: &'static str, icon, tip: &'static str| {

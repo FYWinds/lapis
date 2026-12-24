@@ -1,6 +1,6 @@
-//! Small drawings of what can be chosen: windows in either appearance, home
-//! pages, pages of the current song. Everything in them is in parts of their
-//! width, so they fit any card.
+//! Small previews of the available choices: windows in either appearance, home
+//! pages, pages of the current song. Their layout is relative to their width, so
+//! they fit any card.
 
 use gpui::{
     AnyElement, App, Div, Effect, Hsla, IntoElement, LinearMask, ObjectFit, Window, black, div,
@@ -24,7 +24,7 @@ fn bar(width: f32, height: f32, color: Hsla) -> Div {
         .bg(color)
 }
 
-/// A window in one appearance, whatever the appearance is now.
+/// A window in the given appearance, regardless of the current one.
 pub fn window(dark: bool, cx: &App) -> Div {
     let ink = if dark { white() } else { black() };
     let (back, raised): (Hsla, Hsla) = if dark {
@@ -90,12 +90,12 @@ pub fn window(dark: bool, cx: &App) -> Div {
         )
 }
 
-/// A light window that is dark from its middle on. `size` is that of the
-/// picture.
+/// A window that is light on the left and dark on the right. `width` is the width
+/// of the picture.
 pub fn both_windows(width: f32, cx: &App) -> Div {
     let height = width / (16. / 9.4);
-    // The edge goes from 58% at the top to 42% at the bottom; the mask rises
-    // across it.
+    // The edge runs from 58% at the top to 42% at the bottom. The gradient of the
+    // mask is perpendicular to it.
     let (dx, dy) = (height, 0.16 * width);
     let length = (dx * dx + dy * dy).sqrt();
     let across = point(dx / length, dy / length);
@@ -112,7 +112,7 @@ pub fn both_windows(width: f32, cx: &App) -> Div {
         ))
 }
 
-/// A picture that fills what it is in, or what stands in for it.
+/// A picture that fills its container, or a gradient if there is none.
 fn picture(art: &CoverArt, cx: &App) -> AnyElement {
     let (from, to) = match art {
         CoverArt::Picture { image, .. } => {
@@ -153,7 +153,7 @@ fn blurred(art: &CoverArt, by: f32, cx: &App) -> impl IntoElement + use<> {
     )
 }
 
-/// The cover of what plays.
+/// The cover of the current track.
 fn playing(cx: &App) -> CoverArt {
     let picture = Now::get(cx).and_then(|now| artwork::held(&now.artwork, cx));
     picture.unwrap_or_default()
@@ -303,8 +303,8 @@ pub fn page(style: PageStyle, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// Covers for the drawings of the home page: those the interface shows anyway,
-/// and made-up ones where there are not enough.
+/// Covers for the previews of the home page: pictures that are already loaded,
+/// followed by generated ones if there are not enough.
 pub struct Covers(Vec<CoverArt>);
 
 impl Covers {
@@ -349,7 +349,7 @@ fn square(art: &CoverArt, cx: &App) -> Div {
         .child(picture(art, cx))
 }
 
-/// One of the home pages, without the sidebar.
+/// Preview of a home page, without the sidebar.
 pub fn home(home: Home, covers: &Covers, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (text, back) = (theme.text, theme.window);
@@ -380,7 +380,7 @@ pub fn home(home: Home, covers: &Covers, cx: &App) -> AnyElement {
         .aspect_ratio(1.6)
         .overflow_hidden()
         .bg(back);
-    // The page has its own room around it, a twentieth of the width.
+    // The padding of the page is a twentieth of its width.
     let inside = || {
         div()
             .absolute()
@@ -523,12 +523,11 @@ pub fn home(home: Home, covers: &Covers, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// The colour of an accent, by its scheme.
 pub fn accent(scheme: ColorScheme) -> Hsla {
     rgb(scheme.accent).into()
 }
 
-/// How wide a picture is when there are three beside each other in a card.
+/// The width of a picture when a card shows three of them side by side.
 pub fn card_width(window: &Window) -> f32 {
     (super::room(window) - 2. * 16. - 2. * 14.) / 3.
 }

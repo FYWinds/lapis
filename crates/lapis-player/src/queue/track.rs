@@ -3,18 +3,18 @@ use std::sync::Arc;
 use lapis_model::{Origin, Pick, Playability, PodcastId, Scene, Song, SongId, Track};
 use serde::{Deserialize, Serialize};
 
-/// The list something was played from, as the interface names it and leads back
+/// The list a track was played from. The interface shows its name and links back
 /// to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
     pub origin: Origin,
     pub name: Arc<str>,
-    /// What the service is told when it is asked for the sound.
+    /// Sent to the service with requests for the audio address.
     pub scene: Scene,
 }
 
 impl Source {
-    /// The podcast a track from here belongs to, if that is what this is.
+    /// The podcast an episode belongs to, if this source is a podcast.
     pub(super) fn podcast(&self, track: Track) -> Option<PodcastId> {
         match (track, &self.origin) {
             (Track::Episode(_), Origin::Podcast(podcast)) => Some(*podcast),
@@ -23,15 +23,15 @@ impl Source {
     }
 }
 
-/// A track on its way into the queue, with what is known about playing it.
+/// A track to be added to the queue, with its playability if known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
     pub track: Track,
-    /// `None` while the details of the song are not loaded. It counts as
-    /// playable until [`Queue::update`](super::Queue::update) says otherwise.
+    /// `None` if the details of the song are not loaded. The track counts as
+    /// playable until [`Queue::update`](super::Queue::update) reports otherwise.
     pub play: Option<Playability>,
-    /// Of an episode, if it is known. There is no need for it when the
-    /// [source](Source) is the podcast.
+    /// The podcast of an episode, if known. Not needed if the [source](Source) is
+    /// the podcast itself.
     pub podcast: Option<PodcastId>,
 }
 
@@ -75,14 +75,14 @@ impl From<&Pick> for Candidate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry<'a> {
     pub track: Track,
-    /// The list it was taken from, which for a track the user added is not the
-    /// list the queue started with. `None` for a song roaming came up with.
+    /// The list it was taken from. For tracks the user added, this differs from
+    /// the list the queue was started with. `None` for roaming songs.
     pub source: Option<&'a Source>,
-    /// Came with the heartbeat mode and is not one of the liked songs.
+    /// Recommended by heartbeat mode, as opposed to one of the liked songs.
     pub recommended: bool,
     pub alg: Option<&'a Arc<str>>,
-    /// The list it is from was started as a whole, not by picking a track.
+    /// The list was started as a whole instead of by picking a track.
     pub whole_list: bool,
-    /// Of an episode, as far as it is known.
+    /// The podcast of an episode, if known.
     pub podcast: Option<PodcastId>,
 }

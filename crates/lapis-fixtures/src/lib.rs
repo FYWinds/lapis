@@ -1,7 +1,7 @@
-//! Made-up data for building the interface without an account and without the
-//! network: a [`Backend`](lapis_model::Backend) that invents a catalogue and
-//! can be told to misbehave, and an output nobody hears. Every name in it is
-//! invented; none comes from a real service.
+//! Made-up data for developing the interface without an account or a network: a
+//! [`Backend`](lapis_model::Backend) with an invented catalog that can also
+//! simulate failures, and a silent audio output. All names are invented; none
+//! come from a real service.
 
 mod abroad;
 mod albums;

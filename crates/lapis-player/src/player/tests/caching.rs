@@ -16,7 +16,7 @@ fn files(dir: &TempDir, extension: &str) -> Vec<PathBuf> {
 fn fill(backend: &TestBackend, dir: &TempDir) {
     let rig = Setup::cached(backend, dir).start();
     rig.play([1]);
-    rig.until("the file is kept", |core| core.is_kept());
+    rig.until("the file to be cached", |core| core.is_kept());
 }
 
 fn stocked() -> (TestBackend, TempDir) {
@@ -38,7 +38,7 @@ fn a_cached_song_plays_without_a_question_and_offline() {
     assert_eq!(backend.0.get().calls.len(), before);
     drop(rig);
 
-    // For a better quality it asks, and this one is better than nothing.
+    // The service is asked for a better quality. Offline, the cached file is used.
     let mut setup = Setup::cached(&backend, &dir);
     setup.settings.quality = Quality::Lossless;
     let rig = setup.start();
@@ -60,10 +60,10 @@ fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
     };
     let rig = setup.start();
     rig.play([1]);
-    rig.until("the file is kept", |core| core.is_kept());
+    rig.until("the file to be cached", |core| core.is_kept());
     let loaded = backend.0.get().audio(1);
 
-    // The same file with other rights.
+    // The same file for listeners with different rights.
     for (user, membership) in [(1, Membership::None), (2, Membership::Vip)] {
         rig.switch_to(listener(user, membership));
         rig.play([1]);
@@ -72,7 +72,7 @@ fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
     assert_eq!(backend.0.get().media(), [1, 1, 1]);
     assert_eq!(backend.0.get().audio(1), loaded);
 
-    // Whoever is given an excerpt does not hear all of it.
+    // A listener who only gets an excerpt must not hear the whole song.
     let trial = Trial {
         start: Duration::ZERO,
         end: Duration::from_secs(2),
@@ -83,7 +83,7 @@ fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
     rig.until_playing();
     assert_eq!(rig.player.snapshot().stream.unwrap().trial, Some(trial));
 
-    // Nor does anybody offline who never had it.
+    // Offline, a listener who never had the song cannot play it.
     backend.change(|shop| shop.offline = true);
     rig.switch_to(listener(4, Membership::Svip));
     rig.play([1]);
@@ -105,7 +105,7 @@ fn what_was_loaded_ahead_is_asked_for_again_when_the_membership_changes() {
     rig.player.set_listener(Some(listener));
     rig.until_next_is(2);
     assert_eq!(rig.backend.0.get().media(), [1, 2, 2]);
-    // The current one is not disturbed.
+    // The current song is not interrupted.
     rig.hear(0.5);
     assert_eq!(songs(&rig.desk.heard()), [1]);
 }
@@ -117,7 +117,7 @@ fn a_size_that_cannot_be_true_takes_up_no_room() {
     let rig = Setup::cached(&backend, &dir).start();
     rig.play([1]);
     rig.until_failed(ErrorKind::Protocol);
-    // Too much for the memory, where there is no cache.
+    // Without a cache, the file is too large for memory.
     backend.change(|shop| shop.size = Some(1 << 30));
     let setup = Setup {
         backend,
@@ -140,7 +140,7 @@ fn a_damaged_file_in_the_cache_is_loaded_again() {
     rig.play([1]);
     rig.hear(1.0);
     assert_eq!(songs(&rig.desk.heard()), [1]);
-    rig.until("the new file is kept", |core| core.is_kept());
+    rig.until("the new file to be cached", |core| core.is_kept());
     let good = md5(&fs::read(&file).unwrap());
     assert!(file.to_str().unwrap().contains(&good));
     assert_eq!(backend.0.get().media(), [1, 1]);
@@ -149,18 +149,18 @@ fn a_damaged_file_in_the_cache_is_loaded_again() {
 #[test]
 fn what_arrives_damaged_is_not_kept() {
     let (backend, dir) = stocked();
-    // Damaged where the decoder does not mind.
+    // The digest does not match, but the decoder does not notice.
     backend.change(|shop| shop.replaced.insert(1));
     let rig = Setup::cached(&backend, &dir).start();
     rig.play([1]);
     rig.hear(1.0);
-    rig.until("all of the file", |core| core.is_complete());
+    rig.until("the complete file", |core| core.is_complete());
     drop(rig);
     assert_eq!(files(&dir, "audio").len(), 0);
-    // A decoder may have held on to it for a moment.
+    // A decoder may keep the file open for a moment.
     until(
         || files(&dir, "part").is_empty(),
-        || "the end of the part".into(),
+        || "the partial file to be deleted".into(),
     );
     assert_eq!(files(&dir, "audio").len(), 0);
 }
@@ -168,7 +168,7 @@ fn what_arrives_damaged_is_not_kept() {
 #[test]
 fn a_disk_that_cannot_be_written_does_not_stop_the_music() {
     let (backend, dir) = stocked();
-    // A file where the directory should be.
+    // There is a file where the directory should be.
     let path = dir.path().join("taken");
     fs::write(&path, "x").unwrap();
     let rig = Setup {

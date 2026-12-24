@@ -1,6 +1,6 @@
-//! Comments on what plays, for a place of a fixed height: how many there are
-//! and the order on top, a list that scrolls by itself, and the line to write
-//! in always at the bottom.
+//! Comments on the current track, in a pane of fixed height: the number of
+//! comments and the sort order at the top, a list that scrolls on its own, and
+//! the input field always at the bottom.
 
 use std::rc::Rc;
 
@@ -13,20 +13,20 @@ use super::{Body, Comments};
 use crate::services::services;
 use crate::text;
 
-/// Where a pane is.
+/// Where a pane is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
-    /// Under a tab that says what it is.
+    /// Below a tab that already names it.
     Panel,
-    /// By itself, with a title and a way to close it.
+    /// On its own, with a title and a close button.
     Sheet,
 }
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Shows comments, and has them follow the current track for as long as it is
-/// on screen. Several panes can share one [`Comments`], so that what is typed
-/// in one of them is there in the others.
+/// Shows comments and follows the current track while it is on screen. Several
+/// panes can share one [`Comments`], so that a draft typed in one of them also
+/// appears in the others.
 pub struct CommentsPane {
     comments: Entity<Comments>,
     surface: Surface,
@@ -35,13 +35,13 @@ pub struct CommentsPane {
     _watching: [Subscription; 2],
 }
 
-/// What the current track is called where people write about it.
+/// The comment thread of the current track.
 fn thread(cx: &App) -> Option<Thread> {
     let playback = services(cx).playback.read(cx);
     match playback.track()? {
         Track::Song(id) => Some(Thread::Song(id)),
         Track::Episode(id) => Some(Thread::Episode(id)),
-        // The song a file was found to be.
+        // The online song that the file was matched to.
         Track::File(_) => {
             let song = playback.song().filter(|song| song.id.0 != 0)?;
             Some(Thread::Song(song.id))
@@ -50,7 +50,7 @@ fn thread(cx: &App) -> Option<Thread> {
 }
 
 impl CommentsPane {
-    /// Give it [`Comments::empty`], or those of another pane.
+    /// Pass [`Comments::empty`], or the comments of another pane.
     pub fn new(comments: Entity<Comments>, surface: Surface, cx: &mut Context<Self>) -> Self {
         let playback = services(cx).playback.clone();
         Self {
@@ -69,18 +69,18 @@ impl CommentsPane {
         }
     }
 
-    /// How many there are about the current track, once they were loaded here.
+    /// Number of comments on the current track, once loaded in this pane.
     pub fn count(&self, cx: &App) -> Option<u64> {
         let comments = self.comments.read(cx);
         comments.count().filter(|_| comments.thread == thread(cx))
     }
 
-    /// How wide the place for it is.
+    /// Sets the width available to the pane.
     pub fn set_width(&mut self, width: Pixels) {
         self.width = width;
     }
 
-    /// What the button at the end of the head of a sheet does.
+    /// Sets the action of the close button of a sheet.
     pub fn on_close(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.close = Some(Rc::new(close));
         self
@@ -91,7 +91,7 @@ impl CommentsPane {
     }
 }
 
-/// The room beside the list, and beside its rows.
+/// Padding beside the list, and beside its rows.
 const LEFT: f32 = 14.;
 const RIGHT: f32 = 12.;
 const ROW: f32 = 6.;

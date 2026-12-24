@@ -1,4 +1,4 @@
-# Every commit of main is released for those who want what is new at once.
+# Publishes every commit on main as a Canary release.
 name: canary
 
 on:
@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release
-  # One after the other, as each is packed as what has changed since the last.
+  # Run in order: each release contains a delta package based on the previous one.
   queue: max
 
 jobs:

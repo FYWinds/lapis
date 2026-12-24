@@ -1,6 +1,6 @@
 [package]
 name = "lapis-store"
-description = "What lapis keeps on this machine: the settings, and what was searched, heard and seen"
+description = "Local storage of lapis: settings, history, playback positions and cached content"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ futures-channel = "0.3.34"
 lapis-disk.workspace = true
 lapis-model.workspace = true
 log.workspace = true
-# "bundled": SQLite is built in, Windows has none to link with.
+# "bundled" builds SQLite into the program, because Windows has none to link with.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
 serde.workspace = true
 serde_json.workspace = true

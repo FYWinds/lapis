@@ -1,4 +1,4 @@
-//! Puts the shelves of the home page into an order, and hides some.
+//! Dialog for reordering and hiding the shelves of the home page.
 
 use gpui::{
     AnyElement, App, Context, ElementId, FontWeight, IntoElement, MouseButton, MouseDownEvent,
@@ -15,19 +15,19 @@ use super::shelves::{icon, name, offered};
 use crate::services::services;
 use crate::text::{common, home_shelves as text};
 
-/// The height of a line.
+/// Height of a row.
 const LINE: f32 = 44.;
-/// Above the dialog it is in.
+/// Draw priority of the dragged row, which has to be above the dialog.
 const LIFTED: usize = 1000;
-/// Farther than this a line is carried.
+/// How far the pointer must move before a press becomes a drag.
 const REACH: f32 = 4.;
 
 pub struct Arrange {
     is_open: bool,
     carry: Carry<HomeShelf>,
     slides: Slides,
-    /// Counts what was carried, so that lines that stepped aside for one do not
-    /// remember it at the next.
+    /// Number of finished drags. Part of the animation IDs, so that rows do
+    /// not start the next drag with their offset from the last one.
     carried: usize,
 }
 
@@ -52,7 +52,7 @@ impl Arrange {
         arrangement.update(cx, |arrangement, cx| arrangement.change(change, cx));
     }
 
-    /// Lets one go so many lines from where it was.
+    /// Moves a shelf that was dropped `away` pixels from its old position.
     fn drop(&mut self, shelf: HomeShelf, away: f32, cx: &mut Context<Self>) {
         self.carried += 1;
         self.slides.begin();
@@ -70,7 +70,7 @@ impl Arrange {
         order.insert(to, shelf);
         Self::change(
             |layout| {
-                // The ones that are not offered now keep to the end.
+                // Shelves that are not offered at the moment go to the end.
                 layout.shelves.sort_by_key(|place| {
                     let at = order.iter().position(|it| *it == place.shelf);
                     at.unwrap_or(order.len())
@@ -160,7 +160,7 @@ impl Render for Arrange {
             let aside = match hand {
                 Some((_, _, away)) if lifted => away,
                 Some((from, to, _)) => {
-                    // The others make room for it.
+                    // The other rows make room for the dragged one.
                     let aside = if (from + 1..=to).contains(&at) {
                         -LINE
                     } else if (to..from).contains(&at) {

@@ -1,11 +1,11 @@
-### Why something does not work.
+### Reasons for errors, and a few shared names.
 
-# What something was played on.
+# Types of devices a song was played on.
 words-phone = 手机
 words-tablet = 平板
 words-car = 车机
 
-# Why a song does not play.
+# Why a song cannot be played.
 words-no-copyright = 暂无版权，无法播放
 words-other-region = 所在地区无法播放
 words-to-buy = 购买后才能播放
@@ -14,7 +14,7 @@ words-unreleased = 尚未发行
 words-not-now = 暂时无法播放
 words-no-songs = 暂无歌曲
 
-# What went wrong, when the service does not say.
+# Errors, used when the service gives no reason.
 words-server = 服务器没有响应，请稍后重试
 words-signed-out = 请先登录
 words-denied = 没有权限
@@ -32,6 +32,6 @@ words-storage = 无法读写本机文件
 words-no-output = 没有可用的音频输出设备
 words-closed = lapis 正在退出
 
-# Kinds of albums.
+# Types of albums.
 words-ep = EP
 words-single = 单曲

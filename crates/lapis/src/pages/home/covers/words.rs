@@ -1,4 +1,4 @@
-//! What is said about the thing in front, and the lines under it.
+//! The text about the item in front, and the list of tracks below it.
 
 use std::time::Duration;
 
@@ -26,12 +26,12 @@ use crate::text::{common, home_items as text};
 use crate::things;
 use crate::things::song_marks;
 
-/// How long a song that takes the place of another while roaming takes.
+/// Duration of the transition to another song while roaming.
 const SWAP: Duration = Duration::from_millis(420);
 
 impl Covers {
-    /// The words about one of them. `opacity` and `aside` are how far they are
-    /// on their way.
+    /// Draws the text of one item. `opacity` and `aside` are the current state
+    /// of its transition.
     pub(super) fn words(
         &self,
         at: usize,
@@ -51,7 +51,6 @@ impl Covers {
         };
         let size = px(sizes.title * part);
         let wide = text_width(item.title.clone(), size, FontWeight::BOLD, window, cx);
-        // Where a line breaks something stays empty at its end.
         let lines = if wide.as_f32() <= sizes.text { 1. } else { 2. };
         let line = (size.as_f32() * line).round();
         let has_about = item.now().is_none();
@@ -130,6 +129,8 @@ impl Covers {
             .map(|title| at_most(lines as usize, title))
             .child(item.title.clone());
         let title = match lines as usize {
+            // Wrapping leaves some space at the end of a line, so two lines
+            // hold less than twice the width.
             2 if wide.as_f32() > sizes.text * 1.9 => {
                 tipped("title-tip", item.title.clone(), title).into_any_element()
             }
@@ -197,7 +198,7 @@ impl Covers {
             .into_any_element()
     }
 
-    /// The song roaming stands at.
+    /// The current song of roaming.
     fn now(
         &self,
         item: &Item,
@@ -210,7 +211,7 @@ impl Covers {
             motion::since(swapped.since, SWAP, motion::EMPHASIZED_OUT, window, cx)
         });
         let names = scripts::song(song, cx);
-        // Both on one line, which is in one script.
+        // Artists and album share a line, so both use the same script.
         let script = names.artists.of_beside([&*song.album.name]);
         let by = song_marks::artists(song, cx).script(script).text(" · ");
         let by = song_marks::album(by, &song.album);
@@ -266,7 +267,7 @@ impl Covers {
     }
 }
 
-/// Words on the colours of a cover are firmer than on a plain page.
+/// Text on the colors of a cover needs more contrast than on a plain page.
 pub(super) fn secondary(cx: &App) -> gpui::Hsla {
     let dark = hsla(240. / 360., 0.08, 0.82, 1.);
     lapis_ui::on_dark_or_light(dark, hsla(240. / 360., 0.08, 0.28, 1.), cx)
@@ -277,7 +278,7 @@ pub(super) fn tertiary(cx: &App) -> gpui::Hsla {
     lapis_ui::on_dark_or_light(dark, hsla(240. / 360., 0.06, 0.38, 1.), cx)
 }
 
-/// Where songs will be.
+/// Placeholder rows for the tracks.
 pub(super) fn waiting_rows(count: usize, sizes: &Sizes) -> impl Iterator<Item = Div> {
     let row = sizes.row;
     let bar = |width: f32| Skeleton::bar(px(width), px(9.));
@@ -293,7 +294,7 @@ pub(super) fn waiting_rows(count: usize, sizes: &Sizes) -> impl Iterator<Item = 
     })
 }
 
-/// Like the back of a sleeve: a number and a name, no pictures.
+/// A numbered row without a cover, like the track list on a record sleeve.
 fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
     let Line {
         track,
@@ -424,7 +425,6 @@ fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
     }
 }
 
-/// What can be done with one of them.
 pub(super) fn menu(item: &Item, cx: &App) -> Menu {
     if let Some(thing) = &item.thing {
         return things::menu(thing, cx);

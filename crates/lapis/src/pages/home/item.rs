@@ -1,5 +1,4 @@
-//! What lies in the row of large covers: one thing each, with what is said
-//! about it.
+//! The items in the row of large covers, with the text shown for each.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -62,31 +61,31 @@ impl Slot {
     }
 }
 
-/// What stands at the right end of a line.
+/// Content at the right end of a line.
 #[derive(Clone)]
 pub enum End {
     Text(SharedString),
     Moved(Option<Move>),
 }
 
-/// One of the first songs, or episodes.
+/// One of the first songs or episodes of an item.
 #[derive(Clone)]
 pub struct Line {
     pub track: Track,
     pub title: Wording,
     pub by: LinkText,
     pub end: End,
-    /// Why it does not play, in a word and in a sentence.
+    /// Why it cannot be played, as a short label and as a sentence.
     pub blocked: Option<(SharedString, SharedString)>,
 }
 
-/// What a press on play begins.
+/// What the play button starts.
 #[derive(Clone)]
 pub enum Play {
     Group(Group),
     Thing(Thing),
-    /// From the first of these on; an episode goes on where it was left. The
-    /// lines are those after it.
+    /// Starts with the first episode, at its saved position. The lines show the
+    /// episodes after it.
     Episodes(episodes::Group),
     Roam,
 }
@@ -100,7 +99,7 @@ pub struct Item {
     pub artwork: Artwork,
     pub seed: u64,
     pub body: Body,
-    /// Of the button that plays it, unless that says something else.
+    /// Default label of the play button.
     pub label: &'static str,
     pub more: SharedString,
     pub route: Route,
@@ -110,11 +109,11 @@ pub struct Item {
 
 #[derive(Clone)]
 pub enum Body {
-    /// The only one there is to be told about. While it is on its way there are
-    /// no colours either.
+    /// The current song of roaming, the only one that is shown. While it is
+    /// loading (`None`), the page does not use the item's colors either.
     Now(Option<Arc<Song>>),
     Lines(Rc<[Line]>),
-    /// Its lines are on their way.
+    /// The lines are still loading.
     Waits,
 }
 
@@ -144,8 +143,8 @@ fn body(waits: bool, lines: impl Into<Rc<[Line]>>) -> Body {
     }
 }
 
-/// What was asked for, and whether it is on its way. Nothing is where nobody
-/// asked.
+/// Returns the loaded value, and whether the request is still pending. `asked`
+/// is `None` if nothing was requested.
 fn looked_at<T: Clone + Send + 'static>(
     asked: Option<Entity<Asked<T>>>,
     cx: &App,
@@ -166,7 +165,7 @@ fn person(text: LinkText, user: &lapis_model::UserRef) -> LinkText {
     })
 }
 
-/// `near` is whether it is looked at soon, so that all of it is asked for.
+/// `near` means that the item may be shown soon, so all its data is requested.
 pub fn item(
     slot: Slot,
     near: bool,
@@ -310,8 +309,8 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     })
 }
 
-/// The first one the service puts in front today, or else of those it
-/// suggests.
+/// The first playlist the service features today, or else the first one it
+/// recommends.
 pub fn front_playlist(data: &HomeData, cx: &App) -> Option<Thing> {
     let features = data.features(cx);
     let front = features.iter().find_map(|feature| match feature.target {
@@ -412,8 +411,8 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     })
 }
 
-/// The episode that was left in the middle last, or the first one that is
-/// suggested; with the ones that come after it.
+/// The most recent unfinished episode, or else the first recommended one,
+/// followed by the episodes after it.
 fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.section(HomeKind::EpisodePicks, cx);
     let unfinished = data.unfinished.as_ref()?;
@@ -434,7 +433,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     if let Some(at) = rest.iter().position(|other| other.id == episode.id) {
         rest.drain(..=at);
     }
-    // An episode does not say all there is to know for subscribing.
+    // The podcast data in an episode is not enough for subscribing.
     let podcast = near.then(|| data.podcast(id, cx));
     let summary = podcast.and_then(|it| Some(it.read(cx).value()?.summary.clone()));
     if near && account::is_signed_in(cx) {
@@ -459,7 +458,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     let lines = rest.iter().take(12).map(|episode| Line {
         track: Track::Episode(episode.id),
         title: episode.title.clone().into(),
-        // Some do not tell when they came out.
+        // Some episodes have no publication date.
         by: match episode.published_at {
             Some(at) => LinkText::new("date").text(calendar.date(at)),
             None => LinkText::new("date"),
@@ -562,7 +561,8 @@ impl Item {
 }
 
 impl Play {
-    /// Whether what plays is from it, and `true` while that is not paused.
+    /// `None` if the current track is from another source, otherwise whether it
+    /// is playing.
     pub fn playing(&self, cx: &App) -> Option<bool> {
         let playback = services(cx).playback.read(cx);
         match self {
@@ -605,7 +605,7 @@ impl Item {
         matches!(self.body, Body::Now(None))
     }
 
-    /// What a press on one of its lines does.
+    /// Plays a line, or toggles playback if it is the current track.
     pub fn press(&self, at: usize, cx: &mut App) {
         let Some(line) = self.lines().get(at) else {
             return;
@@ -626,7 +626,8 @@ impl Item {
     }
 }
 
-/// Playlists that are in front already are not suggested below again.
+/// Whether the playlist is already shown as a large cover. It is not suggested
+/// again below.
 pub fn is_in_front(id: PlaylistId, data: &HomeData, cx: &App) -> bool {
     front_playlist(data, cx).is_some_and(|thing| thing.kind == Kind::Playlist(id))
 }

@@ -17,16 +17,16 @@ use crate::{
 const RATE: u32 = 48_000;
 const BLOCK: usize = 480;
 
-/// Sound devices made of memory. The open one plays when the test says so.
+/// In-memory audio devices. The open one only plays when the test tells it to.
 #[derive(Default)]
 struct Desk {
     state: Mutex<DeskState>,
     /// How often to panic instead of opening.
     panics: AtomicU32,
-    /// How often to break right after opening.
+    /// How often to fail right after opening.
     dies: AtomicU32,
     opened: AtomicU32,
-    /// It does not tell which devices there are.
+    /// Listing the devices fails.
     is_mute: AtomicBool,
 }
 
@@ -51,7 +51,7 @@ impl Drop for DeskStream {
     }
 }
 
-/// Whether there was one left.
+/// Decrements `count` and returns whether it was above zero.
 fn take(count: &AtomicU32) -> bool {
     count
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
@@ -94,14 +94,13 @@ impl Host for DeskHost {
     }
 }
 
-/// An engine whose time only passes with what is played, or with nothing to
-/// play.
+/// An engine whose time only passes when audio is played or no output is open.
 struct Rig {
     engine: Engine,
     events: Receiver<Event>,
     desk: Arc<Desk>,
     time: Arc<MadeUpTime>,
-    /// Those that may keep a track waiting.
+    /// Sources that may keep a track waiting.
     slow: RefCell<Vec<Arc<Memory>>>,
 }
 
@@ -140,9 +139,9 @@ impl Rig {
         }
     }
 
-    /// Lets the device play a hundredth of a second, of which the engine is not
-    /// told. False if there is none, or if a deck is still about to give it
-    /// something. It does not wait for one that itself waits for its source.
+    /// Plays about 10 ms on the device without telling the engine. Returns false
+    /// if no device is open, or if a deck is still about to deliver data. Does
+    /// not wait for a deck that is itself waiting for its source.
     fn play_block(&self) -> bool {
         let is_dry = self.slow.borrow().iter().any(|it| it.is_waited_for());
         let mut state = self.desk.state.lock().unwrap();
@@ -166,7 +165,7 @@ impl Rig {
         is_ready
     }
 
-    /// Lets the engine do what it has to, and then some time pass.
+    /// Lets the engine finish its pending work, and then some time pass.
     fn step(&self) {
         let due = self.time.settle(&self.engine.orders);
         let is_open = self.desk.state.lock().unwrap().renderer.is_some();
@@ -186,12 +185,12 @@ impl Rig {
         });
     }
 
-    /// Goes on to the first event that `wanted` takes.
+    /// Runs until the first event that `wanted` accepts.
     fn until<T>(&self, wanted: impl Fn(&Event) -> Option<T>) -> T {
         let mut found = None;
         until(|| {
             for event in self.events.try_iter() {
-                // For when it gets stuck.
+                // Shows how far the test got if it is stuck.
                 println!("{event:?}");
                 found = wanted(&event);
                 if found.is_some() {
@@ -239,8 +238,8 @@ impl Rig {
         });
     }
 
-    /// Plays a track with another one behind it, both of them open before any
-    /// time has passed.
+    /// Plays a track and sets the next one. Both are open before any time has
+    /// passed.
     fn line_up(&self, first: Track, next: Track, crossfade: Option<Crossfade>) {
         let ids = vec![first.id, next.id];
         self.engine.play(first, None);
@@ -248,7 +247,8 @@ impl Rig {
         self.until_open(ids);
     }
 
-    /// Or until they cannot be opened. No time passes meanwhile.
+    /// Waits until the tracks are open or have failed to open. No time passes
+    /// meanwhile.
     fn until_open(&self, mut missing: Vec<TrackId>) {
         while !missing.is_empty() {
             let event = self.events.recv_timeout(LIMIT).unwrap();
@@ -258,10 +258,10 @@ impl Rig {
         }
     }
 
-    /// What was played, without the silence around it.
+    /// Returns what was played, without the silence before and after it.
     fn heard(&self) -> Vec<f32> {
-        // What is still in the limiter, or was mixed ahead of time, comes out a
-        // bit later.
+        // Audio that is still in the limiter, or was mixed ahead of time, comes
+        // out a bit later.
         self.run(Duration::from_millis(150));
         let recorded = &self.desk.state.lock().unwrap().recorded;
         let loud = |sample: &f32| *sample != 0.0;
@@ -282,7 +282,7 @@ impl Rig {
         state.changed.as_ref().unwrap()();
     }
 
-    /// A track that can run dry.
+    /// Creates a track whose source can run out of data.
     fn slow(&self, id: TrackId, source: &Arc<Memory>) -> Track {
         self.slow.borrow_mut().push(source.clone());
         from_source(id, source.clone())
@@ -304,7 +304,7 @@ fn from_source(id: TrackId, source: Arc<Memory>) -> Track {
     }
 }
 
-/// So many thousandths of a second of a tone.
+/// Creates a file with a tone that lasts `time` milliseconds.
 fn sound(frequency: f64, amplitude: f64, time: usize) -> Vec<u8> {
     let frames = RATE as usize * time / 1000;
     wav(RATE, &tone(frequency, RATE, amplitude, 0, frames))
@@ -317,7 +317,7 @@ fn equal_power(time: u64) -> Option<Crossfade> {
     })
 }
 
-/// That two tones of this amplitude are together as loud as either alone.
+/// Checks that two tones of this amplitude are together as loud as either alone.
 fn check_power(heard: &[f64], amplitude: f64) {
     for (index, window) in heard.as_chunks::<480>().0.iter().enumerate() {
         let power = rms(window) * 2f64.sqrt() / amplitude;
@@ -334,7 +334,8 @@ fn decode(file: Vec<u8>) -> Vec<f32> {
     samples
 }
 
-/// The second difference of the tone nowhere exceeds this; a click does.
+/// Checks that the second difference stays below the maximum of the tone. A
+/// click exceeds it.
 fn check_smooth(heard: &[f32]) {
     let step = std::f64::consts::TAU * TONE / f64::from(RATE);
     // Fades of 10 ms add a little.
@@ -345,7 +346,7 @@ fn check_smooth(heard: &[f32]) {
     assert!(rough < most, "a click of {rough}, not {most}");
 }
 
-/// `expected` can begin with silence, which is not in what was heard.
+/// `expected` may start with silence, which is not in `heard`.
 fn check_same(heard: &[f32], expected: &[f32]) {
     let first = expected.iter().position(|&sample| sample != 0.0).unwrap();
     let expected = &expected[first / 2 * 2..];
@@ -358,7 +359,7 @@ fn check_same(heard: &[f32], expected: &[f32]) {
 
 #[test]
 fn the_parts_of_one_file_are_tracks_of_their_own() {
-    // Where sheets cut: at whole frames of a CD, 75 of which are a second.
+    // Cue sheets cut at whole CD frames, and there are 75 of them per second.
     let frames = |count: u64| Duration::from_nanos(count * 1_000_000_000 / 75);
     let file = tone(TONE, 44_100, 0.5, 0, 172 * 588);
     let source = Memory::complete(wav(44_100, &file));
@@ -384,14 +385,14 @@ fn tracks_join_without_a_seam() {
         let [first, second] = files.clone();
         rig.engine.play(track(1, first), None);
         rig.until_started(1);
-        // All of it is decoded, and it is not too late to say what comes next.
+        // The whole track is decoded, but the next one can still be set.
         rig.time.until_parked(1);
         rig.engine.set_next(Some((track(2, second), None)));
         rig.until_open(vec![2]);
         rig.until_finished(1);
         rig.until_finished(2);
 
-        // The same as if both had been one recording from the start.
+        // The result is the same as if both had been one recording.
         let mut expected = Vec::new();
         let mut resampler = Resampler::new(44_100, rate);
         for file in files {
@@ -407,7 +408,7 @@ fn a_crossfade_keeps_the_power_and_changes_the_track_at_its_start() {
     let rig = Rig::new(&[("speakers", RATE)]);
     // Longer than what is decoded ahead of time.
     let file = |frequency| wav(44_100, &tone(frequency, 44_100, 0.4, 0, 5 * 44_100));
-    // More than half of a track is too long.
+    // The crossfade is shortened to half of a track.
     let (first, next) = (track(1, file(1000.0)), track(2, file(1700.0)));
     rig.line_up(first, next, equal_power(4000));
     rig.until_finished(1);
@@ -422,21 +423,21 @@ fn a_crossfade_keeps_the_power_and_changes_the_track_at_its_start() {
 
 #[test]
 fn a_seek_lands_on_the_sample_and_the_next_track_still_follows() {
-    // Slower than the fades, so that every sample tells its place.
+    // A slow ramp, so that every sample identifies its position.
     let frames = 2 * RATE as usize;
     let samples: Vec<f32> = (0..frames)
         .flat_map(|n| [0.1 + 0.8 * n as f32 / frames as f32; 2])
         .collect();
     for pause in [false, true] {
         let rig = Rig::new(&[("speakers", RATE)]);
-        // It has another sample rate, and is as long as its samples say at that.
+        // The next track has another sample rate and keeps its duration.
         let next = wav(RATE / 2, &vec![-0.5; RATE as usize / 2]);
         rig.line_up(track(1, wav(RATE, &samples)), track(2, next), None);
         rig.until_started(1);
         if pause {
             rig.engine.pause();
             rig.until_state(State::Paused);
-            // The fade is still heard.
+            // The fade is still audible.
             rig.run(Duration::from_millis(50));
         }
         let to = Duration::from_millis(1210);
@@ -455,18 +456,18 @@ fn a_seek_lands_on_the_sample_and_the_next_track_still_follows() {
         let (heard, next) = heard.split_at(end);
         let length = next.len() / 2;
         assert!(length.abs_diff(RATE as usize / 2) < 100, "{length}");
-        // From the end back to where it differs: that is where it came in.
+        // Compare backwards from the end to find where playback resumed.
         let both = heard.iter().rev().zip(samples.iter().rev());
         let same = both.take_while(|(a, b)| a == b).count() / 2;
         let (place, came_in) = (RATE as usize * 121 / 100, frames - same);
-        // The fade takes 480 samples, and its last step is full volume.
+        // The fade takes 480 samples, and its last step is at full volume.
         assert!((place + 479..=place + 480).contains(&came_in), "{came_in}");
     }
 }
 
 #[test]
 fn a_slow_source_only_makes_it_wait() {
-    // The same song again comes behind it.
+    // The next track is the same audio again.
     let file = sound(TONE, 0.5, 1000);
     let frames = 2 * RATE as usize;
     let size = file.len();
@@ -476,9 +477,9 @@ fn a_slow_source_only_makes_it_wait() {
     rig.until_state(State::Playing);
     rig.until_state(State::Loading);
     let stuck = rig.engine.position().unwrap().at;
-    // Up to a packet is missing at the end, and up to a block is not heard yet.
+    // Up to a packet is missing at the end, and up to a block is not audible yet.
     assert!(stuck.abs_diff(Duration::from_millis(300)) < Duration::from_millis(50));
-    // A bit more is not enough to go on with.
+    // A little more data is not enough to continue.
     source.arrive(size * 4 / 10);
     source.until_waits(2);
     rig.run(Duration::from_millis(100));
@@ -490,7 +491,7 @@ fn a_slow_source_only_makes_it_wait() {
 
     let heard = rig.heard();
     check_smooth(&heard);
-    // Nothing is missing: without the silence it is as long as both.
+    // Nothing is missing: without the silence, it is as long as both tracks.
     let silence = heard
         .chunk_by(|a, b| (*a == 0.0) == (*b == 0.0))
         .filter(|run| run[0] == 0.0 && run.len() > 100)
@@ -506,16 +507,16 @@ fn nothing_has_to_wait_for_a_source_that_hangs() {
     let size = file.len();
     let rig = Rig::new(&[("speakers", RATE)]);
 
-    // While it is opened.
+    // While the source is being opened.
     let stuck = Memory::partial(file.clone(), 0);
     rig.engine.play(from_source(1, stuck.clone()), None);
     stuck.until_waits(1);
     rig.engine.play(track(2, file.clone()), None);
     rig.until_started(2);
-    // The deck lets go of the source.
+    // The deck releases the source.
     until(|| Arc::strong_count(&stuck) == 1);
 
-    // While it is read: back to a part that is there.
+    // While the source is being read: seek back to a part that is available.
     let half = Memory::partial(file, size / 2);
     rig.engine.play(rig.slow(3, &half), None);
     rig.until_started(3);
@@ -537,7 +538,7 @@ fn seeking_again_while_the_first_seek_waits_still_leads_there() {
     let rig = Rig::new(&[("speakers", 44_100)]);
     rig.engine.play(rig.slow(1, &source), None);
     rig.until_started(1);
-    // The deck waits with a full ring, or for bytes already.
+    // The deck is waiting with a full ring, or is already waiting for data.
     let to = Duration::from_secs(5);
     for _ in 0..2 {
         let waits = source.waits();
@@ -559,7 +560,7 @@ fn the_default_device_is_followed() {
     rig.engine.play(track(1, sound(TONE, 0.5, 2000)), None);
     rig.until_started(1);
 
-    // Unplugged: on to the other one, which has another sample rate.
+    // Unplugged: continue on the other device, which has another sample rate.
     rig.run(Duration::from_millis(500));
     let before = rig.engine.position().unwrap().at;
     rig.change_devices(|devices| {
@@ -572,14 +573,14 @@ fn the_default_device_is_followed() {
     let further = Duration::ZERO..Duration::from_millis(50);
     assert!(after >= before && further.contains(&(after - before)));
 
-    // The system does not say which there are: most likely those from before.
+    // If the system cannot list the devices, the previous list is kept.
     rig.desk.is_mute.store(true, Ordering::Relaxed);
     rig.change_devices(|_| {});
     rig.run(2 * SETTLE);
     assert_eq!(rig.engine.devices(), [device("headset", true)]);
     rig.desk.is_mute.store(false, Ordering::Relaxed);
 
-    // None left, and then one again.
+    // No device is left, and then there is one again.
     rig.change_devices(Vec::clear);
     rig.until_state(State::NoOutput);
     rig.change_devices(|devices| devices.push((device("speakers", true), RATE)));
@@ -600,7 +601,7 @@ fn losing_the_chosen_device_pauses_and_it_is_used_again_when_it_is_back() {
     rig.until(|event| matches!(event, Event::DeviceLost).then_some(()));
     rig.until_state(State::Paused);
 
-    // Whoever goes on anyway hears it on the default device.
+    // If the user resumes anyway, playback continues on the default device.
     rig.engine.resume();
     rig.until_output("speakers");
     rig.until_state(State::Playing);
@@ -643,7 +644,7 @@ fn a_long_pause_closes_the_output_and_loses_nothing() {
     check_smooth(&rig.heard());
 }
 
-/// Why this track fails, and where.
+/// Waits until this track fails. Returns the error and the position.
 fn failed(rig: &Rig, id: TrackId) -> (Error, Duration) {
     rig.until(|event| match event {
         Event::Failed { track, error, at } => {
@@ -664,14 +665,14 @@ fn playing_stops_at_a_track_that_fails() {
     assert!(matches!(error, Error::Unsupported(Unsupported::Dolby)));
     rig.until_state(State::Stopped);
 
-    // One that is only next is no reason to stop.
+    // If only the next track fails, the current one keeps playing.
     rig.line_up(track(3, short()), track(4, vec![0; 100]), None);
     rig.until_finished(3);
     rig.until_state(State::Stopped);
     let samples = rig.heard().len() / 2;
     assert!(samples.abs_diff(RATE as usize / 4) < 10, "{samples}");
 
-    // Another one instead, though late.
+    // The next track can still be set after the current one has ended.
     rig.engine.set_next(Some((track(5, short()), None)));
     rig.until_started(5);
 }
@@ -687,19 +688,19 @@ fn nothing_of_the_next_track_is_heard_after_one_that_breaks_off() {
     source.fail();
     let (error, at) = failed(&rig, 1);
     assert!(matches!(error, Error::Source(_)));
-    // Up to a packet is missing, and a block is still on its way.
+    // Up to a packet is missing, and one block is not audible yet.
     let off = at.abs_diff(Duration::from_secs(1));
     assert!(off < Duration::from_millis(45), "{at:?}");
     rig.until_state(State::Stopped);
 
-    // What was there played, up to the last whole packet, and only that.
+    // The available data was played up to the last whole packet, and nothing else.
     let heard = left(&rig.heard());
     let length = heard.len();
     assert!(length.abs_diff(RATE as usize) < 1200, "{length}");
     let end = &heard[length - 2400..];
     assert!(db(fit(end, 3.0 * TONE, RATE).amplitude) < -60.0);
 
-    // It goes on when it is told to.
+    // Playback starts again when it is requested.
     rig.engine.play(track(3, sound(TONE, 0.5, 250)), None);
     rig.until_started(3);
 }
@@ -720,11 +721,11 @@ fn a_skip_with_a_crossfade_keeps_the_old_track_until_the_new_one_is_ready() {
     assert_eq!(rig.engine.position().unwrap().track, 2);
     rig.run(Duration::from_millis(200));
     source.arrive(size);
-    // Both the old one and the new one.
+    // Both the old track and the new one.
     rig.time.until_parked(2);
     rig.until_started(2);
     rig.run(Duration::from_millis(400));
-    // Twice in a row: the one that never got to play is forgotten.
+    // Two skips in a row: the track that never started to play is dropped.
     rig.engine
         .play(from_source(3, Memory::partial(vec![0; 9], 0)), crossfade);
     rig.engine.play(track(4, long(1000.0)), crossfade);
@@ -742,7 +743,7 @@ fn a_next_track_that_is_changed_just_after_it_started() {
         rig.line_up(first, track(2, sound(3000.0, 0.5, 2000)), crossfade);
         rig.until_started(1);
 
-        // The engine does not know yet that the second one has started.
+        // The engine does not know yet that the second track has started.
         let is_wrong = |block: &[f32]| fit(&left(block), 3000.0, RATE).amplitude > 0.02;
         until(|| {
             rig.play_block();
@@ -764,7 +765,7 @@ fn a_next_track_that_is_changed_just_after_it_started() {
         let wrong = blocks.iter().filter(|block| is_wrong(*block)).count();
         assert!(wrong < 10, "the wrong one was heard for {wrong} hundredths");
         if crossfade.is_some() {
-            // The first one still fades out as it would have.
+            // The first track still fades out as planned.
             let middle = fit(&left(&blocks[175]), 1000.0, RATE).amplitude;
             assert!((middle - 0.35).abs() < 0.03, "{middle}");
         }
@@ -775,7 +776,7 @@ fn a_next_track_that_is_changed_just_after_it_started() {
 fn a_quiet_track_is_not_turned_up_without_limit() {
     let correction = |integrated, peak| Loudness { integrated, peak }.correction(-14.0);
     assert_eq!(correction(-8.0, Some(1.2)), -6.0);
-    // No more than its peaks allow, or than noise deserves.
+    // The peaks limit the gain, and so does `MOST_UP` for very quiet tracks.
     assert_eq!(correction(-20.0, Some(1.5)), 0.0);
     assert_eq!(correction(-40.0, Some(0.01)), 12.0);
     assert_eq!(correction(f32::NEG_INFINITY, Some(0.0)), 0.0);
@@ -789,7 +790,7 @@ fn loudness_that_becomes_known_later_comes_in_slowly() {
             peak: Some(1.0),
         })
     };
-    // The guess is that the first one has to be turned down more than it has.
+    // The estimate is too loud, so the tracks are turned down too far at first.
     let guessed = |id, time| Track {
         loudness: known(-9.0),
         ..track(id, sound(TONE, 0.5, time))
@@ -801,12 +802,12 @@ fn loudness_that_becomes_known_later_comes_in_slowly() {
     rig.run(Duration::from_millis(500));
     rig.engine.set_loudness(1, known(-12.0));
     rig.engine.set_loudness(2, known(-20.0));
-    // Of a track that is not there any more.
+    // A track that the engine does not have.
     rig.engine.set_loudness(7, known(0.0));
     rig.until_finished(1);
     rig.until_finished(2);
 
-    // How loud it is at every hundredth of a second.
+    // The level at every hundredth of a second.
     let heard = rig.heard();
     let blocks = heard.as_chunks::<{ 2 * BLOCK }>().0.iter();
     let level = |block: &[f32; 2 * BLOCK]| rms(&left(block)) * 2f64.sqrt();
@@ -815,19 +816,19 @@ fn loudness_that_becomes_known_later_comes_in_slowly() {
     let gain = |db: f32| 0.5 * f64::from(amplitude(db));
     assert!((first[30] - gain(-5.0)).abs() < 1e-3, "{}", first[30]);
     assert!((first[290] - gain(-2.0)).abs() < 1e-3, "{}", first[290]);
-    // No more than a third of a decibel in a tenth of a second.
+    // At most a third of a decibel in a tenth of a second.
     for (at, pair) in first.windows(2).enumerate() {
         let step = db(pair[1] / pair[0]);
         assert!((-0.01..0.034).contains(&step), "{step} dB at {at}");
     }
-    // It had not begun, so nobody hears it change: it is right at once.
+    // The second track had not started yet, so its gain is right from the start.
     let up = gain(2.0);
     let right = second[1..95].iter().all(|level| (level - up).abs() < 1e-3);
     assert!(right, "{second:?}");
 }
 
-/// A deck that sleeps for too long would never be woken: no time passes while
-/// the device waits for it.
+/// A deck that sleeps for too long would never wake up, because no time passes
+/// while the device waits for it.
 #[test]
 fn a_fast_track_does_not_run_dry() {
     let whole = tone(TONE, RATE, 0.5, 0, 6 * RATE as usize);
@@ -841,7 +842,7 @@ fn a_fast_track_does_not_run_dry() {
     let heard = rig.heard();
     let seconds = heard.len() as f32 / 2.0 / RATE as f32;
     assert!((seconds - 2.0).abs() < 0.06, "{seconds}");
-    // At the end it may fade over into the silence.
+    // At the end, it may fade into the silence.
     let heard = left(&heard[..heard.len() - 2 * 2400]);
     for (index, part) in heard.as_chunks::<480>().0.iter().enumerate() {
         let level = rms(part) * 2f64.sqrt();

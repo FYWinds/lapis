@@ -1,5 +1,5 @@
-//! Time as the client goes by it. It is handed in, so that tests need not wait
-//! for it to pass.
+//! The client's clock. It is injected so that tests do not have to wait for
+//! time to pass.
 
 use std::{
     pin::{Pin, pin},
@@ -28,14 +28,15 @@ impl Clock for RealTime {
     }
 }
 
-/// `None` when `work` takes longer than `limit`.
+/// Returns `None` if `work` takes longer than `limit`.
 pub async fn timeout<T>(
     clock: &dyn Clock,
     limit: Duration,
     work: impl Future<Output = T>,
 ) -> Option<T> {
     let mut work = pin!(work);
-    // Mostly there is nothing to wait for: a transfer asks for each piece.
+    // Transfers call this for every chunk, and usually the data is already
+    // there.
     if let Some(done) = poll_immediate(work.as_mut()).await {
         return Some(done);
     }

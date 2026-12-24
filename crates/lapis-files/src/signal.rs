@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use lapis_disk::{Signal, Watch};
 
-/// How something is, for whoever wants to look or to be told of changes.
+/// A published state that can be read at any time and watched for changes.
 pub(crate) struct Shown<T> {
     now: Mutex<Arc<T>>,
     signal: Signal,

@@ -1,4 +1,4 @@
-//! What tiles are made of.
+//! Shared building blocks for the tiles.
 
 use gpui::{
     AnyElement, App, Corners, Div, Effect, ElementId, FontWeight, IntoElement, SharedString,
@@ -28,7 +28,7 @@ pub(super) struct Head {
     count: Option<String>,
     playing: Option<bool>,
     tools: Vec<AnyElement>,
-    /// Over the words of a wide tile, where the name is what counts.
+    /// Less prominent, for wide tiles, where the item name matters more.
     is_quiet: bool,
 }
 
@@ -133,7 +133,7 @@ impl Head {
     }
 }
 
-/// The three dots, which wait for the pointer.
+/// The "more" button, visible while the tile is hovered or the menu is open.
 #[derive(IntoElement)]
 pub(super) struct More(WeakEntity<Today>, usize);
 
@@ -210,7 +210,7 @@ pub(super) fn dim(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text)
 }
 
-/// Who sings it, after what there is to know about playing it.
+/// The artists, preceded by the song's marks except the one for audio quality.
 pub(super) fn about(song: &Song, cx: &App) -> Div {
     let marks = song_marks::marks_without_quality(song, cx).enumerate();
     let marks = marks.map(|(at, (mark, tip))| {
@@ -233,7 +233,7 @@ pub(super) fn about(song: &Song, cx: &App) -> Div {
         )
 }
 
-/// The name of what is in it. It takes a second line where that helps.
+/// The name of the item, on up to two lines.
 pub(super) fn name(
     text: impl Into<Wording>,
     to: Option<Route>,
@@ -258,7 +258,7 @@ pub(super) fn name(
         .child(text.into())
 }
 
-/// A large tile: songs, as many as there is room for.
+/// A large tile that lists as many songs as fit.
 pub(super) fn song_tile(
     head: Head,
     play: &Play,
@@ -274,7 +274,7 @@ pub(super) fn song_tile(
     inside().child(head).child(rows).into_any_element()
 }
 
-/// Songs that fill what is left of a large tile.
+/// Song rows that fill the remaining height of a large tile.
 pub(super) fn rows(
     group: &Group,
     frame: &Frame,
@@ -305,7 +305,7 @@ pub(super) fn pending_rows(frame: &Frame, taken: f32) -> Div {
     div().ml(px(-6.)).mr(px(-8.)).children(rows)
 }
 
-/// A picture to the edges of a wide tile, and words beside it.
+/// A wide tile: a picture that extends to the edges, with text beside it.
 pub(super) struct Wide {
     pub artwork: (Artwork, u64),
     pub open: Option<Route>,
@@ -427,7 +427,7 @@ impl Wide {
     }
 }
 
-/// A small picture, the button that plays it, and two lines.
+/// A small tile: a small picture, its play button and two lines of text.
 pub(super) struct Small {
     pub artwork: (Artwork, u64),
     pub open: Option<Route>,
@@ -435,7 +435,7 @@ pub(super) struct Small {
     pub to: Option<Route>,
     pub about: Wording,
     pub lit: bool,
-    /// Beside the picture, the last one at the edge.
+    /// Placed to the right of the picture, with the last one at the edge.
     pub buttons: Vec<AnyElement>,
 }
 
@@ -482,7 +482,7 @@ impl Small {
     }
 }
 
-/// A small tile with the button that plays it, if there is anything to play.
+/// Builds a small tile, with a play button if there is anything to play.
 pub(super) fn small(
     artwork: (Artwork, u64),
     to: Route,
@@ -503,7 +503,7 @@ pub(super) fn small(
     }
 }
 
-/// In place of what is not there.
+/// The message shown when a tile has no content.
 pub(super) fn quiet(
     head: Head,
     icon: IconName,
@@ -556,7 +556,7 @@ pub(super) fn failed(head: Head, retry: Retry, frame: &Frame, cx: &App) -> Drawn
     )
 }
 
-/// What stands there while nothing is known.
+/// The placeholder shown while a tile is loading.
 pub(super) fn pending(shape: Shape, frame: &Frame) -> Drawn {
     let bar = |wide: gpui::DefiniteLength, high: f32| Skeleton::bar(wide, px(high));
     let head = || {
@@ -642,12 +642,12 @@ pub(super) fn pending(shape: Shape, frame: &Frame) -> Drawn {
     drawn(body, None)
 }
 
-/// What a tile looks like once it is there.
+/// What a tile will look like once it has loaded, for its placeholder.
 #[derive(Clone, Copy)]
 pub(super) enum Shape {
     Songs,
-    /// One song at a time.
+    /// A single song.
     One,
-    /// Things to go on with.
+    /// A few rows, such as items to resume.
     Rows,
 }

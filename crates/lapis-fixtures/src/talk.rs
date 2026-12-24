@@ -1,4 +1,4 @@
-//! What people have written about anything at all.
+//! Comments on songs, albums, playlists, podcasts and episodes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,12 +30,12 @@ const TEXTS: [&str; 12] = [
 ];
 const LONG: &str = "去年冬天在外地实习，每天下班要走二十分钟回住的地方。那段路没什么人，路灯隔得很远，我就戴着耳机一遍一遍放这些歌。\n后来实习结束，回学校那天在车站又听到了，才发现那二十分钟是我一天里最放松的时候。现在每次前奏一响，还是会想起那条路，和路边那家总是很晚才关门的面包店。店里的灯是黄色的，隔着玻璃能看到最后几个面包，老板有时候会多给一个，说反正也卖不掉了。\n谢谢它们陪我走过那段日子。";
 
-/// How many stand out at most, and how many come at once.
+/// The maximum number of hot comments, and the page sizes.
 const HOT: u64 = 20;
 const HOT_PAGE: u64 = 8;
 const PAGE: u64 = 20;
 
-/// What was written and liked since the start.
+/// Comments written and liked since the start.
 #[derive(Default)]
 pub struct Talk {
     mine: Vec<(Thread, Comment)>,
@@ -53,10 +53,10 @@ fn seed(thread: Thread) -> u64 {
     mix(id * 8 + kind)
 }
 
-/// How many comments there are, and how many of them stand out.
+/// The number of comments, and how many of them are hot.
 pub fn count(thread: Thread) -> (u64, u64) {
     match thread {
-        // One with nothing, and one where nothing stands out.
+        // One without comments, and one without hot comments.
         Thread::Playlist(PlaylistId(4)) => (0, 0),
         Thread::Playlist(PlaylistId(3)) => (7, 0),
         Thread::Playlist(PlaylistId(2)) => (12, 3),

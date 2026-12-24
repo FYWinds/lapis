@@ -1,5 +1,5 @@
-//! What is on its way down or up: a block over the list, gone when there is
-//! nothing.
+//! Unfinished downloads or uploads, shown as a block above the list. Hidden when
+//! there are none.
 
 mod downloads;
 mod uploads;
@@ -32,19 +32,19 @@ pub use self::uploads::{UploadCarrier, uploads};
 const ROW: f32 = 54.;
 const HEAD: f32 = 40.;
 const MORE: f32 = 32.;
-/// Of those that need nobody's attention only so many show at first.
+/// Waiting and paused rows from this index on are hidden until expanded.
 const BRIEF: usize = 2;
-/// Above this only the rows on screen are drawn, and none of them moves.
+/// Above this, only visible rows are drawn, and removed rows are not animated.
 const MANY: usize = 60;
-/// How often the numbers change.
+/// How often the progress is refreshed.
 const TICK: Duration = Duration::from_millis(500);
-/// How long a row takes to fold away.
+/// How long a removed row takes to collapse.
 const GO: Duration = Duration::from_millis(240);
 const FOLD: Duration = Duration::from_millis(300);
 
 type Act = Rc<dyn Fn(&mut App)>;
 
-/// A button that helps.
+/// A button that helps with a problem.
 #[derive(Clone)]
 pub struct Fix {
     label: &'static str,
@@ -63,7 +63,7 @@ impl Fix {
 #[derive(Clone)]
 pub enum LineState {
     Running,
-    /// All of it was sent, and the service is busy with it.
+    /// All data has been sent, and the service is processing it.
     Processing,
     Waiting,
     Paused,
@@ -85,7 +85,7 @@ impl LineState {
         }
     }
 
-    /// What wants to be seen stands before the rest.
+    /// The sort key: rows that need attention come first.
     fn rank(&self) -> u8 {
         match self {
             Self::Running | Self::Processing => 0,
@@ -96,28 +96,28 @@ impl LineState {
     }
 }
 
-/// One thing on its way.
+/// One download or upload.
 #[derive(Clone)]
 pub struct Line {
     pub id: u64,
     pub title: Wording,
     pub about: Wording,
-    /// Files that are sent have none.
+    /// `None` for uploads.
     pub picture: Option<(Artwork, u64)>,
-    /// Bytes, as far as one can tell before it begins.
+    /// Size in bytes, possibly an estimate until the transfer starts.
     pub size: u64,
     pub state: LineState,
 }
 
-/// Why nothing goes on, and what helps.
+/// Why no transfer can continue, and how to fix it.
 pub struct Stuck {
     pub icon: IconName,
     pub title: SharedString,
     pub fix: Option<Fix>,
 }
 
-/// What is said about all of them. That names what they are and which way they
-/// go, so each carrier has its own. The numbers are as they are shown.
+/// The texts for the transfers. They name the items and the direction, so each
+/// carrier has its own. Counts passed as `String` are already formatted.
 pub struct Words {
     running: fn(usize) -> String,
     not_done: fn(String) -> String,
@@ -129,20 +129,20 @@ pub struct Words {
     first: fn() -> &'static str,
     dropped: fn(usize) -> String,
     cancel_all: fn() -> &'static str,
-    /// With the title of the only one.
+    /// Takes the title of a single item.
     cancelled: fn(SharedString) -> String,
     all_cancelled: fn(String) -> String,
 }
 
-/// What moves the things: the downloads, or the uploads.
+/// The source of the transfers: the downloads or the uploads.
 pub trait Carrier: 'static {
-    /// What is said about it, and the icon for going on.
+    /// The texts, and the icon of the resume button.
     fn words(&self, cx: &App) -> (&'static Words, IconName);
     fn lines(&self, cx: &App) -> Vec<Line>;
     fn stuck(&self, cx: &App) -> Option<Stuck>;
     fn progress(&self, cx: &App) -> HashMap<u64, Progress>;
 
-    /// `None` is for all of them.
+    /// `None` means all of them.
     fn pause(&self, id: Option<u64>, cx: &mut App);
     fn resume(&self, id: Option<u64>, cx: &mut App);
     fn first(&self, id: u64, cx: &mut App);
@@ -153,7 +153,7 @@ pub trait Carrier: 'static {
 
 struct Row {
     line: Line,
-    /// It is done or was cancelled, and folds away.
+    /// When the transfer finished or was canceled. The row then collapses.
     gone: Option<Instant>,
 }
 
@@ -161,12 +161,12 @@ pub struct Transfers {
     carrier: Rc<dyn Carrier>,
     rows: Vec<Row>,
     progress: HashMap<u64, Progress>,
-    /// All of them show, not only the first of those that wait.
+    /// Whether all rows are shown, including those hidden by default.
     is_open: bool,
     folded: Option<Instant>,
-    /// Asks for the numbers while something moves.
+    /// Refreshes the progress while something is running.
     ticking: Option<Task<()>>,
-    /// Where the rows begin, from the top of the window.
+    /// The top of the rows, relative to the window.
     top: Rc<Cell<Pixels>>,
 }
 
@@ -185,7 +185,6 @@ impl Transfers {
             top: Rc::default(),
         };
         this.renew(cx);
-        // What is there already does not come in.
         this
     }
 
@@ -193,14 +192,14 @@ impl Transfers {
         self.rows.is_empty()
     }
 
-    /// To be called when the carrier has something new to tell.
+    /// Reloads the rows. Must be called when the carrier's data changes.
     pub fn renew(&mut self, cx: &mut Context<Self>) {
         let lines = self.carrier.lines(cx);
         self.progress = self.carrier.progress(cx);
         let is_many = lines.len() > MANY;
         let stay: HashSet<u64> = lines.iter().map(|line| line.id).collect();
         let now = Instant::now();
-        // What goes folds away where it was: after the one before it.
+        // Removed rows collapse in place, after the row that preceded them.
         let mut going: HashMap<Option<u64>, Vec<Row>> = HashMap::new();
         let mut before = None;
         for mut row in self.rows.drain(..) {
@@ -224,8 +223,8 @@ impl Transfers {
         cx.notify();
     }
 
-    /// Looks again how far they are after a while. Called when it is drawn: a
-    /// page nobody sees does not have to know.
+    /// Schedules the next progress refresh. Called from rendering, so nothing
+    /// runs while the page is hidden.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
         let moves = |row: &Row| matches!(row.line.state, LineState::Running) && row.gone.is_none();
         if self.ticking.is_some() || !self.rows.iter().any(moves) {
@@ -234,7 +233,8 @@ impl Transfers {
         self.ticking = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TICK).await;
             let _ = this.update(cx, |this, cx| {
-                // The end of this very task.
+                // This runs inside the task itself, so detach it instead of
+                // dropping it.
                 this.ticking.take().into_iter().for_each(Task::detach);
                 this.progress = this.carrier.progress(cx);
                 cx.notify();
@@ -331,7 +331,7 @@ impl Transfers {
             )
     }
 
-    // Drawing.
+    // Rendering.
 
     fn head(&self, stuck: Option<&Stuck>, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let (words, go) = self.carrier.words(cx);
@@ -553,8 +553,8 @@ impl Transfers {
                     );
                 }
             }
-            // While all of it waits for something else, there is nothing to
-            // pause or to start.
+            // While all transfers are stuck, there is nothing to pause or
+            // start.
             _ if is_stuck => {}
             LineState::Running => acts.push(
                 icon_button("pause", IconName::Pause, common::pause(), |this, id, cx| {
@@ -690,7 +690,7 @@ impl Transfers {
             )
     }
 
-    /// The rows, and how high they are together.
+    /// Returns the rows and their total height.
     fn list(
         &mut self,
         is_stuck: bool,
@@ -771,7 +771,7 @@ impl Transfers {
     }
 }
 
-/// How long the rest will take, roughly.
+/// Estimates how long the rest will take.
 fn remaining(left: u64, speed: u64) -> String {
     let seconds = left / speed.max(1);
     match seconds {
@@ -791,7 +791,7 @@ impl Render for Transfers {
         }
         self.keep_time(cx);
         let narrow = ListHeader::is_narrow(window, cx);
-        // The last ones are on their way out, and the frame goes with them.
+        // When the last rows collapse, the block collapses with them.
         let last = self.rows.iter().all(|row| row.gone.is_some());
         let left = last
             .then(|| self.rows.iter().filter_map(|row| row.gone).max())

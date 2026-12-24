@@ -17,22 +17,22 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("ToastLayer");
 
-/// How long a toast stays, and how long one that offers something to do.
+/// How long a toast stays, and how long one with an action button stays.
 const TIMEOUT: Duration = Duration::from_millis(3200);
 const ACTION_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Toasts on screen at once; a new one beyond this pushes out the oldest.
 const LIMIT: usize = 3;
-/// How long a leaving toast stays mounted: a little longer than it fades and
-/// the others take its place.
+/// How long a leaving toast stays mounted: a little longer than it takes to fade
+/// out and for the others to move into its place.
 const LINGER: Duration = Duration::from_millis(240);
 /// Paints above dialogs (10) and below popups of gpui-base (100).
 const PRIORITY: usize = 50;
-/// Where the lowest one stands over the player bar, and how much further up
-/// while the bar for several rows is there.
+/// Distance of the lowest toast from the player bar, and the extra distance
+/// while the bar for several selected rows is shown.
 const LIFT: f32 = 20.;
 const BATCH_LIFT: f32 = 48.;
 
-/// What a toast's icon says.
+/// The kind of message, shown by the icon of a toast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ToastTone {
     #[default]
@@ -43,7 +43,7 @@ pub enum ToastTone {
 
 type ActionHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A short message that appears at the bottom of the page and leaves by
+/// A short message that appears at the bottom of the page and disappears by
 /// itself. Show it with [`toast`].
 #[derive(Clone)]
 pub struct Toast {
@@ -65,19 +65,19 @@ impl Toast {
         }
     }
 
-    /// What it is about, quieter, after the message.
+    /// Additional text after the message, in a muted color.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
     }
 
-    /// Replaces the icon the tone brings; a neutral toast has none unless set.
+    /// Replaces the icon of the tone; a neutral toast has none unless set.
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
         self
     }
 
-    /// Colours the icon; the surface stays neutral.
+    /// Colors the icon; the surface stays neutral.
     pub fn tone(mut self, tone: ToastTone) -> Self {
         self.tone = tone;
         self
@@ -110,18 +110,18 @@ impl Toast {
     }
 }
 
-/// A toast that can be changed or taken back before its time.
+/// A visible toast that can be changed or withdrawn before it times out.
 #[derive(Debug, Clone, Copy)]
 pub struct ShownToast(u64);
 
 impl ShownToast {
-    /// For when what it says turned out wrong.
+    /// Removes the toast, for a message that turned out to be wrong.
     pub fn withdraw(self, cx: &mut App) {
         update(cx, |queue, now| queue.dismiss(self.0, now));
     }
 
-    /// Says something else in its place, and has it stay from now on. `false`
-    /// if it is gone already.
+    /// Shows another message in its place and restarts the timeout. Returns
+    /// `false` if the toast is already gone.
     pub fn replace(self, toast: Toast, cx: &mut App) -> bool {
         let mut is_there = false;
         update(cx, |queue, now| {
@@ -136,7 +136,7 @@ pub fn toast(cx: &mut App, toast: Toast) {
     show_toast(cx, toast);
 }
 
-/// The same, for something that may still fail.
+/// Like [`toast`], but can be withdrawn, for something that may still fail.
 pub fn show_toast(cx: &mut App, toast: Toast) -> ShownToast {
     let stay = if toast.action.is_some() {
         ACTION_TIMEOUT
@@ -148,7 +148,7 @@ pub fn show_toast(cx: &mut App, toast: Toast) -> ShownToast {
     ShownToast(id)
 }
 
-/// Whether any message is on screen.
+/// Whether any toast is on screen.
 pub(crate) fn has_toasts(cx: &App) -> bool {
     cx.try_global::<Toasts>()
         .is_some_and(|toasts| toasts.queue.entries.iter().any(Entry::active))
@@ -157,7 +157,7 @@ pub(crate) fn has_toasts(cx: &App) -> bool {
 struct Entry<T> {
     id: u64,
     value: T,
-    /// How long it stays when nobody looks at it.
+    /// How long it stays while the pointer is not on it.
     stay: Duration,
     /// When it starts leaving. `None` while the pointer is on it.
     due: Option<Instant>,
@@ -170,7 +170,7 @@ impl<T> Entry<T> {
     }
 }
 
-/// The toasts on screen and their clocks, oldest first.
+/// The toasts on screen and their timeouts, oldest first.
 struct Queue<T> {
     entries: Vec<Entry<T>>,
     next_id: u64,
@@ -226,19 +226,19 @@ impl<T> Queue<T> {
             return false;
         };
         entry.value = value;
-        // Not while the pointer is on it.
+        // The timeout stays paused while the pointer is on the toast.
         entry.due = entry.due.map(|_| now + entry.stay);
         true
     }
 
-    /// Its time starts again when the pointer leaves.
+    /// Pauses the timeout, and restarts it when the pointer leaves.
     fn hover(&mut self, id: u64, hovered: bool, now: Instant) {
         if let Some(entry) = self.active_mut(id) {
             entry.due = (!hovered).then(|| now + entry.stay);
         }
     }
 
-    /// Sends off toasts whose time is up and forgets those done leaving.
+    /// Dismisses toasts whose time is up, and removes those done leaving.
     fn advance(&mut self, now: Instant) {
         for entry in &mut self.entries {
             if entry.active() && entry.due.is_some_and(|due| due <= now) {
@@ -262,13 +262,13 @@ impl<T> Queue<T> {
 #[derive(Default)]
 struct Toasts {
     queue: Queue<Toast>,
-    /// Bumped on every change; a timer set before the latest change does nothing.
+    /// Incremented on every change; timers set before the latest one do nothing.
     generation: u64,
 }
 
 impl Global for Toasts {}
 
-/// Changes the queue, wakes up when the next toast is due, and redraws.
+/// Changes the queue, schedules the next timeout, and redraws.
 fn update(cx: &mut App, change: impl FnOnce(&mut Queue<Toast>, Instant)) {
     change(&mut cx.default_global::<Toasts>().queue, Instant::now());
     schedule(cx);
@@ -299,7 +299,7 @@ fn key(name: &'static str, id: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), id)
 }
 
-/// Where toasts appear. Mount one in the `relative` root of the window; toasts
+/// Displays the toasts. Mount one in the `relative` root of the window; toasts
 /// stack upward from above the player bar.
 #[derive(IntoElement)]
 pub struct ToastLayer {
@@ -322,12 +322,12 @@ impl Default for ToastLayer {
     }
 }
 
-/// How far a toast is there.
+/// Animation progress of a toast.
 struct Stage {
     active: bool,
-    /// Its opacity, and how much room it has.
+    /// Its opacity, and the fraction of its height that it takes up.
     shown: f32,
-    /// How much of the way up it has come.
+    /// How far it has moved up into place, from 0 to 1.
     risen: f32,
 }
 
@@ -395,9 +395,9 @@ impl RenderOnce for ToastLayer {
     }
 }
 
-/// The room a toast takes in the stack. It grows with the toast's entrance
-/// and shrinks with its exit, so the others slide instead of jumping; the
-/// toast sits at its bottom edge.
+/// The space a toast takes up in the stack. It grows with the toast's entrance
+/// and shrinks with its exit, so the others slide instead of jumping. The toast
+/// is placed at its bottom edge.
 fn slot(
     id: u64,
     toast: Toast,
@@ -440,7 +440,7 @@ fn slot(
         .map(|icon| Icon::new(icon).size(px(16.)).color(toast.icon_color(theme)));
 
     let card = gpui_base::Toast::new(key("toast", id))
-        // Presses and hovers stay on the toast, also over a dialog's scrim.
+        // Keeps presses and hovering on the toast, also over a dialog's scrim.
         .occlude()
         .on_hover(move |hovered, _, cx| {
             let hovered = *hovered;
@@ -468,7 +468,8 @@ fn slot(
     } else {
         0.96 + 0.04 * stage.shown
     };
-    // Still, it is drawn like the rest of the window, which reads better.
+    // Without an animation, it is drawn like the rest of the window, which makes
+    // the text easier to read.
     let card = if stage.shown < 1. {
         with_effect(card, glass.effect(theme).opacity(stage.shown).scale(scale)).into_any_element()
     } else {
@@ -517,7 +518,7 @@ mod tests {
         let later = start + TIMEOUT * 2;
         queue.advance(later);
         assert_eq!(queue.entries[0].left_at, Some(later));
-        // Whoever has something to add has to say it anew.
+        // A toast that is already leaving cannot be replaced.
         assert!(!queue.replace(other, "late", later));
         queue.advance(later + LINGER);
         assert_eq!(queue.entries.len(), 1);

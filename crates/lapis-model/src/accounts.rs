@@ -4,34 +4,37 @@ use futures_core::Stream;
 
 use crate::{Account, Answer, Artwork, DeviceKind};
 
-/// Signing in and out, and where else the account is signed in.
+/// Signing in and out, and the devices the account is signed in on.
 pub trait Accounts: Send + Sync + 'static {
-    /// Who is signed in, from the saved session. `None` without one.
+    /// The signed-in account, read from the saved session. `None` without a
+    /// saved session.
     fn account(&self) -> Answer<Option<Account>>;
 
-    /// The same as the service has it now: a membership can begin and end.
+    /// Fetches the account from the service. The membership may have started or
+    /// expired since it was last read.
     fn refresh_account(&self) -> Answer<Account>;
 
-    /// A new code to show for signing in.
+    /// Requests a new QR code for signing in.
     fn login_code(&self) -> Answer<LoginCode>;
 
-    /// How signing in with this code is going. Waits as long as the service
-    /// wants between two questions, so it can be called in a loop.
+    /// Checks the progress of a sign-in with this code. Waits for the polling
+    /// interval the service asks for, so it can be called in a loop.
     fn login_step(&self, code: &LoginCode) -> Answer<LoginStep>;
 
-    /// Forgets the session here. The service is told if it can be reached, but
-    /// this does not wait for that.
+    /// Deletes the local session. Also notifies the service if it is reachable,
+    /// without waiting for the request to finish.
     fn sign_out(&self) -> Answer<()>;
 
-    /// The sessions that end without the user signing out. What nobody has heard
-    /// of yet waits for the next one to listen; for one listener at a time. Over
-    /// when the service is gone.
+    /// Yields an event whenever the session ends without the user signing out.
+    /// An event that has not been received yet is kept for the next listener.
+    /// Supports one listener at a time. The stream ends when the backend is
+    /// dropped.
     fn session_ends(&self) -> SessionEnds;
 
     fn devices(&self) -> Answer<Devices>;
 
-    /// Signs another device out. The service may want a code from a text
-    /// message first, which this client cannot give: then it fails with
+    /// Signs another device out. The service may require an SMS verification
+    /// code first, which this client does not support; the call then fails with
     /// [`Verification`](crate::ErrorKind::Verification).
     fn remove_device(&self, device: &DeviceKey) -> Answer<()>;
 }
@@ -39,55 +42,58 @@ pub trait Accounts: Send + Sync + 'static {
 /// See [`Accounts::session_ends`].
 pub type SessionEnds = Pin<Box<dyn Stream<Item = SessionEnd> + Send>>;
 
-/// One attempt at signing in with a phone.
+/// A single QR code sign-in attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginCode {
     pub key: Arc<str>,
-    /// What the QR code says.
+    /// The text encoded in the QR code.
     pub content: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginStep {
     Waiting,
-    /// Scanned; to be confirmed on the phone. Who it is, as far as it is told
-    /// before that.
+    /// The code was scanned and is waiting for confirmation on the phone. The
+    /// service already returns the name and avatar at this point.
     Scanned {
         name: Arc<str>,
         avatar: Artwork,
     },
     Done(Account),
-    /// Expired or turned down on the phone: the service does not say which.
+    /// Expired, or rejected on the phone. The service does not distinguish the
+    /// two.
     Expired,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionEnd {
     pub cause: SessionEndCause,
-    /// What the service says about it, if anything.
+    /// Text from the service explaining why the session ended, if any.
     pub title: Option<Arc<str>>,
     pub message: Option<Arc<str>>,
-    /// It also wants the queue emptied.
+    /// The service asks for the queue to be cleared as well.
     pub clear_queue: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum SessionEndCause {
-    /// The service signed this device out: there were too many, or another one
-    /// removed it.
+    /// The service signed this device out, either because the device limit was
+    /// exceeded or because another device removed it.
     Removed,
-    /// It was made on a device with another identity than this one has now.
+    /// The session was created with a different device identity than the current
+    /// one.
     OtherDevice,
-    /// The service does not accept it any longer and does not say why.
+    /// The service no longer accepts the session and gives no reason.
     #[default]
     Unknown,
 }
 
-/// Where the account is signed in.
+/// The devices the account is signed in on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Devices {
     pub list: Vec<Device>,
-    /// One more than this signs the one out that was idle the longest.
+    /// Signing in on one more device signs out the one that has been idle the
+    /// longest.
     pub limit: u32,
 }
 
@@ -98,12 +104,12 @@ pub struct Device {
     pub kind: DeviceKind,
     pub place: Option<Arc<str>>,
     pub last_active: Option<i64>,
-    /// How it signed in, as the service words it.
+    /// The sign-in method, as worded by the service.
     pub signed_in_by: Option<Arc<str>>,
-    /// This one.
+    /// Whether this is the device the client is running on.
     pub current: bool,
 }
 
-/// The service's name for a device.
+/// The service's identifier for a device.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DeviceKey(pub Arc<str>);

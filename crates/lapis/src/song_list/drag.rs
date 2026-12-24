@@ -1,4 +1,4 @@
-//! Putting rows into another order by dragging them.
+//! Reordering rows by dragging them.
 
 use std::collections::HashSet;
 
@@ -13,7 +13,7 @@ use crate::data::artwork;
 use crate::text::song_list as text;
 use crate::things::song_marks;
 
-/// How far the pointer goes before a press becomes a drag.
+/// How far the pointer has to move before a press becomes a drag.
 const START: f32 = 6.;
 
 pub(super) struct Drag {
@@ -21,13 +21,13 @@ pub(super) struct Drag {
     entry: u32,
     from: Point<Pixels>,
     at: Point<Pixels>,
-    /// What moves. Empty until the pointer has gone far enough.
+    /// The dragged rows. Empty until the pointer has moved far enough.
     rows: HashSet<u32>,
     gap: Option<usize>,
 }
 
 impl Drag {
-    /// Where the rows would land: after so many of them.
+    /// The drop position, as the number of rows above it.
     pub fn gap(&self) -> Option<usize> {
         self.gap
     }
@@ -86,7 +86,7 @@ impl SongList {
     }
 }
 
-/// Follows the pointer while a row is held, and shows what is on its way.
+/// Tracks the pointer while a row is pressed, and draws the dragged rows.
 pub(super) fn layer(
     list: &Entity<SongList>,
     window: &mut Window,
@@ -95,7 +95,7 @@ pub(super) fn layer(
     let this = list.read(cx);
     let drag = this.drag.as_ref()?;
     let (moving, resting) = (list.clone(), list.clone());
-    // The pointer may be anywhere, also outside of the window.
+    // The pointer may be anywhere, even outside the window.
     let listen = canvas(
         |_, _, _| {},
         move |_, (), window, _| {
@@ -104,7 +104,7 @@ pub(super) fn layer(
                     if event.dragging() {
                         list.dragged(event.position, cx);
                     } else {
-                        // It was let go where nobody saw it.
+                        // The button was released without a mouse-up event.
                         list.drag = None;
                         cx.notify();
                     }
@@ -125,7 +125,7 @@ pub(super) fn layer(
     let song = this.song(drag.entry, cx).cloned();
     let scroll = this.scroll.clone();
     if scroll.roll(at.y) {
-        // The rows go on under a pointer that rests.
+        // Scrolling changes the drop position even if the pointer is still.
         let list = list.clone();
         window.on_next_frame(move |_, cx| {
             list.update(cx, |list, cx| {
@@ -171,7 +171,7 @@ pub(super) fn layer(
         .shadow(theme.shadow_floating())
         .child(Cover::new(cover, px(24.)).radius(px(5.)))
         .child(div().min_w_0().truncate().child(title));
-    // Nothing under the hand reacts to it.
+    // Keeps everything below from reacting to the pointer.
     let layer = div()
         .id("dragging")
         .absolute()
@@ -180,6 +180,6 @@ pub(super) fn layer(
         .cursor_grabbing()
         .child(listen)
         .child(chip);
-    // Over the bars of the shell as well: one may drag anywhere.
+    // Above the shell's bars too, because the pointer can be anywhere.
     Some(deferred(layer).with_priority(1).into_any_element())
 }

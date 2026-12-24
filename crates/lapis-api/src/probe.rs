@@ -1,7 +1,7 @@
-//! For looking at answers nobody has described yet: asks an endpoint as it is,
-//! and draws what comes back without what it says.
+//! Tools for examining undocumented answers: calls an endpoint directly and
+//! shows the structure of the answer without its content.
 //!
-//! Only compiled with the feature `probe`.
+//! Only compiled with the `probe` feature.
 
 use std::{
     collections::HashMap,
@@ -17,8 +17,8 @@ use tokio::time::{Instant, sleep};
 use crate::{Api, client::Client, crypto, params::Params, transport::Request};
 
 impl Api {
-    /// The whole answer, whatever its code. Fails for paths that
-    /// [`is_read`] turns down, and when there is no answer to read.
+    /// Returns the whole answer, whatever its code. Fails for paths that
+    /// [`is_read`] rejects, and if there is no readable answer.
     pub fn probe(&self, path: String, params: Vec<(String, String)>) -> Answer<Value> {
         self.run(async move |client: Arc<Client>| {
             if !is_read(&path) {
@@ -38,16 +38,15 @@ impl Api {
         })
     }
 
-    /// From here on requests go out one at a time, each at least `pause` after
-    /// the answer to the one before. After an [`alarm`], or an answer with
-    /// another status than 200, nothing is sent any more until this is called
-    /// again.
+    /// From now on, sends requests one at a time, each at least `pause` after
+    /// the previous answer. After an [`alarm`] or an answer with a status other
+    /// than 200, nothing is sent until this is called again.
     pub fn careful(&self, pause: Duration) {
         lock(&self.client.transport.care.pace).alarm = None;
         *lock(&self.client.transport.care.pause) = Some(pause);
     }
 
-    /// How it went since [`careful`](Self::careful).
+    /// Statistics since the first call of [`careful`](Self::careful).
     pub fn pace(&self) -> Pace {
         lock(&self.client.transport.care.pace).clone()
     }
@@ -56,9 +55,9 @@ impl Api {
 #[derive(Clone, Default)]
 pub struct Pace {
     pub requests: usize,
-    /// Spent on nothing but keeping requests apart.
+    /// Time spent on the pauses between requests.
     pub waited: Duration,
-    /// Why nothing is sent any more.
+    /// Why no more requests are sent.
     pub alarm: Option<String>,
 }
 
@@ -66,7 +65,7 @@ pub struct Pace {
 pub(crate) struct Care {
     pause: Mutex<Option<Duration>>,
     pace: Mutex<Pace>,
-    /// Held during a request. When the one before ended.
+    /// When the previous request ended. Locked during a request.
     last: tokio::sync::Mutex<Option<Instant>>,
 }
 
@@ -76,14 +75,15 @@ pub(crate) struct Turn<'a> {
 }
 
 impl Care {
-    /// Waits until a request may go out. `None` when nobody asked for care.
+    /// Waits until a request may be sent. Returns `None` if
+    /// [`careful`](Api::careful) was not called.
     pub async fn turn(&self) -> Result<Option<Turn<'_>>> {
         let Some(pause) = *lock(&self.pause) else {
             return Ok(None);
         };
         let mut last = self.last.lock().await;
         if let Some(alarm) = &lock(&self.pace).alarm {
-            let detail = format!("nothing is sent any more after {alarm}");
+            let detail = format!("no more requests are sent after {alarm}");
             return Err(Error::new(ErrorKind::Refused, detail));
         }
         if let Some(last) = *last {
@@ -92,14 +92,14 @@ impl Care {
             lock(&self.pace).waited += wait;
         }
         lock(&self.pace).requests += 1;
-        // Should nobody wait for the end of this one.
+        // In case the request is canceled before it ends.
         *last = Some(Instant::now());
         Ok(Some(Turn { care: self, last }))
     }
 }
 
 impl Turn<'_> {
-    /// `answer` is missing when the connection broke.
+    /// `answer` is `None` if the connection broke.
     pub fn look(mut self, label: &str, answer: Option<(StatusCode, &[u8])>) {
         *self.last = Some(Instant::now());
         let alarm = answer.and_then(|(status, body)| {
@@ -120,10 +120,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Endpoints that leave everything as it is, as far as is known. An entry that
-/// ends in a slash stands for what is right below it and has a number in its
-/// name: words can be something else. What is not in here has to be looked into
-/// first: names do not always tell.
+/// Endpoints that are not known to change anything. An entry that ends in a
+/// slash matches names directly below it that contain a digit; plain words
+/// could be other endpoints. Check what an endpoint does before adding it,
+/// because names can be misleading.
 const READS: [&str; 74] = [
     "/api/album/detail/dynamic",
     "/api/album/privilege",
@@ -201,7 +201,7 @@ const READS: [&str; 74] = [
     "/api/w/v1/user/detail/",
 ];
 
-/// Whether asking this path is known to leave everything as it is.
+/// Whether requests to this path are known not to change anything.
 pub fn is_read(path: &str) -> bool {
     READS.iter().any(|read| match path.strip_prefix(read) {
         Some("") => !read.ends_with('/'),
@@ -215,11 +215,11 @@ pub fn is_read(path: &str) -> bool {
     })
 }
 
-/// The answers so far, by the name of what was asked.
+/// The answers so far, by name.
 pub type Answers = HashMap<String, Value>;
 
-/// Puts values from earlier answers in: `${lists:/playlist/0/id}` is the number
-/// of the first playlist in the answer called `lists`, found by JSON Pointer.
+/// Inserts values from earlier answers: `${lists:/playlist/0/id}` is the ID of
+/// the first playlist in the answer called `lists`, given as a JSON Pointer.
 pub fn fill(text: &str, answers: &Answers) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -268,7 +268,7 @@ fn next_reference(text: &str) -> Result<Option<Reference<'_>>, String> {
         .ok_or_else(|| format!("`${{{rest}` is not of the form ${{name:/path/to/value}}"))
 }
 
-/// The code of an answer, 200 when it has none.
+/// The code of an answer, or 200 if it has none.
 pub fn code(answer: &Value) -> i64 {
     own_code(answer).unwrap_or(200)
 }
@@ -282,9 +282,9 @@ fn own_code(value: &Value) -> Option<i64> {
     .filter(|&code| code != 0)
 }
 
-/// The code after which nothing more should be asked: the session is not
-/// accepted, or the service has become suspicious. It can be on the answer or
-/// on a single record.
+/// The code after which no more requests should be sent: the session is not
+/// accepted, or the service has become suspicious. It can be in the answer
+/// itself or in a single record.
 pub fn alarm(answer: &Value) -> Option<i64> {
     let data = answer.get("data");
     let records = data.and_then(Value::as_array).into_iter().flatten();
@@ -296,13 +296,12 @@ pub fn alarm(answer: &Value) -> Option<i64> {
         .find(|code| matches!(code, 301 | 405 | 406 | 8821 | -460 | -462))
 }
 
-/// How many records of a list are drawn. The rest is counted.
+/// How many items of a list are shown. The others are only counted.
 const DRAWN: usize = 20;
 
-/// What an answer looks like, without what it says: names of fields, types,
-/// lengths, plain numbers and flags. Text gives only its length unless it is
-/// one of a fixed set of words; numbers that name somebody or something, and
-/// points in time, are not shown either.
+/// Returns the structure of an answer without its content: field names, types,
+/// lengths, plain numbers and flags. Text is replaced by its length unless it
+/// is one of a fixed set of words. IDs and timestamps are hidden as well.
 pub fn shape(answer: &Value) -> Value {
     draw("", answer)
 }
@@ -311,7 +310,7 @@ fn draw(field: &str, value: &Value) -> Value {
     match value {
         Value::Null | Value::Bool(_) => value.clone(),
         Value::Number(number) => {
-            // Beyond these there are only identifiers.
+            // Numbers above these ranges are always IDs.
             let long = match number.as_i64() {
                 Some(1_000_000_000..2_100_000_000) => Some("time in s, or number (hidden)"),
                 Some(1_000_000_000_000..2_100_000_000_000) => Some("time in ms"),
@@ -320,7 +319,7 @@ fn draw(field: &str, value: &Value) -> Value {
                 _ => None,
             };
             if names_something(field) {
-                // Zero says that there is none.
+                // Zero means that there is none.
                 if number.as_f64() == Some(0.0) {
                     value.clone()
                 } else {
@@ -342,7 +341,7 @@ fn draw(field: &str, value: &Value) -> Value {
         Value::Object(fields) => {
             let mut drawn = Map::new();
             for (at, (name, value)) in fields.iter().enumerate() {
-                // In some objects the names are data themselves.
+                // In some objects the field names are data.
                 let shown = if is_word(name) || name.len() <= 2 {
                     name.clone()
                 } else {
@@ -384,8 +383,8 @@ fn draw_text(field: &str, text: &str) -> Value {
     format!("text ({length}{kind})").into()
 }
 
-/// Whether a text can be part of the service's own vocabulary. Digits are
-/// rare there: more of them are an identifier or a hash.
+/// Whether a text can be part of the service's own vocabulary. Such words
+/// rarely contain digits; text with more of them is an ID or a hash.
 fn is_word(text: &str) -> bool {
     let digits = text.bytes().filter(u8::is_ascii_digit).count();
     text.len() <= 40 && digits < 4 && digits < text.len() && is_identifier(text)
@@ -396,7 +395,7 @@ fn is_identifier(text: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
 }
 
-/// The words a field's name is made of, in lower case.
+/// Splits a field name into lowercase words.
 fn words(field: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     let mut was_lower = false;
@@ -444,7 +443,7 @@ fn names_something(field: &str) -> bool {
         "token",
         "username",
     ];
-    /// End like a number and are none.
+    /// These end in "id" but are not IDs.
     const OTHERS: [&str; 5] = ["android", "grid", "invalid", "paid", "valid"];
     field == "user"
         || words(field).iter().any(|word| {

@@ -1,5 +1,4 @@
-//! What pages about one thing have in common: getting it, what stands there
-//! when that fails, and the text about it.
+//! Shared parts of the pages: loading, error messages, comments and details.
 
 use std::time::{Duration, Instant};
 
@@ -20,13 +19,15 @@ use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::{login, text, words};
 
-/// How long what is in a tab takes to come up, and from how far below.
+/// Duration of the animation of new tab content, and the distance in pixels
+/// it moves up by.
 const COME: Duration = Duration::from_millis(360);
 const BELOW: f32 = 6.;
-/// Text is not wider than this.
+/// Maximum width of text.
 const TEXT: f32 = 760.;
 
-/// Asks for what a page is about. It has a look whenever something came of it.
+/// Requests the content of a page. `look` is called whenever the state of the
+/// request changes.
 pub fn ask<P: 'static, T: Clone + Send + 'static>(
     make: impl FnOnce(&mut Context<Asked<T>>) -> Asked<T>,
     look: fn(&mut P, &mut Context<P>),
@@ -40,16 +41,16 @@ pub fn ask<P: 'static, T: Clone + Send + 'static>(
     asked
 }
 
-/// Says that what is on screen could not be brought up to date. Without a
-/// network the whole window says so already.
+/// Shows a toast that the content on screen could not be refreshed. Skipped
+/// when offline, because the window already shows that.
 pub fn stale(error: &Error, cx: &mut App) {
     if error.kind != ErrorKind::Offline {
         toast(cx, words::failed(text::pages::not_renewed(), error));
     }
 }
 
-/// What a page says in place of content it could not get. `again` asks for it
-/// once more, where that may help.
+/// The message shown when content failed to load. `again` repeats the request
+/// and is only offered for errors where a retry may help.
 pub fn failure(error: &Error, again: impl Fn(&mut Window, &mut App) + 'static) -> Message {
     let (icon, title, text) = match error.kind {
         ErrorKind::Offline => return offline(again).page(),
@@ -80,12 +81,12 @@ pub fn failure(error: &Error, again: impl Fn(&mut Window, &mut App) + 'static) -
     }
 }
 
-/// What signing in is good for on most pages.
+/// The default hint for pages that require signing in.
 pub fn synced() -> &'static str {
     text::pages::account_only_hint()
 }
 
-/// What a page says that only an account has.
+/// The message on pages that require signing in.
 pub fn signed_out(text: impl Into<SharedString>) -> Message {
     let sign_in = Button::new("sign-in", text::common::sign_in())
         .icon(IconName::User)
@@ -103,8 +104,8 @@ pub fn retry(again: impl Fn(&mut Window, &mut App) + 'static) -> Button {
         .on_click(move |_, window, cx| again(window, cx))
 }
 
-/// What stands there when the content of a page could not be had. `gone` is
-/// for something the service no longer has.
+/// The message shown when the content of a page failed to load. `gone` is used
+/// if the item no longer exists on the service.
 pub fn trouble(
     error: &Error,
     gone: Message,
@@ -135,7 +136,7 @@ fn offline(again: impl Fn(&mut Window, &mut App) + 'static) -> Message {
         .action(retry(again))
 }
 
-/// Who is behind it, in the header of its page. Leads to them.
+/// Adds the owner to a page header, with a link to their page.
 pub fn owner(header: PageHeader, user: &UserRef, window: &mut Window, cx: &mut App) -> PageHeader {
     let id = user.id;
     let picture = match artwork::cover(&user.avatar, id.0, px(20.), window, cx) {
@@ -147,12 +148,12 @@ pub fn owner(header: PageHeader, user: &UserRef, window: &mut Window, cx: &mut A
     })
 }
 
-/// A row of a page that keeps to its margins, such as its tabs.
+/// A row with the page margins, such as the tabs.
 pub fn section() -> Div {
     div().px(px(metrics::GUTTER)).pb(px(8.))
 }
 
-/// Brings up what is in a tab after another one was chosen `since` then.
+/// Animates the content of a tab that was selected at `since`.
 pub fn come(body: Div, since: Option<Instant>, window: &mut Window, cx: &App) -> AnyElement {
     let come = since.map_or(1., |at| {
         motion::since(at, COME, motion::EMPHASIZED_OUT, window, cx)
@@ -166,13 +167,12 @@ pub fn come(body: Div, since: Option<Instant>, window: &mut Window, cx: &App) ->
         .into_any_element()
 }
 
-/// How wide a text is that keeps to the margins of the page, of which there is
-/// `room`.
+/// The width of text inside the page margins, for a page that is `room` wide.
 fn text_width(room: Pixels) -> Pixels {
     room.min(px(TEXT)) - px(2. * metrics::GUTTER)
 }
 
-/// What people wrote about it. They are asked for when it is first shown.
+/// The comments of a page. They are requested when they are first shown.
 pub fn comments<P: 'static>(
     kept: &mut Option<Entity<Comments>>,
     thread: Thread,
@@ -196,7 +196,7 @@ pub fn comments<P: 'static>(
         .child(comments)
 }
 
-/// A text, and what else there is to know in as many columns as fit.
+/// A text followed by a list of facts, in as many columns as fit.
 pub struct Facts {
     text: Option<SharedString>,
     tags: Vec<Chip>,
@@ -214,13 +214,13 @@ impl Facts {
         }
     }
 
-    /// What stands between the text and the rest.
+    /// Adds chips between the text and the facts.
     pub fn tags(mut self, tags: impl IntoIterator<Item = Chip>) -> Self {
         self.tags.extend(tags);
         self
     }
 
-    /// More columns, for facts that are short.
+    /// Uses more columns, for short facts.
     pub fn dense(mut self) -> Self {
         self.is_dense = true;
         self

@@ -19,15 +19,15 @@ use crate::{
 static DIALOG: ComponentMeta = component_meta!("Dialog");
 static CONFIRM_DIALOG: ComponentMeta = component_meta!("ConfirmDialog");
 
-/// What a dialog leaves of the window at least, on both sides together.
+/// Minimum margin between the dialog and the window, both sides added up.
 const AROUND: (f32, f32) = (48., 96.);
 
-/// A modal panel centred in the window over a scrim. The owner holds whether
-/// it is open and closes it from `on_close`.
+/// A modal panel centered in the window over a scrim. The owner holds the open
+/// state and closes the dialog from `on_close`.
 ///
-/// Its main button is the last one that is [`Primary`](ButtonVariant::Primary)
-/// or [`Danger`](ButtonVariant::Danger): focus starts there unless there is
-/// something to fill in, and Enter in a text field is a click on it.
+/// The main button is the last one that is [`Primary`](ButtonVariant::Primary)
+/// or [`Danger`](ButtonVariant::Danger). It gets the initial focus unless
+/// [`Self::begin_with`] is set, and pressing Enter in a text field clicks it.
 #[derive(IntoElement)]
 pub struct Dialog {
     id: ElementId,
@@ -71,33 +71,33 @@ impl Dialog {
         self
     }
 
-    /// 420 unless set, and never wider than the window.
+    /// Defaults to 420 and is limited by the window width.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
         self
     }
 
-    /// Adds a button to the footer; buttons line up on the right in the
-    /// order they are added.
+    /// Adds a button to the footer. Buttons are right-aligned in the order they
+    /// are added.
     pub fn button(mut self, button: Button) -> Self {
         self.buttons.push(button);
         self
     }
 
-    /// The field to begin with, for a dialog that is filled in.
+    /// Sets the field that gets the initial focus.
     pub fn begin_with(mut self, field: &Entity<InputState>, cx: &App) -> Self {
         self.first = Some(field.focus_handle(cx));
         self
     }
 
-    /// Whether it can be closed without one of its buttons: with the cross, by
-    /// a press on the scrim, with Esc. On by default.
+    /// Whether the dialog can be closed without using one of its buttons: with
+    /// the close button, a click on the scrim, or Esc. On by default.
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
         self
     }
 
-    /// Called when the dialog asks to close.
+    /// Called when the user dismisses the dialog.
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(handler));
         self
@@ -106,7 +106,7 @@ impl Dialog {
 
 impl ParentElement for Dialog {
     /// Children make up the body, between the description and the buttons. It
-    /// scrolls when the window is too low for all of it.
+    /// scrolls if the window is not high enough.
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.body.extend(elements);
     }
@@ -122,8 +122,8 @@ impl RenderOnce for Dialog {
         let shown = shown(&self.id, self.open, motion::grow(), window, cx);
 
         let (open, dismissible, title) = (self.open, self.dismissible, self.title.clone());
-        // Out of the flow, so an empty dialog takes no room or gap; the id
-        // keeps the ids inside apart from those of sibling dialogs.
+        // Absolute, so an empty dialog takes no space or gap in the layout. The
+        // id keeps the ids inside distinct from those of sibling dialogs.
         let mut root = div().id(self.id.clone()).absolute();
         if let Some(Shown { opacity, grown }) = shown {
             let scroll = window
@@ -140,7 +140,7 @@ impl RenderOnce for Dialog {
                 .inset_0()
                 .bg(theme.scrim)
                 .opacity(opacity)
-                // Nothing under the scrim takes the pointer, scrolling included.
+                // Blocks clicks, hover and scrolling for everything below.
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     if let Some(close) = &press_close {
@@ -221,7 +221,7 @@ impl RenderOnce for Dialog {
             });
             let panel = div()
                 .id("dialog-panel")
-                // Presses on the panel stay off the scrim.
+                // Keeps clicks on the panel from reaching the scrim.
                 .occlude()
                 .relative()
                 .w(self.width.min(viewport.width - px(AROUND.0)))
@@ -263,7 +263,7 @@ impl RenderOnce for Dialog {
                             close(window, cx);
                         }
                     })
-                    // Focused buttons keep Enter for themselves.
+                    // A focused button handles Enter itself.
                     .on_ok(move |event, window, cx| {
                         if let Some(confirm) = &confirm {
                             confirm(event, window, cx);
@@ -287,8 +287,8 @@ impl RenderOnce for Dialog {
     }
 }
 
-/// A dialog that asks whether to go ahead: a title, a description, a cancel
-/// and a confirm button. The owner holds whether it is open.
+/// A confirmation dialog with a title, a description, a cancel and a confirm
+/// button. The owner holds the open state.
 #[derive(IntoElement)]
 pub struct ConfirmDialog {
     id: ElementId,
@@ -330,19 +330,19 @@ impl ConfirmDialog {
         self
     }
 
-    /// `确定` unless set.
+    /// Defaults to `确定`.
     pub fn confirm_label(mut self, label: impl Into<SharedString>) -> Self {
         self.confirm_label = label.into();
         self
     }
 
-    /// `取消` unless set.
+    /// Defaults to `取消`.
     pub fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
         self.cancel_label = label.into();
         self
     }
 
-    /// For actions that destroy something: the confirm button turns red.
+    /// For destructive actions: makes the confirm button red.
     pub fn danger(mut self, danger: bool) -> Self {
         self.danger = danger;
         self

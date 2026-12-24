@@ -1,5 +1,4 @@
-//! A playlist: what it is, then its songs, what people wrote about it, and what
-//! else there is to know.
+//! The playlist page, with songs, comments and details.
 
 mod often;
 
@@ -46,9 +45,10 @@ use crate::{dialogs, search, text, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
-/// Adding up the lengths of more songs than this would mean asking for them.
+/// The total length is not shown for more songs than this, because all of them
+/// would have to be loaded first.
 const SUMMED: usize = 1_000;
-/// Rows drawn while nothing is known.
+/// Number of placeholder rows shown while loading.
 const PENDING: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,7 @@ enum Tab {
     Details,
 }
 
-/// Which of the liked songs have a tag, of which one can pick several.
+/// Filters the liked songs by one or more tags.
 struct TagFilter {
     picker: Entity<TagPicker>,
     groups: Entity<Asked<Vec<SongTagGroup>>>,
@@ -67,25 +67,25 @@ struct TagFilter {
 pub struct PlaylistPage {
     id: PlaylistId,
     asked: Entity<Asked<Arc<Playlist>>>,
-    /// What is shown of it.
+    /// The playlist as currently shown.
     playlist: Option<Arc<Playlist>>,
-    /// Getting the songs that are not on screen.
+    /// Loads the songs that are not on screen.
     completing: Task<()>,
     listing: Listing,
     comments: Option<Entity<Comments>>,
     often: Option<Entity<Often>>,
     filter: Option<TagFilter>,
     tab: Tab,
-    /// When another tab was chosen.
+    /// When the tab was last switched.
     turned: Option<Instant>,
-    /// Songs that were unliked here and can come back.
+    /// Songs that were unliked on this page and can be restored.
     unliked: HashMap<SongId, (Rc<Gone>, ShownToast)>,
     scroll: PageScroll,
 }
 
 impl PlaylistPage {
     pub fn new(id: PlaylistId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // The buttons say whether this playlist is the one that plays.
+        // The play buttons show whether this playlist is playing.
         let (playback, library) = {
             let services = services(cx);
             (services.playback.clone(), services.library.clone())
@@ -93,7 +93,7 @@ impl PlaylistPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.subscribe(&library, Self::library_changed).detach();
-        // Whether it is subscribed to.
+        // The subscribe button shows whether the playlist is in the library.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         let scroll = PageScroll::new();
         Self {
@@ -143,7 +143,7 @@ impl PlaylistPage {
         }
     }
 
-    // Getting it.
+    // Loading.
 
     fn ask_again(&mut self, cx: &mut Context<Self>) {
         self.asked.update(cx, |asked, cx| asked.again(cx));
@@ -154,7 +154,7 @@ impl PlaylistPage {
         self.playlist = self.asked.read(cx).value().cloned();
         match self.playlist.clone() {
             Some(playlist) => self.show(&playlist, before.as_ref(), cx),
-            // It is gone.
+            // The playlist is no longer available.
             None => self.listing.clear(),
         }
         cx.notify();
@@ -182,7 +182,7 @@ impl PlaylistPage {
         }
     }
 
-    /// What can be done with the songs depends on whose playlist it is.
+    /// The available song actions depend on who owns the playlist.
     fn spec(playlist: &Playlist, cx: &mut Context<Self>) -> ListSpec {
         let mut spec = ListSpec::new(playback::source(&playlist.summary));
         let page = cx.entity().downgrade();
@@ -216,7 +216,7 @@ impl PlaylistPage {
         spec
     }
 
-    // Changing its songs.
+    // Editing the songs.
 
     fn remove(&mut self, list: WeakEntity<SongList>, gone: Rc<Gone>, cx: &mut Context<Self>) {
         let id = self.id;
@@ -233,7 +233,7 @@ impl PlaylistPage {
             cx,
             said.action(text::common::undo(), move |_, cx| {
                 let _ = back.update(cx, |list, cx| list.put_back(&restored, cx));
-                // The page may be gone, or show it anew.
+                // The page may have been closed, or reopened with a new list.
                 let order = (back.read_with(cx, |list, _| list.ids()))
                     .unwrap_or_else(|_| restored.all.clone());
                 let change = SongsChange::Restore {
@@ -290,7 +290,7 @@ impl PlaylistPage {
             said.action(text::common::undo(), move |_, cx| {
                 let library = services(cx).library.clone();
                 library.update(cx, |library, cx| {
-                    // Each goes to the top, so the first one is liked last.
+                    // Each song is added at the top, so like the first one last.
                     for &song in back.songs.iter().rev() {
                         library.set_liked(song, true, cx);
                     }
@@ -371,7 +371,7 @@ impl PlaylistPage {
         }
     }
 
-    // What the header offers.
+    // Header actions.
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
@@ -457,9 +457,9 @@ impl PlaylistPage {
         )
     }
 
-    // Drawing.
+    // Rendering.
 
-    /// The length of all songs together, once all are known.
+    /// Total length of the songs, once all of them are loaded.
     fn length(&self, cx: &App) -> Option<Duration> {
         let songs = self.listing.songs()?.read(cx);
         let known = songs.known();
@@ -491,7 +491,8 @@ impl PlaylistPage {
         if let Some(owner) = &summary.owner {
             header = common::owner(header, owner, window, cx);
         }
-        // It was made together with the account, which says nothing.
+        // The liked songs playlist was created with the account, so its date
+        // is not useful.
         if summary.kind != PlaylistKind::Liked {
             let day = Calendar::now().date(playlist.created_at);
             header = header.made(text::playlist::created_on(day));
@@ -556,7 +557,7 @@ impl PlaylistPage {
             (Tab::Comments, text::common::comments()),
             (Tab::Details, text::common::details()),
         ];
-        // Nobody else sees the liked songs here, so there is nothing to read.
+        // Other users cannot see the liked songs here, so there are no comments.
         let has_comments = kind != PlaylistKind::Liked;
         (tabs.into_iter()).filter(move |(tab, _)| has_comments || *tab != Tab::Comments)
     }
@@ -571,7 +572,7 @@ impl PlaylistPage {
                 let this = cx.entity();
                 move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
-        // Once they are there they know better.
+        // Once loaded, the comments have the more accurate count.
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .unwrap_or(playlist.comment_count);
@@ -604,7 +605,7 @@ impl PlaylistPage {
             .children(self.listing.find_field())
     }
 
-    /// What one can pick tags with. They are asked for when it is first opened.
+    /// Returns the tag picker. The tags are loaded when it is first opened.
     fn tag_filter(&mut self, cx: &mut Context<Self>) -> Entity<TagPicker> {
         if let Some(filter) = &self.filter {
             return filter.picker.clone();
@@ -651,13 +652,13 @@ impl PlaylistPage {
         let names = names.collect();
         let picker = filter.picker.clone();
         picker.update(cx, |it, cx| it.set_groups(names, cx));
-        // One can have picked some of those from last time.
+        // Tags from the cached groups may already be selected.
         if !picker.read(cx).picked().is_empty() {
             self.tags_changed(cx);
         }
     }
 
-    /// In one group any of the tags will do, of several groups each has to.
+    /// A song needs at least one selected tag from every group that has any.
     fn tags_changed(&mut self, cx: &mut Context<Self>) {
         let (Some(filter), Some(songs)) = (&self.filter, self.listing.songs()) else {
             return;
@@ -675,7 +676,7 @@ impl PlaylistPage {
         cx.notify();
     }
 
-    /// The tags that are picked, over the list.
+    /// The selected tags, shown above the list.
     fn picked_tags(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let picker = &self.filter.as_ref()?.picker;
         let picked = picker.read(cx).picked().to_vec();
@@ -737,7 +738,7 @@ impl PlaylistPage {
         }
     }
 
-    /// What stands there when it could not be had.
+    /// The message shown when the playlist could not be loaded.
     fn failure(&self, error: &lapis_model::Error, cx: &mut Context<Self>) -> Message {
         let this = cx.entity().downgrade();
         let retry = move |_: &mut Window, cx: &mut App| {
@@ -814,7 +815,7 @@ impl PlaylistPage {
         facts.draw(window, cx)
     }
 
-    /// What is in the chosen tab.
+    /// The content of the selected tab.
     fn body(
         &mut self,
         playlist: &Playlist,
@@ -839,7 +840,7 @@ impl PlaylistPage {
     }
 }
 
-/// What the only song that went is called, if that is known.
+/// The title of the removed song, if it is the only one and its title is known.
 fn only(gone: &Gone) -> Option<&SharedString> {
     gone.title.as_ref().filter(|_| gone.songs.len() == 1)
 }

@@ -1,4 +1,4 @@
-//! What plays, for the interface.
+//! The playback state, as the interface sees it.
 
 use std::{sync::Arc, time::Duration, time::Instant};
 
@@ -22,7 +22,7 @@ use crate::shell::{navigator, route::Route};
 use crate::text::{common, playing as text};
 use crate::words;
 
-/// The ones that need less of a membership first.
+/// Sorted by the membership they require, lowest first.
 pub const QUALITIES: [Quality; 10] = [
     Quality::Standard,
     Quality::Higher,
@@ -35,13 +35,13 @@ pub const QUALITIES: [Quality; 10] = [
     Quality::Sky,
     Quality::Vivid,
 ];
-/// How often it is written down how far a song has come, in seconds.
+/// How often the playback position is saved, in seconds.
 const KEEP_EVERY: u32 = 5;
-/// Whoever goes through the modes does not want the one in passing that asks the
-/// service for songs.
+/// The delay before heartbeat mode starts when the user cycles through the
+/// modes, so that passing over it does not request songs from the service.
 const HEART_WAITS: Duration = Duration::from_millis(600);
 
-/// What is known about a track.
+/// The details of a track.
 enum Details {
     None,
     Song(Arc<Song>),
@@ -49,7 +49,7 @@ enum Details {
         episode: Arc<Episode>,
         chapters: Chapters,
     },
-    /// It is an episode, and could not be loaded.
+    /// The track is an episode whose details could not be loaded.
     Lost,
 }
 
@@ -59,39 +59,38 @@ impl From<Option<Arc<Song>>> for Details {
     }
 }
 
-/// Another song, the same one from elsewhere, or it plays instead of being
-/// paused; or roaming got somewhere. What rests on it need not follow every
-/// second that passes.
+/// Emitted when the track, its details, its source or the roaming state
+/// changes, and when playback starts or stops. Views that do not show the
+/// position can use this instead of the notification every second.
 pub struct Turned;
 
-/// Follows the player: it notifies when anything about it changes, and once a
-/// second while something plays. What the player is to do goes to the player
-/// itself, or through [`play`](Self::play) for a list.
+/// Follows the player. Notifies when anything about it changes, and once a
+/// second during playback. To control playback, call the player directly, or
+/// [`play_list`](Self::play_list) for a list.
 pub struct Playback {
     snapshot: Snapshot,
-    /// Those of the track before, if it was of the same kind, until there are
-    /// any of the current one.
+    /// Keeps the details of the previous track, if it was of the same kind,
+    /// until those of the current one are known.
     details: Details,
-    /// Another track is there that has not begun to play yet.
+    /// The track has changed, and the new one has not started to play yet.
     is_new: bool,
-    /// Where the current episode was last seen, and from where it went on.
+    /// The last known position in the current episode, and where it resumed.
     spot: Option<EpisodeSpot>,
     resumed: Option<Duration>,
-    /// The message about that.
+    /// The toast about resuming.
     said: Option<ShownToast>,
-    /// The user has said where this one is to begin.
+    /// The track whose start position the user chose.
     placed: Option<Track>,
-    /// The mode the user chose, until the player has it.
+    /// The mode the user chose, until the player has switched to it.
     chosen: Option<PlayMode>,
     looking: Task<()>,
     ticking: Task<()>,
     choosing: Task<()>,
-    /// It only looks as if something played, from the beginning again whenever
-    /// it is over.
+    /// Set if playback is only simulated. The song then repeats forever.
     pretends: Option<Pretended>,
 }
 
-/// Since when a song that nobody plays would have played.
+/// The start time and length of a simulated song.
 #[derive(Clone, Copy)]
 struct Pretended {
     since: Instant,
@@ -100,7 +99,7 @@ struct Pretended {
 
 impl EventEmitter<Turned> for Playback {}
 
-/// Where a playlist is played from.
+/// The queue source for a playlist.
 pub fn source(playlist: &PlaylistSummary) -> Source {
     Source {
         origin: Origin::Playlist(playlist.id),
@@ -112,12 +111,12 @@ pub fn source(playlist: &PlaylistSummary) -> Source {
     }
 }
 
-/// Whether it is on its way through a song, or about to be.
+/// Whether a track is playing or loading.
 fn is_moving(state: &PlayState) -> bool {
     matches!(state, PlayState::Playing | PlayState::Loading)
 }
 
-/// Roaming came to the last song there was, and to no other.
+/// The message for when roaming has no next song because it failed to load.
 fn no_next(error: &Error, again: fn(&Player)) -> Toast {
     words::failed(text::next_not_loaded(), error).action(common::retry(), move |_, cx| {
         again(services(cx).engine.player())
@@ -142,7 +141,8 @@ fn setback(setback: &Setback) -> Toast {
         .tone(ToastTone::Error)
 }
 
-/// Whether the timer has stopped it, and not the user the timer.
+/// Whether the timer stopped playback, as opposed to the user canceling the
+/// timer.
 fn is_time_up(before: &Snapshot, now: &Snapshot) -> bool {
     match before.timer {
         Some(_) if now.timer.is_some() => false,
@@ -152,7 +152,7 @@ fn is_time_up(before: &Snapshot, now: &Snapshot) -> bool {
     }
 }
 
-/// Why songs cannot be recommended from the ones the user likes.
+/// Why heartbeat mode is not available, if it is not.
 pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
     let services = services(cx);
     let library = services.library.read(cx);
@@ -172,8 +172,8 @@ impl Playback {
         Self::with(engine.player().snapshot())
     }
 
-    /// Looks as if a song played that is `at` this place now, without a player.
-    /// Whoever wants to see it move has to draw it again.
+    /// Simulates playback of a song, currently at `at`, without a player. Does
+    /// not notify as the position moves, so the caller has to redraw.
     pub fn pretend(queue: Queue, song: Arc<Song>, at: Duration) -> Self {
         let now = Instant::now();
         let snapshot = Snapshot {
@@ -214,7 +214,7 @@ impl Playback {
         }
     }
 
-    /// Begins with what the player has been given, once the services are there.
+    /// Loads the player's current state. Call this once the services exist.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.look_up(cx);
         let songs = services(cx).songs.clone();
@@ -230,7 +230,7 @@ impl Playback {
         self.follow(cx);
     }
 
-    /// Looks at the player again. To be called when that tells of a change.
+    /// Updates from the player. Call this when the player reports a change.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let now = services(cx).engine.player().snapshot();
         if now == self.snapshot {
@@ -303,7 +303,7 @@ impl Playback {
             && turned
             && let Some(track @ Track::Episode(_)) = self.track()
         {
-            // Should it be repeated, that is from its beginning.
+            // If the episode is repeated, it starts from the beginning.
             services(cx).engine.player().set_start(track, None);
         }
         if moves && std::mem::take(&mut self.is_new) {
@@ -315,10 +315,10 @@ impl Playback {
         cx.notify();
     }
 
-    /// Another track begins to play. An episode says so if that is not at its
-    /// beginning.
+    /// Called when a new track starts to play. Shows a message if an episode
+    /// resumes from a later position.
     fn begin(&mut self, cx: &mut Context<Self>) {
-        // It may be left again before the first second is over.
+        // The track can change again before the first second is over.
         self.see_spot(cx);
         let placed = self.placed.take();
         self.resumed = None;
@@ -330,7 +330,7 @@ impl Playback {
             return;
         }
         self.resumed = Some(at);
-        // Its page shows where it is.
+        // The page of the episode already shows the position.
         if placed == Some(track) || navigator::is_at(Route::Episode(id), cx) {
             return;
         }
@@ -349,22 +349,23 @@ impl Playback {
         ));
     }
 
-    /// The next track to begin is one the user has chosen a place in.
+    /// Marks the next track as one whose start position the user chose.
     pub fn place(&mut self, track: Track) {
         self.placed = Some(track);
     }
 
-    /// Remembers where the current episode is, for when it is no longer that.
+    /// Remembers the position in the current episode, for when the track
+    /// changes.
     fn see_spot(&mut self, cx: &App) {
         let spot = services(cx).engine.episode_spot();
-        // The player may be further than what was heard of it.
+        // The player may already be at a later track than this snapshot.
         let is_ours = |spot: &EpisodeSpot| self.track() == Some(Track::Episode(spot.episode));
         if let Some(spot) = spot.filter(is_ours) {
             self.spot = Some(spot);
         }
     }
 
-    /// Notifies whenever another second of the track begins.
+    /// Notifies at every full second of the track.
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.ticking = if self.snapshot.state == PlayState::Playing {
             cx.spawn(async move |this, cx| {
@@ -392,7 +393,7 @@ impl Playback {
         };
     }
 
-    /// Finds out what the current track is called.
+    /// Loads the details of the current track.
     pub fn look_up(&mut self, cx: &mut Context<Self>) {
         self.looking = Task::ready(());
         let track = self.track();
@@ -459,7 +460,7 @@ impl Playback {
         let everything = services(cx);
         let engine = &everything.engine;
         if let Some(song) = everything.songs.read(cx).song(id).cloned() {
-            // For the next start, which may be without the network.
+            // For the next start, which may be offline.
             drop(engine.profile().cache_songs(vec![(*song).clone()]));
             self.details = Details::Song(song);
             return;
@@ -483,8 +484,8 @@ impl Playback {
                     kept.map(|song| song.value)
                 }
             };
-            // What is known here says nothing about whether it still plays, so
-            // the service is asked in any case.
+            // Local details do not tell whether the song is still playable, so
+            // the service is always asked.
             let _ = this.update(cx, |this, cx| {
                 this.details = known.map(Arc::new).into();
                 cx.emit(Turned);
@@ -492,11 +493,11 @@ impl Playback {
             });
             let song = songs.update(cx, |songs, cx| songs.load(id, cx)).await;
             let Some(song) = song else {
-                // The songs tell when they know it after all.
+                // `songs` notifies if the song can be loaded later.
                 songs.update(cx, |songs, cx| songs.want(std::iter::once(id), cx));
                 return;
             };
-            // It is taken over from there like all others.
+            // The observer in `start` updates the details.
             cx.update(|cx| {
                 let profile = services(cx).engine.profile();
                 drop(profile.cache_songs(vec![(*song).clone()]));
@@ -513,9 +514,9 @@ impl Playback {
         };
     }
 
-    /// The parts of the current episode.
+    /// The chapters of the current episode.
     pub fn chapters(&self) -> Option<&Chapters> {
-        // While the next one is on its way the old one is still there.
+        // The previous episode is kept until the details of the next one load.
         match &self.details {
             Details::Episode { episode, chapters }
                 if self.track() == Some(Track::Episode(episode.id)) =>
@@ -526,12 +527,13 @@ impl Playback {
         }
     }
 
-    /// The current episode could not be loaded.
+    /// Whether the details of the current episode could not be loaded.
     pub fn has_lost_episode(&self) -> bool {
         matches!(self.details, Details::Lost)
     }
 
-    /// The current song, also of one from this machine.
+    /// The current song, including local files. May still be the previous song
+    /// while the details load.
     pub fn song(&self) -> Option<&Arc<Song>> {
         match &self.details {
             Details::Song(song) => Some(song),
@@ -539,7 +541,7 @@ impl Playback {
         }
     }
 
-    /// The same, but not while the details are still those of the song before.
+    /// Like [`song`](Self::song), but never the previous song.
     pub fn own_song(&self) -> Option<&Arc<Song>> {
         self.song().filter(|song| match self.track() {
             Some(Track::Song(id)) => song.id == id,
@@ -547,7 +549,7 @@ impl Playback {
         })
     }
 
-    /// The current episode of a podcast.
+    /// The current podcast episode.
     pub fn episode(&self) -> Option<&Arc<Episode>> {
         match &self.details {
             Details::Episode { episode, .. } => Some(episode),
@@ -559,17 +561,17 @@ impl Playback {
         self.snapshot.queue.current().map(|entry| entry.track)
     }
 
-    /// Whether an episode of a podcast plays, also before its details are there.
+    /// Whether the current track is an episode, even before its details load.
     pub fn is_episode(&self) -> bool {
         matches!(self.track(), Some(Track::Episode(_)))
     }
 
-    /// What the button for the modes shows: also one that is still to come.
+    /// The mode shown on the mode button, which may not have started yet.
     pub fn mode(&self) -> PlayMode {
         self.chosen.unwrap_or_else(|| self.snapshot.queue.mode())
     }
 
-    /// The one after the current mode, without one that cannot be used now.
+    /// The mode after the current one, skipping heartbeat if it is unavailable.
     pub fn next_mode(&self, cx: &gpui::App) -> PlayMode {
         let mode = self.mode();
         let modes = PlayMode::ALL;
@@ -582,13 +584,13 @@ impl Playback {
         }
     }
 
-    /// Goes on in this mode.
+    /// Switches to this mode.
     pub fn choose_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
         self.choose_mode_after(Duration::ZERO, mode, cx);
     }
 
-    /// Goes on in the one after the current mode. The one with recommendations
-    /// waits a moment for the user to go past it.
+    /// Switches to the next mode. Heartbeat mode only starts after a short delay,
+    /// so that the user can skip past it.
     pub fn turn_mode(&mut self, cx: &mut Context<Self>) -> PlayMode {
         let next = self.next_mode(cx);
         self.choose_mode_after(HEART_WAITS, next, cx);
@@ -624,7 +626,7 @@ impl Playback {
         });
     }
 
-    /// The song that plays, or is to play.
+    /// The current song, whether or not it is playing.
     pub fn current(&self) -> Option<SongId> {
         match self.snapshot.queue.current()?.track {
             Track::Song(id) => Some(id),
@@ -636,24 +638,24 @@ impl Playback {
         &self.snapshot
     }
 
-    /// Whether it is on its way through a song, or about to be.
+    /// Whether a track is playing or loading.
     pub fn is_playing(&self) -> bool {
         is_moving(&self.snapshot.state)
     }
 
-    /// Whether this is what plays, and `true` while it is not paused.
+    /// `None` if this is not the current track, otherwise whether it is playing.
     pub fn plays(&self, track: Track) -> Option<bool> {
         (self.track() == Some(track)).then(|| self.is_playing())
     }
 
-    /// The same for anything that comes from there.
+    /// Like [`plays`](Self::plays), for anything started from `origin`.
     pub fn plays_from(&self, origin: Origin) -> Option<bool> {
         let source = self.snapshot.queue.source()?;
         (source.origin == origin).then(|| self.is_playing())
     }
 
-    /// The same for a list. What was searched for, for example, is only
-    /// told apart by its name.
+    /// Like [`plays`](Self::plays), for a list. Some lists, such as search
+    /// results, can only be told apart by name.
     pub fn plays_list(&self, list: &Source) -> Option<bool> {
         let is_told_apart = matches!(list.origin, Origin::Search | Origin::Other);
         let source = self.snapshot.queue.source()?;
@@ -661,7 +663,7 @@ impl Playback {
             .filter(|_| !is_told_apart || source.name == list.name)
     }
 
-    /// At this moment.
+    /// The exact current position.
     pub fn position(&self, cx: &gpui::App) -> Position {
         let Some(Pretended { since, length }) = self.pretends else {
             return services(cx).engine.player().position();
@@ -674,13 +676,13 @@ impl Playback {
         }
     }
 
-    /// How long the song or the episode is.
+    /// The length of the current track.
     pub fn length(&self, cx: &gpui::App) -> Option<Duration> {
         let length = self.position(cx).length;
         length.or_else(|| crate::playing::now::Now::get(cx).map(|now| now.length))
     }
 
-    /// Pauses, or goes on. After a failure the song is tried again.
+    /// Pauses or resumes. After a failure, tries the track again.
     pub fn toggle(&self, cx: &gpui::App) {
         let player = services(cx).engine.player();
         if self.is_playing() {
@@ -690,8 +692,8 @@ impl Playback {
         }
     }
 
-    /// Plays a list from one of its tracks on, or as a whole. Says why if that
-    /// cannot be.
+    /// Plays a list, starting from the track at `start` if given. Shows a
+    /// message if that is not possible.
     pub fn play_list(
         &self,
         list: Vec<Candidate>,
@@ -701,7 +703,7 @@ impl Playback {
     ) {
         if let Err(why) = services(cx).engine.player().play(list, start, source) {
             let words = match (why, start) {
-                // What is wrong with the first says little about the rest.
+                // The reason for the first track says little about the others.
                 (Refused::Blocked(_), None) => text::nothing_playable(),
                 _ => words::refused(why),
             };
@@ -745,13 +747,13 @@ mod tests {
         let (left, other) = (10_126, 10_127);
         let place = Duration::from_secs(90);
 
-        // It is only passed on the way to another one.
+        // Leaving the episode right away keeps its position.
         let track = Track::Episode(EpisodeId(left));
         cx.read(|cx| services(cx).engine.player().set_start(track, Some(place)));
         play(left, cx);
         assert!(cx.read(at) >= place);
         play(other, cx);
-        // It is taken back to its beginning, and left before anything was heard.
+        // So does seeking to the start and leaving before anything was heard.
         play(left, cx);
         assert!(cx.read(at) >= place);
         until(cx, "a sound", |cx| playback.read(cx).resumed.is_some());
@@ -765,7 +767,7 @@ mod tests {
         assert!(cx.read(at) >= place);
         play(other, cx);
 
-        // It is moved while it does not play.
+        // Seeking while paused is remembered too.
         until(cx, "a sound", |cx| {
             playback.read(cx).is_playing() && playback.read(cx).position(cx).length.is_some()
         });

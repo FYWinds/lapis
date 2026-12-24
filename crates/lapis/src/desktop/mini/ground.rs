@@ -1,5 +1,5 @@
-//! What the card of the mini player is made of: the cover of what plays,
-//! blurred. A window of its own cannot see what is behind it.
+//! The background of the mini player card: a blurred copy of the current cover.
+//! A separate window has no access to what is behind it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,13 +12,13 @@ use crate::data::baking::{Baked, Bakery, bgra, finished, tune};
 use crate::playing::now::Now;
 use crate::services::services;
 
-/// How long one takes to turn into the next.
+/// How long one background takes to fade into the next.
 pub const TURN: Duration = Duration::from_millis(700);
-/// The side of the copy that is blurred, and of the pictures made of it.
+/// Side length of the copy that is blurred, and of the resulting images.
 const SMALL: u32 = 64;
 const SIDE: u32 = 256;
 
-/// A blur of the whole cover, by the share of it that is seen.
+/// The whole cover is blurred, then cropped to the `shown` fraction of its side.
 struct Blur {
     /// In pixels of the small copy.
     sigma: f32,
@@ -26,20 +26,20 @@ struct Blur {
     shown: f32,
 }
 
-/// Behind everything.
+/// Behind the whole card.
 const GROUND: Blur = Blur {
     sigma: 3.6,
     saturation: 1.5,
     shown: 0.735,
 };
-/// Below the words on the cover.
+/// Behind the text on the cover.
 const FOG: Blur = Blur {
     sigma: 2.6,
     saturation: 1.3,
     shown: 0.862,
 };
 
-/// Made of one cover.
+/// The background images made from one cover.
 pub struct Paper {
     pub ground: Arc<RenderImage>,
     pub fog: Arc<RenderImage>,
@@ -99,10 +99,10 @@ impl Ground {
         self.now().map_or(Palette::NEUTRAL, |it| it.palette)
     }
 
-    /// Call when something else may be playing.
+    /// Call when the current track may have changed.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let now = Now::get(cx);
-        // Its details are on their way.
+        // The details of the track are still loading.
         if now.is_none() && services(cx).playback.read(cx).track().is_some() {
             return;
         }

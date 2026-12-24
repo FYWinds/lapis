@@ -1,5 +1,5 @@
-//! Finds a colour: a bar with all hues, an area with the shades of one, and a
-//! field to type it into.
+//! Color picker with a hue bar, an area for saturation and value, and a text
+//! field.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,17 +17,17 @@ use lapis_ui::{ActiveTheme, InputState, TextField, focus, focus_ring};
 
 use crate::text::settings_look as text;
 
-/// After this long without a change it is the one that was looked for.
+/// A color counts as chosen after this long without a change.
 const SETTLES: Duration = Duration::from_millis(500);
 const AREA: f32 = 148.;
 const BAR: f32 = 14.;
 const THUMB: f32 = 16.;
 
-/// A colour by what one looks for. Unlike the colour alone it still has a hue
-/// where that cannot be seen, in black or grey.
+/// A color as hue, saturation and value. Unlike [`Color`] it keeps its hue
+/// for black and gray, where the hue is not visible.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Shade {
-    /// All parts go from 0 to 1. The hue is red at both ends.
+    /// All components range from 0 to 1. The hue is red at both ends.
     hue: f32,
     saturation: f32,
     value: f32,
@@ -45,7 +45,8 @@ impl Shade {
         Color(part(5.) << 16 | part(3.) << 8 | part(1.))
     }
 
-    /// The same colour as `color`, and what it does not say as it was.
+    /// Converts `color`, keeping the current hue and saturation where `color`
+    /// does not define them.
     fn at(self, color: Color) -> Self {
         let [_, r, g, b] = color.0.to_be_bytes().map(|part| f32::from(part) / 255.);
         let value = r.max(g).max(b);
@@ -75,7 +76,7 @@ impl Shade {
         }
     }
 
-    /// The hue at its fullest.
+    /// The hue at full saturation and value.
     fn pure(self) -> Hsla {
         let pure = Self {
             saturation: 1.,
@@ -86,7 +87,7 @@ impl Shade {
     }
 }
 
-/// What the pointer can take hold of.
+/// The parts that can be dragged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
     Area,
@@ -94,18 +95,19 @@ enum Part {
 }
 
 pub enum ColorEvent {
-    /// The user is still looking.
+    /// The user is still trying out colors.
     Tried(Color),
-    /// They have let go, or go no further.
+    /// The user released the pointer or stopped changing the color.
     Chosen(Color),
 }
 
 pub struct ColorPicker {
     shade: Shade,
-    /// The last one that was told, or came from outside.
+    /// The last color emitted as chosen, or set from outside.
     chosen: Color,
     field: Entity<InputState>,
-    /// What is in the field is no colour, and will not become one.
+    /// The text in the field is not a color, and typing more will not make it
+    /// one.
     is_bad: bool,
     held: Option<Part>,
     area: Handle,
@@ -113,7 +115,7 @@ pub struct ColorPicker {
     settling: Task<()>,
 }
 
-/// Where a part is, and its focus.
+/// The focus handle and bounds of a part.
 struct Handle {
     focus: FocusHandle,
     place: Rc<Cell<Bounds<Pixels>>>,
@@ -121,7 +123,7 @@ struct Handle {
 
 impl EventEmitter<ColorEvent> for ColorPicker {}
 
-/// The `#` need not be typed.
+/// The `#` is optional.
 fn typed(text: &str) -> Option<Color> {
     format!("#{}", digits(text)).parse().ok()
 }
@@ -169,7 +171,7 @@ impl ColorPicker {
         }
     }
 
-    /// Goes to a colour that was chosen somewhere else.
+    /// Shows a color that was chosen somewhere else.
     pub fn show(&mut self, color: Color, window: &mut Window, cx: &mut Context<Self>) {
         if color == self.chosen {
             return;
@@ -224,9 +226,9 @@ impl ColorPicker {
         }
     }
 
-    /// Nothing more will be typed.
+    /// Called when the user has finished typing.
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The pointer has taken over, and says itself when it is done.
+        // While a part is being dragged, `let_go` settles the color.
         if self.held.is_some() {
             return;
         }
@@ -254,7 +256,7 @@ impl ColorPicker {
         cx: &mut Context<Self>,
     ) {
         self.handle(part).focus.focus(window, cx);
-        // Nothing around it takes the focus away again.
+        // Keeps surrounding elements from taking the focus away again.
         window.prevent_default();
         cx.stop_propagation();
         self.held = Some(part);
@@ -331,7 +333,7 @@ impl ColorPicker {
         self.go(shade, window, cx);
     }
 
-    /// Follows the pointer once it has hold of something, wherever it goes.
+    /// Tracks the pointer during a drag, even outside of the control.
     fn following(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (this, is_held) = (cx.weak_entity(), self.held.is_some());
         canvas(
@@ -344,7 +346,7 @@ impl ColorPicker {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = moving.update(cx, |this, cx| {
-                            // Without the button it was let go outside of the
+                            // If the button is up, it was released outside of the
                             // window.
                             if event.pressed_button == Some(MouseButton::Left) {
                                 this.pull(event.position, window, cx);
@@ -365,7 +367,7 @@ impl ColorPicker {
         .size_0()
     }
 
-    /// What both parts have in common.
+    /// Builds a part: the control itself and the overlay with its thumb.
     fn part(
         &self,
         part: Part,
@@ -434,7 +436,7 @@ impl ColorPicker {
     }
 }
 
-/// From the left to the right, or from the top to the bottom.
+/// Left to right at 90°, top to bottom at 180°.
 fn fading(angle: f32, from: Hsla, to: Hsla) -> gpui::Background {
     linear_gradient(
         angle,

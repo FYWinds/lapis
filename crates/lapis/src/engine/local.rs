@@ -1,5 +1,5 @@
-//! The files on this machine, for the player and for whoever wants to know
-//! whether there is one.
+//! Local files of songs and episodes, for the player and for checking whether a
+//! track has one.
 
 use std::{io, path::Path, sync::Arc};
 
@@ -17,14 +17,14 @@ pub struct Files {
     pub meter: Arc<Meter>,
 }
 
-/// The file of a song or an episode of the service.
+/// The local file of a song or an episode from the service.
 pub enum OwnFile {
     Download(Arc<Downloaded>),
-    /// In another folder of the user's.
+    /// In another of the user's folders.
     Library(Arc<LocalSong>),
 }
 
-/// What the gain is meant to bring a song to, in LUFS.
+/// The loudness that the gain brings a song to, in LUFS.
 const REFERENCE: f32 = -18.0;
 
 impl OwnFile {
@@ -37,7 +37,7 @@ impl OwnFile {
 }
 
 impl Files {
-    /// Downloads go first. Can be asked for every row of a long list.
+    /// Prefers downloads. Cheap enough to call for every row of a long list.
     pub fn of(&self, track: Track) -> Option<OwnFile> {
         if let Some(file) = self.downloads.state().file_of(track) {
             return Some(OwnFile::Download(file.clone()));
@@ -87,14 +87,15 @@ impl Files {
             measuring: None,
             song: None,
         };
-        // The service knows as well, and at once.
+        // The service has already provided the gain, so there is no need to
+        // measure.
         if file.gain.is_some() {
             return Ok(file);
         }
         Ok(self.measured(&download.path, file))
     }
 
-    /// Puts in how loud a file is. What was measured is right, whatever the file
+    /// Fills in the loudness of a file. A measured value overrides what the file
     /// says about itself.
     pub fn measured(&self, path: &Path, file: LocalFile) -> LocalFile {
         match self.meter.loudness(path) {
@@ -125,7 +126,7 @@ impl LocalFiles for Files {
         match self.of(track) {
             Some(OwnFile::Download(file)) => self.open_download(&file),
             Some(OwnFile::Library(song)) => self.open_song(song.id),
-            None => Err(Error::new(ErrorKind::NotFound, "there is no file of it")),
+            None => Err(Error::new(ErrorKind::NotFound, "no local file")),
         }
     }
 
@@ -155,18 +156,17 @@ impl LocalFiles for Files {
 }
 
 impl Engine {
-    /// Has the files measured that nobody has measured yet. To be called when the
-    /// music library or the downloads tell about a change, and once at the
-    /// start.
+    /// Measures the loudness of files that have not been measured yet. Call when
+    /// the music library or the downloads change, and once at startup.
     pub fn measure_files(&self) {
-        // Held from before the states are read: the later ones are to win.
+        // Locked before the states are read, so that the latest ones win.
         let mut metered = lock(&self.metered);
         let (local, downloads) = (self.local.state(), self.downloads.state());
-        // Until then it would look as if there were none.
+        // Both look empty until they are loaded.
         if !local.loaded || !downloads.loaded {
             return;
         }
-        // Most changes are about how far something has come.
+        // Most changes only update progress.
         let same = |(songs, files): &Metered| {
             Arc::ptr_eq(songs, &local.songs) && Arc::ptr_eq(files, downloads.files())
         };

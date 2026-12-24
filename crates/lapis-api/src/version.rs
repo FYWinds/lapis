@@ -1,7 +1,7 @@
 use lapis_signer_api::Describe;
 use serde::{Deserialize, Serialize};
 
-/// Which release of the service's own client requests look like.
+/// The release of the official client that requests imitate.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
     pub appver: String,
@@ -10,7 +10,8 @@ pub struct Version {
 }
 
 impl Version {
-    /// Known when this was written; for when no sign service ever said better.
+    /// The version known at build time, used until a signing service reports
+    /// one.
     pub fn builtin() -> Self {
         Self {
             appver: "3.1.43.205627".to_owned(),

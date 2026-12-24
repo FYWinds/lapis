@@ -1,4 +1,4 @@
-//! One episode: how it plays, what is in it, and what comes before and after.
+//! One episode: playback, introduction, and the episodes before and after it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -43,25 +43,27 @@ use crate::things::{self, Thing};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
-/// A longer introduction folds, to this; one that is only a little longer than
-/// that does not.
+/// An introduction taller than `LONG` is folded to `FOLDED`. One that is only
+/// slightly taller than `FOLDED` is shown in full.
 const LONG: f32 = 520.;
 const FOLDED: f32 = 440.;
 const FADE: f32 = 90.;
 const UNFOLD: Duration = Duration::from_millis(320);
-/// From this width on more fits beside each other, and below this nothing does.
+/// From `WIDE` on, the columns are wider. At or below `NARROW`, the page has a
+/// single column.
 const WIDE: f32 = 1_200.;
 const NARROW: f32 = 860.;
-/// "接着听" with its icon, which every episode says sooner or later.
+/// Width of the play button with the label "接着听" and its icon, so that the
+/// button keeps its width when the label changes.
 const PLAY: f32 = 89.;
-/// How many episodes stand around this one, with it, and how many of them come
-/// before it.
+/// Number of episodes in the nearby list, including this one, and how many of
+/// them come before it.
 const NEAR: usize = 5;
 const BEFORE: usize = 2;
-/// An episode further away than this many is not looked for in its podcast.
+/// Number of episodes after which the search for this one in its podcast stops.
 const FAR: usize = 1_000;
 
-/// Whether it is the one with the comments.
+/// The tab values say whether the tab shows the comments.
 fn tabs() -> [(bool, &'static str); 2] {
     [(false, text::introduction()), (true, common::comments())]
 }
@@ -71,20 +73,21 @@ pub struct EpisodePage {
     episode: Load<Introduction>,
     parts: Rc<[Part]>,
     podcast: Option<Podcast>,
-    /// Which one it is of, also when the episode itself is gone.
+    /// The podcast of the episode, known even if the episode itself is gone.
     podcast_id: Option<PodcastId>,
-    /// A run of the podcast's episodes with this one in it, the latest first.
+    /// Consecutive episodes of the podcast, latest first, and the index of this
+    /// one among them.
     around: Option<(Group, usize)>,
     asking: Task<()>,
     looking: Option<Task<()>>,
     comments: Option<Entity<Comments>>,
     shows_comments: bool,
-    /// When the other tab was chosen.
+    /// When the tab was last switched.
     turned: Option<Instant>,
-    /// How high the whole introduction is, once it was drawn.
+    /// Full height of the introduction, measured when it is first drawn.
     height: Rc<Cell<Pixels>>,
     is_open: bool,
-    /// When it was folded or unfolded.
+    /// When the introduction was last folded or unfolded.
     folded: Option<Instant>,
     had_timer: bool,
     controls: Entity<Controls>,
@@ -139,9 +142,9 @@ impl EpisodePage {
         this
     }
 
-    // Getting it.
+    // Loading.
 
-    /// Shows what was kept of it until the service has answered.
+    /// Shows the cached episode until the service responds.
     fn load(&mut self, is_first: bool, cx: &mut Context<Self>) {
         self.episode.begin();
         cx.notify();
@@ -171,7 +174,7 @@ impl EpisodePage {
             }
             Err(error) => {
                 if error.is_gone() {
-                    // What is kept of it is of no use either.
+                    // The cached episode is not usable either.
                     self.episode.clear();
                 } else if self.episode.value().is_some() {
                     stale(&error, cx);
@@ -209,7 +212,7 @@ impl EpisodePage {
         cx.notify();
     }
 
-    /// Finds the podcast, and in it the episodes around this one.
+    /// Loads the podcast and the episodes around this one.
     fn look_around(&mut self, podcast: PodcastId, cx: &mut Context<Self>) {
         let (id, number) = (self.id, self.episode().and_then(|it| it.number));
         self.looking = Some(cx.spawn(async move |this, cx| {
@@ -231,7 +234,7 @@ impl EpisodePage {
                 drop(profile.cache(CacheKey::podcast(podcast), answer.clone()));
                 let _ = this.update(cx, |this, cx| this.of(answer, cx));
             }
-            // From the end it is nearer to.
+            // Start from the end that is closer to the episode.
             let order = match number {
                 Some(number) if number * 2 < total => EpisodeOrder::Earliest,
                 _ => EpisodeOrder::Latest,
@@ -249,10 +252,11 @@ impl EpisodePage {
                         piece
                     }
                     Err(error) => {
-                        log::warn!("nobody knows what is around an episode: {error}");
+                        log::warn!("failed to load the neighboring episodes: {error}");
                         let _ = this.update(cx, |this, _| {
-                            // It is this very one, and is at its end. The next
-                            // answer about the episode may try again.
+                            // `looking` holds this task, which is about to
+                            // finish. Clearing it allows another attempt with
+                            // the next response for the episode.
                             this.looking.take().into_iter().for_each(Task::detach);
                         });
                         return;
@@ -295,9 +299,9 @@ impl EpisodePage {
         self.episode.value().map(Introduction::episode)
     }
 
-    // Playing it.
+    // Playback.
 
-    /// Draws the time that is left until it stops.
+    /// Redraws the remaining time of the sleep timer.
     fn played(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let has_timer = playback.snapshot().timer.is_some();
@@ -321,7 +325,7 @@ impl EpisodePage {
         }
     }
 
-    /// Where it is, or was left.
+    /// The playback position, or the position where the user stopped.
     fn at(&self, episode: &Episode, cx: &App) -> Duration {
         let services = services(cx);
         if episodes::playing(self.id, cx).is_some() {
@@ -334,7 +338,7 @@ impl EpisodePage {
         }
     }
 
-    // Choosing.
+    // User actions.
 
     fn turn_to(&mut self, comments: bool, cx: &mut Context<Self>) {
         if self.shows_comments != comments {
@@ -350,7 +354,7 @@ impl EpisodePage {
         cx.notify();
     }
 
-    // Drawing.
+    // Rendering.
 
     fn header(
         &self,
@@ -391,7 +395,7 @@ impl EpisodePage {
         if let Some(badge) = episodes::badge(episode) {
             header = header.badge(badge);
         }
-        // There are more of them than fit into one row of a narrow page.
+        // The buttons do not fit into one row on a narrow page.
         header.action(
             div()
                 .flex_1()
@@ -468,7 +472,7 @@ impl EpisodePage {
         ]
     }
 
-    /// Fifteen seconds back or on, while it is what plays.
+    /// Skips 15 seconds back or forward. Only enabled for the current episode.
     fn leap(&self, back: bool, cx: &App) -> BarButton {
         let (id, tip) = if back {
             ("back", common::leap_back())
@@ -506,7 +510,7 @@ impl EpisodePage {
                 .into_any_element();
         }
         if episode.duration.is_zero() {
-            // It comes with the rest of what is known.
+            // The duration arrives with the full episode.
             return div().into_any_element();
         }
         let services = services(cx);
@@ -521,7 +525,7 @@ impl EpisodePage {
             self.parts.clone(),
             move |to, _, cx| {
                 let page = page.clone();
-                // Not through `update`: the player reads the page.
+                // Deferred because the player reads the page.
                 cx.defer(move |cx| {
                     let _ = page.update(cx, |page, cx| page.play_at(to, cx));
                 });
@@ -543,7 +547,7 @@ impl EpisodePage {
             .on_change(move |comments, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(comments, cx));
             });
-        // Once they are there they know better.
+        // Once loaded, the comments have the more accurate count.
         let known = services(cx).thumbs.read(cx).of(self.id);
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
@@ -577,7 +581,7 @@ impl EpisodePage {
                 canvas(
                     move |bounds: Bounds<Pixels>, window, _| {
                         if measured.replace(bounds.size.height) != bounds.size.height {
-                            // A redraw asked for while drawing is dropped.
+                            // Redraw requests made while drawing are dropped.
                             window.on_next_frame(|window, _| window.refresh());
                         }
                     },
@@ -597,8 +601,8 @@ impl EpisodePage {
                 .overflow_hidden()
                 .child(FadingEnd::new(px(FADE * (1. - open)), text))
         } else {
-            // What is not known to be long is not shown longer than that, so
-            // that nothing jumps when it is.
+            // Limit the height until it is measured, so that a long
+            // introduction does not make the page jump when it folds.
             div()
                 .when(height == px(0.), |text| text.max_h(px(LONG)))
                 .overflow_hidden()
@@ -772,7 +776,7 @@ fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
         .item(episodes::share(episode))
 }
 
-/// What stands where the controls would be.
+/// The message shown instead of the playback controls.
 fn unpaid(episode: &Episode, why: &'static str, cx: &App) -> Message {
     let podcast = episode.podcast.id;
     let is_for_members = episode.mark == Some(EpisodeMark::Members);
@@ -796,7 +800,7 @@ fn unpaid(episode: &Episode, why: &'static str, cx: &App) -> Message {
     )
 }
 
-/// The podcast it is of.
+/// The podcast the episode belongs to.
 fn card(podcast: &Podcast, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let summary = &podcast.summary;
     let id = summary.id;
@@ -862,7 +866,7 @@ impl Page for EpisodePage {
             playing: episodes::playing(episode.id, cx) == Some(true),
             play: can_play.then(|| {
                 let play: Action = Rc::new(move |_, cx| {
-                    // Not through `update`: the player reads the page.
+                    // Deferred because the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));
                 });
@@ -872,7 +876,7 @@ impl Page for EpisodePage {
     }
 }
 
-/// Bars where the line and the introduction will be.
+/// Placeholders for the progress line and the introduction.
 fn pending() -> impl IntoElement {
     let bar = |part: f32| {
         let bar = Skeleton::new().h(px(12.)).rounded(px(4.));

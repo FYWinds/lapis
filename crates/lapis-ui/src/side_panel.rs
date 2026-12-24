@@ -1,5 +1,5 @@
-//! The parts of the panel beside a page: the cover's colours behind its head,
-//! its tabs, and the edge that makes it wider.
+//! The parts of the panel beside a page: the colors of the cover behind its
+//! header, its tabs, and the edge for resizing it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -24,9 +24,9 @@ static TABS: ComponentMeta = component_meta!("PanelTabs");
 static MIST: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
         r#"
-// params[0..15]: the cover as five by three colours. In their alphas: [0] how
-// strong they are, [1] and [2] the size in logical pixels, [3] a second in
-// which the drift starts.
+// params[0..15]: the cover as five by three colors. Their alpha values hold:
+// [0] the strength, [1] and [2] the size in logical pixels, [3] the time in
+// seconds at which the drift starts.
 float mist_noise(float2 p) {
     p = frac(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -41,12 +41,12 @@ float4 mist_weights(float t) {
 
 float4 shade(ShaderInput input) {
     float2 size = float2(params[1].w, params[2].w);
-    // There and back in 52 seconds, slower at the ends.
+    // One cycle takes 52 seconds and slows down at both ends.
     float way = abs(frac((input.time + params[3].w) / 52.0) * 2.0 - 1.0);
     way = 1.0 - way;
     way = way * way * (3.0 - 2.0 * way);
     float2 p = input.uv * size + float2(24.0, 40.0) - float2(-26.0, 14.0) * way;
-    // The cover is larger than what is seen of it.
+    // The cover is larger than the visible part.
     float2 g = p / float2(550.0, 413.0) * float2(5.0, 3.0) - 0.5;
     float2 cell = floor(g);
     float4 wx = mist_weights(g.x - cell.x), wy = mist_weights(g.y - cell.y);
@@ -78,13 +78,14 @@ struct Drift {
     from: Palette,
     to: Palette,
     changed: Option<Instant>,
-    /// How long it has drifted before it stood still last.
+    /// How long it had drifted in total when it last stopped.
     before: Duration,
     since: Option<Instant>,
 }
 
-/// A cover blurred beyond recognition, fading out downwards. It drifts while
-/// something plays, which the window does without drawing anything else again.
+/// A cover blurred beyond recognition that fades out toward the bottom. It
+/// drifts during playback, which the shader does without redrawing anything
+/// else.
 #[derive(IntoElement)]
 pub struct Mist {
     palette: Palette,
@@ -93,7 +94,7 @@ pub struct Mist {
 }
 
 impl Mist {
-    /// `corner` rounds it at the top.
+    /// `corner` is the radius of the top corners.
     pub fn new(palette: Palette, moving: bool, corner: Pixels) -> Self {
         Self {
             palette,
@@ -179,10 +180,10 @@ impl RenderOnce for Mist {
 
 type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The tabs of the panel. A line under the chosen one slides to the next.
+/// The tabs of the panel. The line under the selected tab slides to the next.
 #[derive(IntoElement)]
 pub struct PanelTabs {
-    /// The label of each, and how much is in it.
+    /// Label and number of items of each tab.
     tabs: Vec<(SharedString, SharedString)>,
     selected: usize,
     on_change: ChangeHandler,
@@ -207,7 +208,7 @@ impl PanelTabs {
 
 impl RenderOnce for PanelTabs {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Left edge and width of the chosen one, as it was laid out last.
+        // Left edge and width of the selected tab, as last laid out.
         let placed = window
             .use_keyed_state("panel-tabs", cx, |_, _| {
                 Rc::new(Cell::new(None::<(Pixels, Pixels)>))
@@ -274,7 +275,7 @@ impl RenderOnce for PanelTabs {
                                 move |bounds: Bounds<Pixels>, window, _| {
                                     let now = (bounds.left() - origin.get(), bounds.size.width);
                                     if placed.replace(Some(now)) != Some(now) {
-                                        // A redraw asked for while drawing is dropped.
+                                        // gpui drops a refresh requested while drawing.
                                         window.on_next_frame(|window, _| window.refresh());
                                     }
                                 },
@@ -294,7 +295,7 @@ impl RenderOnce for PanelTabs {
             .items_center()
             .gap(px(14.))
             .text_size(theme.text_emphasis)
-            // Laid out before the tabs, which measure from here.
+            // Laid out before the tabs, which measure their position from here.
             .child(
                 canvas(
                     move |bounds: Bounds<Pixels>, _, _| origin.set(bounds.left()),
@@ -303,7 +304,7 @@ impl RenderOnce for PanelTabs {
                 .absolute()
                 .inset_0(),
             )
-            // Not a border: that would leave the tabs a room of an odd height.
+            // Not a border, which would leave an odd height for the tabs.
             .child(
                 div()
                     .absolute()
@@ -330,8 +331,8 @@ impl RenderOnce for PanelTabs {
 
 type WidthHandler = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
 
-/// The left edge of a panel at the right side of the window. Dragging it says
-/// how wide the panel is to be, a double click says `None`: as it was.
+/// The left edge of a panel at the right side of the window. Dragging it calls
+/// `on_change` with the new width; a double click passes `None`, to reset it.
 ///
 /// Mount it in the `relative` panel.
 #[derive(IntoElement)]
@@ -355,7 +356,7 @@ impl PanelEdge {
 #[derive(Default)]
 struct Grip {
     under: bool,
-    /// Where it was taken hold of, and how wide the panel was.
+    /// Pointer position and panel width at the start of the drag.
     held: Option<(Pixels, Pixels)>,
 }
 

@@ -5,24 +5,24 @@ use serde::{Deserialize, Serialize};
 
 use super::{Entry, Source, Step, lineup::Blocked};
 
-/// How many songs the service gives at a time.
+/// How many songs the service returns at a time.
 const BATCH: usize = 3;
-/// Going to one of the last two songs asks for more first.
+/// More songs are requested when one of the last two is reached.
 const LOW: usize = 2;
-/// How many songs behind the current one are kept.
+/// How many songs before the current one are kept.
 const BEHIND: usize = 10;
-/// Pressing again within this many milliseconds does not count.
+/// Another press within this many milliseconds is ignored.
 const TOO_SOON: i64 = 250;
-/// After this many milliseconds what the service had chosen is out of date.
+/// Songs chosen by the service are out of date after this many milliseconds.
 const STALE: i64 = 2 * 60 * 60 * 1000;
 
-/// Songs the service picks one after another, without an end. There is no way
-/// back and no telling what comes. The place in it stays while something else
-/// plays.
+/// An endless stream of songs chosen by the service. There is no "previous", and
+/// upcoming songs are not shown. The position is kept while something else is
+/// playing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roam {
     pub(super) songs: Vec<Stopover>,
-    /// The current one in `songs`. Means nothing while that is empty.
+    /// The index of the current song in `songs`. Not valid if that is empty.
     pub(super) at: usize,
     repeat: bool,
     #[serde(default)]
@@ -32,7 +32,7 @@ pub struct Roam {
     stocked_at: i64,
     #[serde(skip)]
     waiting: Option<Waiting>,
-    /// The last answer was short and has been followed by another question.
+    /// The last response contained too few songs, so another request was sent.
     #[serde(skip)]
     asked_again: bool,
     #[serde(skip)]
@@ -43,27 +43,28 @@ pub struct Roam {
 pub(super) struct Stopover {
     pub track: Track,
     pub alg: Option<Arc<str>>,
-    /// Set on what the user put in between.
+    /// Only set for tracks the user added.
     pub source: Option<Arc<Source>>,
-    /// It does not come up again, not even after going back to one before it.
+    /// A disliked song is not played again, not even after going back to an
+    /// earlier one.
     #[serde(skip)]
     pub disliked: bool,
 }
 
-/// What happens when more songs arrive.
+/// What happens when the requested songs arrive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Waiting {
-    /// Roaming starts; until then the other queue goes on.
+    /// Roaming starts. Until then the previous queue keeps playing.
     Start,
-    /// Nothing: the current song plays already.
+    /// Nothing, because a song is already playing.
     Current,
-    /// The next one plays, which there was none of.
+    /// The next song plays, because there was none before.
     Next,
 }
 
 impl Roam {
-    /// The song it stands at, whether or not roaming is what plays now.
-    /// `None` before the first songs arrived.
+    /// The song at the current position, whether or not roaming is active. `None`
+    /// until the first songs have arrived.
     pub fn current(&self) -> Option<Entry<'_>> {
         self.songs.get(self.at).map(|song| Entry {
             track: song.track,
@@ -78,28 +79,30 @@ impl Roam {
         })
     }
 
-    /// Whether anything of it was played: going on instead of starting.
+    /// Whether any song has been played, so that roaming would resume instead of
+    /// start.
     pub fn has_begun(&self) -> bool {
         self.begun
     }
 
-    /// Whether the current song starts over when it ends.
+    /// Whether the current song repeats when it ends.
     pub fn repeats(&self) -> bool {
         self.repeat
     }
 
-    /// Whether more songs are on their way that something depends on. Pressing
-    /// next does nothing then.
+    /// Whether a request for more songs is pending that affects playback. "Next"
+    /// has no effect in the meantime.
     pub fn is_waiting(&self) -> bool {
         self.waiting.is_some()
     }
 
-    /// Whether it waits for more songs without one to play.
+    /// Whether it is waiting for more songs and has none to play.
     pub(super) fn is_exhausted(&self) -> bool {
         self.waiting == Some(Waiting::Next)
     }
 
-    /// The songs that all of it is to be like; empty for anything.
+    /// The seed songs that all recommendations are similar to; empty if there are
+    /// none.
     pub fn like(&self) -> &[SongId] {
         &self.like
     }
@@ -120,7 +123,7 @@ impl Roam {
         self.songs.get(self.at).map(|song| song.track)
     }
 
-    /// Where the user took a track from, unless it is one of its own.
+    /// The source of a track the user added; `None` for songs from the service.
     pub(super) fn source(&self, track: Track) -> Option<&Source> {
         let song = self.songs.iter().find(|song| song.track == track)?;
         song.source.as_deref()
@@ -135,8 +138,8 @@ impl Roam {
         (self.at + 1..self.songs.len()).find(|at| comes(&self.songs[*at]))
     }
 
-    /// Whether a press counts, and if so the next one is measured from it.
-    /// `ready` if what comes next does not depend on more songs.
+    /// Whether a press should be handled. If so, stores the time for the next
+    /// check. `ready` is true if the next track does not depend on more songs.
     pub(super) fn press(&mut self, now: i64, ready: bool) -> bool {
         let too_soon = self
             .pressed_at
@@ -161,7 +164,7 @@ impl Roam {
         self.waiting = None;
     }
 
-    /// Something else plays that was put in while there was nothing.
+    /// Called when a track from the line plays, in case there were no more songs.
     pub(super) fn is_helped_out(&mut self) {
         if self.is_exhausted() {
             self.waiting = Some(Waiting::Current);
@@ -190,8 +193,8 @@ impl Roam {
         self.songs[self.at].track
     }
 
-    /// Takes in an answer, `None` for one that failed. True if it was so short
-    /// that the service has to be asked once more.
+    /// Stores the songs of a response; `None` if the request failed. Returns true
+    /// if there were so few that another request is needed.
     pub(super) fn stock(&mut self, answer: Option<(usize, Vec<Stopover>)>, now: i64) -> bool {
         let Some((given, songs)) = answer else {
             self.asked_again = false;
@@ -209,7 +212,7 @@ impl Roam {
         self.waiting.take()
     }
 
-    /// What plays now that more songs arrived, or did not.
+    /// The next step after a response has been processed.
     pub(super) fn resume(&mut self, waiting: Waiting, blocked: &Blocked) -> Step {
         let track = match waiting {
             Waiting::Start => self.track(),
@@ -219,8 +222,8 @@ impl Roam {
         track.map_or(Step::Stop, Step::Play)
     }
 
-    /// Chooses what the songs to come are like, and forgets those that are not.
-    /// False if nothing changes.
+    /// Changes the seed songs and drops the upcoming songs that were based on the
+    /// old ones. Returns false if nothing changed.
     pub(super) fn set_like(&mut self, like: Vec<SongId>, playing: bool) -> bool {
         if self.like == like {
             return false;
@@ -241,10 +244,10 @@ impl Roam {
         true
     }
 
-    /// `goes` is asked about its own songs that would have come.
+    /// `goes` decides which of the upcoming songs from the service are removed.
     pub(super) fn dislike(&mut self, goes: impl Fn(Track) -> bool) {
-        // It stays in the list, behind: were it gone, it could be taken in
-        // again with the next answer.
+        // Keep the song in the list. If it were removed, a later response could
+        // add it again.
         if let Some(current) = self.songs.get_mut(self.at) {
             current.disliked = true;
         }
@@ -253,20 +256,20 @@ impl Roam {
         self.songs.extend(ahead.into_iter().filter(stays));
     }
 
-    /// Lets a disliked song come up again. Tells where it is; `None` if it is
-    /// not there any more, or was not disliked.
+    /// Allows a disliked song to be played again. Returns its index, or `None` if
+    /// it is no longer in the list or was not disliked.
     pub(super) fn undo_dislike(&mut self, track: Track) -> Option<usize> {
         let mut songs = self.songs.iter_mut();
         songs.position(|song| song.track == track && mem::take(&mut song.disliked))
     }
 
-    /// Goes back to one of the songs that were kept, without waiting for more.
+    /// Goes back to an earlier song without waiting for more.
     pub(super) fn go_back(&mut self, at: usize) {
         self.at = at;
         self.waiting = None;
     }
 
-    /// Puts songs right behind the current one, which must not be among them.
+    /// Inserts songs after the current one, which must not be among them.
     pub(super) fn add(&mut self, songs: Vec<Stopover>) {
         let moved: HashSet<_> = songs.iter().map(|song| song.track).collect();
         self.take_out(&moved);
@@ -285,8 +288,8 @@ impl Roam {
         self.songs.truncate(self.at + 1);
     }
 
-    /// Forgets what the service had chosen too long ago. A song that is
-    /// playing stays.
+    /// Drops songs that the service chose too long ago, except the one that is
+    /// playing.
     pub(super) fn expire(&mut self, now: i64, playing: bool) {
         if (0..=STALE).contains(&now.saturating_sub(self.stocked_at)) {
             return;
@@ -302,7 +305,7 @@ impl Roam {
         }
     }
 
-    /// Makes a saved state consistent, whatever happened to the file.
+    /// Restores consistency, in case the saved file was damaged.
     pub(super) fn repair(&mut self) {
         let current = self.track();
         let mut seen = HashSet::new();

@@ -1,5 +1,4 @@
-//! The service's own storage: a file goes there piece by piece, each following
-//! the one before.
+//! The service's own storage. A file is uploaded in consecutive pieces.
 
 use bytes::Bytes;
 use lapis_model::{Error, ErrorKind, Result};
@@ -18,21 +17,21 @@ use crate::{
 
 const PIECE_FIRST: u64 = 1024 * 1024;
 const PIECE_MOST: u64 = 2 * 1024 * 1024;
-/// What the service's own client uses, not a slip for 2^18.
+/// The value the official client uses, not a typo for 2^18.
 const PIECE_LEAST: u64 = 262_114;
-/// Pieces in a row that make the next ones larger.
+/// Number of consecutive successful pieces after which the size increases.
 const STREAK: u32 = 6;
 const TRIES_PER_HOST: u32 = 2;
 
-/// Where a file goes.
+/// The destination of a file.
 pub struct Target<'a> {
-    /// With their scheme; one after the other until one works.
+    /// Including the scheme. They are tried in order until one works.
     pub hosts: &'a [String],
     pub bucket: &'a str,
     pub key: &'a str,
     pub token: &'a str,
     pub content_type: Option<&'a str>,
-    /// Written into `Content-MD5` as it is.
+    /// Sent unchanged as `Content-MD5`.
     pub content_md5: Option<&'a str>,
 }
 
@@ -48,14 +47,14 @@ struct OffsetReply {
 }
 
 enum Failed {
-    /// Nothing helps.
+    /// Retrying does not help.
     ForGood(Error),
     Here(Error),
-    /// The same host will not do better.
+    /// Retrying on the same host does not help.
     OnThisHost(Error),
 }
 
-/// How large the pieces are: larger while all goes well.
+/// The size of the pieces, which increases while uploading works.
 struct Pace {
     size: u64,
     streak: u32,
@@ -89,9 +88,9 @@ impl Client {
             .await
     }
 
-    /// `context` is what the storage called an earlier attempt that did not get
-    /// to the end. `arrived` hears of every piece: the name to go on with, and
-    /// how much is there.
+    /// `context` is the storage's identifier for an earlier incomplete upload.
+    /// `arrived` is called for every piece with the context to resume from and
+    /// the number of bytes stored so far.
     pub async fn put_pieces(
         &self,
         target: &Target<'_>,
@@ -132,7 +131,7 @@ impl Client {
                     pace.went_well();
                     continue;
                 }
-                Ok(_) => return Err(refused(ErrorKind::Protocol, "a piece went missing")),
+                Ok(_) => return Err(refused(ErrorKind::Protocol, "a piece is missing")),
                 Err(Failed::ForGood(error)) => return Err(error),
                 Err(Failed::Here(error)) => {
                     tries += 1;
@@ -192,15 +191,15 @@ impl Client {
         }
         let error = refused(ErrorKind::Server, &format!("HTTP {}", status.as_u16()));
         Err(match status.as_u16() {
-            // The last one: the service did not want to hear of the file.
+            // 520: the service refused to be notified about the file.
             400 | 403 | 520 => Failed::ForGood(error),
             500 | 799 | 899 => Failed::OnThisHost(error),
             _ => Failed::Here(error),
         })
     }
 
-    /// How much of an earlier attempt is there. `None` starts over, which is
-    /// always possible.
+    /// Returns how much of an earlier upload is stored. `None` means starting
+    /// over, which is always possible.
     async fn offset_of(&self, target: &Target<'_>, context: &str, size: u64) -> Option<u64> {
         let mut query = String::from("uploadContext&context=");
         query.extend(escape(context));

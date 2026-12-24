@@ -8,8 +8,8 @@ use std::{
 
 use crate::time::Time;
 
-/// What the output thread shares with everybody, for as long as the engine
-/// lives.
+/// State that the output thread shares with other threads for the lifetime of
+/// the engine.
 pub(crate) struct Shared {
     volume: AtomicU32,
     speed: AtomicU32,
@@ -62,12 +62,12 @@ impl Shared {
     }
 }
 
-/// Which voice is heard and how far it is. Written by the output thread
-/// without ever waiting; a reader that gets in the way tries again.
+/// The voice that is heard and its position. The output thread writes it without
+/// ever blocking. A read that overlaps with a write is repeated.
 pub(crate) struct Clock {
     time: Arc<dyn Time>,
     epoch: Instant,
-    /// Odd while the rest is being written.
+    /// Odd while the other fields are being written.
     sequence: AtomicU64,
     serial: AtomicU64,
     /// `position`, in nanoseconds, is reached at the time `at`.
@@ -77,8 +77,8 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    /// `position` will be heard in `ahead` nanoseconds, and until then it moves
-    /// at `speed`.
+    /// Records that `position` will be heard in `ahead` nanoseconds. Until then
+    /// the position moves at `speed`.
     pub fn write(&self, serial: u64, position: i64, speed: f32, ahead: i64) {
         let at = self.now() + ahead;
         let sequence = self.sequence.load(Ordering::Relaxed);
@@ -91,7 +91,7 @@ impl Clock {
         self.sequence.store(sequence + 2, Ordering::Release);
     }
 
-    /// The serial of the voice and its position in nanoseconds right now.
+    /// Returns the serial of the voice and its current position in nanoseconds.
     pub fn read(&self) -> (u64, i64) {
         loop {
             let before = self.sequence.load(Ordering::Acquire);

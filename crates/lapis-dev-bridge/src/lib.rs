@@ -1,4 +1,4 @@
-//! Client of the development feedback bridge.
+//! Client for the development feedback bridge.
 //!
 //! A development build lets the developer pick a UI component, write a comment
 //! and send both to a coding agent that is working on this repository. The
@@ -24,8 +24,8 @@ pub const DIR_ENV: &str = "LAPIS_DEV_BRIDGE_DIR";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where agents announce themselves. `None` when the platform's base
-/// directory is not set in the environment.
+/// The directory in which agents announce themselves. `None` if the
+/// environment does not set the platform's base directory.
 pub fn rendezvous_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(DIR_ENV).filter(|dir| !dir.is_empty()) {
         return Some(dir.into());
@@ -33,7 +33,7 @@ pub fn rendezvous_dir() -> Option<PathBuf> {
     Some(local_state_dir()?.join("dev-bridge"))
 }
 
-/// The directory development builds keep their local files under:
+/// The directory in which development builds keep their local files:
 /// `%LOCALAPPDATA%\lapis` on Windows, `${XDG_STATE_HOME:-$HOME/.local/state}/lapis`
 /// elsewhere.
 pub fn local_state_dir() -> Option<PathBuf> {
@@ -73,9 +73,9 @@ impl fmt::Debug for Endpoint {
     }
 }
 
-/// The endpoints announced in `dir`, newest first. Files that do not parse or
-/// speak another protocol version are skipped; an endpoint whose process is
-/// gone is only noticed when it is used.
+/// The endpoints announced in `dir`, newest first. Files that cannot be parsed
+/// or use another protocol version are skipped. An endpoint whose process has
+/// exited is still returned; requests to it fail.
 pub fn discover(dir: &Path) -> Vec<Endpoint> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -95,8 +95,8 @@ pub fn discover(dir: &Path) -> Vec<Endpoint> {
     endpoints
 }
 
-/// When the agent reads the feedback while it is working. An idle agent starts
-/// on it at once either way.
+/// When a working agent reads the feedback. An idle agent starts on it
+/// immediately in either case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Deliver {
@@ -116,7 +116,7 @@ pub struct Feedback {
 /// One picked region and the comment on it.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Item {
-    /// The developer's words. The only instruction in the request.
+    /// Written by the developer. The only instruction in the request.
     pub comment: String,
     /// Innermost first.
     pub components: Vec<Component>,
@@ -210,13 +210,13 @@ pub struct Pong {
     pub busy: bool,
 }
 
-/// How the agent took the feedback.
+/// How the agent accepted the feedback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivered {
     Steer,
     FollowUp,
-    /// The agent was idle and started on it.
+    /// The agent was idle and started working on it.
     Prompt,
 }
 
@@ -226,7 +226,7 @@ pub enum BridgeError {
     Io(io::Error),
     /// The endpoint answered with an error.
     Refused { code: String, message: String },
-    /// The endpoint answered something this client does not understand.
+    /// The endpoint sent a reply that this client does not understand.
     Protocol(String),
 }
 
@@ -278,7 +278,8 @@ impl Endpoint {
         })
     }
 
-    /// One request per connection: a JSON line out, a JSON line back.
+    /// Opens one connection per request. The request and the reply are one line
+    /// of JSON each.
     fn request(&self, mut body: serde_json::Value) -> Result<serde_json::Value, BridgeError> {
         body["v"] = PROTOCOL_VERSION.into();
         body["token"] = self.token.as_str().into();

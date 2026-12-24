@@ -1,10 +1,10 @@
-//! What the lyrics on the desktop say about themselves to a script.
+//! Reports the state of the desktop lyrics to scripts.
 
 use gpui::App;
 
 use super::Shared;
 
-/// Where everything is, in physical pixels.
+/// Window and strip positions are in physical pixels.
 pub fn report(cx: &App) -> String {
     let Some(Shared(desk)) = cx.try_global() else {
         return String::new();

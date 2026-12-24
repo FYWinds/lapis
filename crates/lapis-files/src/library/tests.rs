@@ -12,7 +12,7 @@ use crate::{
 struct Home {
     music: PathBuf,
     library: Option<Library>,
-    /// Goes last: nothing in it can be deleted while it is open.
+    /// Dropped last, because files in it cannot be deleted while they are open.
     dir: tempfile::TempDir,
 }
 
@@ -35,7 +35,7 @@ impl Home {
         path
     }
 
-    /// An MP3 file that is not too short.
+    /// Creates an MP3 file that is not too short to be listed.
     fn put_song(&self, name: &str, tags: &NewTags) -> PathBuf {
         let bare = self.dir.path().join("bare");
         fs::write(&bare, testing::mp3(31)).unwrap();
@@ -67,7 +67,7 @@ impl Home {
         self.library.as_ref().unwrap()
     }
 
-    /// With the folder in it, looked through.
+    /// Opens the library, adds the folder and waits for the scan.
     fn start(&mut self, options: LibraryOptions) -> Arc<LibraryState> {
         self.open(options);
         block_on(self.library().add_folder(&self.music)).unwrap();
@@ -75,7 +75,7 @@ impl Home {
     }
 }
 
-/// Nothing happens by itself.
+/// Without a watcher, so that nothing happens on its own.
 fn quiet() -> LibraryOptions {
     LibraryOptions {
         watch: false,
@@ -92,10 +92,10 @@ impl Library {
         })
     }
 
-    /// Waits for the scans that were asked for.
+    /// Waits for the requested scans.
     #[track_caller]
     fn settled(&self) -> Arc<LibraryState> {
-        // The core has seen the question before it answers this.
+        // Earlier requests have been handled once this is answered.
         block_on(self.ask(|_| Ok(()))).unwrap();
         self.until("the end of the scan", |state| {
             state.loaded && state.scan.is_none()
@@ -135,7 +135,7 @@ fn named(title: &'static str) -> NewTags<'static> {
     }
 }
 
-/// Which song the user says it is.
+/// A match chosen by the user.
 fn chosen(id: u64) -> Online {
     Online::Song(OnlineSong::new(&song(id, "x"), MatchedBy::User))
 }
@@ -181,7 +181,7 @@ fn songs_are_found_and_remembered() {
     assert_eq!(&*song.tags.title, "三");
     assert_eq!(song.online.song().unwrap().by, MatchedBy::File);
 
-    // The songs of one directory are one album, in its order.
+    // The songs in one directory form an album, in album order.
     let albums = state.songs.albums();
     let songs = albums[1].songs.iter().map(|song| &*song.tags.title);
     assert_eq!(songs.collect::<Vec<_>>(), ["二", "一"]);
@@ -189,7 +189,7 @@ fn songs_are_found_and_remembered() {
     let counts: Vec<_> = artists.iter().map(|a| (&*a.name, a.songs.len())).collect();
     assert_eq!(counts, [("", 1), ("乙", 1), ("歌手", 3)]);
 
-    // Files that did not change are not read again: this one would show.
+    // Unchanged files are not read again. If this one was, its title would differ.
     let before = ids(&state);
     let modified = fs::metadata(&first).unwrap().modified().unwrap();
     let mut bytes = fs::read(&first).unwrap();
@@ -214,7 +214,7 @@ fn what_is_known_of_a_song_stays_with_it() {
     let library = home.library();
     library.set_online(vec![(id, chosen(5)), (other_id, chosen(6))]);
 
-    // Only the album: it is still the same song.
+    // Only the album changes, so it is still the same song.
     home.put_song(
         "a.mp3",
         &NewTags {
@@ -230,12 +230,12 @@ fn what_is_known_of_a_song_stays_with_it() {
     assert_eq!((song.id, &*song.tags.album), (id, "新专辑"));
     assert_eq!(song.online, chosen(5));
 
-    // Another song in the same file.
+    // The same file now contains another song.
     home.put_song("a.mp3", &named("新"));
     let song = by_title(&library.scanned(), "新");
     assert_eq!((song.id, &song.online), (id, &Online::Unknown));
 
-    // Gone, and back again.
+    // The file disappears and comes back.
     let away = home.dir.path().join("away.mp3");
     fs::rename(&other, &away).unwrap();
     let state = library.scanned();
@@ -244,7 +244,7 @@ fn what_is_known_of_a_song_stays_with_it() {
     fs::rename(&away, &other).unwrap();
     assert_eq!(by_title(&library.scanned(), "乙").state, FileState::Here);
 
-    // Renamed and moved.
+    // The file is renamed and moved.
     let moved = home.music.join("deeper/c.mp3");
     fs::create_dir(home.music.join("deeper")).unwrap();
     fs::rename(&other, &moved).unwrap();
@@ -254,7 +254,7 @@ fn what_is_known_of_a_song_stays_with_it() {
     assert_eq!((song.id, &*song.path), (other_id, &*moved));
     assert_eq!((ids(&state).len(), &song.online), (2, &chosen(6)));
 
-    // Out of the folder: only the user can tell where.
+    // The file leaves the folder, so only the user can tell where it is.
     fs::rename(&moved, &away).unwrap();
     let library = home.library();
     library.scanned();
@@ -310,14 +310,14 @@ fn folders_are_known_as_long_as_one_of_the_two_files_is() {
     let settings = home.dir.path().join("settings.toml");
     let written = fs::read_to_string(&settings).unwrap();
 
-    // The settings are damaged, and nothing in them can be read.
+    // The settings are damaged and cannot be read at all.
     fs::write(&settings, [0xFF, 0, 0xFF]).unwrap();
     assert_eq!(ids(&home.open(quiet()).settled()), before);
     home.library = None;
     let again = Preferences::open(home.dir.path()).get();
     assert_eq!(again.library.folders, [home.music.clone()]);
 
-    // They are not there for once: that is not worth all that is known.
+    // The settings are missing only once, which must not delete the records.
     fs::remove_file(&settings).unwrap();
     assert!(home.open(quiet()).settled().folders.is_empty());
     home.library = None;
@@ -387,13 +387,13 @@ fn some_files_of_an_excluded_place_can_be_there() {
         loose: None,
         ..options(&[])
     });
-    // Nobody has looked yet.
+    // The list of loose files is not known yet.
     assert_eq!(titles(&library.scanned()), ["乙", "甲"]);
     library.set_options(options(&[&loose, &taken]));
-    let state = library.until("one more", has(&["丙", "乙", "甲"]));
+    let state = library.until("the added file", has(&["丙", "乙", "甲"]));
     assert_eq!(by_title(&state, "乙").id, id);
     library.set_options(options(&[&taken]));
-    library.until("one less", has(&["丙", "甲"]));
+    library.until("the removed file", has(&["丙", "甲"]));
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn changes_are_followed_as_they_happen() {
         let song = state.songs.get(id).unwrap();
         song.state == FileState::Here && song.path.ends_with("z.mp3")
     });
-    // A whole directory, out and in again.
+    // A whole directory is moved out and back in.
     let away = home.dir.path().join("away");
     fs::rename(second.parent().unwrap(), &away).unwrap();
     library.until("the missing song", |state| state.songs.missing().len() == 1);
@@ -436,7 +436,7 @@ fn a_sheet_takes_the_place_of_its_file() {
     let audio = home.put("disc.flac", &testing::flac(300));
     let sheet = home.put("disc.cue", SHEET.as_bytes());
     let state = home.start(quiet());
-    // The first is short, but a part of an album.
+    // The first song is short, but it is part of an album.
     assert_eq!(titles(&state), ["一", "二"]);
     let song = by_title(&state, "二");
     assert_eq!(song.duration.unwrap().as_secs(), 280);
@@ -444,7 +444,7 @@ fn a_sheet_takes_the_place_of_its_file() {
     let sound = block_on(library.sound(song.id)).unwrap();
     assert_eq!((&*sound.path, sound.start.as_secs()), (&*audio, 20));
 
-    // Taking one off the list does not touch the file of all of them.
+    // Removing one song does not delete the file they all share.
     let kept = block_on(library.remove(vec![song.id], true)).unwrap();
     assert!(kept.is_empty() && audio.exists());
     assert_eq!(titles(&library.scanned()), ["一"]);
@@ -461,7 +461,7 @@ fn a_sheet_keeps_its_songs_while_the_audio_cannot_be_read() {
     home.put("disc.cue", SHEET.as_bytes());
     let before = ids(&home.start(quiet()));
     assert_eq!(before.len(), 2);
-    // Nobody else can read it meanwhile.
+    // The audio is locked, so nothing else can read it.
     let mut options = fs::File::options();
     let held = options.read(true).share_mode(0).open(&audio).unwrap();
     home.put("disc.cue", format!("{SHEET}\n").as_bytes());
@@ -475,13 +475,13 @@ fn the_audio_of_a_sheet_can_come_later() {
     let mut home = Home::new();
     home.start(LibraryOptions::default());
     let library = home.library();
-    // It is there, but somebody is still writing it.
+    // The audio exists, but another program is still writing it.
     let audio = home.music.join("disc.flac");
     let mut options = fs::File::options();
     let options = options.write(true).create_new(true).share_mode(0);
     let held = options.open(&audio).unwrap();
     home.put("disc.cue", SHEET.as_bytes());
-    // Read after the sheet, or along with it.
+    // This file is read after the sheet, or together with it.
     home.put_song("a.mp3", &named("甲"));
     library.until("the other song", |state| titles(state) == ["甲"]);
     drop(held);
@@ -499,7 +499,7 @@ fn songs_can_be_taken_off_the_list() {
     let library = home.library();
     block_on(library.remove(vec![id], false)).unwrap();
     assert!(library.state().songs.all().is_empty() && path.exists());
-    // Not even when it changes.
+    // The song stays removed even when its file changes.
     home.put_song(
         "a.mp3",
         &NewTags {
@@ -513,7 +513,7 @@ fn songs_can_be_taken_off_the_list() {
     block_on(library.restore(vec![id])).unwrap();
     library.until("the song", |state| ids(state) == [id]);
 
-    // With the file, and back.
+    // Recycle the file as well, and restore it.
     let kept = block_on(library.remove(vec![id], true)).unwrap();
     assert_eq!((kept, path.exists()), (Vec::new(), false));
     assert!(library.scanned().songs.all().is_empty());
@@ -542,7 +542,7 @@ fn the_service_does_not_overrule_the_user() {
     });
     let library = home.library();
     let nothing = |title| vec![(by_title(&state, title).id, Online::Nothing)];
-    // One was decided before, and one while the service was asked.
+    // The user decides on one song before the request, and on one during it.
     library.set_online(nothing("乙"));
     let known = library.identify(Arc::new(service), library.settled().songs.all());
     library.set_online(nothing("甲"));
@@ -570,7 +570,7 @@ fn the_service_is_left_alone_when_it_does_not_answer() {
         (answer.is_ok(), service.change(|shop| shop.identified.len()))
     };
     service.change(|shop| shop.known.insert("甲".into(), song(1, "甲")));
-    // One failure is only about its own songs.
+    // A single failure only affects the songs of that request.
     assert_eq!(ask(1), (true, 5));
     assert_eq!(ask(3), (false, 3));
 }
@@ -598,7 +598,7 @@ fn records_of_the_first_version_are_read() {
     let state = home.start(quiet());
     let (folder, id) = (state.folders[0].id, state.songs.all()[0].id);
     home.library = None;
-    // It can only be known from the records.
+    // Without the file, the song can only come from the records.
     fs::remove_file(&path).unwrap();
     let place = serde_json::to_string(&home.music).unwrap();
     let folder_record = format!(r#"{{"path":{place},"scanned_at":null,"removed":false}}"#);
@@ -641,17 +641,17 @@ fn records_that_are_not_understood_stay() {
         .unwrap()
     };
     let known = record(&home, None);
-    // As a later version might write it.
+    // A record as a later version might write it.
     let later = known.replace("\"Unknown\"", "{\"Later\":1}");
     assert_ne!(later, known);
     record(&home, Some(&later));
-    // The file is read anew meanwhile.
+    // Meanwhile, the file is read again and gets a new record.
     let state = home.open(quiet()).scanned();
     assert_eq!(titles(&state), ["甲"]);
     assert_ne!(ids(&state), [id]);
     home.library = None;
     assert_eq!(record(&home, None), later);
-    // It is there again once it is understood, and only once.
+    // Once the record can be parsed again, the song is back, and only once.
     record(&home, Some(&known));
     assert_eq!(ids(&home.open(quiet()).settled()), [id]);
 }
@@ -668,7 +668,7 @@ fn what_did_not_play_once_is_read_again() {
     };
     let before = ids(&home.start(options()));
     home.library = None;
-    // As it was written down before HE-AAC could be played.
+    // The record as it was saved before HE-AAC could be decoded.
     let changed = home.database().run(|file| {
         file.execute_batch(
             "UPDATE schema_versions SET version = 3 WHERE name = 'library';

@@ -1,8 +1,8 @@
-//! Content of the service, to be shown before it answers and when it cannot be
-//! reached.
+//! Content from the service, shown before the service answers and when it cannot
+//! be reached.
 //!
-//! It is kept per account, because what may be played depends on that. Content
-//! in a form this version does not know counts as not there.
+//! Every account has its own cache, because it determines what can be played.
+//! Content in a format that this version does not know is treated as missing.
 
 use std::{marker::PhantomData, sync::Arc, time::Duration};
 
@@ -19,8 +19,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use super::{Pin, Profile, give_back};
 use crate::Reply;
 
-/// Looking at something is noted this often, in milliseconds: often enough for
-/// deciding what goes first.
+/// How often the use of an entry is recorded, in milliseconds. This is precise
+/// enough to decide which entries to evict first.
 const NOTED: i64 = 60 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,16 +30,16 @@ pub struct Cached<T> {
 }
 
 impl<T> Cached<T> {
-    /// Whether it was saved that long ago at most. Never when the clock was set
-    /// back since.
+    /// Whether it was saved at most `age` ago. Always false if the clock was set
+    /// back since then.
     pub fn is_within(&self, age: Duration) -> bool {
         let gone = super::now() - self.saved_at;
         u64::try_from(gone).is_ok_and(|gone| Duration::from_millis(gone) <= age)
     }
 }
 
-/// Names something in the cache and says what it is. Songs, episodes and
-/// playlists have no keys but methods of their own.
+/// The name and type of an entry in the cache. Songs, episodes and playlists have
+/// their own methods instead of keys.
 pub struct CacheKey<T> {
     pub(super) name: String,
     of: PhantomData<fn() -> T>,
@@ -70,7 +70,7 @@ keys! {
     charts() -> Vec<ChartGroup> = "charts";
     album(id: AlbumId) -> Album = "album/{id}";
     artist(id: ArtistId) -> Artist = "artist/{id}";
-    /// The picture of an artist, where nothing else of them is shown.
+    /// The picture of an artist, for places that show nothing else about them.
     portrait(id: ArtistId) -> Artwork = "portrait/{id}";
     /// The first page.
     artist_songs(id: ArtistId) -> Page<Song> = "artist_songs/{id}";
@@ -79,15 +79,15 @@ keys! {
     similar_artists(id: ArtistId) -> Vec<ArtistSummary> = "similar_artists/{id}";
     similar_songs(id: SongId) -> Vec<Song> = "similar_songs/{id}";
     lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
-    /// Of a song that only the drive of the account has.
+    /// For a song that only exists in the cloud drive of the account.
     cloud_lyrics(song: SongId) -> Lyrics = "cloud_lyrics/{song}";
-    /// The titles and first artists of songs that were found to be sung in
-    /// Japanese, or not to be, where nothing else tells.
+    /// The titles and first artists of songs, and whether they were found to be
+    /// sung in Japanese. Only for songs where nothing else provides this.
     sung_scripts() -> Vec<(Arc<str>, Arc<str>, bool)> = "sung_scripts";
     /// The first page.
     cloud_files() -> CloudFiles = "cloud_files";
 
-    /// What playlists can be tagged with.
+    /// The available tags for playlists.
     playlist_tags() -> Vec<TagGroup> = "playlist_tags";
     tagged_playlists(tag: &str) -> Vec<PlaylistSummary> = "tagged_playlists/{tag}";
     /// The tags of the songs in a playlist.
@@ -119,16 +119,16 @@ keys! {
 
     user(id: UserId) -> UserProfile = "user/{id}";
     user_playlists(id: UserId) -> Vec<PlaylistSummary> = "user_playlists/{id}";
-    /// Whom they follow.
+    /// The users that this user follows.
     user_follows(id: UserId) -> Vec<Person> = "user_follows/{id}";
-    /// When the service last said who is signed in.
+    /// When the service last reported who is signed in.
     account_seen() -> () = "account_seen";
 }
 
 impl CacheKey<Option<HomeSection>> {
-    /// Exactly what was answered, also that there is no such section.
+    /// The exact answer, which can also be that there is no such section.
     pub fn home(kind: HomeKind) -> Self {
-        // These names are in files.
+        // These names are stored in the cache file.
         let kind = match kind {
             HomeKind::Today => "today",
             HomeKind::Playlists => "playlists",
@@ -145,7 +145,7 @@ impl CacheKey<Option<HomeSection>> {
 
 impl CacheKey<Vec<RankedSong>> {
     pub fn listening_ranking(id: UserId, span: RankingSpan) -> Self {
-        // These names are in files.
+        // These names are stored in the cache file.
         let span = match span {
             RankingSpan::Week => "week",
             RankingSpan::AllTime => "all_time",
@@ -155,7 +155,7 @@ impl CacheKey<Vec<RankedSong>> {
 }
 
 impl CacheKey<Page<PodcastSummary>> {
-    /// The first page of a category, or of a part of it.
+    /// The first page of a category or of one of its parts.
     pub fn podcasts_in(category: &PodcastCategoryId, part: Option<&PodcastCategoryId>) -> Self {
         Self::new(match part {
             Some(part) => format!("podcasts_in/{category}/{part}"),
@@ -165,7 +165,8 @@ impl CacheKey<Page<PodcastSummary>> {
 }
 
 impl CacheKey<String> {
-    /// What a pinned thing is called. The places of the app have their names.
+    /// The name of a pinned item. `None` for pages of the app, whose names are
+    /// fixed.
     pub fn pin_name(pin: Pin) -> Option<Self> {
         let name = match pin {
             Pin::Playlist(id) | Pin::Chart(id) => format!("name/playlist/{id}"),
@@ -183,7 +184,7 @@ impl Profile {
         self.write_cache(move |cache| cache.put(&key.name, &value))
     }
 
-    /// However old it is.
+    /// Returns the cached value, however old it is.
     pub fn cached<T>(&self, key: CacheKey<T>) -> Reply<Option<Cached<T>>>
     where
         T: DeserializeOwned + Send + 'static,
@@ -191,19 +192,19 @@ impl Profile {
         self.read_cache(move |cache| cache.get(&key.name))
     }
 
-    /// Without the ones that only a file on this machine has.
+    /// Songs that only exist in a local file are not cached.
     pub fn cache_songs(&self, songs: Vec<Song>) -> Reply<()> {
         self.write_cache(move |cache| cache.put_songs(&songs))
     }
 
-    /// Like [`Catalog::songs`](lapis_model::Catalog::songs): in the order asked
-    /// for, without the ones that are not there.
+    /// Like [`Catalog::songs`](lapis_model::Catalog::songs): in the requested
+    /// order, without the songs that are missing.
     pub fn cached_songs(&self, ids: Vec<SongId>) -> Reply<Vec<Cached<Song>>> {
         self.read_cache(move |cache| cache.get_all(ids.into_iter().map(song_key)))
     }
 
-    /// Of episodes that are played, at least: [`Self::unfinished_episodes`]
-    /// finds them here.
+    /// Must be called at least for episodes that are played, because
+    /// [`Self::unfinished_episodes`] reads them from the cache.
     pub fn cache_episodes(&self, episodes: Vec<Episode>) -> Reply<()> {
         self.write_cache(move |cache| {
             episodes
@@ -217,17 +218,18 @@ impl Profile {
         self.read_cache(move |cache| cache.get_all(ids.into_iter().map(episode_key)))
     }
 
-    /// Keeps a playlist and the songs that came with it.
+    /// Caches a playlist and the songs that were loaded with it.
     pub fn cache_playlist(&self, mut playlist: Playlist) -> Reply<()> {
         self.write_cache(move |cache| {
-            // They are kept on their own: other playlists have them, too.
+            // Stored separately, because other playlists can contain them, too.
             let songs = std::mem::take(&mut playlist.songs);
             cache.put(&playlist_key(playlist.summary.id), &playlist)?;
             cache.put_songs(&songs)
         })
     }
 
-    /// With all of its songs that are there, not only those that came with it.
+    /// Includes all of its songs that are cached, even if they were not loaded
+    /// with the playlist.
     pub fn cached_playlist(&self, id: PlaylistId) -> Reply<Option<Cached<Playlist>>> {
         self.read_cache(move |cache| {
             let Some(mut playlist) = cache.get::<Playlist>(&playlist_key(id))? else {
@@ -286,9 +288,9 @@ impl Profile {
                 };
                 (work(&mut reader)?, reader.used)
             };
-            // What was found is good all the same.
+            // The result is valid even if this fails.
             if let Err(error) = note_use(file, now, &used) {
-                log::warn!("cannot note what was used in the cache: {error}");
+                log::warn!("cannot record the use of cache entries: {error}");
             }
             Ok(found)
         })
@@ -341,7 +343,7 @@ impl Writer<'_> {
     fn put_songs(&mut self, songs: &[Song]) -> rusqlite::Result<()> {
         songs
             .iter()
-            // They all have the same number.
+            // Songs that only exist in local files all have this ID.
             .filter(|song| song.id != SongId(0))
             .try_for_each(|song| self.put(&song_key(song.id), song))
     }
@@ -351,7 +353,7 @@ pub(super) struct Reader<'a> {
     get: CachedStatement<'a>,
     owner: i64,
     now: i64,
-    /// The rows whose use has to be noted.
+    /// The rows whose last use has to be updated.
     used: Vec<i64>,
 }
 
@@ -362,7 +364,7 @@ impl Reader<'_> {
             let Ok(value) = serde_json::from_slice(row.get_ref(1)?.as_blob()?) else {
                 return Ok(None);
             };
-            // Also when the clock was set back.
+            // This is also the case if the clock was set back.
             if !(0..NOTED).contains(&(now - row.get::<_, i64>(3)?)) {
                 used.push(row.get(0)?);
             }
@@ -392,12 +394,12 @@ pub(super) fn size(file: &Connection) -> rusqlite::Result<u64> {
     Ok(size as u64)
 }
 
-/// What was not used for longest goes first.
+/// Deletes the least recently used entries.
 fn evict(file: &Connection, limit: u64) -> rusqlite::Result<()> {
     if size(file)? <= limit {
         return Ok(());
     }
-    // A bit more than needed, or it would start again with the next page.
+    // Delete a bit more than necessary, or the next write would evict again.
     let keep = limit / 10 * 9;
     file.execute(
         "DELETE FROM cache WHERE id IN (

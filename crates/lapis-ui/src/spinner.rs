@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::IconName;
 
-/// Turns while something is on its way.
+/// A rotating indicator for something that is loading.
 #[derive(IntoElement)]
 pub struct Spinner {
     size: Pixels,

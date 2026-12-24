@@ -1,6 +1,6 @@
-//! The icon in the notification area: what Windows reports to a window rather
-//! than to a program. That window is hidden and lives as long as this, so it
-//! works while the main one is not there.
+//! The notification area icon, and other events that Windows only sends to a
+//! window. That window is hidden and independent of the main window, so this
+//! works while the main window is closed.
 
 use std::{
     cell::{Cell, RefCell},
@@ -34,19 +34,19 @@ use windows::{
 use super::{Event, icon::Icon};
 
 const TRAY: u32 = WM_APP + 1;
-/// `NIN_KEYSELECT`, which the crate leaves out: Enter or Space on the icon.
+/// `NIN_KEYSELECT`, which the crate does not define: Enter or Space on the icon.
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SystemEvent {
     TrayPressed,
-    /// The menu is wanted.
+    /// The context menu was requested.
     TrayMenu,
-    /// The taskbar may have become light or dark.
+    /// The taskbar may have switched between light and dark.
     Look,
-    /// One of the shortcuts that work everywhere.
+    /// A global shortcut was pressed.
     Hotkey(Action),
-    /// A screen, or the part of it that the taskbar leaves, is another one now.
+    /// The monitors or the work area have changed.
     Screens,
 }
 
@@ -58,9 +58,10 @@ pub struct SystemWindow {
 struct State {
     events: Sender<Event>,
     tray: RefCell<Option<(Icon, String)>>,
-    /// Whether the system has taken that.
+    /// Whether the system has accepted the icon.
     is_there: Cell<bool>,
-    /// Explorer has started again and has forgotten the icon.
+    /// Message ID that announces a new taskbar. Explorer has restarted and has
+    /// lost the icon.
     taskbar_created: u32,
 }
 
@@ -79,9 +80,9 @@ impl SystemWindow {
                 lpszClassName: w!("lapis.system"),
                 ..Default::default()
             };
-            // Fails when this is the second window of the class, which is fine.
+            // Fails if the class is already registered, which is fine.
             RegisterClassW(&class);
-            // Not a message-only window: those miss `TaskbarCreated`.
+            // Not a message-only window: those do not get `TaskbarCreated`.
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class.lpszClassName,
@@ -107,17 +108,17 @@ impl SystemWindow {
         self.hwnd
     }
 
-    /// Puts the icon into the tray, or changes it. Where there is no tray yet,
-    /// as may be while the user signs in, it comes with that.
+    /// Adds or replaces the icon. If there is no taskbar yet, which can happen
+    /// at sign-in, the icon is added when the taskbar appears.
     pub fn set_icon(&self, icon: Icon) -> Result<()> {
-        // Kept until the system has the new one.
+        // `old` has to live until the system has the new icon.
         let old = self.state.tray.take();
         let tip = old.as_ref().map_or("lapis", |(_, tip)| tip).to_owned();
         self.state.tray.replace(Some((icon, tip)));
         self.state.show(self.hwnd)
     }
 
-    /// What is said when the pointer rests on it.
+    /// Sets the tooltip.
     pub fn set_tip(&self, tip: &str) -> Result<()> {
         if let Some((_, old)) = &mut *self.state.tray.borrow_mut() {
             *old = tip.to_owned();
@@ -129,7 +130,7 @@ impl SystemWindow {
         self.state.is_there.get()
     }
 
-    /// Lets the system say something beside the icon, without a sound.
+    /// Shows a silent notification from the icon.
     pub fn say(&self, title: &str, text: &str) -> Result<()> {
         let tray = self.state.tray.borrow();
         let Some((icon, tip)) = &*tray else {
@@ -143,8 +144,8 @@ impl SystemWindow {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).ok() }
     }
 
-    /// Where the icon is. For an icon in the overflow this is the button that
-    /// opens it.
+    /// Bounds of the icon. If it is in the overflow area, those of the button
+    /// that opens the area.
     pub fn tray_rect(&self) -> Result<RECT> {
         let id = NOTIFYICONIDENTIFIER {
             cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
@@ -155,8 +156,8 @@ impl SystemWindow {
         unsafe { Shell_NotifyIconGetRect(&id) }
     }
 
-    /// Lets the menu window take the focus: only the program the click went to
-    /// may, and that is this window's.
+    /// Lets the menu window take the focus. Windows only allows that to the
+    /// program that received the click, which went to this window.
     pub fn allow_menu(&self) {
         _ = unsafe { SetForegroundWindow(self.hwnd) };
     }
@@ -169,7 +170,7 @@ impl Drop for SystemWindow {
                 _ = Shell_NotifyIconW(NIM_DELETE, &tray_data(self.hwnd, icon, tip));
             }
             _ = DestroyWindow(self.hwnd);
-            // Only now does nothing point to it.
+            // The window no longer points to the state.
             ManuallyDrop::drop(&mut self.state);
         }
     }
@@ -190,11 +191,11 @@ fn tray_data(hwnd: HWND, icon: &Icon, tip: &str) -> NOTIFYICONDATAW {
     data
 }
 
-/// Fills a fixed buffer, cutting the text between characters if it is too long.
+/// Copies a text into a fixed buffer and cuts it at a character if too long.
 pub(crate) fn copy_text(buffer: &mut [u16], text: &str) {
     let mut at = 0;
     for c in text.chars() {
-        // The last unit stays zero.
+        // The last unit stays zero as the terminator.
         if at + c.len_utf16() >= buffer.len() {
             break;
         }
@@ -234,7 +235,7 @@ impl State {
         if self.is_there.get() {
             tell(NIM_MODIFY)?;
         } else {
-            // A busy system may say it has not added an icon that it has.
+            // A busy system may report a failure although it added the icon.
             tell(NIM_ADD).or_else(|error| tell(NIM_MODIFY).map_err(|_| error))?;
             self.is_there.set(true);
         }
@@ -259,20 +260,20 @@ impl State {
             _ if message == self.taskbar_created => {
                 self.is_there.set(false);
                 if let Err(error) = self.show(hwnd) {
-                    log::warn!("the new taskbar does not take the icon: {error}");
+                    log::warn!("cannot add the icon to the new taskbar: {error}");
                 }
                 return true;
             }
             _ => return false,
         };
-        // The receiver is gone only while the program ends.
+        // The receiver is dropped only when the program exits.
         _ = self.events.try_send(Event::System(event));
         true
     }
 }
 
-/// Where a menu of this size goes: above the icon with a gap, as far as the
-/// work area allows, or below it when the taskbar is on top.
+/// The position for a menu of the given size: above the icon with a gap, within
+/// the work area, or below the icon if the taskbar is at the top.
 pub fn menu_place(icon: RECT, size: POINT, gap: i32, work: RECT) -> POINT {
     let x = (icon.left + icon.right - size.x) / 2;
     let above = icon.top.min(work.bottom) - gap - size.y;

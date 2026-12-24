@@ -1,6 +1,6 @@
 [package]
 name = "lapis-disk"
-description = "What everything that keeps files needs: encryption, writing safely, one process at a time"
+description = "Basics for storing files: encryption, atomic writes and a lock for one process per directory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

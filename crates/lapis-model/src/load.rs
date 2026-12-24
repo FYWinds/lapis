@@ -1,9 +1,9 @@
 use crate::Error;
 
-/// Something a page asks for: what is there to show, and how asking is going.
+/// Data loaded by a page, together with the state of the request.
 ///
-/// The two are apart on purpose. A page that refreshes, or whose refresh
-/// failed, still has its old content to show.
+/// The two are kept separately so that a page can still show its old content
+/// while it refreshes or after a refresh failed.
 #[derive(Debug, Clone)]
 pub struct Load<T> {
     value: Option<T>,
@@ -12,7 +12,7 @@ pub struct Load<T> {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Phase {
-    /// Nobody asked yet.
+    /// Not requested yet.
     #[default]
     Idle,
     Loading,
@@ -37,7 +37,7 @@ impl<T> Load<T> {
         }
     }
 
-    /// What was there last time, while it is asked for again.
+    /// Starts with a cached value while a fresh one is being loaded.
     pub fn kept(value: T) -> Self {
         Self {
             value: Some(value),
@@ -61,7 +61,7 @@ impl<T> Load<T> {
         self.phase == Phase::Loading
     }
 
-    /// The error of the last attempt, whether or not there is old content.
+    /// The error of the last attempt, even if old content is still available.
     pub fn error(&self) -> Option<&Error> {
         match &self.phase {
             Phase::Failed(error) => Some(error),
@@ -69,7 +69,7 @@ impl<T> Load<T> {
         }
     }
 
-    /// Asks (again); what is there stays.
+    /// Marks a request as started and keeps the current value.
     pub fn begin(&mut self) {
         self.phase = Phase::Loading;
     }
@@ -81,7 +81,7 @@ impl<T> Load<T> {
         }
     }
 
-    /// Forgets everything, for a change of account.
+    /// Resets everything, used when the account changes.
     pub fn clear(&mut self) {
         *self = Self::default();
     }

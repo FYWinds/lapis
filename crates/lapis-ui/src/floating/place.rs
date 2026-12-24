@@ -1,23 +1,23 @@
-//! Where something that opens goes.
+//! Placement of floating elements.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{Bounds, Pixels, Point, Size, canvas, point, prelude::*, px};
 
-/// Distance everything keeps from the edges of the window.
+/// Minimum distance between a float and the edges of the window.
 pub(crate) const WINDOW_MARGIN: f32 = 8.;
-/// Between a panel and what it stands clear of.
+/// Gap between a panel and the area it must not cover.
 const GAP: f32 = 8.;
-/// Between a menu and its submenu.
+/// Gap between a menu and its submenu.
 const SUBMENU_GAP: f32 = 4.;
-/// A panel is not made lower than this to stay clear of its trigger.
+/// The height of a panel is not reduced below this to keep its trigger visible.
 const LEAST_HEIGHT: f32 = 160.;
 
-/// A part of the window that what opens from inside it stays clear of, such
-/// as the player bar: panels opened from its buttons float over the whole bar
-/// and not over the button. Put [`Self::measure`] into that part, and hand
-/// the region to the menus and popovers in it.
+/// A part of the window that floats opened from inside it must not cover, such
+/// as the player bar: panels opened from its buttons appear above the whole
+/// bar, not just above the button. Add [`Self::measure`] to that part, and pass
+/// the region to its menus and popovers.
 #[derive(Clone, Default)]
 pub struct FloatRegion(Rc<Cell<Bounds<Pixels>>>);
 
@@ -26,13 +26,13 @@ impl FloatRegion {
         Self::default()
     }
 
-    /// Where it was drawn last, in the window.
+    /// Its bounds in the window when it was last drawn.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.0.get()
     }
 
-    /// An invisible child that fills its `relative` parent and remembers where
-    /// that is.
+    /// An invisible child that fills its `relative` parent and records its
+    /// bounds.
     pub fn measure(&self) -> impl IntoElement + use<> {
         let bounds = self.0.clone();
         canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
@@ -42,10 +42,9 @@ impl FloatRegion {
     }
 }
 
-/// For a window that shows only a part of itself, with nothing behind that
-/// but what other programs show: where in it something may open, and where
-/// something has. Glass needs something to be made of, so what opens there is
-/// solid.
+/// For a window that is mostly transparent, with only other programs behind it.
+/// Holds the area in which floats may open, and the areas they occupy. Glass
+/// has no content to blur there, so these floats have a solid background.
 #[derive(Clone, Default)]
 pub struct FloatRoom(Rc<RefCell<RoomState>>);
 
@@ -65,12 +64,12 @@ impl FloatRoom {
         self.0.borrow_mut().area = area;
     }
 
-    /// Known when everything has been laid out.
+    /// The areas covered by floats. Only valid after layout.
     pub fn taken(&self) -> Vec<Bounds<Pixels>> {
         self.0.borrow().taken.clone()
     }
 
-    /// Begins to collect what is taken anew.
+    /// Resets the covered areas at the start of a frame.
     pub(super) fn clear(&self) {
         self.0.borrow_mut().taken.clear();
     }
@@ -84,31 +83,31 @@ impl FloatRoom {
     }
 }
 
-/// On which side of its trigger something opens, if there is room.
+/// The preferred side of the trigger, used if there is enough space.
 #[derive(Clone, Default)]
 pub(crate) struct Side {
     pub above: bool,
     pub clear: Option<FloatRegion>,
 }
 
-/// Where a floating panel belongs.
+/// What a floating panel is positioned against.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Anchoring {
-    /// Its corner at the pointer, for a context menu.
+    /// A corner at the pointer, for a context menu.
     Pointer(Point<Pixels>),
-    /// Centred on `trigger`, clear of `clear`.
+    /// Centered on `trigger`, without covering `clear`.
     Trigger {
         trigger: Bounds<Pixels>,
         clear: Bounds<Pixels>,
         above: bool,
     },
-    /// Next to a menu, level with the item that the submenu is of: as wide as
-    /// the menu and as high as the item.
+    /// Next to a menu and level with the submenu's item. The bounds have the
+    /// width of the menu and the height of the item.
     Beside(Bounds<Pixels>),
 }
 
 impl Anchoring {
-    /// Beside `trigger`, on this side of it.
+    /// Above or below `trigger`, as given by `side`.
     pub fn beside(trigger: Bounds<Pixels>, side: &Side) -> Self {
         Self::Trigger {
             trigger,
@@ -117,7 +116,7 @@ impl Anchoring {
         }
     }
 
-    /// How high a panel can be here without covering what it was opened from.
+    /// Maximum height of a panel that does not cover its trigger.
     pub(super) fn most_height(self, area: Bounds<Pixels>) -> Pixels {
         let whole = area.size.height - px(WINDOW_MARGIN * 2.);
         let Self::Trigger { clear, .. } = self else {
@@ -129,7 +128,7 @@ impl Anchoring {
         over.max(under).max(px(LEAST_HEIGHT)).min(whole)
     }
 
-    /// The same, seen from another point.
+    /// The same anchoring, shifted by `by`.
     pub(super) fn moved(self, by: Point<Pixels>) -> Self {
         let moved = |bounds: Bounds<Pixels>| Bounds::new(bounds.origin + by, bounds.size);
         match self {
@@ -151,7 +150,7 @@ impl Anchoring {
 #[derive(Debug, PartialEq)]
 pub(super) struct Placed {
     pub origin: Point<Pixels>,
-    /// The point that stays where it is while the panel grows, from its origin.
+    /// The fixed point of the panel's scale animation, relative to `origin`.
     pub seed: Point<Pixels>,
 }
 
@@ -162,7 +161,7 @@ pub(super) fn place(
     window: Size<Pixels>,
 ) -> Placed {
     let margin = px(WINDOW_MARGIN);
-    // The start wins where the panel is larger than the window.
+    // If the panel is larger than the window, align it with the start.
     let within =
         |value: Pixels, length: Pixels, room: Pixels| value.min(room - length - margin).max(margin);
     match anchoring {
@@ -237,7 +236,7 @@ mod tests {
     fn what_opens_is_inside_the_window_and_not_on_what_opened_it() {
         let window = rect(0., 0., 1000., 700.);
         let inside = rect(8., 8., 984., 684.);
-        // As high as it is told to be at most, and lower.
+        // The maximum height, and a smaller one.
         let check = |anchoring: Anchoring, clear: Option<Bounds<Pixels>>| {
             for height in [px(100.), anchoring.most_height(window)] {
                 let panel = size(px(200.), height);
@@ -253,7 +252,7 @@ mod tests {
                 let trigger = rect(x, y, 32., 32.);
                 check(Anchoring::Pointer(trigger.center()), None);
                 check(Anchoring::Beside(trigger), Some(trigger));
-                // The button alone, and the bar it is in.
+                // Only the button, and the whole bar it is in.
                 for clear in [trigger, rect(8., y, 984., 32.)] {
                     for above in [false, true] {
                         let anchoring = Anchoring::Trigger {

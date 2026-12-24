@@ -1,5 +1,4 @@
-//! What the choices are called, on the strip beside the lyrics and in the
-//! settings.
+//! Display names of the lyrics options, for the control strip and the settings.
 
 use lapis_store::settings::{DesktopAlignment, LyricDirection, SecondLine};
 
@@ -21,7 +20,7 @@ pub fn directions() -> [(LyricDirection, &'static str); 2] {
     ]
 }
 
-/// The ends of a line are elsewhere when it goes down.
+/// Vertical text is aligned to the top or bottom instead of left or right.
 pub fn alignments(direction: LyricDirection) -> [(DesktopAlignment, &'static str); 3] {
     let (start, end) = match direction {
         LyricDirection::Horizontal => (common::align_left(), common::align_right()),

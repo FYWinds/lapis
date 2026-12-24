@@ -1,4 +1,4 @@
-//! The bar along the right edge, the bubble beside it and the marks along it.
+//! The scroll bar along the right edge, its bubble and the marks beside it.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -14,24 +14,24 @@ use super::{BOTTOM, PageScroll, Place, RowSpan};
 use crate::metrics::{TOP_BAR, centering};
 use crate::{ActiveTheme, Glass, PageRoom, format, motion};
 
-/// Rows from which a list has the bubble.
+/// Number of rows from which a list has the bubble.
 const LONG: usize = 400;
 const LEAST_THUMB: f32 = 28.;
-/// This close to the right edge the pointer brings the scroll bar out.
+/// Distance from the right edge at which the pointer activates the scroll bar.
 const NEAR: f32 = 28.;
 const BUBBLE: f32 = 34.;
-/// Pixels a millisecond from which scrolling counts as travelling.
+/// Scroll speed in pixels per millisecond above which the bubble appears.
 const FAST: f32 = 4.;
 /// How long the bubble stays after that.
 const LINGER: Duration = Duration::from_millis(700);
-/// How long the thumb takes back to the page after a drag.
+/// How long the thumb takes to return to the scroll position after a drag.
 const LEAD_BACK: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Drag {
-    /// From the thumb's middle to where the pointer took hold of it.
+    /// Distance from the thumb's middle to where the pointer grabbed it.
     grip: f32,
-    /// Where on the bar the thumb is, from 0 to 1.
+    /// Position of the thumb on the bar, from 0 to 1.
     at: f32,
     row: Option<usize>,
 }
@@ -40,19 +40,20 @@ pub(super) struct Drag {
 pub(super) struct Bar {
     near: bool,
     pub drag: Option<Drag>,
-    /// After a drag the thumb goes from here to where the page really is.
+    /// Thumb position at the end of a drag, from where it moves back to the
+    /// scroll position of the page.
     settle: Option<(f32, Instant)>,
-    /// The bubble shows until then.
+    /// The bubble is shown until this time.
     travelling: Option<Instant>,
-    /// Where the bubble is, while it shows.
+    /// Bounds of the bubble while it is shown.
     bubble: Option<Bounds<Pixels>>,
     /// Offset and time of the last frame.
     last: Option<(f32, Instant)>,
-    /// Draws once more when that is over.
+    /// Timer that redraws the view when `travelling` is over.
     wake: Option<(Instant, Task<()>)>,
 }
 
-/// The bar and its thumb, in pixels from the bar's top.
+/// Geometry of the bar and its thumb, in pixels from the bar's top.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Track {
     length: f32,
@@ -66,7 +67,7 @@ impl Track {
         Self { length, thumb }
     }
 
-    /// The thumb's top with the page `at` between its top (0) and its end (1).
+    /// Top of the thumb with the page scrolled to `at`, from 0 (top) to 1 (end).
     fn top(self, at: f32) -> f32 {
         (self.length - self.thumb) * at
     }
@@ -75,7 +76,7 @@ impl Track {
         self.top(at) + self.thumb / 2.
     }
 
-    /// Where the page is with the thumb's middle there.
+    /// Scroll position of the page with the thumb's middle at `middle`.
     fn at(self, middle: f32) -> f32 {
         let room = self.length - self.thumb;
         if room <= 0. {
@@ -90,8 +91,8 @@ fn place_at(places: &[Place], row: usize) -> Option<&Place> {
     places[..places.partition_point(|place| place.row <= row)].last()
 }
 
-/// Where a drag to `at` takes the page, and the row the bubble names. The
-/// thumb stays with the pointer; the page stops where places begin.
+/// Returns the page offset for a drag to `at`, and the row the bubble shows. The
+/// thumb follows the pointer, while the page only stops where places begin.
 fn drag_target(
     at: f32,
     most: f32,
@@ -104,7 +105,8 @@ fn drag_target(
     };
     let row = span.row_at(at);
     match place_at(places, row) {
-        // Above the list there is only the page's header, and the end is the end.
+        // In the page's header above the list, and at the very end of the page,
+        // there is no place to stop at.
         Some(place) if offset >= span.offset_of(0) && at < 0.9995 => {
             (span.offset_of(place.row).min(most), Some(place.row))
         }
@@ -112,8 +114,8 @@ fn drag_target(
     }
 }
 
-/// Where each group begins along the bar, leaving out those too close to the
-/// one before.
+/// Position along the bar where each group begins, leaving out those too close
+/// to the previous mark.
 fn group_marks(places: &[Place], span: RowSpan, track: Track) -> Vec<(f32, SharedString)> {
     let mut marks: Vec<(f32, SharedString)> = Vec::new();
     let mut group = &SharedString::default();
@@ -130,7 +132,7 @@ fn group_marks(places: &[Place], span: RowSpan, track: Track) -> Vec<(f32, Share
     marks
 }
 
-/// What the frame's handlers share.
+/// State shared by the pointer handlers of the frame.
 #[derive(Clone)]
 pub(super) struct Grip {
     pub scroll: PageScroll,
@@ -147,7 +149,7 @@ impl Grip {
         Track::new(self.scroll.page_height(), self.scroll.most())
     }
 
-    /// The pointer along the bar.
+    /// Position of the pointer along the bar.
     fn along(&self, y: Pixels) -> f32 {
         (y - self.scroll.0.handle.bounds().top()).as_f32() - TOP_BAR
     }
@@ -159,7 +161,7 @@ impl Grip {
         let grip = self.along(event.position.y) - track.middle(at);
         self.scroll.0.glide.set(None);
         self.scroll.0.bar.borrow_mut().drag = Some(Drag {
-            // On the empty bar the thumb comes to the pointer.
+            // A press on the empty bar moves the thumb to the pointer.
             grip: if on_bar && grip.abs() > track.thumb / 2. {
                 0.
             } else {
@@ -209,7 +211,7 @@ impl Grip {
     }
 }
 
-/// The scroll bar, the bubble beside it and the marks along it.
+/// The scroll bar, its bubble and the marks beside it.
 pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let scroll = &grip.scroll;
     let (page, most) = (scroll.page_height(), scroll.most());
@@ -381,7 +383,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
                 }))
         });
 
-    // Follows the pointer everywhere, also while it is off the bar.
+    // Listens in the whole window, since a drag continues off the bar.
     let watch = {
         let grip = grip.clone();
         canvas(
@@ -402,7 +404,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
                     }
                     let y = event.position.y - bounds.top();
                     let from_edge = right - event.position.x;
-                    // The bubble counts as part of the bar once it is out.
+                    // The bubble counts as part of the bar while it is shown.
                     let bubble = moving.scroll.0.bar.borrow().bubble;
                     let on_bubble = bubble.is_some_and(|it| it.contains(&event.position));
                     let on_bar = from_edge < px(NEAR) && band.contains(&y);
@@ -471,7 +473,7 @@ mod tests {
         for at in [0., 0.25, 1.] {
             assert!((track.at(track.middle(at)) - at).abs() < 1e-4);
         }
-        // Beyond its ends the pointer moves nothing.
+        // Beyond the ends of the bar the pointer has no further effect.
         assert_eq!((track.at(-50.), track.at(9999.)), (0., 1.));
     }
 
@@ -496,7 +498,7 @@ mod tests {
         for at in [0.7, 0.8] {
             assert_eq!(target(at), (span.offset_of(5000), Some(5000)));
         }
-        // The header and the end can be reached, too.
+        // The header and the end can still be reached.
         let header = 100. / most;
         assert_eq!(target(header).0, header * most);
         assert_eq!(target(1.), (most, Some(9_999)));

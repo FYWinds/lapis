@@ -8,8 +8,9 @@ use crate::{ActiveTheme, Appearance, ComponentMeta, ComponentUse, Icon, IconName
 
 static META: ComponentMeta = component_meta!("Avatar");
 
-/// The round picture of a person: their image, or else the first character of
-/// their name on a tint of its own, or else a generic figure.
+/// A person's round profile picture. Without an image it shows the first
+/// character of their name on a color derived from the name, and without a
+/// name a generic figure.
 #[derive(IntoElement)]
 pub struct Avatar {
     size: Pixels,
@@ -19,7 +20,7 @@ pub struct Avatar {
 }
 
 impl Avatar {
-    /// `size` is the diameter; 20 to 96 pixels suit it.
+    /// `size` is the diameter. It is designed for 20 to 96 pixels.
     #[track_caller]
     pub fn new(size: Pixels) -> Self {
         Self {
@@ -30,7 +31,7 @@ impl Avatar {
         }
     }
 
-    /// Whose avatar it is. Its first character stands in for a missing image.
+    /// The person's name. Its first character is shown if there is no image.
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
         self
@@ -74,10 +75,10 @@ impl RenderOnce for Avatar {
             .rounded_full();
         let avatar = match self.image {
             Some(image) => {
-                // Shown while the image loads and if it cannot be loaded.
+                // Shown while the image loads and if loading fails.
                 let (loading, failed) = (look.clone(), look);
                 avatar
-                    // A hairline keeps a picture apart from a surface of its own colour.
+                    // Separates the image from a background of the same color.
                     .border_1()
                     .border_color(theme.border)
                     .image(
@@ -97,7 +98,7 @@ impl RenderOnce for Avatar {
     }
 }
 
-/// What stands in for the image.
+/// The fallback shown instead of the image.
 #[derive(Clone)]
 struct Look {
     size: Pixels,
@@ -131,7 +132,7 @@ impl Look {
     }
 }
 
-/// A soft background and a readable ink, the same for the same name.
+/// A soft background and a readable text color, derived from the name.
 fn tint(name: &str, appearance: Appearance) -> (Hsla, Hsla) {
     // FNV-1a: stable across runs and platforms, unlike the std hasher.
     let hash = name.chars().fold(0x811c_9dc5_u32, |hash, c| {

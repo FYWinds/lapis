@@ -1,4 +1,4 @@
-//! How many things stand side by side on a page.
+//! Column layout of the cards on a page.
 
 use gpui::{App, Pixels, Window, px};
 
@@ -8,16 +8,16 @@ use crate::{PageRoom, metrics, window_size};
 pub enum CardShape {
     #[default]
     Square,
-    /// For people.
+    /// For artists and other people.
     Round,
-    /// A small cover with the words beside it.
+    /// A small cover with the text next to it.
     Row,
-    /// A chart with its first places; see [`ChartCard`](crate::ChartCard).
+    /// A chart with its first songs; see [`ChartCard`](crate::ChartCard).
     Wide,
 }
 
-/// How many stand side by side on a page, and how wide each is. Shelves and
-/// grids of the same shape line up under each other.
+/// The number of columns on a page and their width. Shelves and grids of the
+/// same shape line up with each other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Columns {
     pub count: usize,
@@ -25,7 +25,7 @@ pub struct Columns {
     pub gap: Pixels,
 }
 
-/// The room a page has beside the sidebar and the panel.
+/// The page width that is left next to the sidebar and the side panel.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
     window_size(window, cx).width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
 }

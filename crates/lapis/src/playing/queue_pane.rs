@@ -1,5 +1,5 @@
-//! The queue in the panel beside the page: what plays, what the user put after
-//! it, and what follows from the list.
+//! The queue in the side panel: the current track, the tracks the user added,
+//! and the rest of the list.
 
 mod plan;
 
@@ -33,17 +33,17 @@ use crate::text::{common, playing, playing_queue as text};
 use crate::things::episodes;
 use crate::things::song_marks;
 
-/// Beside the rows.
+/// The padding to the left and right of the rows.
 const SIDE: f32 = 12.;
 
 const LEAVE: Duration = Duration::from_millis(160);
 const GLIDE: Duration = Duration::from_millis(300);
 const ROLL: Duration = Duration::from_millis(400);
 const LIGHT: Duration = Duration::from_millis(1300);
-/// Within this distance of an end of the list, carrying a row there scrolls.
+/// Dragging a row within this distance of the top or bottom edge scrolls.
 const EDGE: f32 = 40.;
 
-/// Rows on their way to new places.
+/// Rows that are moving to new positions.
 struct Glide {
     from: HashMap<Key, f32>,
     since: Instant,
@@ -58,24 +58,24 @@ pub struct QueuePane {
     focus: FocusHandle,
     carry: Carry<Key>,
     calendar: format::Calendar,
-    /// The row the keyboard is at.
+    /// The row selected with the keyboard.
     selected: Option<Key>,
     /// The row that is being removed.
     leaving: Option<(Key, Instant)>,
-    /// Where the rows were when the user changed something about them.
+    /// Where the rows were before the user's last change to them.
     before: Option<HashMap<Key, f32>>,
     glide: Option<Glide>,
-    /// On the way back to the top, from there.
+    /// The animated scroll back to the top: start offset and start time.
     rolling: Option<(f32, Instant)>,
     lit: Option<Instant>,
     removing: Task<()>,
-    /// Closes what the queue is shown in, if it has no other way.
+    /// Closes the view that shows the queue, if it has no other close button.
     close: Option<Close>,
     _watching: [Subscription; 3],
 }
 
 impl QueuePane {
-    /// Gives it a button at the top for closing what it is shown in.
+    /// Adds a button at the top that closes the view showing the queue.
     pub fn closed_by(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.close = Some(Rc::new(close));
         self
@@ -114,13 +114,13 @@ impl QueuePane {
         }
     }
 
-    /// For below something that says what plays: only what is to come.
+    /// Shows only upcoming tracks, for views that already show the current one.
     pub fn brief(mut self) -> Self {
         self.plan = Plan::new(self.plan.queue.clone(), true, self.plan.row);
         self
     }
 
-    /// How many tracks are to come, for the tab.
+    /// The number of upcoming tracks, for the tab.
     pub fn count(&self) -> usize {
         self.plan.count()
     }
@@ -129,12 +129,13 @@ impl QueuePane {
         let queue = &self.playback.read(cx).snapshot().queue;
         if !Arc::ptr_eq(queue, &self.plan.queue) {
             let plan = Plan::new(queue.clone(), self.plan.is_brief, self.plan.row);
-            // Other things than the rows change as well, also while they move.
+            // Changes that leave the rows as they are must not stop a running
+            // animation.
             let moved = plan.line != self.plan.line || plan.list != self.plan.list;
             self.plan = plan;
             if moved {
-                // Only what the user does with the rows moves them. Another
-                // track is there at once.
+                // Only changes made by the user are animated. A new track shows
+                // up immediately.
                 self.glide = self.before.take().map(|from| Glide {
                     from,
                     since: Instant::now(),
@@ -145,7 +146,7 @@ impl QueuePane {
         cx.notify();
     }
 
-    /// Changes the queue, and lets the rows glide to where that takes them.
+    /// Changes the queue and animates the rows to their new positions.
     fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&lapis_player::Player)) {
         self.before = Some(self.plan.places());
         edit(services(cx).engine.player());
@@ -172,7 +173,7 @@ impl QueuePane {
         services(cx).engine.player().jump(section, track);
     }
 
-    /// Before everything else that is to come.
+    /// Moves a track before all other upcoming ones.
     pub fn move_first(&mut self, (section, track): Key, cx: &mut Context<Self>) {
         let to = if self.plan.line.is_empty() {
             Section::List
@@ -209,7 +210,7 @@ impl QueuePane {
             if place == at || place == at + 1 {
                 return;
             }
-            // It leaves a place before.
+            // Taking the row out moves the later ones up by one.
             if place > at {
                 place -= 1;
             }
@@ -242,7 +243,7 @@ impl QueuePane {
                     let y = self.plan.start(section) + at.unwrap_or(0) as f32 * self.plan.row;
                     let page = self.scroll.bounds().size.height.as_f32();
                     let seen = self.scrolled();
-                    // The first one brings back what is above it.
+                    // Moving up to the first row also reveals what is above it.
                     if at == Some(0) && by < 0 {
                         self.scroll_to(0.);
                     } else {
@@ -266,7 +267,7 @@ impl QueuePane {
         cx.notify();
     }
 
-    /// Asks for what is not known yet about the rows on screen.
+    /// Requests missing details for the rows on screen.
     fn want(&self, tracks: &[Track], cx: &mut Context<Self>) {
         let (list, services) = (cx.entity_id(), services(cx));
         let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
@@ -462,7 +463,7 @@ impl QueuePane {
             .into_any_element()
     }
 
-    /// A line about the whole queue.
+    /// A line about the queue as a whole.
     fn note(
         &self,
         icon: IconName,
@@ -564,13 +565,13 @@ impl QueuePane {
         .into_any_element()
     }
 
-    /// What is in the user's hand, and where it would land.
+    /// The dragged row, and a line where it would be dropped.
     fn carrying(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let carried = self.carry.carried()?;
         let bounds = self.scroll.bounds();
         let y = (carried.now.y - bounds.top()).as_f32();
         let page = bounds.size.height.as_f32();
-        // Faster the closer it is to the end, and beyond.
+        // Scrolls faster the closer the pointer is to the edge or beyond it.
         let push = if y < EDGE {
             y - EDGE
         } else if y > page - EDGE {
@@ -636,7 +637,7 @@ impl QueuePane {
         )
     }
 
-    /// The way back to what plays, once that has scrolled out.
+    /// The button back to the current track, shown once that is out of view.
     fn locate(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut fixed = self.plan.fixed.iter();
         let current = fixed.find(|fixed| fixed.line == Line::Current)?;
@@ -660,7 +661,7 @@ impl QueuePane {
                 .right(px(14.))
                 .bottom(px(14. - 8. * (1. - shown)))
                 .opacity(shown)
-                // The rows go on below it.
+                // Keeps the rows underneath from reacting to the pointer.
                 .occlude()
                 .child(
                     GlassButton::new("locate-current", px(18.))
@@ -695,7 +696,7 @@ impl Render for QueuePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row_height = window.box_length(px(QueueRow::HEIGHT)).as_f32();
         if row_height != self.plan.row {
-            // The scale is another one.
+            // The scale has changed.
             let queue = self.plan.queue.clone();
             self.plan = Plan::new(queue, self.plan.is_brief, row_height);
         }
@@ -721,7 +722,7 @@ impl Render for QueuePane {
 
         let from = self.scrolled();
         let page = self.scroll.bounds().size.height.as_f32();
-        // Before the first layout nobody knows how much is seen.
+        // The visible height is unknown before the first layout.
         let to = from + if page > 0. { page } else { 900. };
 
         let place = |y: f32, child: AnyElement| {
@@ -740,10 +741,10 @@ impl Render for QueuePane {
             }
         }
         let mut wanted: Vec<Track> = self.playback.read(cx).track().into_iter().collect();
-        // Its name is told above the list.
+        // Its title is shown above the list.
         let seed = self.plan.queue.heartbeat();
         wanted.extend(seed.map(|seed| Track::Song(seed.song)));
-        // Rows on their way come from outside of what is seen.
+        // Moving rows can come from outside the visible area.
         let (above, below) = if glide.is_some() {
             (row_height, row_height)
         } else {
@@ -823,7 +824,7 @@ impl Render for QueuePane {
             .children(carrying)
             .children(locate)
             .child(watch)
-            // What is seen is known only when it has been laid out.
+            // The visible area is only known after layout.
             .child(
                 canvas(
                     move |_, window, _| {

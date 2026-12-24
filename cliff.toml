@@ -1,5 +1,5 @@
-# What a release says has changed, made of the titles of the pull requests by
-# git-cliff: https://git-cliff.org/docs/configuration
+# Release notes, generated from pull request titles.
+# https://git-cliff.org/docs/configuration
 
 [remote.github]
 owner = "FYWinds"
@@ -53,7 +53,7 @@ trim = true
 [git]
 conventional_commits = true
 filter_unconventional = true
-# The number stands at the end already.
+# The template adds the pull request link.
 commit_preprocessors = [{ pattern = ' \(#[0-9]+\)', replace = "" }]
 commit_parsers = [
   { message = "^feat", group = "<!-- 0 -->新功能" },

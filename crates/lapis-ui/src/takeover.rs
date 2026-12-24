@@ -10,12 +10,12 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, window_con
 
 static META: ComponentMeta = component_meta!("Takeover");
 
-/// Something that has the whole window to itself for a while. Nothing of the
-/// application shows or takes a key; only the window buttons stay.
+/// Content that takes over the whole window for a while. The rest of the
+/// application is hidden and receives no keys; only the window buttons stay.
 ///
-/// Mount it outside of whatever has the keys of the application. The owner
-/// draws how it comes and goes, and has it closed for the last frames of that,
-/// so that the focus returns to where it was.
+/// Mount it outside the element that handles the application's keys. The owner
+/// animates it in and out, and sets `open` to `false` for the last frames of
+/// the exit, so that the focus returns to where it was.
 #[derive(IntoElement)]
 pub struct Takeover {
     id: ElementId,
@@ -28,7 +28,7 @@ pub struct Takeover {
 }
 
 impl Takeover {
-    /// `label` is what it is called for those who cannot see it.
+    /// `label` is the name announced by screen readers.
     #[track_caller]
     pub fn new(id: impl Into<ElementId>, open: bool, label: impl Into<SharedString>) -> Self {
         Self {
@@ -75,7 +75,7 @@ impl RenderOnce for Takeover {
             .text_size(theme.text_body)
             .text_color(theme.text)
             .occlude()
-            // What stands in the title bar has to be over the part that moves
+            // Children in the title bar have to be above the area that moves
             // the window.
             .children(drag)
             .children(self.children)
@@ -85,8 +85,8 @@ impl RenderOnce for Takeover {
         let whole = div()
             .absolute()
             .inset_0()
-            // The window may end within a pixel, and what holds this is moved
-            // by the rest of it.
+            // The window may end within a pixel, and the parent of this element
+            // is shifted by the remainder.
             .child(div().absolute().inset(px(-1.)).bg(theme.window))
             .child(whole);
         let whole = if self.opacity < 1. {
@@ -104,7 +104,7 @@ impl RenderOnce for Takeover {
                         escape(window, cx);
                     }
                 })
-                // Nothing in it is there for Enter to agree to.
+                // Enter has nothing to confirm here.
                 .on_ok(|_, _, cx| {
                     cx.propagate();
                     false

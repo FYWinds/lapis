@@ -1,4 +1,4 @@
-//! The one thing the words most likely mean, large.
+//! The large card for the best match.
 
 use gpui::{
     App, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative,
@@ -17,9 +17,9 @@ use crate::things::song_marks::names;
 use crate::things::{self, Thing};
 use crate::words;
 
-/// Beside the songs it is this wide.
+/// The width of the card when it is beside the songs.
 pub const WIDTH: f32 = 320.;
-/// Above them it is this high.
+/// The height of the card when it is above the songs.
 const HEIGHT: f32 = 152.;
 const COVER: f32 = 116.;
 const PADDING: f32 = 18.;
@@ -33,7 +33,7 @@ pub fn thing(best: &BestMatch) -> Thing {
     }
 }
 
-/// What it is, and what else to know.
+/// The kind of the match, and further details.
 fn describe(best: &BestMatch) -> (SharedString, String) {
     match best {
         BestMatch::Artist(artist) => {
@@ -73,8 +73,8 @@ fn join<const COUNT: usize>(parts: [Option<String>; COUNT]) -> String {
     parts.join(" · ")
 }
 
-/// Takes it into the collection, or out of it. Not for what is the account's
-/// own.
+/// The button that adds the match to the collection or removes it. `None` for
+/// the user's own items.
 fn keep(thing: &Thing, cx: &App) -> Option<Button> {
     let is_kept = things::is_kept(thing, cx)?;
     let (act, label) = things::keep_words(thing, is_kept);
@@ -95,7 +95,8 @@ fn keep(thing: &Thing, cx: &App) -> Option<Button> {
     Some(button)
 }
 
-/// `beside` the songs, as high as they are, or above them.
+/// If `beside` is set, the card is next to the songs and as high as they are.
+/// Otherwise it is above them.
 pub fn card(
     best: &BestMatch,
     beside: bool,
@@ -210,7 +211,7 @@ fn frame(beside: bool) -> gpui::Div {
     }
 }
 
-/// The same while nothing is known.
+/// The placeholder shown while loading.
 pub fn pending(beside: bool, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let bar = |width: f32, height: f32| Skeleton::bar(px(width), px(height));

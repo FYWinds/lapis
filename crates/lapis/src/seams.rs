@@ -1,5 +1,5 @@
-//! Where a development build steps into the app. In a release none of it does
-//! anything; what a development build has instead is in `dev/seams.rs`.
+//! Hooks for development builds. In a release build they do nothing; the
+//! development versions are in `dev/seams.rs`.
 
 use std::path::PathBuf;
 
@@ -53,17 +53,17 @@ pub fn overlay(_: &App) -> Option<Empty> {
     None
 }
 
-/// Whether every view is to be drawn again with the window.
+/// Whether to redraw all views instead of using cached ones.
 pub fn draws_all(_: &App) -> bool {
     false
 }
 
-/// Whether nothing may come to the front.
+/// Whether windows must stay in the background.
 pub fn is_in_background() -> bool {
     false
 }
 
-/// Where the pointer is to be taken for on the desktop.
+/// The pointer position on the desktop to use instead of the real one.
 pub fn cursor() -> Option<(i32, i32)> {
     None
 }
@@ -72,17 +72,17 @@ pub fn takes_hotkeys() -> bool {
     true
 }
 
-/// Whether something is to be taken to fill the screen.
+/// Whether to act as if a program were running in full screen.
 pub fn is_covered(_: &App) -> bool {
     false
 }
 
-/// Whether this must not open outside of the window.
+/// Whether this target must not be opened in another program.
 pub fn keeps_inside(_: &str, _: &App) -> bool {
     false
 }
 
-/// What was chosen, if the system is not to be asked.
+/// The files to use instead of showing the system's file dialog.
 pub fn picks(_: &App) -> Option<Task<Vec<PathBuf>>> {
     None
 }
@@ -91,37 +91,38 @@ pub fn space(real: Space, _: &App) -> Space {
     real
 }
 
-/// Where Discord is told what plays, as this application. `None` if nowhere.
+/// Where to send the current track to Discord, for this application ID. `None`
+/// disables it.
 pub fn discord(application: &str, _: &App) -> Option<Place> {
     Some(Place::usual(application))
 }
 
-/// What was heard on this machine, for a profile that has nothing yet.
+/// Mock listening history for a profile that has none yet.
 pub fn past(_: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
     None
 }
 
-/// Where new versions are asked for, if anywhere.
+/// The base URL of the GitHub API for update checks. `None` disables them.
 pub fn releases() -> Option<String> {
     Some("https://api.github.com".into())
 }
 
-/// Whether this copy gets new versions by itself.
+/// Whether this copy can update itself.
 pub fn updates_itself(_: &App) -> bool {
     Home::here().is_some()
 }
 
-/// What to take for the answer to that.
+/// A simulated result of the update check.
 pub fn newest_release(_: &App) -> Option<Task<Result<Found, Trouble>>> {
     None
 }
 
-/// What to take for loading one.
+/// A simulated download of a release.
 pub fn load_release(_: &Package, _: &App) -> Option<Load> {
     None
 }
 
-/// Whether there is no other version to go over to.
+/// Whether updates are simulated, so that there is no new version to start.
 pub fn is_update_made_up(_: &App) -> bool {
     false
 }

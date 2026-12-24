@@ -1,4 +1,4 @@
-//! A list of rows of one height inside a page that scrolls.
+//! A list of rows with the same height, inside a scrolling page.
 
 use std::ops::Range;
 use std::panic::Location;
@@ -11,12 +11,12 @@ use gpui::{
 
 use crate::{PageScroll, seen};
 
-/// What the rows of a list are drawn into.
+/// Layout information for the function that builds the rows of a list.
 #[derive(Debug, Clone, Copy)]
 pub struct RowsRoom {
     pub width: Pixels,
-    /// The row the pointer is over, as far as the places of the rows tell;
-    /// something else may lie on top.
+    /// The row under the pointer, judging only by the positions of the rows;
+    /// something else may cover it.
     pub pointed: Option<usize>,
 }
 
@@ -24,11 +24,11 @@ type Render = Box<dyn Fn(Range<usize>, RowsRoom, &mut Window, &mut App) -> Vec<A
 type Drift = Box<dyn Fn(usize) -> Pixels>;
 type RenderHeading = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
-/// Which rows have a heading before them, all of one height. What comes below
-/// is pushed down by it.
+/// Which rows have a heading before them, all of the same height. A heading
+/// pushes down the rows below it.
 #[derive(Debug, Clone, Default)]
 pub struct Headings {
-    /// In order.
+    /// Row indices in ascending order.
     before: Rc<[usize]>,
     height: f32,
 }
@@ -41,8 +41,8 @@ impl Headings {
         }
     }
 
-    /// As high as they are drawn. Counted with any other height, the rows below
-    /// would lie over each other or apart.
+    /// Adjusts the height to that at which the headings are drawn. With any
+    /// other height, the rows below would overlap or leave gaps.
     pub(crate) fn fitted(&self, window: &Window) -> Self {
         Self {
             before: self.before.clone(),
@@ -50,15 +50,15 @@ impl Headings {
         }
     }
 
-    /// Where a row begins, from the top of the list.
+    /// Top edge of a row, measured from the top of the list.
     pub(crate) fn top(&self, row: usize, height: f32) -> f32 {
         let above = self.before.partition_point(|&at| at <= row);
         row as f32 * height + above as f32 * self.height
     }
 
-    /// How many of `count` rows begin above a place.
+    /// How many of `count` rows begin above `y`.
     pub(crate) fn rows_above(&self, y: f32, height: f32, count: usize) -> usize {
-        // A float to usize cast saturates: what is above the list becomes 0.
+        // A float to usize cast saturates: positions above the list become 0.
         let most = ((y / height).ceil() as usize).min(count);
         if self.before.is_empty() {
             return most;
@@ -80,17 +80,17 @@ impl Headings {
     }
 }
 
-/// Takes the room of all its rows and draws only those one can see, so ten
-/// thousand scroll like ten.
+/// Takes up the space of all its rows but draws only the visible ones, so ten
+/// thousand rows scroll as fast as ten.
 ///
-/// Unlike `uniform_list` it does not scroll by itself. It belongs to the page
-/// around it, which can have a header above it and more below it that scroll
-/// along.
+/// Unlike `uniform_list`, it does not scroll by itself. It is part of the page
+/// around it, which can have content above and below the list that scrolls with
+/// it.
 pub struct Rows {
     id: ElementId,
     count: usize,
     height: Pixels,
-    /// Between the top of the list and its first row.
+    /// Height of the list's head, which sticks above the rows.
     head: Pixels,
     scroll: PageScroll,
     render: Render,
@@ -124,7 +124,7 @@ impl Rows {
         }
     }
 
-    /// Stands something before some of the rows; `draw` makes the heading at an
+    /// Adds headings before some of the rows; `draw` builds the heading at an
     /// index.
     pub fn headings(
         mut self,
@@ -135,22 +135,22 @@ impl Rows {
         self
     }
 
-    /// How much of the page's top a head that sticks there covers.
+    /// Height of a head that sticks to the top of the page and covers rows there.
     pub fn head(mut self, height: Pixels) -> Self {
         self.head = height;
         self
     }
 
-    /// Draws every row so far from its place, for rows on their way there. None
-    /// may be farther off than `farthest`.
+    /// Draws every row at an offset from its place, for rows that are moving
+    /// there. No offset may be larger than `farthest`.
     pub fn drifting(mut self, farthest: Pixels, by: impl Fn(usize) -> Pixels + 'static) -> Self {
         self.drift = Some((farthest, Box::new(by)));
         self
     }
 }
 
-/// The rows of which some part lies between `from` and `to`, both measured
-/// from the first row's top.
+/// Returns the rows that are at least partly between `from` and `to`, both
+/// measured from the top of the first row.
 fn rows_between(
     from: Pixels,
     to: Pixels,
@@ -163,7 +163,7 @@ fn rows_between(
     }
     let row = row.as_f32();
     let end = headings.rows_above(to.as_f32(), row, count);
-    // What begins a whole row above is out of sight.
+    // Rows that begin a whole row height above `from` are out of sight.
     let gone = from.as_f32() - row;
     let mut start = headings.rows_above(gone, row, count).min(end);
     while start < end && headings.top(start, row) <= gone {
@@ -221,11 +221,11 @@ impl Element for Rows {
             .scroll
             .note_rows(bounds, self.head, pitch, self.count, &headings);
         if moved != px(0.) || self.scroll.is_seeking() {
-            // The page itself follows in the next frame.
+            // The page itself moves in the next frame.
             window.request_animation_frame();
         }
-        // Far down a long list the position has lost its last digits. Rounded
-        // to device pixels all rows move together, and their edges stay sharp.
+        // Far down a long list the position loses precision. Snapped to device
+        // pixels, all rows move together and their edges stay sharp.
         let top = window.pixel_snap(bounds.top() - moved);
         let mask = seen(window, cx);
         let farthest = self
@@ -252,7 +252,7 @@ impl Element for Rows {
             .then(|| {
                 let y = (mouse.y - top).as_f32();
                 let row = headings.rows_above(y, height, self.count).checked_sub(1)?;
-                // Below it may be the heading of the next one.
+                // The pointer may be on the heading below this row.
                 (y < headings.top(row, height) + height).then_some(row)
             })
             .flatten()
@@ -307,8 +307,8 @@ impl Element for Rows {
 }
 type RenderHead = Box<dyn FnOnce(bool, Pixels, &mut Window, &mut App) -> AnyElement>;
 
-/// The head of a list, which stays under the top bar while its rows pass
-/// below it. Put it into the `relative` parent of the rows, after them.
+/// The head of a list, which sticks below the top bar while the rows scroll
+/// under it. Put it into the `relative` parent of the rows, after them.
 pub(crate) struct StickyHead {
     top: Pixels,
     height: Pixels,
@@ -317,7 +317,7 @@ pub(crate) struct StickyHead {
 }
 
 impl StickyHead {
-    /// `render` is told whether the head has left its place, and its width.
+    /// `render` receives whether the head is stuck, and its width.
     pub fn new(
         top: Pixels,
         height: Pixels,
@@ -352,7 +352,7 @@ impl Element for StickyHead {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        // As large as the whole list, which is how far the head may go.
+        // As large as the whole list, which limits how far the head can move.
         let mut style = Style {
             position: gpui::Position::Absolute,
             ..Style::default()

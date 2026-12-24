@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
-/// In the middle of a line, with the heartbeat mode on or shuffled.
+/// A queue that is playing from the line, shuffled or in heartbeat mode.
 fn saved(mode: PlayMode) -> Queue {
     let mut queue = playing(mode, 1..=6, 2);
     if mode == PlayMode::Sequence {
@@ -24,7 +24,7 @@ fn a_saved_queue_goes_on_as_it_would_have() {
         let mut loaded: Queue = serde_json::from_str(&json).unwrap();
         assert_eq!(loaded, queue);
         assert_eq!(loaded.preceding(), Some(song(11)));
-        // Across the rounds that are not drawn yet.
+        // Includes shuffle rounds that have not been drawn yet.
         for _ in 0..20 {
             assert_eq!(loaded.next(0), queue.next(0));
         }
@@ -60,8 +60,8 @@ fn a_file_of_an_earlier_version_can_be_read() {
     assert_eq!(loaded.preceding(), Some(song(2)));
 }
 
-/// Loads a queue whose file was changed, and goes through it: what it shows has
-/// to be what plays.
+/// Loads a queue from a modified file and plays through it. The upcoming tracks
+/// have to match what is played.
 #[track_caller]
 fn load_damaged(good: &Queue, change: impl FnOnce(&mut Value)) -> Queue {
     let mut value = serde_json::to_value(good).unwrap();
@@ -91,7 +91,7 @@ fn a_damaged_file_does_not_make_an_impossible_queue() {
     let queue = load_damaged(&good, |v| v["roaming"] = json!(true));
     assert!(!queue.is_roaming());
 
-    // While one from the line plays, the list is between two songs.
+    // While a track from the line is playing, the list is between two songs.
     let mut good = playing(PlayMode::LoopAll, 1..=3, 1);
     let _ = good.line_up(candidates([11, 12]), playlist(2));
     let _ = good.next(0);
@@ -105,14 +105,14 @@ fn a_damaged_file_does_not_make_an_impossible_queue() {
         v["line"]["waiting"].as_array_mut().unwrap().push(twice);
     });
     assert_eq!(queue.line().count(), 1);
-    // With nothing else left, the first in line is what plays.
+    // If nothing else is left, the first track in the line becomes current.
     let queue = load_damaged(&good, |v| {
         v["line"]["current"] = json!(null);
         v["lineup"]["list"] = json!([]);
     });
     assert_eq!(now(&queue), 12);
 
-    // The old list is back when the heartbeat mode has lost its songs.
+    // If the heartbeat songs are lost, the old list is restored.
     let mut good = playing(PlayMode::Sequence, 1..=3, 1);
     let seed = good.start_heartbeat(candidates([2])).unwrap();
     let _ = good.finish_heartbeat(seed, picks([101]));

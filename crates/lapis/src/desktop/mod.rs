@@ -1,8 +1,7 @@
-//! What there is of lapis outside of its window: the icon in the notification
-//! area and its menu, the buttons and the progress on the taskbar, the media
-//! controls of the system, and its notifications. And what the system does for
-//! lapis: starting it, and passing on keys that are pressed elsewhere. And what
-//! another program shows of it.
+//! Desktop integration outside the main window: the notification area icon and
+//! its menu, the taskbar buttons and progress, the system media controls,
+//! notifications, autostart, global shortcuts, desktop lyrics, the mini player
+//! and the Discord activity.
 
 pub mod autostart;
 pub mod discord;
@@ -54,12 +53,12 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::text::{common, desktop as text};
 
-/// What the system reports, from wherever.
+/// Events from all parts of the system integration.
 #[derive(Debug, Clone, Copy)]
 enum Event {
     System(SystemEvent),
     Media(MediaEvent),
-    /// One of those on the taskbar.
+    /// A click on one of the taskbar buttons.
     Button(Does),
     Toast(Press),
 }
@@ -67,14 +66,14 @@ enum Event {
 struct Desktop {
     main: AnyWindowHandle,
     handle: Handle,
-    /// The taskbar and the media controls are extras: lapis runs without.
+    /// The taskbar and the media controls are optional.
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
-    /// How many pixels the screen of the main window has to a logical one.
+    /// Scale factor of the main window's monitor.
     scale: f32,
     icons: WindowIcons,
     light_taskbar: bool,
-    /// From when the engine runs.
+    /// Set by [`start`], once the engine is running.
     running: Option<Running>,
 }
 
@@ -83,26 +82,26 @@ impl Global for Desktop {}
 struct Running {
     hotkeys: Hotkeys,
     system: SystemWindow,
-    /// What the icon in the notification area shows, and how large it is.
+    /// The logo and size of the current notification area icon.
     tray: Option<(LogoPaint, i32)>,
     media: Option<MediaControls>,
     shown: Shown,
     menu: Option<AnyWindowHandle>,
     notices: Notices,
-    /// The cover for the media controls is on its way.
+    /// Loads the cover for the media controls.
     cover: Task<()>,
 }
 
-/// Everything that is told to the system, to tell it only what is new.
+/// Everything the system was last told, so that only changes are sent.
 #[derive(Default, Clone, PartialEq)]
 struct Shown {
     now: Option<Track>,
     buttons: Buttons,
-    /// Whether the song is liked, if it can be.
+    /// Whether the song is liked. `None` if it cannot be liked.
     liked: Option<bool>,
     lyrics: bool,
     media_keys: bool,
-    /// Whether the taskbar has how far it is.
+    /// Whether the taskbar shows the progress.
     progress: bool,
     light_taskbar: bool,
 }
@@ -126,35 +125,33 @@ impl Track {
     }
 }
 
-/// The side of the pictures on the taskbar, which the system makes smaller
-/// where it needs to.
+/// Size of the taskbar button icons. The system scales them down as needed.
 const PICTURE: i32 = 32;
-/// The media controls move the position on by themselves and want to hear of
-/// it every few seconds.
+/// Interval between position updates for the media controls, in seconds. They
+/// advance the position themselves in between.
 const TOLD_EVERY: u64 = 5;
-/// When the user signs in, lapis may be there long before the taskbar.
+/// Maximum wait for the taskbar. At sign-in lapis may start long before it.
 const ICON_TAKES: Duration = Duration::from_secs(20);
 
-/// Call before there is any window.
+/// Call before any window is opened.
 pub fn identify(cx: &App) {
     cx.set_app_identity(notices::APP_ID, "lapis");
 }
 
-/// Removes what the system was told about this program, before it is
-/// uninstalled.
+/// Removes everything registered with the system. Called by the uninstaller.
 pub fn forget() {
     let told = [
-        ("starts it", autostart::forget()),
-        ("knows it", toast::forget(notices::APP_ID)),
+        ("autostart entry", autostart::forget()),
+        ("notification registration", toast::forget(notices::APP_ID)),
     ];
     for (what, forgotten) in told {
         if let Err(error) = forgotten {
-            log::warn!("the system still {what}: {error}");
+            log::warn!("cannot remove the {what}: {error}");
         }
     }
 }
 
-/// Call where gpui builds the main window: it is not on the taskbar yet.
+/// Call where gpui builds the main window, before it is on the taskbar.
 pub fn attach(window: &mut Window, cx: &mut App) {
     let Some(handle) = Handle::of(window) else {
         return;
@@ -187,16 +184,16 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Whether the window waits behind the icon until the user wants it.
+/// Whether to start with only the notification area icon.
 pub fn starts_hidden(settings: &Settings) -> bool {
     settings.system.start_hidden && autostart::is_by_system()
 }
 
 fn unavailable(what: &'static str) -> impl FnOnce(windows::core::Error) {
-    move |error| log::warn!("there is no way to {what}: {error}")
+    move |error| log::warn!("cannot set up {what}: {error}")
 }
 
-/// Whether there is an icon to come back with, and the user wants it so.
+/// Only if the setting says so and there is an icon to reopen the window with.
 fn hides_on_close(cx: &App) -> bool {
     let running = cx
         .try_global::<Desktop>()
@@ -205,7 +202,7 @@ fn hides_on_close(cx: &App) -> bool {
         && services(cx).settings.read(cx).system.close_button == CloseButton::Hide
 }
 
-/// Call once, when there are services.
+/// Call once, after the services are set up.
 pub fn start(cx: &mut App) {
     lyrics::start(cx);
     discord::start(cx);
@@ -216,7 +213,7 @@ pub fn start(cx: &mut App) {
     let system = match SystemWindow::new(sender.clone()) {
         Ok(system) => system,
         Err(error) => {
-            // It may have waited behind the icon.
+            // The window may have started hidden, with no icon to open it.
             show_main(cx);
             return unavailable("the notification area")(error);
         }
@@ -228,7 +225,7 @@ pub fn start(cx: &mut App) {
         tray: None,
         media: media.map_err(unavailable("the media controls")).ok(),
         shown: Shown {
-            // The controls have them until they are told otherwise.
+            // The controls are enabled by default.
             media_keys: true,
             ..Shown::default()
         },
@@ -240,7 +237,7 @@ pub fn start(cx: &mut App) {
     if let Some(running) = &mut cx.global_mut::<Desktop>().running
         && let Err(error) = logo::show_in_tray(running, paint)
     {
-        log::warn!("there is no icon in the notification area yet: {error}");
+        log::warn!("cannot add the icon to the notification area yet: {error}");
         come_without_icon(cx);
     }
 
@@ -273,7 +270,7 @@ pub fn start(cx: &mut App) {
     refresh(cx);
 }
 
-/// Shows the window if it waits behind an icon that does not come.
+/// Shows a hidden window if the notification area icon does not appear in time.
 fn come_without_icon(cx: &App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(ICON_TAKES).await;
@@ -305,8 +302,7 @@ fn hide(cx: &mut App) {
     );
 }
 
-/// Does something the first time only: whoever has read it does not want to
-/// read it every time.
+/// Runs `then` the first time only, for hints the user needs to see once.
 fn once(
     told: fn(&mut Remembered) -> &mut bool,
     cx: &mut App,
@@ -319,21 +315,21 @@ fn once(
     }
 }
 
-/// Has the system say something, for when there is no window to do it.
+/// Shows a system notification, for when no window is open.
 fn say(title: &str, text: &str, cx: &App) {
     let running = cx.global::<Desktop>().running.as_ref();
     if let Some(Err(error)) = running.map(|running| running.system.say(title, text)) {
-        log::warn!("the system does not say {title}: {error}");
+        log::warn!("cannot show the notification {title}: {error}");
     }
 }
 
-/// Whether it is the one with the pages.
+/// Whether this is the main window.
 pub fn is_main(window: &Window, cx: &App) -> bool {
     let desktop = cx.try_global::<Desktop>();
     desktop.is_none_or(|desktop| desktop.main == window.window_handle())
 }
 
-/// Brings the main window up, wherever it is.
+/// Shows the main window, even if it is hidden or minimized.
 pub fn show_main(cx: &App) {
     let to_front = !seams::is_in_background();
     if let Some(desktop) = cx.try_global::<Desktop>() {
@@ -349,7 +345,7 @@ pub fn show_main(cx: &App) {
     }
 }
 
-/// Where the mini player is on the desktop, while it is there.
+/// Bounds of the mini player on the desktop while it is open.
 #[derive(Default)]
 struct MiniPlace(Option<RECT>);
 
@@ -366,10 +362,10 @@ fn set_mini_place(place: Option<RECT>, cx: &mut App) {
     }
 }
 
-/// Tells the player which windows there are, which goes into its reports. Call
-/// when one of them comes, goes, or gets the focus.
+/// Tells the player which windows are open, for its reports. Call when one is
+/// opened, closed or focused.
 pub fn tell_player(cx: &mut App) {
-    // Not while one of them may be in the middle of something.
+    // Deferred, because one of the windows may be in the middle of an update.
     cx.defer(|cx| {
         let Some(desktop) = cx.try_global::<Desktop>() else {
             return;
@@ -467,7 +463,7 @@ fn is_taskbar_light() -> bool {
 }
 
 fn refresh(cx: &mut App) {
-    // Not while the window it is about may be in the middle of something.
+    // Deferred, because the main window may be in the middle of an update.
     cx.defer(|cx| {
         let now = look(cx);
         let Some(running) = &mut cx.global_mut::<Desktop>().running else {
@@ -477,7 +473,7 @@ fn refresh(cx: &mut App) {
         if before != now {
             tell(&before, &now, cx);
         } else if now.buttons.is_playing() {
-            // Another second of it is over.
+            // Only the position has changed.
             tell_position(false, cx);
         }
     });
@@ -494,17 +490,17 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
         if let Some(system) = system
             && let Err(error) = system.set_tip(&title)
         {
-            log::warn!("the icon in the notification area says what was before: {error}");
+            log::warn!("cannot update the tooltip in the notification area: {error}");
         }
     }
     let buttons = buttons(now, cx);
     if let Some(taskbar) = &cx.global::<Desktop>().taskbar
         && let Err(error) = taskbar.set_buttons(buttons)
     {
-        log::warn!("the buttons on the taskbar are out of date: {error}");
+        log::warn!("cannot update the taskbar buttons: {error}");
     }
     if let Err(error) = tell_media(before, now, turned, cx) {
-        log::warn!("the media controls are out of date: {error}");
+        log::warn!("cannot update the media controls: {error}");
     }
     tell_position(true, cx);
     notices::follow(now, cx);
@@ -549,7 +545,7 @@ impl Track {
     }
 }
 
-/// The track shows at once, and its cover when that is there.
+/// Adds the cover to the media controls once it is loaded.
 fn ask_for_cover(track: Track, cx: &mut App) {
     let file = artwork::file(&track.artwork, 300, cx);
     let background = cx.background_executor().clone();
@@ -557,7 +553,7 @@ fn ask_for_cover(track: Track, cx: &mut App) {
         let Ok(file) = file.await else {
             return;
         };
-        // The system does not read every format covers come in.
+        // The system does not support every cover format.
         let picture = background.spawn(async move { artwork::square_jpeg(&file) });
         let Some(picture) = picture.await else {
             return;
@@ -568,7 +564,7 @@ fn ask_for_cover(track: Track, cx: &mut App) {
             if let Some(media) = running.and_then(|running| running.media.as_ref())
                 && let Err(error) = media.set_track(&track.playing(Some(&picture)))
             {
-                log::warn!("the media controls have no cover: {error}");
+                log::warn!("cannot set the cover in the media controls: {error}");
             }
         });
     });
@@ -577,7 +573,8 @@ fn ask_for_cover(track: Track, cx: &mut App) {
     }
 }
 
-/// The media controls hear of it now and then, unless they have to at once.
+/// Updates the taskbar progress. The media controls are updated only every few
+/// seconds, unless `at_once` is set.
 fn tell_position(at_once: bool, cx: &App) {
     let desktop = cx.global::<Desktop>();
     let Some(running) = &desktop.running else {
@@ -595,14 +592,14 @@ fn tell_position(at_once: bool, cx: &App) {
         let is_paused = !running.shown.buttons.is_playing();
         let told = taskbar.set_progress(done.map(|done| (done.min(1.), is_paused)));
         if let Err(error) = told {
-            log::warn!("the progress on the taskbar is out of date: {error}");
+            log::warn!("cannot update the taskbar progress: {error}");
         }
     }
     if (at_once || position.at.as_secs().is_multiple_of(TOLD_EVERY))
         && let (Some(media), Some(length)) = (&running.media, length)
         && let Err(error) = media.set_position(position.at, length)
     {
-        log::warn!("the media controls have the wrong position: {error}");
+        log::warn!("cannot update the position in the media controls: {error}");
     }
 }
 
@@ -642,7 +639,7 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
     Does::ALL.into_iter().filter_map(button).collect()
 }
 
-/// How much of every pixel an icon covers.
+/// The alpha value of every pixel of an icon.
 fn coverage(icon: IconName, side: i32, cx: &App) -> Option<Vec<u8>> {
     let renderer = cx.svg_renderer();
     let drawing = renderer.parse_svg(icon.source().as_bytes()).ok()?;

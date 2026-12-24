@@ -1,23 +1,23 @@
-//! MP3 frames, by number.
+//! Reads MP3 frames by number.
 //!
-//! symphonia decodes MP3 well, but its demuxer only knows two ways to jump:
-//! reading the file from the start, or guessing from the byte position and then
-//! being up to a frame off, which also puts the end of the recording in the
-//! wrong place. Most files have frames of one size, so the place of a frame can
-//! be calculated and then checked against what is there.
+//! symphonia decodes MP3 well, but its demuxer can only seek by reading the
+//! file from the start or by estimating the byte position. An estimate can be
+//! off by up to a frame, which also puts the end of the recording in the wrong
+//! place. In most files all frames have the same size, so the position of a
+//! frame can be calculated and then checked against the file.
 
 use std::io::{self, BufReader, Read, Seek};
 
 use crate::{Error, Result};
 
 const HEADER_LEN: u64 = 4;
-/// How much junk may come before the first frame.
+/// Maximum number of junk bytes before the first frame.
 const MAX_JUNK: u64 = 128 << 10;
-/// Frames between two remembered positions.
+/// Number of frames between two entries in `known`.
 const STRIDE: u64 = 64;
-/// Frames to look at when nothing says how many there are: about a second.
+/// Frames to sample if the file does not specify their number: about a second.
 const SAMPLED: u64 = 32;
-/// Samples by which every decoder is late, on top of the encoder's delay.
+/// Delay of every decoder in samples, in addition to the encoder delay.
 const DECODER_DELAY: u32 = 529;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub(super) struct Header {
     pub bitrate: u32,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Bytes of the whole frame.
+    /// Size of the whole frame in bytes.
     size: u64,
 }
 
@@ -60,7 +60,7 @@ impl Header {
         })
     }
 
-    /// Whether both can be frames of one stream.
+    /// Whether both frames can belong to the same stream.
     fn matches(&self, other: &Self) -> bool {
         (self.mpeg1, self.sample_rate, self.channels)
             == (other.mpeg1, other.sample_rate, other.channels)
@@ -79,21 +79,21 @@ impl Header {
         }
     }
 
-    /// Bytes per frame when all have this one's bitrate; padding makes real
-    /// frames differ by one.
+    /// Bytes per frame if all frames have this bitrate. Because of padding, the
+    /// size of actual frames differs by one.
     fn average_size(&self) -> f64 {
         self.samples() as f64 * f64::from(self.bitrate) / 8.0 / f64::from(self.sample_rate)
     }
 }
 
-/// What the first frame may say about the rest instead of holding sound.
+/// Information about the file that the first frame may hold instead of audio.
 #[derive(Debug, Default, PartialEq)]
 struct Tag {
     frames: Option<u32>,
     bytes: Option<u32>,
-    /// Samples to leave out at the start and at the end.
+    /// Samples to remove at the start and at the end.
     gaps: Option<(u32, u32)>,
-    /// Written for files whose frames differ in size.
+    /// Set for files with a variable bitrate.
     variable: bool,
 }
 
@@ -120,7 +120,7 @@ impl Tag {
         }
         let flags = word(start + 4)?;
         let mut at = start + 8;
-        // Zero is what encoders leave that could not go back and fill it in.
+        // Encoders that could not go back to fill in a field leave it at zero.
         let mut field = |bit: u32, len: usize| {
             let present = flags & bit != 0;
             let value = present.then(|| word(at)).flatten();
@@ -154,26 +154,26 @@ pub(super) struct Mp3<R> {
     file: BufReader<R>,
     end: u64,
     header: Header,
-    /// Position of the frame `next_frame` gives, and its number.
+    /// Position and number of the frame that `next_frame` returns next.
     at: u64,
     index: u64,
-    /// Position of every `STRIDE`th frame, as far as the file was walked
-    /// through from the start.
+    /// Position of every `STRIDE`th frame, for the part of the file that has
+    /// been read from the start without gaps.
     known: Vec<u64>,
     first: u64,
-    /// Nothing seen so far speaks against all frames having one bitrate.
+    /// So far, there is no sign that the bitrate varies.
     uniform: bool,
     frame: Vec<u8>,
-    /// Samples of the encoder's lead-in.
+    /// Samples to skip at the start (encoder and decoder delay).
     pub skip: u64,
-    /// Samples after that which belong to the recording, if the file says so.
+    /// Length of the recording in samples, if the file specifies it.
     pub length: Option<u64>,
-    /// The same as far as it can be told from the size of the file.
+    /// Same as `length`, but estimated from the file size if it is not specified.
     pub estimate: u64,
 }
 
 impl<R: Read + Seek> Mp3<R> {
-    /// `start` is where the first frame is expected.
+    /// `start` is the expected position of the first frame.
     pub fn open(mut file: R, start: u64, end: u64) -> Result<Self> {
         file.seek(io::SeekFrom::Start(start))?;
         let mut mp3 = Self {
@@ -219,7 +219,7 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(mp3)
     }
 
-    /// The estimate, as long as it can be trusted.
+    /// Returns the estimated length, or `None` if the bitrate varies.
     pub fn expected(&self) -> Option<u64> {
         self.uniform.then_some(self.estimate)
     }
@@ -234,8 +234,8 @@ impl<R: Read + Seek> Mp3<R> {
         let (delay, padding) = tag.gaps.unwrap_or((0, 0));
         self.skip = u64::from(delay);
 
-        // An excerpt cut out of a longer file can still carry the tag of the
-        // whole. What it says about the end is then wrong.
+        // A part that was cut out of a longer file can still have the tag of
+        // the whole file, which then specifies the wrong length.
         let real = self.end - tag_at;
         let claimed = u64::from(tag.bytes.unwrap_or(0));
         let whole = real >= claimed - claimed / 50;
@@ -253,7 +253,7 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(())
     }
 
-    /// Bytes per frame, going by the first ones.
+    /// Returns the average number of bytes per frame, based on the first frames.
     fn sample_size(&mut self) -> io::Result<f64> {
         while self.index < SAMPLED {
             let Some((at, header)) = self.settle()? else {
@@ -271,7 +271,7 @@ impl<R: Read + Seek> Mp3<R> {
         })
     }
 
-    /// The next frame, or `None` at the end.
+    /// Returns the next frame, or `None` at the end.
     pub fn next_frame(&mut self) -> io::Result<Option<&[u8]>> {
         let Some((at, header)) = self.settle()? else {
             return Ok(None);
@@ -283,13 +283,13 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(Some(&self.frame))
     }
 
-    /// Makes `next_frame` give frame `index`, or `None` if there are fewer.
+    /// Makes `next_frame` return frame `index`, or `None` if there are fewer.
     pub fn seek(&mut self, index: u64) -> io::Result<()> {
         let walked = self.known.len() as u64 * STRIDE;
         if index >= walked && self.uniform && self.calculate(index)? {
             return Ok(());
         }
-        // From the closest place before it whose number is certain.
+        // Start from the closest earlier position whose frame number is known.
         let slot = (index / STRIDE).min((self.known.len() as u64).saturating_sub(1));
         if self.index > index || self.index < slot * STRIDE {
             self.index = slot * STRIDE;
@@ -304,10 +304,11 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(())
     }
 
-    /// Goes to where `index` is if all frames are alike. False if they are not.
+    /// Moves to the position frame `index` has if all frames have the same size.
+    /// Returns false if there is no such frame.
     fn calculate(&mut self, index: u64) -> io::Result<bool> {
         let expected = self.first + (index as f64 * self.header.average_size()) as u64;
-        // Rounding and the encoder's own idea of when to pad.
+        // Allow for rounding and for differences in how encoders add padding.
         for at in expected.saturating_sub(2).max(self.first)..=expected + 2 {
             if let Some(header) = self.header_at(at)?
                 && header.bitrate == self.header.bitrate
@@ -321,7 +322,7 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(false)
     }
 
-    /// The frame at `self.at`, or the first one after it if there is junk.
+    /// Returns the frame at `self.at`, or the next one if there is junk there.
     fn settle(&mut self) -> io::Result<Option<(u64, Header)>> {
         if let Some(header) = self.header_at(self.at)? {
             return Ok(Some((self.at, header)));
@@ -339,8 +340,8 @@ impl<R: Read + Seek> Mp3<R> {
         self.at = at + header.size;
     }
 
-    /// The first position from `from` on with a frame that is followed by
-    /// another one, or that ends the file.
+    /// Returns the first frame at or after `from` that is followed by another
+    /// frame or ends the file.
     fn find_frame(
         &mut self,
         from: u64,
@@ -381,7 +382,7 @@ impl<R: Read + Seek> Mp3<R> {
         Ok(Some(u32::from_be_bytes(word)))
     }
 
-    /// False if the file ends within the frame.
+    /// Returns false if the file ends within the frame.
     fn read_frame(&mut self, at: u64, size: u64) -> io::Result<bool> {
         if at + size > self.end {
             return Ok(false);
@@ -393,7 +394,8 @@ impl<R: Read + Seek> Mp3<R> {
     }
 
     fn go_to(&mut self, at: u64) -> io::Result<()> {
-        // Asked and not remembered: an interrupted read leaves it anywhere.
+        // Not tracked in a field, because an interrupted read can leave the file
+        // at any position.
         let now = self.file.stream_position()?;
         self.file.seek_relative(at as i64 - now as i64)
     }

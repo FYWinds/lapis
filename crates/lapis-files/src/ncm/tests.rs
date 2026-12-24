@@ -35,7 +35,7 @@ fn a_file_is_read_as_it_was_made() {
     assert_eq!(file.note(), Some(text(&made["comment"])));
     assert_eq!(hex(&file.cover().unwrap().unwrap()), text(&made["cover"]));
 
-    // There is room after the cover that is no part of the sound.
+    // The padding after the cover is not part of the audio.
     let sound = unhex(text(&made["audio"]));
     assert_eq!(file.size(), sound.len() as u64);
     let mut read = vec![0; sound.len() + 10];
@@ -60,7 +60,7 @@ fn a_file_is_written_as_the_service_writes_it() {
     )
     .unwrap();
 
-    // Apart from the room after the cover, which nobody needs.
+    // Everything except the unused padding after the cover is identical.
     let start = made["audio_offset"].as_u64().unwrap() as usize;
     let area = made["cover_area"].as_u64().unwrap() as usize;
     let lengths = start - area - 8;
@@ -73,7 +73,7 @@ fn a_file_is_written_as_the_service_writes_it() {
 
 #[test]
 fn reading_can_start_anywhere() {
-    // More than is written in one go.
+    // Longer than the write buffer.
     let sound: Vec<u8> = (0..70_000_u32).map(|n| (n * 31 / 8) as u8).collect();
     let mut bytes = Vec::new();
     write(&mut bytes, &new_key(), "", &[1, 2, 3], &*sound).unwrap();
@@ -102,8 +102,8 @@ fn a_damaged_file_is_refused_or_read_but_nothing_worse() {
         file.read_at(0, &mut [0; 4096])?;
         Ok::<(), NcmError>(())
     };
-    // Cut off in front of the sound, and one wrong byte: the checksum finds
-    // those in front of it.
+    // Truncate the header, or change one byte in it. The checksum detects changes
+    // to the part it covers.
     for at in (0..start).step_by(23) {
         assert!(check(&good[..at]).is_err(), "{at} bytes");
         let mut bytes = good.clone();
@@ -111,7 +111,7 @@ fn a_damaged_file_is_refused_or_read_but_nothing_worse() {
         let result = check(&bytes);
         assert!(at >= area_at || result.is_err(), "byte {at}");
     }
-    // The lengths, as large as they can be.
+    // Set the length fields to very large values.
     let key_length = u32::from_le_bytes(good[10..14].try_into().unwrap()) as usize;
     for at in [10, 14 + key_length, area_at, area_at + 4] {
         for value in [u32::MAX, 21_000_000] {

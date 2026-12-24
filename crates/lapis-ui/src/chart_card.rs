@@ -18,8 +18,7 @@ static META: ComponentMeta = component_meta!("ChartCard");
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// A chart with its first three songs beside its cover, or some playlist with
-/// what is in it.
+/// A chart or playlist with its first three songs next to its cover.
 #[derive(IntoElement)]
 pub struct ChartCard {
     id: ElementId,
@@ -71,13 +70,13 @@ impl ChartCard {
         self
     }
 
-    /// How often it changes, or whatever else there is to say about it.
+    /// A line under the title, such as how often the chart is updated.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.note = note.into();
         self
     }
 
-    /// One of its songs and who it is by. More than three have no room.
+    /// Adds a song and its artists. Songs after the third are ignored.
     pub fn song(mut self, title: impl Into<Wording>, by: impl Into<Wording>) -> Self {
         if self.songs.len() < Self::SONGS {
             self.songs.push((title.into(), by.into()));
@@ -85,7 +84,7 @@ impl ChartCard {
         self
     }
 
-    /// The songs are still to come. Only their places show.
+    /// Shows placeholders for the songs while they are loading.
     pub fn waiting(mut self, waits: bool) -> Self {
         self.waits = waits;
         self
@@ -177,7 +176,7 @@ impl RenderOnce for ChartCard {
         let missing = self.songs.len()..if self.waits { Self::SONGS } else { 0 };
         let missing = missing.map(|at| {
             let part = [0.8, 0.62, 0.7][at];
-            // As high as a line of text.
+            // Same height as a line of text.
             let line = div().h(theme.text_small * 1.4).flex().items_center();
             line.child(Skeleton::bar(relative(part), px(9.)))
         });

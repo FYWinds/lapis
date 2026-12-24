@@ -1,4 +1,4 @@
-//! Pictures from the network, and the ones that are kept on the disk.
+//! Loads pictures from the network and caches them on disk.
 
 use std::{
     collections::HashSet,
@@ -27,44 +27,45 @@ use tokio::{
 
 use super::{lock, settings::client};
 
-/// Gets a file from exactly this address.
+/// Downloads the file at exactly this address.
 pub type Fetch = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
 
-/// How wide a picture is asked for, in pixels. Few sizes, so that a list and a
-/// window on another screen can do with what is there already.
+/// The widths pictures are requested in, in pixels. There are only a few, so
+/// that a list and a window on another screen can share cached pictures.
 const SIDES: [u32; 5] = [100, 200, 400, 800, 1_200];
-/// Stands for the picture as it was uploaded, however large that is.
+/// Stands for the picture as it was uploaded, whatever its size.
 const WHOLE: u32 = u32::MAX;
-/// The time of a file says when it was last used, but not to the second.
+/// The modification time of a file records its last use, but is only updated if
+/// it is older than this.
 const USED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
-/// No picture is this large, in bytes.
+/// The largest accepted picture, in bytes.
 const LARGEST: usize = 32 << 20;
-/// Where the service keeps its pictures. It gives some of the addresses without
-/// encryption.
+/// The domain of the service's picture servers. The service returns some of
+/// their addresses with plain HTTP.
 const DOMAIN: &str = ".music.126.net";
 
-/// What the disk has of a picture.
+/// A cached picture.
 pub struct OnDisk {
     pub file: Bytes,
-    /// The size it is kept in.
+    /// The width it was requested in, in pixels.
     pub side: u32,
-    /// Whether the network has nothing better for what was asked for.
+    /// Whether it is at least as large as the requested size.
     pub is_enough: bool,
 }
 
-/// Loads pictures, and keeps the ones for the interface.
+/// Loads pictures and caches the ones for the interface.
 #[derive(Clone)]
 pub struct Pictures {
     fetch: Fetch,
     web: Option<Arc<Web>>,
     shelf: Arc<Shelf>,
-    /// Whether they are asked for in a smaller format than their own.
+    /// Whether pictures are requested as WebP instead of their original format.
     small: Arc<AtomicBool>,
 }
 
 impl Pictures {
-    /// Keeps files in `dir`, which holds nothing else, and no more than `limit`
-    /// bytes of them.
+    /// Caches up to `limit` bytes of files in `dir`, which must not contain
+    /// anything else.
     pub fn new(dir: PathBuf, limit: u64, proxy: &settings::Proxy) -> io::Result<Self> {
         let web = Arc::new(Web::new(proxy)?);
         let fetch = {
@@ -76,7 +77,7 @@ impl Pictures {
         Ok(pictures)
     }
 
-    /// The same with pictures that come from somewhere else.
+    /// The same with another source of pictures.
     pub fn from(fetch: Fetch, dir: PathBuf, limit: u64) -> Self {
         Self {
             fetch,
@@ -86,19 +87,19 @@ impl Pictures {
         }
     }
 
-    /// The file at exactly this address, which is not kept.
+    /// Downloads the file at exactly the given address, without caching it.
     pub fn fetch(&self) -> Fetch {
         self.fetch.clone()
     }
 
-    /// The picture at an address, at least so many pixels wide if there is one
-    /// as large.
+    /// The picture at an address, at least `pixels` wide if it is available that
+    /// large.
     pub fn get(&self, address: &str, pixels: u32) -> Answer<Bytes> {
         self.load(address, side(address, pixels))
     }
 
-    /// The same if it is on the disk already, or else the largest smaller one
-    /// that is and has more than `above` pixels.
+    /// The same from the cache only. If it is not there, returns the largest
+    /// smaller size that is cached and wider than `above` pixels.
     pub fn on_disk(
         &self,
         address: &str,
@@ -119,8 +120,8 @@ impl Pictures {
         })
     }
 
-    /// The picture in whatever size is on the disk, and as from [`Self::get`]
-    /// when there is none.
+    /// Any cached size of the picture, or the result of [`Self::get`] if none is
+    /// cached.
     pub fn any(&self, address: &str, pixels: u32) -> Answer<Bytes> {
         let kept = self.on_disk(address, pixels, 0);
         let get = self.get(address, pixels);
@@ -132,8 +133,8 @@ impl Pictures {
         })
     }
 
-    /// The picture as it was uploaded, for one that is not shown as a square:
-    /// the smaller sizes are.
+    /// The picture as it was uploaded, for pictures that are not shown as a
+    /// square. All smaller sizes are square.
     pub fn whole(&self, address: &str) -> Answer<Bytes> {
         self.load(address, WHOLE)
     }
@@ -158,24 +159,24 @@ impl Pictures {
             }
             let file = fetch(from.into()).await?;
             let keep = file.clone();
-            // Nobody has to wait for the disk.
+            // Do not make the caller wait for the disk.
             let writing = Writing::begin(shelf);
             unblock(move || writing.0.put(&path, &keep)).detach();
             Ok(file)
         })
     }
 
-    /// What was given for this address and size is no picture.
+    /// Removes a cached file that turned out not to be a picture.
     pub fn forget(&self, address: &str, pixels: u32) -> Task<()> {
         let path = self.shelf.path(&sized(address, side(address, pixels)));
         unblock(move || {
-            // It may not have been kept.
+            // It may not have been cached.
             let _ = fs::remove_file(path);
         })
     }
 
-    /// Bytes on the disk. What is too much is removed now, whether or not
-    /// anybody waits for that.
+    /// Sets the limit of the cache in bytes. Starts removing files that exceed
+    /// it in the background.
     pub fn set_limit(&self, limit: u64) {
         if self.shelf.limit.swap(limit, Ordering::Relaxed) != limit {
             let shelf = self.shelf.clone();
@@ -183,13 +184,13 @@ impl Pictures {
         }
     }
 
-    /// How many bytes the kept ones have, once they are within the limit.
+    /// Trims the cache to the limit and returns its size in bytes.
     pub fn kept(&self) -> impl Future<Output = u64> + Send + use<> {
         let shelf = self.shelf.clone();
         unblock(move || shelf.fit())
     }
 
-    /// Removes the kept ones. Gives the bytes that are left.
+    /// Clears the cache. Returns the bytes that are left.
     pub fn clear(&self) -> impl Future<Output = u64> + Send + use<> {
         let shelf = self.shelf.clone();
         unblock(move || {
@@ -198,27 +199,27 @@ impl Pictures {
         })
     }
 
-    /// As if it had been shown so large before.
+    /// Caches a file as if the picture had been shown in this size before.
     #[cfg(all(test, feature = "devtools"))]
     pub fn keep(&self, address: &str, pixels: u32, file: &[u8]) -> io::Result<()> {
         let path = self.shelf.path(&sized(address, side(address, pixels)));
         self.shelf.try_put(&path, file)
     }
 
-    /// From the next picture on. The kept ones stay in the format they have.
+    /// Applies from the next picture on. Cached pictures keep their format.
     pub fn set_small(&self, small: bool) {
         self.small.store(small, Ordering::Relaxed);
     }
 
-    /// From the next picture on.
+    /// Applies from the next picture on.
     pub fn set_proxy(&self, proxy: &settings::Proxy) {
         if let Some(web) = &self.web {
             web.set_proxy(proxy);
         }
     }
 
-    /// Leaves the connections there are, which may be dead without anybody
-    /// having noticed. For when the network is back.
+    /// Drops the existing connections, which may be dead without having been
+    /// noticed. Call when the network is back.
     pub fn reconnect(&self) {
         if let Some(web) = &self.web {
             web.reconnect();
@@ -227,13 +228,13 @@ impl Pictures {
 }
 
 impl Drop for Pictures {
-    /// Nothing is left half written.
+    /// Waits for pending writes, so that no file is left half written.
     fn drop(&mut self) {
         self.shelf.finish();
     }
 }
 
-/// The sizes a picture is asked for in.
+/// The sizes a picture can be requested in.
 fn sides(address: &str) -> &'static [u32] {
     if address.starts_with("http") {
         &SIDES
@@ -242,7 +243,7 @@ fn sides(address: &str) -> &'static [u32] {
     }
 }
 
-/// The smallest size that will do, or the largest there is.
+/// The smallest size that is large enough, or the largest one there is.
 fn side(address: &str, pixels: u32) -> u32 {
     let sides = sides(address);
     let enough = sides.iter().copied().find(|&side| side >= pixels);
@@ -255,8 +256,9 @@ fn enough(address: &str, side: u32) -> impl Iterator<Item = u32> {
     iter::once(side).chain(larger.filter(move |&other| other > side))
 }
 
-/// The address of a picture in one of its sizes. The service makes them on
-/// demand. On the disk each goes by this one, whatever it was asked for as.
+/// The address of a picture in one of its sizes, which the service creates on
+/// demand. The cache always uses this address as the key, whichever format was
+/// requested.
 fn sized(address: &str, side: u32) -> String {
     if side == WHOLE {
         return address.to_owned();
@@ -265,8 +267,8 @@ fn sized(address: &str, side: u32) -> String {
     format!("{address}{join}imageView=1&thumbnail={side}y{side}&type=webp&quality=85")
 }
 
-/// The same in the format it was uploaded in. A cover without losses is ten
-/// times as large as it needs to be.
+/// The same in the format it was uploaded in. A lossless cover is ten times as
+/// large as it needs to be.
 fn plain(address: &str, side: u32) -> String {
     if side == WHOLE {
         return address.to_owned();
@@ -275,20 +277,20 @@ fn plain(address: &str, side: u32) -> String {
     format!("{address}{join}param={side}y{side}")
 }
 
-/// Files on the disk, the ones not used for longest going first. Everything
-/// here waits for the disk. When that fails there is just no such file.
+/// The disk cache. Removes the least recently used files first. All methods
+/// block on the disk, and treat a file that cannot be read as missing.
 struct Shelf {
     dir: PathBuf,
-    /// Bytes.
+    /// In bytes.
     limit: AtomicU64,
-    /// `None` before anybody has looked.
+    /// The size in bytes; `None` until it has been determined.
     used: Mutex<Option<u64>>,
-    /// How many files are being written that nobody waits for.
+    /// How many files are being written in the background.
     writing: Mutex<usize>,
     written: Condvar,
 }
 
-/// One of the files that are being written.
+/// Counts as a pending write until it is dropped.
 struct Writing(Arc<Shelf>);
 
 impl Writing {
@@ -305,7 +307,7 @@ impl Drop for Writing {
     }
 }
 
-/// Names of files that are being written.
+/// Number for the next temporary file name.
 static UNFINISHED: AtomicU64 = AtomicU64::new(0);
 
 impl Shelf {
@@ -319,7 +321,7 @@ impl Shelf {
         }
     }
 
-    /// Waits until the files that came are written.
+    /// Waits until all pending files are written.
     fn finish(&self) {
         let writing = self
             .written
@@ -338,14 +340,14 @@ impl Shelf {
         Some(content.into())
     }
 
-    /// The first of these sizes that is there, and which that is.
+    /// Returns the first of these sizes that is cached, with its width.
     fn find(&self, address: &str, mut sides: impl Iterator<Item = u32>) -> Option<(Bytes, u32)> {
         sides.find_map(|side| Some((self.read(&self.path(&sized(address, side)))?, side)))
     }
 
     fn put(&self, path: &Path, content: &[u8]) {
         if let Err(error) = self.try_put(path, content) {
-            log::warn!("a picture is not kept: {error}");
+            log::warn!("a picture cannot be cached: {error}");
         }
     }
 
@@ -367,10 +369,10 @@ impl Shelf {
         Ok(())
     }
 
-    /// Brings all of them within the limit. Returns how much is left.
+    /// Trims the cache to the limit. Returns the size that is left.
     fn fit(&self) -> u64 {
         let mut used = lock(&self.used);
-        // There is no directory before there is a picture.
+        // The directory does not exist before the first picture.
         *used = self.make_room().ok();
         used.unwrap_or(0)
     }
@@ -378,7 +380,7 @@ impl Shelf {
     fn clear(&self) {
         let mut used = lock(&self.used);
         for file in self.files().unwrap_or_default() {
-            // One that is being read stays.
+            // Fails for a file that is being read.
             let _ = fs::remove_file(file.path);
         }
         *used = None;
@@ -398,9 +400,9 @@ impl Shelf {
             .collect()
     }
 
-    /// Counts all of them, and removes some if that is too much. Returns how
-    /// much is left. That is a good deal less than the limit then, so it does
-    /// not happen for every new picture.
+    /// Measures the cache, and removes files if it exceeds the limit. Returns
+    /// the size that is left. Trims to 80% of the limit, so that this does not
+    /// happen for every new picture.
     fn make_room(&self) -> io::Result<u64> {
         let limit = self.limit.load(Ordering::Relaxed);
         let mut files = self.files()?;
@@ -413,7 +415,7 @@ impl Shelf {
             if left <= limit / 5 * 4 {
                 break;
             }
-            // One that is being read stays for now.
+            // Fails for a file that is being read.
             if fs::remove_file(&file.path).is_ok() {
                 left -= file.size;
             }
@@ -437,8 +439,8 @@ fn touch(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The way to the network. It has the proxy of the settings, but nothing else
-/// in common with the requests to the service: pictures are public.
+/// The HTTP client for pictures. It uses the proxy from the settings, but is
+/// otherwise separate from the requests to the service: pictures are public.
 struct Web {
     runtime: Option<Runtime>,
     line: Arc<Mutex<Line>>,
@@ -446,11 +448,11 @@ struct Web {
 
 struct Line {
     proxy: settings::Proxy,
-    /// `None` when there is no way with this proxy.
+    /// `None` if no client can be created with this proxy.
     client: Option<Client>,
-    /// Tells one client from the next.
+    /// Identifies the client, so that it is only replaced once.
     number: u64,
-    /// The hosts and reasons of the failures since the last picture that came.
+    /// The hosts and reasons of the failures logged since the last success.
     said: HashSet<(String, String)>,
 }
 
@@ -476,13 +478,12 @@ impl Line {
         };
     }
 
-    /// Writes down why a picture did not come: once, however many others fail
-    /// like it.
+    /// Logs why a picture failed to load. Logs the same failure only once.
     fn note(&mut self, url: &Url, error: &Error) {
         let host = url.host_str().unwrap_or("nowhere").to_owned();
         let reason = error.to_string();
         if self.said.insert((host.clone(), reason)) {
-            log::warn!("a picture from {host} does not come: {error}");
+            log::warn!("a picture from {host} cannot be loaded: {error}");
         }
     }
 }
@@ -505,7 +506,7 @@ impl Web {
     }
 
     fn runtime(&self) -> &Runtime {
-        self.runtime.as_ref().expect("taken only by the drop")
+        self.runtime.as_ref().expect("only taken in drop")
     }
 
     fn set_proxy(&self, proxy: &settings::Proxy) {
@@ -527,8 +528,7 @@ impl Web {
                 let line = lock(&line);
                 (line.client.clone(), line.number)
             };
-            let client =
-                client.ok_or_else(|| Error::new(ErrorKind::Offline, "there is no such proxy"))?;
+            let client = client.ok_or_else(|| Error::new(ErrorKind::Offline, "invalid proxy"))?;
             let url = secure(&address)?;
             let answer = load(&client, url.clone()).await;
             let mut line = lock(&line);
@@ -537,8 +537,8 @@ impl Web {
                 Err(error) => line.note(&url, error),
             }
             let is_offline = matches!(&answer, Err(error) if error.kind == ErrorKind::Offline);
-            // The system may have another proxy by now, and only a new client
-            // takes notice. All that failed together need only one.
+            // The system proxy may have changed, and only a new client picks
+            // that up. Requests that failed together need only one.
             if is_offline && line.proxy.mode == ProxyMode::System && line.number == number {
                 line.renew();
             }
@@ -555,34 +555,34 @@ impl Drop for Web {
     }
 }
 
-/// The address to ask at.
+/// Parses an address, and switches the service's pictures to HTTPS.
 fn secure(address: &str) -> Result<Url> {
-    let wrong = |_| Error::new(ErrorKind::NotFound, "not an address");
+    let wrong = |_| Error::new(ErrorKind::NotFound, "invalid picture URL");
     let mut url = Url::parse(address).map_err(wrong)?;
     if url.scheme() == "http" && url.host_str().is_some_and(|host| host.ends_with(DOMAIN)) {
-        // Cannot fail from one of these to the other.
+        // Cannot fail between these two schemes.
         let _ = url.set_scheme("https");
     }
     Ok(url)
 }
 
-/// Where anybody gets a picture that is at least so wide, without this program.
-/// `None` for one that is nowhere but here.
+/// A public address for the picture in at least this width, for use outside
+/// lapis. `None` if there is no such address.
 pub fn public_address(address: &str, pixels: u32) -> Option<String> {
     let url = secure(&plain(address, side(address, pixels))).ok()?;
     (url.scheme() == "https").then(|| url.into())
 }
 
-/// What kept a request from being answered to its end.
+/// Converts an error that interrupted a request.
 fn broken(error: reqwest::Error) -> Error {
-    // Anything but a wrong request is the way there: no connection, one that
-    // broke, or silence.
+    // Everything except an invalid request is a network problem: no connection,
+    // a broken one, or a timeout.
     let kind = if error.is_builder() || error.is_redirect() {
         ErrorKind::Server
     } else {
         ErrorKind::Offline
     };
-    // The address of a picture says what the user looks at.
+    // The address of a picture reveals what the user is looking at.
     let error = error.without_url();
     let mut reason = error.to_string();
     let mut cause = std::error::Error::source(&error);
@@ -609,26 +609,26 @@ async fn load(client: &Client, url: Url) -> Result<Bytes> {
     let mut file = BytesMut::with_capacity(length.min(LARGEST));
     while let Some(piece) = answer.chunk().await.map_err(broken)? {
         if file.len() + piece.len() > LARGEST {
-            return Err(Error::new(ErrorKind::Protocol, "too large for a picture"));
+            return Err(Error::new(ErrorKind::Protocol, "picture file too large"));
         }
         file.extend_from_slice(&piece);
     }
     if file.is_empty() {
-        return Err(Error::new(ErrorKind::Server, "an empty file"));
+        return Err(Error::new(ErrorKind::Server, "empty picture file"));
     }
     let took = begun.elapsed().as_millis();
     log::debug!("a picture, {size}: {} bytes in {took} ms", file.len());
     Ok(file.freeze())
 }
 
-/// Ends together with its answer.
+/// Aborts the task when it is dropped.
 struct Transfer(JoinHandle<Result<Bytes>>);
 
 impl Future for Transfer {
     type Output = Result<Bytes>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let gone = |_| Err(Error::new(ErrorKind::Server, "it was given up"));
+        let gone = |_| Err(Error::new(ErrorKind::Server, "download task ended early"));
         Pin::new(&mut self.0)
             .poll(cx)
             .map(|result| result.unwrap_or_else(gone))
@@ -656,7 +656,7 @@ mod tests {
 
     type Outcome = std::result::Result<(), Box<dyn std::error::Error>>;
 
-    /// Answers one request after the other and tells of each. Then it is gone.
+    /// Answers one request after the other and reports each, then closes.
     fn server(answers: Vec<&'static str>) -> io::Result<(String, Receiver<()>)> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = format!("http://{}", listener.local_addr()?);
@@ -706,14 +706,14 @@ mod tests {
         let pictures = Pictures::from(once, dir.path().to_path_buf(), u64::MAX);
         pictures.set_small(false);
         block_on(pictures.get(ADDRESS, 400))?;
-        // It is written after the answer.
+        // The file is written after the answer.
         pictures.shelf.finish();
 
-        // Whatever format it was asked for in, and also where it is too large.
+        // The cache is used for either format, and when it is larger than needed.
         pictures.set_small(true);
         assert_eq!(block_on(pictures.get(ADDRESS, 400))?, "picture");
         assert_eq!(block_on(pictures.get(ADDRESS, 90))?, "picture");
-        // A smaller one is something to show, but no answer.
+        // A smaller one can be shown for now, but is not enough.
         let smaller = block_on(pictures.on_disk(ADDRESS, 800, 0));
         assert!(smaller.is_some_and(|kept| !kept.is_enough));
         assert!(block_on(pictures.get(ADDRESS, 800)).is_err());
@@ -746,7 +746,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let server = format!("http://{}", listener.local_addr()?);
-        // Every connection stays open, but is answered once only.
+        // Every connection stays open, but only its first request is answered.
         thread::spawn(move || -> io::Result<()> {
             let mut held = Vec::new();
             loop {
@@ -775,7 +775,7 @@ mod tests {
         let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &half)?;
         let error = block_on(pictures.get(&server, 100)).expect_err("no proxy");
         assert_eq!(error.kind, ErrorKind::Offline);
-        assert!(asked.try_recv().is_err(), "it went without the proxy");
+        assert!(asked.try_recv().is_err(), "the request bypassed the proxy");
         Ok(())
     }
 
@@ -792,7 +792,7 @@ mod tests {
             let file = File::options().write(true).open(path)?;
             file.set_modified(SystemTime::now() - day * age)?;
         }
-        // Reading it makes it new again.
+        // Reading a file marks it as recently used.
         assert!(shelf.read(&paths[0]).is_some());
         shelf.try_put(&shelf.path("d"), &[1; 30])?;
         assert_eq!(paths.map(|path| path.exists()), [true, false, false]);

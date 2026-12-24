@@ -1,14 +1,14 @@
 <#
 .SYNOPSIS
-Writes the text of a release: what has changed since the one before.
+Generates the release notes of a version.
 
 .DESCRIPTION
-It goes to dist\<version>\notes.md. git-cliff makes it of the titles of the pull
-requests, as cliff.toml says. Uses npx, and the history with its tags. GitHub
-tells who made a change; it asks for GITHUB_TOKEN when that happens often.
+Writes dist\<version>\notes.md. git-cliff generates it from the pull request
+titles, configured in cliff.toml. Requires npx and the full Git history with tags.
+Authors come from the GitHub API; set GITHUB_TOKEN to avoid its rate limit.
 
 .PARAMETER Before
-The version before. Without one there is nothing to compare with.
+The previous version. Omit it for the first release.
 #>
 #Requires -Version 7.4
 [CmdletBinding()]
@@ -31,8 +31,8 @@ if (-not $Before) {
     Set-Content $notes "$kind。`n`n[全部提交]($all)"
     return
 }
-# A version that is no preview has all that its previews had.
+# The notes of a stable version include the changes of its previews.
 $passed = @(if (-not $Version.PreReleaseLabel) { '--ignore-tags', 'canary' })
-# GitHub knows no HEAD of here.
+# git-cliff passes it to the GitHub API, which needs a commit hash.
 $Commit = git rev-parse "$Commit^{commit}"
 npx --yes git-cliff@2.14.2 @passed --tag "v$Version" --output $notes "v$Before..$Commit"

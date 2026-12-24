@@ -1,7 +1,7 @@
-### What more than one place says. A page's own words are in a file of its own,
-### also where they are the same as something here but mean another thing.
+### Text used in more than one place. Text that belongs to a single page stays in
+### that page's file, even if the wording is the same but the meaning differs.
 
-# Buttons and items of menus.
+# Buttons and menu items.
 common-play = 播放
 common-play-all = 播放全部
 common-pause = 暂停
@@ -25,7 +25,7 @@ common-delete = 删除
 common-remove = 移除
 common-download = 下载
 common-copy-link = 复制链接
-common-show-in-folder = 在资源管理器里打开
+common-show-in-folder = 在资源管理器中打开
 common-file-info = 文件信息
 common-add-folder = 添加文件夹
 common-select-many = 多选
@@ -44,7 +44,7 @@ common-new-playlist = 新建歌单
 common-to-home = 前往首页
 common-done = 完成
 
-# What there is.
+# Types of content and their properties.
 common-all = 全部
 common-song = 歌曲
 common-album = 专辑
@@ -54,7 +54,7 @@ common-chart = 榜单
 common-podcast = 播客
 common-episode = 节目
 common-comments = 评论
-common-name = 名字
+common-name = 名称
 common-length = 时长
 common-size = 大小
 common-place = 位置
@@ -64,7 +64,7 @@ common-latest = 最新
 common-member = 会员
 common-paid = 付费
 
-# Places of the app.
+# Pages of the app.
 common-home = 首页
 common-daily = 每日推荐
 common-roaming = 私人漫游
@@ -75,7 +75,7 @@ common-local-music = 本地音乐
 common-downloads = 已下载的歌曲
 common-settings = 设置
 
-# How it is.
+# States and errors.
 common-no-network = 没有网络
 common-network-lost = 网络已断开
 common-loading = 正在加载
@@ -88,16 +88,16 @@ common-file-gone = 文件不存在
 
 common-follow-system = 跟随系统
 
-# With numbers.
+# Text with numbers.
 common-songs = { $count } 首
 common-episodes = { $count } 期
 common-episode-number = 第 { $number } 期
 common-plays = 播放 { $count } 次
 common-quoted = 「{ $name }」
 
-# Said in more than one place, sorted by what it is called.
+# Other shared text, sorted by id.
 common-account = 账号
-common-added-at = 加入时间
+common-added-at = 添加时间
 common-align-center = 居中
 common-align-left = 居左
 common-align-right = 居右

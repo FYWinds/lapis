@@ -1,9 +1,9 @@
-//! Files in the folder that nobody downloaded with this program: the service's
-//! own client did, or the user put them there. The ones that say which song they
-//! are count as downloads like all others.
+//! Files in the folder that were not downloaded with this program, but by the
+//! official client, or that the user put there. Files that identify their song
+//! are listed as downloads like all others.
 //!
-//! They are only read. What is known about them is written down, so that most of
-//! them need not be read again at the next start.
+//! They are only read. Their metadata is saved, so that most of them do not have
+//! to be read again at the next start.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -36,32 +36,32 @@ use crate::{
 
 pub(super) const FOUND: &str = "download_found";
 
-/// The kinds of files that the service's client looks into.
+/// The file types in which the official client looks for its notes.
 const NOTED: [&str; 6] = ["mp3", "flac", "mp4", "aac", "m4a", "ncm"];
 
-/// A file in the folder that is no download. Records of older versions have to
-/// stay readable: whatever is added here needs a default.
+/// A file in the folder that is not on the list of downloads. Records of older
+/// versions must stay readable: any field added here needs a default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Found {
     pub path: Arc<Path>,
     pub stamp: Stamp,
-    /// What it would be as one, if it says which song it is: there is a better
-    /// file of that, or the user does not want it.
+    /// The download it would be listed as, if it identifies its song. It is not
+    /// listed because there is a better file or the user does not want it.
     pub file: Option<Downloaded>,
-    /// The user took it off the list.
+    /// Whether the user removed it from the list.
     #[serde(default)]
     pub hidden: bool,
 }
 
-/// What there is in the folder.
+/// The result of a folder scan.
 #[derive(Default)]
 pub(super) struct Look {
-    /// The folder itself is there. Otherwise nothing is known about its files.
+    /// Whether the folder exists. If not, nothing is known about its files.
     here: bool,
     seen: HashSet<String>,
     /// Directories that could not be read.
     unread: Vec<String>,
-    /// The new and changed ones.
+    /// The new and changed files.
     found: Vec<Found>,
 }
 
@@ -73,10 +73,11 @@ fn is_noted(path: &Path) -> bool {
     })
 }
 
-/// Goes through the folder and reads what is not `known`: files by their keys,
-/// and as they were then. Those without a stamp are not looked at.
+/// Scans the folder and reads the files that are new or changed. `known` maps the
+/// key of a file to its stamp when it was last read. Files without a stamp are
+/// skipped.
 ///
-/// Only reads, while the caller waits.
+/// Changes nothing on disk. Blocks the caller.
 pub(super) fn look(folder: &Path, known: &HashMap<String, Option<Stamp>>) -> Look {
     let mut look = Look::default();
     if !folder.is_dir() {
@@ -90,7 +91,7 @@ pub(super) fn look(folder: &Path, known: &HashMap<String, Option<Stamp>>) -> Loo
         |dir| dir != parts,
         |dir| look.unread.push(paths::key(dir)),
         |path, meta| {
-            // It is written down as text.
+            // The path is saved as text, so it must be valid Unicode.
             if !(is_noted(&path) || is_listed(&path)) || !meta.is_file() || path.to_str().is_none()
             {
                 return;
@@ -113,7 +114,7 @@ pub(super) fn look(folder: &Path, known: &HashMap<String, Option<Stamp>>) -> Loo
                 found.push(file);
             }
             Ok(None) => {}
-            // Whoever writes it is not done, and that is another change.
+            // Probably still being written. That causes another change event.
             Err(error) => log::warn!("a file in the folder cannot be read: {error}"),
         }
     });
@@ -121,14 +122,14 @@ pub(super) fn look(folder: &Path, known: &HashMap<String, Option<Stamp>>) -> Loo
     look
 }
 
-/// `None` for what is no music at all.
+/// Returns `None` if the file is not music.
 fn read(path: &Path, stamp: Stamp) -> io::Result<Option<Found>> {
     let file = if is_noted(path) {
         noted(path, stamp, &tags::read(path)?)?
     } else {
         None
     };
-    // A video without a note is a video.
+    // Video files only count as music if they have a note.
     Ok((file.is_some() || is_listed(path)).then(|| Found {
         path: path.into(),
         stamp,
@@ -146,7 +147,7 @@ fn noted(path: &Path, stamp: Stamp, info: &FileInfo) -> io::Result<Option<Downlo
             subtitle: None,
             artists: song.artists,
             album: song.album,
-            // The one that it says is that of the song.
+            // The duration in the note is that of the song.
             duration: Some(song.duration)
                 .filter(|length| !length.is_zero())
                 .or(info.duration)
@@ -163,7 +164,7 @@ fn noted(path: &Path, stamp: Stamp, info: &FileInfo) -> io::Result<Option<Downlo
     let Some(item) = item else {
         return Ok(None);
     };
-    // When it was loaded. It may have got its tags later.
+    // The time of the download. The tags may have been written later.
     let created = fs::metadata(path)?.created().map(paths::millis);
     Ok(Some(Downloaded {
         id: DownloadId(0),
@@ -178,7 +179,7 @@ fn noted(path: &Path, stamp: Stamp, info: &FileInfo) -> io::Result<Option<Downlo
         peak: info.peak,
         finished_at: created.unwrap_or(stamp.modified),
         untagged: false,
-        // Whoever made one put it there with the song.
+        // A lyrics file next to it was created together with the song.
         lyrics: true,
         root: None,
         moving: None,
@@ -189,7 +190,7 @@ fn noted(path: &Path, stamp: Stamp, info: &FileInfo) -> io::Result<Option<Downlo
     }))
 }
 
-/// What has to be written down.
+/// Records to save or delete.
 #[derive(Default)]
 struct Changes {
     files: Vec<Arc<Downloaded>>,
@@ -199,12 +200,12 @@ struct Changes {
 }
 
 impl Downloaded {
-    /// Nobody downloaded it with this program.
+    /// Whether the file was not downloaded with this program.
     pub fn is_found(&self) -> bool {
         self.found.is_some()
     }
 
-    /// It is here because the user asked for it.
+    /// Whether the user requested this download.
     pub fn is_asked_for(&self) -> bool {
         !self.is_found() && !self.quiet
     }
@@ -214,11 +215,11 @@ impl Downloaded {
         self.found.map(|modified| Stamp { size, modified })
     }
 
-    /// As something that is in the folder and not on the list.
+    /// Converts the download to a file that is in the folder but not listed.
     fn set_aside(&self, hidden: bool) -> Found {
         let stamp = self.stamp().unwrap_or(Stamp {
             size: self.size,
-            // It is read again.
+            // Causes the file to be read again.
             modified: 0,
         });
         Found {
@@ -236,7 +237,7 @@ impl Downloaded {
 }
 
 impl Hub {
-    /// Follows what happens in the folder for as long as the program runs.
+    /// Watches the folder for as long as the program runs.
     pub async fn follow_folder(self: Rc<Self>) {
         let mut stirred = self.stirred.watch();
         loop {
@@ -251,7 +252,7 @@ impl Hub {
                     break;
                 }
             }
-            // Not while somebody is at it.
+            // Wait while files are still being changed.
             let begun = Instant::now();
             while !self.hurry.take() && begun.elapsed() < SETTLE * PATIENCE {
                 let stirs = async { stirred.changed().await };
@@ -266,14 +267,13 @@ impl Hub {
         }
     }
 
-    /// The folder is another one.
+    /// Scans the folder without delay, because the setting changed.
     pub fn look_now(&self) {
         self.hurry.set(true);
         self.stirred.notify();
     }
 
-    /// Whether something is to be done although nothing is known to have
-    /// changed.
+    /// Whether a scan is needed although no change was reported.
     async fn is_out_of_step(&self) -> bool {
         let folder = self.settings().folder;
         let is_watched = self.watching.borrow().is_some();
@@ -296,7 +296,7 @@ impl Hub {
         *watching = None;
         let (stirred, parts) = (self.stirred.clone(), paths::key(&folder.join(PARTS)));
         let watcher = walk::watcher(move |change| {
-            // What is on its way here changes all the time.
+            // Unfinished downloads change all the time.
             let is_part = matches!(&change, Change::At(path, _) if paths::is_within(&paths::key(path), &parts));
             if !is_part {
                 stirred.notify();
@@ -313,7 +313,7 @@ impl Hub {
         self.clone().check_files().await;
         self.recycle_old().await;
         let folder = self.settings().folder;
-        // Before it is read, so that no change is missed.
+        // Starts before the scan, so that no change is missed.
         self.watch_folder(&folder);
         let known = self.begin_look();
         let look = {
@@ -323,7 +323,7 @@ impl Hub {
         self.end_look(folder, look);
     }
 
-    /// Says what need not be read again.
+    /// Returns the files that do not have to be read again.
     pub fn begin_look(&self) -> HashMap<String, Option<Stamp>> {
         let mut lists = self.lists();
         lists.back.clear();
@@ -331,7 +331,7 @@ impl Hub {
     }
 
     pub fn end_look(&self, folder: PathBuf, look: Look) {
-        // Otherwise it is looked through again.
+        // The setting has changed, so another scan follows.
         if self.settings().folder != folder {
             return;
         }
@@ -382,7 +382,7 @@ impl Hub {
         }));
     }
 
-    /// Tries once more to be rid of files that a new one took the place of.
+    /// Retries recycling files that were replaced by a new one.
     async fn recycle_old(&self) {
         let old: Vec<_> = {
             let lists = self.lists();
@@ -413,7 +413,7 @@ impl Hub {
         self.save_files(&changed);
     }
 
-    /// These are not to come up again although their files stay.
+    /// Keeps these files off the list although they still exist.
     pub fn hide(&self, files: &[Arc<Downloaded>]) {
         let mut changes = Changes::default();
         {
@@ -427,7 +427,7 @@ impl Hub {
         self.write_down(changes);
     }
 
-    /// Their files are gone, or they are back on the list.
+    /// Forgets entries of files that are gone or back on the list.
     pub fn unhide(&self, files: &[Arc<Downloaded>]) {
         let mut changes = Changes::default();
         {
@@ -440,7 +440,7 @@ impl Hub {
                 }
                 !is_one
             });
-            // It may have been found meanwhile.
+            // A scan may have added the same file in the meantime.
             let ids: HashSet<_> = files.iter().map(|file| file.id).collect();
             let is_twin = |file: &mut Arc<Downloaded>| {
                 file.is_found() && !ids.contains(&file.id) && keys.contains(&paths::key(&file.path))
@@ -451,8 +451,8 @@ impl Hub {
         self.write_down(changes);
     }
 
-    /// A song was downloaded that somebody else did, too, meanwhile. This one
-    /// is on the list then.
+    /// Takes other files of a song off the list after it was downloaded, if they
+    /// were found in the folder. The new download is listed instead.
     pub fn set_aside_twins(&self, new: &Downloaded) {
         let mut changes = Changes::default();
         {
@@ -471,8 +471,8 @@ impl Hub {
         self.write_down(changes);
     }
 
-    /// Puts files back on the list that the user took off it and wants again
-    /// now. Says which songs that were.
+    /// Puts files back on the list that the user removed earlier and now wants
+    /// again. Returns their tracks.
     pub fn bring_back(&self, wanted: &HashSet<Track>) -> HashSet<Track> {
         let folder = self.settings().folder;
         let mut changes = Changes::default();
@@ -498,7 +498,7 @@ impl Hub {
 }
 
 impl Lists {
-    /// What need not be read again.
+    /// Returns the files that do not have to be read again, with their stamps.
     fn known(&self) -> HashMap<String, Option<Stamp>> {
         let files = self.files.list.iter();
         let files = files.map(|file| (paths::key(&file.path), file.stamp()));
@@ -507,7 +507,7 @@ impl Lists {
         files.chain(found).collect()
     }
 
-    /// Files that somebody here is busy with, or has a plan for.
+    /// Returns the paths that downloads and moves are using or will use.
     fn ours(&self) -> HashSet<String> {
         let entries = self.queue.entries.iter();
         let steps = entries.filter_map(|entry| entry.row.what.last_step.as_ref());
@@ -553,7 +553,7 @@ impl Lists {
             let same = new.file.as_ref();
             let same = same.filter(|new| new.item.track() == file.item.track());
             let Some(new) = same else {
-                // It says something else now, or nothing.
+                // The file now identifies another song, or none.
                 changes.lost.push(file.id);
                 return false;
             };
@@ -569,7 +569,7 @@ impl Lists {
             true
         });
 
-        // One that the user put away stays that under another name.
+        // A file that the user removed from the list stays hidden when renamed.
         let mut put_away = HashSet::new();
         self.found.retain(|id, found| {
             if let Some(new) = read.remove(&paths::key(&found.path)) {
@@ -600,7 +600,7 @@ impl Lists {
         }
     }
 
-    /// Has the best file of each song be the one on the list.
+    /// Puts the best file of each song on the list.
     fn promote(&mut self, folder: &Path, changes: &mut Changes) {
         let root = paths::key(folder);
         let mut best: HashMap<Track, (u64, Rank)> = HashMap::new();
@@ -618,7 +618,7 @@ impl Lists {
         if best.is_empty() {
             return;
         }
-        // The best one that is on the list already.
+        // The best listed file of each song.
         let mut listed: HashMap<Track, usize> = HashMap::new();
         for (at, file) in self.files.list.iter().enumerate() {
             let place = listed.entry(file.item.track()).or_insert(at);
@@ -660,7 +660,7 @@ impl Lists {
         self.sort_files();
     }
 
-    /// Music in the folder that is no download.
+    /// Returns the music in the folder that is not listed as a download.
     fn list_others(&self) -> Option<Arc<[Arc<Path>]>> {
         let root = paths::key(self.looked.as_deref()?);
         let found = self.found.values().filter(|found| !found.hidden);
@@ -674,8 +674,8 @@ impl Lists {
     }
 }
 
-/// Which of several files of a song is the best one. One that is not there is
-/// worse than any.
+/// Orders the files of a song from worst to best. A missing file is worse than
+/// any other.
 type Rank = (bool, Quality);
 
 fn rank(file: &Downloaded) -> Rank {

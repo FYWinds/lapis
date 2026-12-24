@@ -1,4 +1,4 @@
-//! Where to get a file to keep, and what to write into it.
+//! Gets the URL of a file to download, and the metadata to write into it.
 
 use std::sync::Arc;
 
@@ -17,17 +17,18 @@ use crate::{
     transport::Request,
 };
 
-/// Codes with a meaning of their own here. The others that are known say that
-/// something broke.
+/// Codes with a special meaning here. Those without a comment mean that
+/// something went wrong in the service.
 const KNOWN: [(i64, ErrorKind); 8] = [
-    // The month's downloads in high quality, and all of them.
+    // The monthly limit for downloads in high quality, and for all downloads.
     (-103, ErrorKind::Limit),
     (-110, ErrorKind::Limit),
-    // To be paid for: a song or its album, an episode by membership or by itself.
+    // Payment required: for a song or its album, for an episode through a
+    // membership, or for a single episode.
     (-105, ErrorKind::Denied),
     (-130, ErrorKind::Denied),
     (-140, ErrorKind::Denied),
-    // Only to be listened to.
+    // Available for streaming only.
     (-145, ErrorKind::Refused),
     (-104, ErrorKind::Server),
     (-111, ErrorKind::Server),
@@ -40,8 +41,8 @@ struct DownloadReply {
 
 impl Client {
     pub async fn download(self: Arc<Self>, track: Track, quality: Quality) -> Result<Download> {
-        // The label comes first: an address may count against what the account
-        // can have in a month.
+        // The label is loaded first, because requesting the URL may count
+        // toward the account's monthly limit.
         let (sound, mut label, episode) = match track {
             Track::Song(song) => (song, self.label(song).await?, None),
             Track::Episode(id) => {
@@ -65,7 +66,8 @@ impl Client {
         if code != refusal::OK {
             let message = record.message.as_deref();
             let mut error = refusal::of_change(request.label(), code, message, &KNOWN);
-            // The code for a month used up also answers for what was not bought.
+            // The code for a used-up monthly limit is also returned for songs
+            // that were not bought.
             if error.kind == ErrorKind::Limit && record.fee & FEE_ALBUM != 0 && record.payed == 0 {
                 error.kind = ErrorKind::Denied;
             }
@@ -85,7 +87,8 @@ impl Client {
         })
     }
 
-    /// What a file of a song says besides what the song does.
+    /// Loads the metadata that a song's file contains in addition to the song's
+    /// own.
     pub async fn label(self: &Arc<Self>, song: SongId) -> Result<Label> {
         let songs = self.song_records(&[song]).await?.songs;
         songs
@@ -97,7 +100,7 @@ impl Client {
     }
 }
 
-/// Besides what holds for every sound.
+/// Applies in addition to [`is_sealed`].
 fn is_sealed_episode(record: &EpisodeRecord) -> bool {
     let for_members = record
         .radio

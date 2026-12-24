@@ -1,7 +1,8 @@
-//! Asks endpoints nobody has described yet and writes down what the answers
-//! look like, without what they say.
+//! Calls undocumented endpoints and saves the structure of the answers without
+//! their content.
 //!
-//! Sends nothing without `--live`, and never anything that may change something.
+//! Sends nothing without `--live`, and never calls an endpoint that may change
+//! something.
 
 mod common;
 
@@ -26,20 +27,20 @@ use common::{Outcome, ask, finish, start};
 const HELP: &str = "\
 cargo run -p lapis-api --features probe --example probe -- --list <file> [options]
 
-  --list <file>     what to ask, as JSON:
+  --list <file>     the requests, as JSON:
                     [{\"name\": \"lists\", \"path\": \"/api/user/playlist\",
                       \"params\": {\"uid\": \"${me:/profile/userId}\", \"limit\": 30},
                       \"times\": 2}]
-                    Asked in this order. ${name:/path/to/value} puts in a value from
+                    Sent in this order. ${name:/path/to/value} inserts a value from
                     an earlier answer; it works in paths and parameters.
-  --out <dir>       where the shapes go (default: probe in the current directory)
+  --out <dir>       the output directory (default: probe in the current directory)
   --live            talk to the service; without it the list is only checked
-  --visitor         ask without an account; for a data directory nobody is signed
-                    in from
-  --data <dir>      where the console example keeps the session
+  --visitor         send the requests without an account; requires a data directory
+                    without a session
+  --data <dir>      the directory where the console example saves the session
                     (default: %LOCALAPPDATA%\\lapis-console)";
 
-/// Between two requests.
+/// The pause between two requests.
 const PAUSE: Duration = Duration::from_millis(1200);
 
 struct Options {
@@ -53,7 +54,7 @@ struct Options {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Question {
-    /// Names the answer, here and on the disk.
+    /// The name of the answer, which is also its file name.
     name: String,
     path: String,
     #[serde(default)]
@@ -81,7 +82,7 @@ fn run(options: &Options) -> Outcome<()> {
     check(&questions)?;
     let count: u32 = questions.iter().map(|question| question.times).sum();
     if !options.live {
-        println!("The list is fine: {count} requests. Nothing was sent; add --live to send them.");
+        println!("The list is valid: {count} requests. Nothing was sent; add --live to send them.");
         return Ok(());
     }
 
@@ -89,15 +90,15 @@ fn run(options: &Options) -> Outcome<()> {
     api.careful(PAUSE);
     let account = ask(api.account())?;
     match (&account, options.visitor) {
-        (None, false) => return Err("nobody is signed in; run the console example first".into()),
-        (Some(_), true) => return Err("somebody is signed in; use another --data".into()),
+        (None, false) => return Err("not signed in; run the console example first".into()),
+        (Some(_), true) => return Err("an account is signed in; use another --data".into()),
         _ => {}
     }
     fs::create_dir_all(&options.out)?;
     ask_all(&api, options, &questions)
 }
 
-/// Everything that can be wrong with a list, before anything is sent.
+/// Finds all errors in a list before anything is sent.
 fn check(questions: &[Question]) -> Outcome<()> {
     let mut known = HashSet::new();
     for question in questions {
@@ -115,16 +116,16 @@ fn check(questions: &[Question]) -> Outcome<()> {
         for text in texts.chain([path.as_str()]) {
             for reference in probe::references(text)? {
                 if !known.contains(reference) {
-                    return Err(format!("{name}: `{reference}` is not asked before").into());
+                    return Err(format!("{name}: `{reference}` is not requested before").into());
                 }
             }
         }
-        // What is put in is checked again, by the client itself.
+        // The client checks the path again with the inserted values.
         if !probe::is_read(&without_references(path)) {
             return Err(format!("{name}: {path} may change something").into());
         }
         if !known.insert(name.as_str()) {
-            return Err(format!("`{name}` is there twice").into());
+            return Err(format!("`{name}` is used twice").into());
         }
     }
     Ok(())
@@ -145,14 +146,14 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
         let (path, params) = match filled(question, &answers) {
             Ok(filled) => filled,
             Err(reason) => {
-                println!("{}: left out, {reason}", question.name);
+                println!("{}: skipped, {reason}", question.name);
                 continue;
             }
         };
         for time in 1..=question.times {
             let (asked, waited) = (Instant::now(), api.pace().waited);
-            // Also ends everything when the service cannot be reached or
-            // answers with another status than 200.
+            // Also stops if the service cannot be reached or returns a status
+            // other than 200.
             let answer = ask(api.probe(path.clone(), params.clone()))?;
             let took = asked.elapsed().saturating_sub(api.pace().waited - waited);
 
@@ -170,8 +171,8 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
                 1 => format!("{}.json", question.name),
                 _ => format!("{}.{time}.json", question.name),
             };
-            // The parameters as they are in the list: what was put in stays
-            // in memory.
+            // The parameters as they are in the list. The inserted values are
+            // not saved.
             let record = json!({
                 "path": question.path,
                 "params": question.params,
@@ -188,7 +189,7 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
             answers.insert(question.name.clone(), answer);
         }
     }
-    println!("\nThe shapes are in {}.", options.out.display());
+    println!("\nThe results are in {}.", options.out.display());
     Ok(())
 }
 

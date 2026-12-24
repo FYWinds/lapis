@@ -1,4 +1,4 @@
-//! Playing what the service chooses: roaming and the heartbeat mode.
+//! Playback of recommended songs: roaming and heartbeat mode.
 
 use lapis_model::{ArtistId, DislikeAbout, DislikeReason, Pick, Picks, Roamed};
 
@@ -15,12 +15,12 @@ impl Core {
     pub fn start_roam(&mut self, like: Vec<SongId>) {
         self.step(|queue| queue.start_roam(like));
         if matches!(self.now, Now::OutOfSongs { failed: Some(_) }) {
-            // It gave up on more songs before.
+            // An earlier request for more songs failed. Try again.
             self.resume();
         }
     }
 
-    /// Gets the first songs before anybody wants to hear them.
+    /// Loads the first songs before the user starts roaming.
     pub fn prepare_roam(&mut self, like: Vec<SongId>) {
         if self.queue().prepare_roam(like) {
             self.ask_for_songs();
@@ -32,7 +32,7 @@ impl Core {
         if self.jobs.contains_key(&Errand::Songs) && self.asked_like == like {
             return;
         }
-        // An answer to another question is of no use any more.
+        // The response to a request with other seed songs is no longer useful.
         let (like, backend) = (like.to_vec(), self.fetcher.backend.clone());
         self.asked_like.clone_from(&like);
         let work = async move { backend.roam(like).await };
@@ -49,19 +49,19 @@ impl Core {
             Step::Stop => {
                 let error = error.unwrap_or_else(nothing);
                 if let Now::OutOfSongs { failed } = &mut self.now {
-                    // The failure is that of playing: there is nothing else to
-                    // play.
+                    // There is nothing else to play, so this is a playback error
+                    // and not a setback.
                     *failed = Some(error);
                 } else {
                     self.set_back(SetbackKind::Roam, error);
                 }
             }
             step => {
-                // Roaming, there are songs left, and it asks again at the next.
+                // While roaming with songs left, the next track retries anyway.
                 if !self.queue.is_roaming() && self.queue.roam().current().is_none() {
                     self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
                 }
-                // To start roaming is the user's wish, to go on is not.
+                // Starting to roam is a user action, continuing is not.
                 let goes_on = was_roaming && self.is_out_of_songs();
                 self.obey(step, if goes_on { By::Itself } else { By::User });
             }
@@ -69,7 +69,7 @@ impl Core {
         self.plan();
     }
 
-    /// Nothing can play until more songs are there.
+    /// Stops playback until more songs arrive.
     pub(super) fn wait_for_songs(&mut self, by: By) {
         if by == By::User {
             self.reporter.ended(PlayEnd::Skipped);
@@ -80,7 +80,7 @@ impl Core {
         self.set_now(Now::OutOfSongs { failed: None });
     }
 
-    /// The current song, if it is one that roaming came up with.
+    /// The current song, if it was recommended while roaming.
     fn roamed(&self) -> Option<Roamed> {
         if !self.queue.is_roaming() || self.is_out_of_songs() {
             return None;
@@ -113,7 +113,7 @@ impl Core {
         let backend = self.fetcher.backend.clone();
         let work = async move {
             if let Err(error) = backend.skip_roamed(song, listened).await {
-                log::warn!("the service does not know of a skipped song: {error}");
+                log::warn!("failed to report a skipped song: {error}");
             }
         };
         self.executor.spawn(work).detach();
@@ -177,7 +177,7 @@ impl Core {
         if reason.undoable {
             let backend = self.fetcher.backend.clone();
             let work = async move {
-                // There is nothing to take back before.
+                // The dislike has to be reported before it can be undone.
                 telling.await;
                 backend.undo_dislike(song, reason).await
             };
@@ -220,7 +220,7 @@ impl Core {
         true
     }
 
-    /// Learns what came along with the songs of an answer.
+    /// Stores the song details included in the response.
     fn take_in(&mut self, answer: Result<Picks>) -> (Option<Vec<Pick>>, Option<Error>) {
         let Picks { mut picks, songs } = match answer {
             Ok(picks) => picks,
@@ -247,5 +247,5 @@ impl Core {
 }
 
 fn nothing() -> Error {
-    Error::new(ErrorKind::NotFound, "the service came up with no songs")
+    Error::new(ErrorKind::NotFound, "the service returned no songs")
 }

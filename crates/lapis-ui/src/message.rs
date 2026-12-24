@@ -10,21 +10,21 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("Message");
 
-/// How much room a [`Message`] stands in for.
+/// The space a [`Message`] fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Room {
     /// A list or a section.
     #[default]
     Block,
     Page,
-    /// What is left of a page below something so high.
+    /// The rest of a page below a header of this height.
     Below(Pixels),
-    /// One line in the place of a section.
+    /// A single line in place of a section.
     Line,
 }
 
-/// What stands in for content: nothing here, it failed, no network, signed
-/// out. It says what happened and what one can do.
+/// Placeholder for missing content: empty, failed to load, offline or signed
+/// out. Says what happened and what the user can do.
 #[derive(IntoElement)]
 pub struct Message {
     icon: IconName,
@@ -58,25 +58,25 @@ impl Message {
         self
     }
 
-    /// Stands right below what is above it.
+    /// For a list or a section, directly below the preceding content.
     pub fn block(mut self) -> Self {
         self.room = Room::Block;
         self
     }
 
-    /// Stands in the middle of the whole page.
+    /// Centered in the whole page.
     pub fn page(mut self) -> Self {
         self.room = Room::Page;
         self
     }
 
-    /// Stands in the middle of the page, whose header takes so much of it.
+    /// Centered in the rest of the page below a header of this height.
     pub fn below(mut self, header: Pixels) -> Self {
         self.room = Room::Below(header);
         self
     }
 
-    /// A single line, for a part of a page that has nothing to show.
+    /// A single line, for a section that has nothing to show.
     pub fn line(mut self) -> Self {
         self.room = Room::Line;
         self

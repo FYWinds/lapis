@@ -1,4 +1,4 @@
-//! Who is signed in, how signing in goes, and how it ends.
+//! Options for the account, signing in and the end of a session.
 
 use gpui::App;
 use lapis_devtools::Choice;
@@ -13,15 +13,15 @@ pub fn offer(cx: &mut App) {
         cx,
         Choice::of(
             "phone",
-            "登录时手机怎么做",
+            "扫码登录的过程",
             &Phone::ALL,
             |cx| made_up(cx).phone(),
             |phone, cx| made_up(cx).set_phone(phone),
         )
-        .note("从下一张二维码开始"),
+        .note("从下一个二维码起生效"),
     );
     const LEVELS: [Named<Membership>; 3] = [
-        (Membership::None, "none", "不是会员"),
+        (Membership::None, "none", "非会员"),
         (Membership::Vip, "vip", "VIP"),
         (Membership::Svip, "svip", "SVIP"),
     ];
@@ -29,7 +29,7 @@ pub fn offer(cx: &mut App) {
         cx,
         Choice::of(
             "membership",
-            "账号的会员",
+            "会员类型",
             &LEVELS,
             |cx| {
                 let account = made_up(cx).me();
@@ -43,13 +43,13 @@ pub fn offer(cx: &mut App) {
             },
         ),
     );
-    let lasts = std::iter::once((None, "lasts", "没有失效"));
+    let lasts = std::iter::once((None, "lasts", "不操作"));
     let ends = (0..).zip(ways_to_end());
     let ends = ends.map(|(at, (id, name, _))| (Some(at), id, name));
     deeds(
         "session",
         "登录失效",
-        "点一下就发生",
+        "选择后立即失效",
         &lasts.chain(ends).collect::<Vec<_>>(),
         |at, cx| {
             let way = at.and_then(|at| ways_to_end().into_iter().nth(at));
@@ -65,8 +65,8 @@ pub fn offer(cx: &mut App) {
             "sign-out",
             "退出登录时",
             &[
-                (false, "clean", "清掉保存的登录"),
-                (true, "stays", "清不掉"),
+                (false, "clean", "清除保存的登录信息"),
+                (true, "stays", "登录信息清除失败"),
             ],
             |cx| made_up(cx).session_stays(),
             |stays, cx| made_up(cx).set_session_stays(stays),
@@ -81,17 +81,17 @@ pub fn offer(cx: &mut App) {
             |cx| made_up(cx).signer().signer(),
             |signer, cx| made_up(cx).signer().set_signer(signer),
         )
-        .note("从下一次连接开始"),
+        .note("从下一次连接起生效"),
     );
     lapis_devtools::offer(
         cx,
         Choice::of(
             "devices",
-            "登录的设备",
+            "登录设备列表",
             &Listing::ALL,
             |cx| made_up(cx).listing(),
             |how, cx| made_up(cx).set_listing(how),
         )
-        .note("从下一次开始"),
+        .note("从下一次加载或操作起生效"),
     );
 }

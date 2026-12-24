@@ -7,13 +7,13 @@ use gpui::{
 
 use crate::icon::LEVEL_BAR;
 
-/// How long each bar takes from low to high, and its height at rest.
+/// How many milliseconds each bar takes to rise, and its height when paused.
 const BARS: [(u64, f32); 4] = [(820, 0.55), (1060, 0.9), (740, 0.4), (960, 0.7)];
 const LOW: f32 = 0.28;
 
-/// The little bars that mark the row that plays. They dance while it does and
-/// stand still while it is paused. The window moves them by itself: they cost
-/// no redraw of the page.
+/// The small bars that mark the row of the current track. They move during
+/// playback and stand still while it is paused. The window animates them itself,
+/// so the page is not redrawn.
 #[derive(IntoElement)]
 pub struct Levels {
     height: Pixels,
@@ -34,7 +34,7 @@ impl Levels {
         }
     }
 
-    /// Three thicker ones, to lie over a cover.
+    /// Three thicker bars, for use on top of a cover.
     pub fn three(height: Pixels, color: Hsla, moving: bool) -> Self {
         Self {
             bars: 3,
@@ -47,7 +47,8 @@ impl Levels {
 impl RenderOnce for Levels {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let height = self.height;
-        // Scaled about its middle, so it is moved down to stand on the ground.
+        // Bars are scaled around their center, so shift them down to align their
+        // bottom edges.
         let stand = move |level: f32| {
             Transformation::default()
                 .with_scaling(size(1., level))
@@ -66,7 +67,7 @@ impl RenderOnce for Levels {
                 if moving {
                     bar.with_timed_transformation(
                         TimedTransformation::new(Duration::from_millis(rise * 2))
-                            // Clipped to where it starts, so it starts full.
+                            // Clipped to its initial bounds, so start at full height.
                             .from(stand(1.))
                             .to(stand(LOW))
                             .with_easing(gpui::Easing::EaseInOut)

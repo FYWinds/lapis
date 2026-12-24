@@ -8,8 +8,9 @@ use super::{
     pictures::picture,
 };
 
-/// An artist's own record: from their page, in lists of artists, and in the
-/// older records of albums and songs. How much of it is filled in differs.
+/// An artist's own record: from the artist's page, from lists of artists, and
+/// from the older records of albums and songs. They do not all contain every
+/// field.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtistRecord {
@@ -17,7 +18,7 @@ pub struct ArtistRecord {
     pub id: u64,
     #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
-    /// Wide.
+    /// A wide image.
     #[serde(default, deserialize_with = "loose")]
     pub pic_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose", rename = "img1v1Url")]
@@ -39,7 +40,7 @@ pub struct ArtistRecord {
 }
 
 impl ArtistRecord {
-    /// `None` without a name.
+    /// Returns `None` if there is no name.
     pub fn into_ref(self) -> Option<ArtistRef> {
         Some(ArtistRef {
             id: ArtistId::nonzero(self.id),

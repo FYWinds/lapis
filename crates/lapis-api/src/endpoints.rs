@@ -1,10 +1,10 @@
-//! What the service's own client does differently at some endpoints. Every
-//! request looks itself up here, so that whoever adds an endpoint has one place
-//! to write it down.
+//! Special requirements of individual endpoints, taken from the official
+//! client. Every request looks up its path here, so new endpoints only have to
+//! be added in one place.
 
-/// Endpoints that want a check token. The original list is the service's; this
-/// is the part that matters here. An entry that ends in a slash stands for
-/// everything below it.
+/// Endpoints that require a check token. This is the part of the service's own
+/// list that is relevant here. An entry that ends in a slash matches everything
+/// below it.
 const CHECKED: &[&str] = &[
     "/api/artist/sub",
     "/api/login/token/refresh",
@@ -26,14 +26,15 @@ const CHECKED: &[&str] = &[
     "/api/v6/playlist/detail",
 ];
 
-/// Endpoints that want their parameters again as a key.
+/// Endpoints that also require their parameters as an encrypted cache key.
 const KEYED: [&str; 3] = [
     "/api/album/v3/detail",
     "/api/artist/v3/detail",
     "/api/playlist/v4/detail",
 ];
 
-/// The pages that endpoints with answers worth keeping are asked from.
+/// The pages from which the official client requests endpoints with cacheable
+/// answers.
 const SCENES: [(&str, &[&str]); 10] = [
     (
         "choicePage",

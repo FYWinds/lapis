@@ -1,4 +1,4 @@
-//! Looking for words from anywhere in the app.
+//! Search from anywhere in the app.
 
 mod history;
 mod panel;
@@ -15,11 +15,11 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 
-/// What was searched for since the start. The name of a page has to be small,
-/// so it holds a place in here.
+/// Every search since the app started. A route has to be small, so it only
+/// holds an index into this list.
 static ASKED: Mutex<Vec<SearchQuery>> = Mutex::new(Vec::new());
 
-/// Something that was searched for.
+/// A search, as an index into `ASKED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Term(u32);
 
@@ -34,7 +34,7 @@ impl Term {
         Self(place as u32)
     }
 
-    /// Where these words were looked for last, corrected or not.
+    /// The latest search for these words, with or without correction.
     pub fn named(words: &str) -> Self {
         let asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
         match asked.iter().rposition(|it| &*it.words == words) {
@@ -56,19 +56,20 @@ impl Term {
     }
 }
 
-/// What was asked for last and not looked at yet: that is not a way back.
+/// The latest new search, until its page opens. Going back to an earlier search
+/// doesn't set this.
 static ASKED_ANEW: Mutex<Option<Term>> = Mutex::new(None);
 
 struct Panel(Entity<SearchPanel>);
 
 impl Global for Panel {}
 
-/// Names what belongs to the field words are typed into.
+/// Registers the panel that belongs to the search field.
 pub fn install(panel: &Entity<SearchPanel>, cx: &mut App) {
     cx.set_global(Panel(panel.clone()));
 }
 
-/// Searches for this as if it had been typed.
+/// Searches for the words as if they had been typed.
 pub fn go(words: &str, cx: &mut App) {
     let words = words.trim();
     if !words.is_empty() {
@@ -76,7 +77,7 @@ pub fn go(words: &str, cx: &mut App) {
     }
 }
 
-/// Opens what is found, and remembers the words.
+/// Opens the results and adds the words to the history.
 pub fn open(query: SearchQuery, cx: &mut App) {
     let history = services(cx).searches.clone();
     history.update(cx, |history, cx| history.add(&query.words, cx));
@@ -92,14 +93,14 @@ pub fn open(query: SearchQuery, cx: &mut App) {
     });
 }
 
-/// Whether the user searched for this just now, rather than came back to it.
+/// Whether the user just started this search, rather than going back to it.
 pub fn take_asked(term: Term) -> bool {
     let mut asked = ASKED_ANEW.lock().unwrap_or_else(PoisonError::into_inner);
     asked.take() == Some(term)
 }
 
-/// Where these words are in a text, whichever case and width their letters
-/// have. Several words are found one by one.
+/// Finds the words in a text, ignoring case and character width. Each word is
+/// matched separately.
 pub fn hits(text: &str, words: &str) -> Vec<Range<usize>> {
     let words: Vec<Vec<char>> = words
         .split_whitespace()
@@ -129,7 +130,7 @@ pub fn hits(text: &str, words: &str) -> Vec<Range<usize>> {
     hits
 }
 
-/// A letter without its case and width.
+/// Folds a letter to lower case and normal width.
 fn plain(letter: char) -> char {
     let letter = match letter {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(letter) - 0xfee0).unwrap_or(letter),

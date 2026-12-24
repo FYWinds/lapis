@@ -1,8 +1,9 @@
-//! Colour from covers behind the interface: a faint wash of the playing cover
-//! under the whole window, and a colour fading out from the top of a page.
+//! Background color taken from covers: a faint wash of the current track's
+//! cover behind the whole window, and a tint that fades out from the top of a
+//! page.
 //!
-//! Both are shaders because they are wide, dark gradients: without a dither
-//! they show bands.
+//! Both are shaders because wide, dark gradients show banding without
+//! dithering.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,14 +28,14 @@ float wash_noise(float2 p) {
     return frac(p.x * p.y);
 }
 
-// An ellipse of colour, fading evenly to nothing at `reach` of its radius.
+// An ellipse of color that fades linearly to nothing at `reach` of its radius.
 float3 wash_spot(float3 under, float2 uv, float2 center, float2 radius, float reach, float4 color) {
     float fade = saturate(1.0 - length((uv - center) / radius) / reach);
     return lerp(under, color.rgb, color.a * fade);
 }
 
-// params[0..3]: the cover's colours, alpha is their strength; params[3]: the
-// window's colour, alpha is how much of it lies over the wash.
+// params[0..3]: the cover's colors, with their strength in alpha; params[3]:
+// the window's color, with the opacity of its layer over the wash in alpha.
 float4 shade(ShaderInput input) {
     float2 uv = input.uv;
     float3 color = params[3].rgb;
@@ -59,12 +60,12 @@ float tint_noise(float2 p) {
     return frac(p.x * p.y);
 }
 
-// params[0]: the colour and its strength at the top.
+// params[0]: the color, with its strength at the top in alpha.
 float4 shade(ShaderInput input) {
     float y = input.uv.y;
     float fade = y < 0.48 ? lerp(1.0, 0.42, y / 0.48) : lerp(0.42, 0.0, (y - 0.48) / 0.52);
     float alpha = params[0].a * fade;
-    // Where little colour is laid on, a step of its alpha is what bands.
+    // At low strength the banding comes from the alpha steps, so dither alpha.
     alpha += (tint_noise(input.position) - 0.5) / 96.0 * saturate(fade * 8.0);
     return float4(params[0].rgb, saturate(alpha));
 }
@@ -85,8 +86,8 @@ float3 field_light(float3 under, float2 uv, float2 center, float2 radius, float3
     return lerp(under, color, saturate(1.0 - length((uv - center) / radius)));
 }
 
-// params[0]: the colour under the others, alpha is how strong all of it is;
-// params[1..3]: the lights.
+// params[0]: the base color, with the opacity of the whole field in alpha;
+// params[1..3]: the lights drawn over it.
 float4 shade(ShaderInput input) {
     float2 uv = input.uv;
     float3 color = params[0].rgb;
@@ -100,7 +101,7 @@ float4 shade(ShaderInput input) {
     )
 });
 
-/// Compiles the shaders of this module before the first frame needs them.
+/// Compiles this module's shaders ahead of the first frame that uses them.
 pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&WASH, cx);
     window.prepare_shader(&TINT, cx);
@@ -121,18 +122,19 @@ fn with_alpha(Rgb([r, g, b]): Rgb, alpha: f32) -> [f32; 4] {
     [r, g, b, alpha]
 }
 
-/// How long the wash takes to follow a new cover.
+/// How long the wash takes to fade to the colors of a new cover.
 const FOLLOW: Duration = Duration::from_millis(900);
 
-/// What a [`Wash`] is changing between.
+/// The palettes a [`Wash`] is fading between.
 struct Fade {
     from: Palette,
     to: Palette,
     changed: Option<Instant>,
 }
 
-/// The window's background: its own colour with a faint light of the playing
-/// cover's colours. The bottom layer of the shell; a new palette fades in.
+/// The window's background: its own color with a faint wash of the current
+/// cover's colors. This is the bottom layer of the shell. A new palette fades
+/// in.
 #[derive(IntoElement)]
 pub struct Wash {
     palette: Palette,
@@ -161,7 +163,7 @@ impl RenderOnce for Wash {
         });
         let shown = from.mix(to, progress);
         if to != palette {
-            // Its observer draws again, from what is on screen now.
+            // Notifying redraws the wash, starting from the colors on screen.
             fade.update(cx, |fade, cx| {
                 *fade = Fade {
                     from: shown,
@@ -194,14 +196,13 @@ impl RenderOnce for Wash {
     }
 }
 
-/// How long the colour of one page takes to give way to that of the next.
+/// How long the tint takes to fade from one page's color to the next.
 const TURN: Duration = Duration::from_millis(420);
 
-/// A colour at the top of a page, how strong it is and how far the page is
-/// scrolled.
+/// A color at the top of a page, its strength, and the page's scroll offset.
 type Laid = (Rgb, f32, Pixels);
 
-/// The colour of the page on screen, and what it takes over from.
+/// The current page's tint and the one it is replacing.
 #[derive(Default)]
 struct Turn {
     page: Option<PageScroll>,
@@ -236,16 +237,16 @@ impl Turn {
     }
 }
 
-/// How long the light under a whole page takes to come, and to go.
+/// Fade-in and fade-out times of the light behind a whole page.
 const DAWN: Duration = Duration::from_millis(360);
 const DUSK: Duration = Duration::from_millis(300);
 
-/// The light under a whole page, and what is left of that under the last one.
+/// The light behind the current page, and the previous one while it fades out.
 #[derive(Default)]
 struct Light {
     page: Option<PageScroll>,
     since: Option<Instant>,
-    /// As last seen.
+    /// The colors and strength drawn in the last frame.
     shown: Option<([Rgb; 4], f32)>,
     before: Option<([Rgb; 4], f32, Instant)>,
 }
@@ -282,11 +283,10 @@ impl Light {
     }
 }
 
-/// The colour of a page's cover from its top down, fading out, or the light a
-/// page is in as a whole. Laid under the
-/// page across the whole window, also under the glass, and scrolled away with
-/// the page. There is one for all pages, so that the colour of the last one
-/// can fade into that of the next.
+/// The color of a page's cover fading out from the top, or the light behind
+/// the whole page. It is drawn below the page and the glass, across the whole
+/// window, and the color at the top scrolls with the page. All pages share
+/// one instance so that the last page's color can fade into the next one's.
 #[derive(IntoElement)]
 pub struct PageTint {
     page: PageScroll,
@@ -295,7 +295,7 @@ pub struct PageTint {
 impl PageTint {
     const HEIGHT: f32 = 440.;
 
-    /// `page` is the scroll of the page on screen.
+    /// `page` is the scroll state of the current page.
     pub fn new(page: &PageScroll) -> Self {
         Self { page: page.clone() }
     }
@@ -324,8 +324,9 @@ impl RenderOnce for PageTint {
         canvas(
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
-                // Not before painting: a cached page renders as late as in
-                // prepaint, and may scroll itself or change its colour then.
+                // Read the page during paint, not earlier: a cached page may
+                // only render in prepaint, and can scroll or change its color
+                // there.
                 let lights = light.borrow_mut().follow(&page, window, cx);
                 for (colors, strength) in lights.into_iter().flatten() {
                     if strength > 0. {

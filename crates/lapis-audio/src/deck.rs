@@ -1,4 +1,4 @@
-//! One opened track with a thread of its own that decodes it into a ring.
+//! An open track with its own thread, which decodes it into a ring buffer.
 
 use std::{
     io,
@@ -18,13 +18,13 @@ use crate::{
     source::{ByteSource, Interrupt, SourceReader},
 };
 
-/// How much a ring holds.
+/// Capacity of a ring buffer.
 pub(crate) const RING: Duration = Duration::from_secs(2);
-/// What is left in the ring when the next track takes over the resampler. The
-/// later, the longer the next track can still be changed.
+/// How much audio is left in the ring when the next track takes over the
+/// resampler. A shorter time lets the next track be changed for longer.
 const HAND_OVER: Duration = Duration::from_millis(500);
 
-/// To decode from a position on.
+/// A request to decode from a position onwards.
 pub(crate) struct Job {
     pub serial: u64,
     pub from: Duration,
@@ -33,21 +33,21 @@ pub(crate) struct Job {
     pub ring: Producer<f32>,
     pub feed: Arc<Feed>,
     pub shared: Arc<Shared>,
-    /// The track before, to go on from without a seam.
+    /// The previous track, if this one continues it without a gap.
     pub after: Option<Arc<Seam>>,
 }
 
 pub(crate) enum DeckEvent {
     Opened(Format),
-    /// `serial` is the job it happened in, if there was one already. What was
-    /// decoded before still plays.
+    /// `serial` is the job that failed, or `None` if the track could not be
+    /// opened or the decoder crashed. Audio decoded before that still plays.
     Failed {
         serial: Option<u64>,
         error: Error,
     },
 }
 
-/// Hands the resampler of one track to the next.
+/// Hands the resampler of one track over to the next.
 #[derive(Default)]
 pub(crate) struct Seam {
     state: Mutex<SeamState>,
@@ -76,9 +76,9 @@ pub(crate) struct Deck {
 
 #[derive(Default)]
 struct Mailbox {
-    /// Raised when there is a new job or the deck is gone. Only changed
-    /// together with `orders`: raised for a job that was taken already, it
-    /// would make the thread drop that job.
+    /// Raised when there is a new job or the deck was dropped. Only changed
+    /// while `orders` is locked: if it were raised for a job that has already
+    /// been taken, the thread would drop that job.
     interrupt: Arc<Interrupt>,
     orders: Mutex<Orders>,
 }
@@ -86,11 +86,11 @@ struct Mailbox {
 #[derive(Default)]
 struct Orders {
     job: Option<Job>,
-    /// Who gets the resampler at the end.
+    /// Receives the resampler at the end of the track.
     heir: Option<Arc<Seam>>,
-    /// It is too late to name an heir.
+    /// The end of the track has been handled, so `heir` can no longer be set.
     settled: bool,
-    /// The deck is gone.
+    /// The deck was dropped.
     closed: bool,
 }
 
@@ -100,7 +100,7 @@ impl Mailbox {
     }
 }
 
-/// Every value behind these locks is valid at any time.
+/// Ignores poisoning, because the data behind these locks is always valid.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -126,8 +126,9 @@ impl Deck {
                     serve(&worker, decoder, &report);
                     Ok(())
                 };
-                // The decoders are not ours, and files come from anywhere. A
-                // thread that is gone without a word would be waited for.
+                // The decoders are third-party code and the files are
+                // untrusted. If the thread panicked without reporting it, the
+                // engine would keep waiting for it.
                 let error = match panic::catch_unwind(AssertUnwindSafe(work)) {
                     Ok(Ok(())) => return,
                     Ok(Err(error)) => error,
@@ -144,7 +145,7 @@ impl Deck {
         })
     }
 
-    /// Drops whatever the deck was doing. Only after it was opened.
+    /// Replaces the current job. Must only be called after the deck has opened.
     pub fn start(&self, job: Job) {
         let mut orders = self.mailbox.orders();
         *orders = Orders {
@@ -156,13 +157,13 @@ impl Deck {
         self.thread.unpark();
     }
 
-    /// Makes the deck look again at how long it can wait.
+    /// Wakes the thread so that it recalculates how long it can wait.
     pub fn hurry(&self) {
         self.thread.unpark();
     }
 
-    /// Makes the end of this track lead over into another one, which gets the
-    /// seam with its job. `None` when the end has been dealt with already.
+    /// Lets this track continue into another one, whose job receives the
+    /// returned seam. Returns `None` if the end has already been handled.
     pub fn continue_with(&self) -> Option<Arc<Seam>> {
         let mut orders = self.mailbox.orders();
         if orders.settled {
@@ -173,7 +174,7 @@ impl Deck {
         Some(seam)
     }
 
-    /// Takes `continue_with` back.
+    /// Undoes `continue_with`.
     pub fn end_alone(&self) {
         self.mailbox.orders().heir = None;
     }
@@ -181,7 +182,7 @@ impl Deck {
 
 impl Drop for Deck {
     fn drop(&mut self) {
-        // The thread ends on its own; waiting for it could mean waiting for
+        // The thread exits on its own. Joining it could block on a read from
         // the source.
         let mut orders = self.mailbox.orders();
         orders.closed = true;
@@ -191,9 +192,9 @@ impl Drop for Deck {
     }
 }
 
-/// Why a job was not finished.
+/// Why a job stopped early.
 enum Stop {
-    /// Nobody wants it any more.
+    /// The job was replaced, or its output is no longer needed.
     Dropped,
     Failed(Error),
 }
@@ -222,7 +223,7 @@ fn serve(mailbox: &Mailbox, mut decoder: Decoder, report: &dyn Fn(DeckEvent)) {
         let (serial, rate, feed) = (job.serial, job.rate, job.feed.clone());
         match play(mailbox, &mut decoder, job) {
             Ok(()) | Err(Stop::Dropped) => {}
-            // Reading fails when it is interrupted, too.
+            // An interrupt also makes reads fail, which is not an error.
             Err(Stop::Failed(_)) if mailbox.interrupt.is_raised() => {}
             Err(Stop::Failed(error)) => {
                 report(DeckEvent::Failed {
@@ -265,7 +266,7 @@ fn play(mailbox: &Mailbox, decoder: &mut Decoder, mut job: Job) -> Result<(), St
         resampler.push(&decoded, &mut converted);
         decoded.clear();
         total += converted.len() as u64 / 2;
-        // Every time, because an estimate can turn out to be worth nothing.
+        // Updated every time, because an estimate can turn out to be wrong.
         let left = decoder
             .expected()
             .map(|expected| expected.saturating_sub(decoder.position()));
@@ -282,8 +283,8 @@ fn play(mailbox: &Mailbox, decoder: &mut Decoder, mut job: Job) -> Result<(), St
 
     drain(mailbox, &job)?;
     if let Some(seam) = settle(mailbox) {
-        // Closed first: the next ring must not be found ready while this one
-        // still seems to have more to come.
+        // Close this ring first. Otherwise the next ring could be ready while
+        // this one still seems to be waiting for more data.
         job.feed.close(End::Continued);
         seam.pass(resampler);
     } else {
@@ -294,35 +295,35 @@ fn play(mailbox: &Mailbox, decoder: &mut Decoder, mut job: Job) -> Result<(), St
     Ok(())
 }
 
-/// Names the heir for good.
+/// Takes the heir and prevents a new one from being set.
 fn settle(mailbox: &Mailbox) -> Option<Arc<Seam>> {
     let mut orders = mailbox.orders();
     orders.settled = true;
     orders.heir.take()
 }
 
-/// Puts everything into the ring, waiting for room.
+/// Writes all samples to the ring, waiting for free space if necessary.
 fn write(mailbox: &Mailbox, job: &mut Job, samples: &[f32]) -> Result<(), Stop> {
     let mut rest = samples;
     loop {
-        // Before the look at the ring, which is played on meanwhile.
+        // Read before checking the ring, because playback continues meanwhile.
         let now = job.shared.time().now();
         (_, rest) = job.ring.push_partial_slice(rest);
         if rest.is_empty() {
             return Ok(());
         }
-        // Paused, the ring stays full; the engine closes the output soon, and
-        // then this waits without a timer.
+        // While paused, the ring stays full. The engine soon closes the output,
+        // and from then on this waits without a timeout.
         pause(mailbox, job, now + lasts(job, RING / 4))?;
     }
 }
 
-/// How long it takes to play what takes `time` at normal speed.
+/// Returns how long it takes to play `time` of audio at the current speed.
 fn lasts(job: &Job, time: Duration) -> Duration {
     time.div_f32(job.shared.speed())
 }
 
-/// Waits until only the last bit is left in the ring.
+/// Waits until only `HAND_OVER` of audio is left in the ring.
 fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
     loop {
         let now = job.shared.time().now();
@@ -334,7 +335,8 @@ fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
         else {
             return Ok(());
         };
-        // A voice that ran dry would wait for more, and this for the voice.
+        // Otherwise a voice that ran out of data would wait for more, while
+        // this thread waits for the voice to play.
         job.feed.set_gathered();
         pause(mailbox, job, now + wait.max(Duration::from_millis(10)))?;
     }
@@ -374,8 +376,8 @@ mod tests {
     use super::*;
     use crate::testing::{MadeUpTime, Memory, tone, until, wav};
 
-    /// Both jobs come close together; which part of the thread's work they
-    /// meet is up to chance, so there are many of them.
+    /// The two jobs start in quick succession. Which step of the thread they
+    /// interrupt is random, so the test repeats this many times.
     #[test]
     fn the_last_of_two_jobs_is_never_lost() {
         let source = Memory::complete(wav(8000, &tone(500.0, 8000, 0.5, 0, 400)));
@@ -405,7 +407,7 @@ mod tests {
                 std::hint::spin_loop();
             }
             let samples = start(1);
-            // The ring does not tell when something comes in.
+            // The ring does not signal when data arrives.
             until(|| !samples.is_empty());
         }
     }

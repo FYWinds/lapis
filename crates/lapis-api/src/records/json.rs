@@ -1,8 +1,8 @@
 //! Reading the service's JSON.
 //!
-//! Fields are missing or null more often than one would think. What a record
-//! can do without has a default; a record that lacks what it needs is left out
-//! of its list, and the rest of the list stays.
+//! Fields are often missing or null. Fields that a record can do without have a
+//! default. A record that lacks a required field is left out of its list, and
+//! the rest of the list is kept.
 
 use std::sync::Arc;
 
@@ -13,19 +13,20 @@ use serde::{
 };
 use serde_json::value::RawValue;
 
-/// What every answer may start with.
+/// The fields that every answer can have.
 #[derive(Deserialize)]
 pub struct Head {
     #[serde(default)]
     pub code: Code,
-    /// What was done stays done, whatever these look like.
+    /// Never causes an error, because a change has been made even if this field
+    /// cannot be read.
     #[serde(default, deserialize_with = "text_only")]
     pub msg: Option<String>,
     #[serde(default, deserialize_with = "text_only")]
     pub message: Option<String>,
 }
 
-/// Some endpoints write their code as text.
+/// Some endpoints send the code as text.
 #[derive(Default)]
 pub struct Code(pub Option<i64>);
 
@@ -40,19 +41,19 @@ impl<'de> Deserialize<'de> for Code {
         }
         Ok(Self(match Form::deserialize(deserializer)? {
             Form::Number(code) => Some(code),
-            // Text that is no number is no success either.
+            // Text that is not a number does not count as success.
             Form::Text(text) => Some(text.trim().parse().unwrap_or(-1)),
             Form::Other(_) => None,
         }))
     }
 }
 
-/// The readable records of a list; empty for null. Something else in its place
+/// The readable records of a list. Null is an empty list, and any other type
 /// counts as one unreadable record.
 pub struct List<T> {
     pub items: Vec<T>,
     pub skipped: usize,
-    /// What was wrong with the first of them.
+    /// What was wrong with the first unreadable record.
     pub reason: Option<Box<str>>,
 }
 
@@ -67,7 +68,7 @@ impl<T> Default for List<T> {
 }
 
 impl<T> List<T> {
-    /// Its records if every single one can be read.
+    /// Returns the records, or an error if any of them is unreadable.
     pub fn complete(self, label: &str) -> Result<Vec<T>> {
         if self.skipped > 0 {
             let detail = format!("{label}: {} unreadable records", self.skipped);
@@ -76,32 +77,34 @@ impl<T> List<T> {
         Ok(self.items)
     }
 
-    /// How many records the service sent.
+    /// Returns how many records the service sent.
     pub fn received(&self) -> usize {
         self.items.len() + self.skipped
     }
 
-    /// The records, and how many could not be read. Says so in the log.
+    /// Returns the records and the number of unreadable ones, which is also
+    /// logged.
     pub fn readable(self, label: &str) -> (Vec<T>, usize) {
         if self.skipped > 0 {
-            let reason = self.reason.as_deref().unwrap_or("not what was expected");
+            let reason = self.reason.as_deref().unwrap_or("unexpected data");
             log::warn!(
-                "{label}: {} unreadable records left out, the first one for: {reason}",
+                "{label}: skipped {} unreadable records, the first one because of: {reason}",
                 self.skipped
             );
         }
         (self.items, self.skipped)
     }
 
-    /// The records, unless there are some and none is readable: that is not an
-    /// empty list. `label` names the endpoint.
+    /// Returns the records, or an error if there are some and none is readable,
+    /// because that is not an empty list. `label` names the endpoint.
     pub fn usable(self, label: &str) -> Result<Vec<T>> {
         let (items, skipped) = self.readable(label);
         some_of(items, skipped, label)
     }
 }
 
-/// `items`, unless there are none because all of them were left out.
+/// Returns `items`, or an error if it is empty because all records were
+/// skipped.
 pub fn some_of<T>(items: Vec<T>, skipped: usize, label: &str) -> Result<Vec<T>> {
     if items.is_empty() && skipped > 0 {
         let detail = format!("{label}: none of {skipped} records is readable");
@@ -135,7 +138,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for List<T> {
     }
 }
 
-/// Null means the same as missing.
+/// Treats null as missing.
 pub fn lax<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -144,8 +147,8 @@ where
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
-/// A value of another type than expected means the same as missing. For what the
-/// rest of an answer can be shown without.
+/// Treats a value of an unexpected type as missing. For fields that the rest of
+/// the answer can be shown without.
 pub fn loose<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -154,19 +157,20 @@ where
     let value = <&'de RawValue>::deserialize(deserializer)?.get();
     Ok(read(value).unwrap_or_else(|error| {
         if value != "null" {
-            log::debug!("a field left out: {}", what_is_wrong(&error));
+            log::debug!("ignored a field: {}", what_is_wrong(&error));
         }
         T::default()
     }))
 }
 
-/// A point in time. The service writes zero, or something before it, for none.
+/// A point in time. The service sends zero or a negative number if there is
+/// none.
 pub fn moment<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     let at: Option<i64> = loose(deserializer)?;
     Ok(at.filter(|&at| at > 0))
 }
 
-/// Reads a record. The service writes some fields twice: once as part of the
+/// Reads a record. The service sends some fields twice: once as part of the
 /// record and once among its extensions.
 pub fn read<T: DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     serde_json::from_str(text).or_else(|error| match without_repetition(text, &error) {
@@ -175,8 +179,8 @@ pub fn read<T: DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     })
 }
 
-/// The same JSON with the last one of fields that are there twice, if that is
-/// what `error` is about.
+/// If `error` is about a duplicate field, returns the same JSON with only the
+/// last one of each.
 pub fn without_repetition(text: &str, error: &serde_json::Error) -> Option<String> {
     if !error.to_string().starts_with("duplicate field") {
         return None;
@@ -185,11 +189,12 @@ pub fn without_repetition(text: &str, error: &serde_json::Error) -> Option<Strin
     Some(merged.to_string())
 }
 
-/// For logs: names the field, if it is known, and never a value.
+/// Describes an error for the log. Names the field if it is known, but never
+/// contains a value.
 pub fn what_is_wrong(error: &serde_json::Error) -> Box<str> {
     let text = error.to_string();
     for kind in ["missing field `", "duplicate field `"] {
-        // At the start only: further on it could be a value.
+        // Only at the start: anywhere else, it could be part of a value.
         if let Some(rest) = text.strip_prefix(kind)
             && let Some((field, _)) = rest.split_once('`')
         {
@@ -199,12 +204,12 @@ pub fn what_is_wrong(error: &serde_json::Error) -> Box<str> {
     "a value of another type".into()
 }
 
-/// A number, also one written as text.
+/// A number, which may also be sent as text.
 pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     optional_number(deserializer)?.ok_or_else(|| D::Error::custom("not a number"))
 }
 
-/// The same, but as it was written: with the zeros in front.
+/// Like [`number`], but returns the original text with its leading zeros.
 pub fn digits<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
     let text = match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(text) => text,
@@ -227,7 +232,7 @@ pub fn optional_number<'de, D: Deserializer<'de>>(
     })
 }
 
-/// Anything but null, as it is written.
+/// Any value except null, as text.
 pub fn anything<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Null => None,
@@ -236,7 +241,7 @@ pub fn anything<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Str
     })
 }
 
-/// Text if it is text; nobody knows what other types would mean.
+/// Text, or `None` for other types, because their meaning is unknown.
 pub fn text_only<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(text) => Some(text),
@@ -244,7 +249,7 @@ pub fn text_only<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<St
     })
 }
 
-/// Empty text means the same as none.
+/// Treats empty text as missing.
 pub fn text(text: Option<Arc<str>>) -> Option<Arc<str>> {
     text.filter(|text| !text.is_empty())
 }

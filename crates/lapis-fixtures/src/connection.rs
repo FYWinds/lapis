@@ -1,4 +1,4 @@
-//! What there is around the made-up service: the way to it, and who signs.
+//! The connection to the made-up service: the proxy and the request signing.
 
 use std::{
     future, io,
@@ -13,29 +13,29 @@ use lapis_model::{Answer, Error, ErrorKind};
 
 use super::backend::{FakeBackend, Scene, take};
 
-/// How long it takes to find out whether somebody is there.
+/// Duration of an attempt to connect to the signing server.
 const TAKES: Duration = Duration::from_millis(900);
 
-/// How whoever signs answers.
+/// How the signing server answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Signer {
     #[default]
     Answers,
     Silent,
-    /// It does not know the token.
+    /// It rejects the token.
     Refuses,
 }
 
 impl Signer {
-    /// Identifier and name of each, for the development panel.
+    /// Each value with its identifier and its label in the development panel.
     pub const ALL: [(Self, &str, &str); 3] = [
-        (Self::Answers, "answers", "能连上"),
-        (Self::Silent, "silent", "连不上"),
-        (Self::Refuses, "refuses", "令牌不对"),
+        (Self::Answers, "answers", "连接成功"),
+        (Self::Silent, "silent", "无法连接"),
+        (Self::Refuses, "refuses", "令牌错误"),
     ];
 }
 
-/// Who signs, and what became of it the last time.
+/// The simulated signing service and the result of the last attempt.
 #[derive(Default)]
 pub struct Signing {
     state: Mutex<State>,
@@ -47,7 +47,7 @@ struct State {
     signer: Signer,
     config: Option<SignerConfig>,
     status: Option<SigningStatus>,
-    /// Counts the attempts: only what the last one finds out is still true.
+    /// Counts the attempts, because only the result of the last one is valid.
     attempt: usize,
 }
 
@@ -60,7 +60,7 @@ impl Signing {
         self.state().signer
     }
 
-    /// Counts from the next attempt on.
+    /// Takes effect with the next attempt.
     pub fn set_signer(&self, signer: Signer) {
         self.state().signer = signer;
     }
@@ -95,7 +95,7 @@ impl Signing {
         };
         self.changed.notify();
         let (tell, told) = async_channel::bounded(1);
-        // It goes on when nobody waits for it.
+        // The attempt continues even if the caller drops the answer.
         thread::spawn(move || {
             let found = self.found();
             if found != SigningStatus::NotSetUp {
@@ -110,7 +110,7 @@ impl Signing {
             let _ = tell.try_send(found);
         });
         Box::pin(async move {
-            let lost = |_| Error::new(ErrorKind::Protocol, "nobody is there any more");
+            let lost = |_| Error::new(ErrorKind::Protocol, "the attempt was aborted");
             told.recv().await.map_err(lost)
         })
     }

@@ -1,55 +1,55 @@
 use super::BLOCK;
 
-/// The slowest and the fastest a track can be played.
+/// Minimum playback speed. The maximum is [`MAX_SPEED`].
 pub const MIN_SPEED: f32 = 0.5;
 pub const MAX_SPEED: f32 = 3.0;
 
 /// Changes the speed without changing the pitch.
 ///
-/// The signal is played as it is, stretch by stretch. After each, it goes on a
-/// bit further ahead, or further back, where it looks most like what would have
-/// come next, and one is faded over into the other. At normal speed there is
-/// nothing to leave out or repeat, so there is no detour at all.
+/// The signal is played unchanged in short segments. After each one, playback
+/// jumps a bit ahead or back to where the signal is most similar to what would
+/// have come next, with a crossfade between the two. At normal speed there is
+/// nothing to skip or repeat, so the signal bypasses this completely.
 pub(super) struct Tempo {
     speed: f32,
     /// Input that is still needed, up to `written`.
     buffer: Box<[[f32; 2]]>,
     written: usize,
-    /// The next frame to be played.
+    /// Index of the next frame to play.
     read: usize,
-    /// The one that would be due if speed was even. The stretches are placed
-    /// around it, so what is played is never far from it.
+    /// The frame that would be due if the input were played evenly at `speed`.
+    /// The segments are placed around it, so playback never gets far from it.
     due: f64,
     /// Frames to play until the next jump.
     run: usize,
-    /// The fade from before the last jump, while it lasts.
+    /// The crossfade of the last jump, while it is running.
     fade: Option<Fade>,
     rate: usize,
-    /// Length of a fade.
+    /// Length of a crossfade in frames.
     overlap: usize,
-    /// How far from the best place in time the best match is looked for.
+    /// Maximum distance between the ideal position and the best match.
     reach: usize,
-    /// Frames taken together for a first look.
+    /// Number of frames that are combined into one for the coarse search.
     step: usize,
-    /// The frames to be continued and the ones to choose from, one channel and
-    /// `step` frames each.
+    /// The frames to be continued and the candidates. Each value combines both
+    /// channels of `step` frames.
     wanted: Box<[f32]>,
     offered: Box<[f32]>,
 }
 
 #[derive(Clone, Copy)]
 struct Fade {
-    /// The next frame of what is left behind.
+    /// The next frame at the old position.
     read: usize,
     done: usize,
-    /// Of the two sides, which decides how loud both are together.
+    /// Similarity of the two sides, which determines how loud their sum is.
     likeness: f32,
 }
 
 impl Tempo {
     pub fn new(rate: u32) -> Self {
         let rate = rate as usize;
-        // Within twice the reach there is a period of anything above 50 Hz.
+        // Twice the reach covers a full period of anything above 50 Hz.
         let (overlap, reach) = (rate / 100, rate / 100);
         let step = (rate / 12_000).max(1);
         Self {
@@ -69,7 +69,7 @@ impl Tempo {
         }
     }
 
-    /// Whether the signal can go past this.
+    /// Whether the signal can bypass this.
     pub fn is_idle(&self) -> bool {
         self.speed == 1.0 && self.fade.is_none() && self.read == self.written
     }
@@ -94,12 +94,12 @@ impl Tempo {
         };
     }
 
-    /// Frames that went in and are not due yet.
+    /// Returns the number of frames that were written and are not due yet.
     pub fn pending(&self) -> f64 {
         (self.written as f64 - self.due).max(0.0)
     }
 
-    /// Frames of input that so much output can take at most.
+    /// Returns the maximum number of input frames needed for this much output.
     pub fn intake(&self, frames: usize) -> usize {
         if self.is_idle() {
             frames
@@ -108,10 +108,10 @@ impl Tempo {
         }
     }
 
-    /// Frames of input without which `read` cannot go on.
+    /// Returns the number of input frames that `read` needs to continue.
     pub fn missing(&self) -> usize {
         let needed = if self.fade.is_some() {
-            // All of it was there when the fade began.
+            // All of its input was available when the fade began.
             0
         } else if self.run == 0 {
             let last = self.first_choice() + 2 * (self.reach + self.step);
@@ -124,11 +124,11 @@ impl Tempo {
         needed.saturating_sub(self.written)
     }
 
-    /// Takes more input, but only when some is missing.
+    /// Adds input. Must only be called if some is missing.
     pub fn write(&mut self, frames: &[f32]) {
         let (frames, _) = frames.as_chunks::<2>();
         if self.written + frames.len() > self.buffer.len() {
-            // A jump back goes at most this far.
+            // A jump back never goes further than this.
             let oldest = (self.due as usize).saturating_sub(self.rate / 20);
             let keep = self.read.min(oldest);
             self.buffer.copy_within(keep..self.written, 0);
@@ -140,8 +140,8 @@ impl Tempo {
         self.written += frames.len();
     }
 
-    /// Gives as many frames as it can and tells how many. Nothing may be
-    /// missing.
+    /// Outputs as many frames as possible and returns their number. Must not be
+    /// called while input is missing.
     pub fn read(&mut self, out: &mut [f32]) -> usize {
         if self.run == 0 && self.fade.is_none() {
             self.jump();
@@ -154,7 +154,7 @@ impl Tempo {
             for ((out, old), new) in out.iter_mut().zip(old).zip(new) {
                 let b = (fade.done as f32 + 0.5) / self.overlap as f32;
                 let a = 1.0 - b;
-                // As loud as either side alone, however alike they are.
+                // Keeps the level of either side alone, however similar they are.
                 let level = (a * a + b * b + 2.0 * a * b * fade.likeness).sqrt();
                 let (a, b) = (a / level, b / level);
                 *out = [a * old[0] + b * new[0], a * old[1] + b * new[1]];
@@ -180,21 +180,22 @@ impl Tempo {
         frames
     }
 
-    /// Frames from one jump to the next. Slow, a long one sounds less like an
-    /// echo; fast, a short one leaves out less at once.
+    /// Returns the number of frames between two jumps. At low speeds, a long
+    /// segment sounds less like an echo. At high speeds, a short one skips less
+    /// at once.
     fn stretch(&self) -> usize {
         let seconds = (0.07 - 0.02 * self.speed).max(0.03);
         (seconds * self.rate as f32) as usize
     }
 
-    /// The first place the next stretch could start at. It should be on time in
-    /// its middle.
+    /// Returns the first position where the next segment could start. The middle
+    /// of the segment should be on time.
     fn first_choice(&self) -> usize {
         let ahead = self.stretch() as f64 * (f64::from(self.speed) - 1.0) / 2.0;
         ((self.due + ahead) as usize).saturating_sub(self.reach)
     }
 
-    /// Goes on somewhere else.
+    /// Jumps to the position with the best match.
     fn jump(&mut self) {
         let (to, likeness) = self.best_match();
         self.run = self.stretch();
@@ -209,10 +210,12 @@ impl Tempo {
         }
     }
 
-    /// Where the signal is most like what comes next, and how much so.
+    /// Returns the position where the signal is most similar to what comes next,
+    /// and the similarity.
     fn best_match(&mut self) -> (usize, f32) {
         let first = self.first_choice();
-        // Coarsely over the whole range, then exactly around the best.
+        // A coarse search over the whole range, then an exact one around the best
+        // match.
         gather(&self.buffer[self.read..], self.step, &mut self.wanted);
         gather(&self.buffer[first..], self.step, &mut self.offered);
         let length = self.wanted.len();
@@ -225,7 +228,7 @@ impl Tempo {
         }
 
         let wanted = &self.buffer[self.read..self.read + self.overlap];
-        // Also a bit outside: the best may be just past an end of the range.
+        // The best match may be just outside the range.
         let around = best.0.saturating_sub(self.step)..=best.0 + self.step;
         best.1 = 0.0;
         for place in around {
@@ -244,15 +247,15 @@ impl Tempo {
     }
 }
 
-/// Sums up both channels of `step` frames at a time.
+/// Adds up both channels of `step` frames for each value in `out`.
 fn gather(frames: &[[f32; 2]], step: usize, out: &mut [f32]) {
     for (out, frames) in out.iter_mut().zip(frames.chunks_exact(step)) {
         *out = frames.iter().map(|frame| frame[0] + frame[1]).sum();
     }
 }
 
-/// From 0 for nothing in common to 1 for the same. Levels count as well: after
-/// the end of a sound nothing that is still part of it fits.
+/// Returns the similarity from 0 (nothing in common) to 1 (identical). The level
+/// counts as well: after a sound has ended, no part of that sound is a match.
 fn compare(pairs: impl Iterator<Item = (f32, f32)>) -> f32 {
     let (ab, both) = pairs.fold((0.0, 0.0), |(ab, both), (a, b)| {
         (ab + a * b, both + a * a + b * b)

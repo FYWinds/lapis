@@ -1,4 +1,4 @@
-//! What is said about things that do not work.
+//! Texts for errors, unavailable songs, devices and album kinds.
 
 use gpui::SharedString;
 use lapis_model::{AlbumKind, AlbumSummary, Block, DeviceKind, Error, ErrorKind};
@@ -8,8 +8,8 @@ use lapis_ui::{IconName, Toast, ToastTone};
 
 use crate::text::{common, words};
 
-/// What something was played on. This is a computer, too, so nothing about
-/// those.
+/// The kind of device something was played on. `None` for computers, because
+/// lapis runs on one itself.
 pub fn device(device: DeviceKind) -> Option<(IconName, SharedString)> {
     match device {
         DeviceKind::Phone => Some((IconName::Smartphone, words::phone().into())),
@@ -19,7 +19,7 @@ pub fn device(device: DeviceKind) -> Option<(IconName, SharedString)> {
     }
 }
 
-/// Why a song does not play.
+/// Why a song cannot be played.
 pub fn blocked(why: Block) -> &'static str {
     match why {
         Block::NoCopyright => words::no_copyright(),
@@ -31,7 +31,7 @@ pub fn blocked(why: Block) -> &'static str {
     }
 }
 
-/// Why a list does not play.
+/// Why a list cannot be played.
 pub fn refused(why: Refused) -> &'static str {
     match why {
         Refused::Empty => words::no_songs(),
@@ -39,13 +39,13 @@ pub fn refused(why: Refused) -> &'static str {
     }
 }
 
-/// Says what could not be done, and why.
+/// An error toast that says what failed and why.
 pub fn failed(title: impl Into<SharedString>, error: &Error) -> Toast {
     let failed = Toast::new(title).description(trouble(error));
     failed.tone(ToastTone::Error)
 }
 
-/// What went wrong, in one line. The service knows best, if it says something.
+/// A one-line description of an error. Prefers the message from the service.
 pub fn trouble(error: &Error) -> SharedString {
     if let Some(notice) = &error.notice {
         return notice.clone().into();
@@ -72,7 +72,7 @@ pub fn trouble(error: &Error) -> SharedString {
     .into()
 }
 
-/// What kind of album it is, in a word.
+/// The name of an album kind.
 pub fn album_kind(kind: Option<&AlbumKind>) -> &str {
     match kind {
         Some(AlbumKind::Ep) => words::ep(),
@@ -82,7 +82,7 @@ pub fn album_kind(kind: Option<&AlbumKind>) -> &str {
     }
 }
 
-/// `2024 · EP`, for the card of an album whose artist goes without saying.
+/// `2024 · EP`, for album cards where the artist is clear from the context.
 pub fn year_and_kind(album: &AlbumSummary, calendar: &Calendar) -> String {
     let kind = album_kind(album.kind.as_ref());
     match album.released_at {

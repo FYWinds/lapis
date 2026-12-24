@@ -9,52 +9,55 @@ use crate::{
     PlaylistId, PodcastId, Quality, RankingSpan, Result, Song, SongId, UserId,
 };
 
-/// All that a player needs. The sum of its parts, like
+/// All backend methods the player needs. Implemented automatically, like
 /// [`Backend`](crate::Backend).
 pub trait Playback: Sound + Recommendations + Reporting {}
 
 impl<T> Playback for T where T: Sound + Recommendations + Reporting {}
 
-/// Where the bytes of a track are, and the bytes.
+/// Audio addresses and audio data.
 pub trait Sound: Send + Sync + 'static {
     fn media(&self, request: MediaRequest) -> Answer<Media>;
 
-    /// Where to get the file to keep it. Not everything that plays may be kept,
-    /// and there can be a limit per month; the error's notice says what it is.
+    /// Returns the address of a file for downloading. Some tracks can be played
+    /// but not downloaded, and there can be a monthly limit; the notice of the
+    /// error explains the reason.
     fn download(&self, track: Track, quality: Quality) -> Answer<Download>;
 
-    /// The bytes of a file, from the start of the range on. Answers once the
-    /// server agreed to send them; the stream may end early with an error, and
-    /// what came before it is good. [`ErrorKind::Expired`] asks for a new
-    /// address, everything else was already tried more than once.
+    /// Streams the bytes of a file, beginning at the start of the range. Resolves
+    /// once the server has accepted the request. The stream may end early with an
+    /// error; the bytes received before it are valid. On [`ErrorKind::Expired`],
+    /// request a new address. All other errors are returned only after several
+    /// attempts.
     ///
     /// [`ErrorKind::Expired`]: crate::ErrorKind::Expired
     fn audio(&self, request: AudioRequest) -> Answer<AudioStream>;
 }
 
-/// Songs the service picks one after another, and what the user thinks of them.
+/// Songs recommended one after another, and the user's feedback on them.
 pub trait Recommendations: Send + Sync + 'static {
-    /// Songs for the heartbeat mode, chosen by one of the liked songs. That one
-    /// is not among them.
+    /// Songs for heartbeat mode, based on one of the liked songs. The result
+    /// does not include the seed.
     fn heartbeat(&self, seed: SongId) -> Answer<Picks>;
 
-    /// The next few songs to roam through: a first batch, or more when those run
-    /// out. One that was there before may come up again.
+    /// The next few songs for roaming, both for the first batch and when more
+    /// are needed. Songs can repeat.
     ///
-    /// With `like`, about three songs, they are like these; without, anything.
-    /// Songs the account likes make it roam through what is familiar.
+    /// `like` takes about three songs, and the result is similar to them. With
+    /// an empty list the service picks anything. Passing songs the account
+    /// likes keeps the results familiar.
     fn roam(&self, like: Vec<SongId>) -> Answer<Picks>;
 
-    /// The user went on to the next song while roaming.
+    /// Reports that the user skipped a song while roaming.
     fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()>;
 
-    /// What a dislike can be about; the user picks one.
+    /// The reasons the user can choose from when disliking a song.
     fn dislike_reasons(&self, song: SongId, met: MetIn) -> Answer<Vec<DislikeReason>>;
 
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()>;
 
-    /// Answers with the song that takes its place, if there is one. `alg` is
-    /// from the [`DailySong`].
+    /// Returns the replacement song, if there is one. `alg` comes from the
+    /// [`DailySong`].
     fn dislike_daily(
         &self,
         song: SongId,
@@ -62,40 +65,40 @@ pub trait Recommendations: Send + Sync + 'static {
         reason: DislikeReason,
     ) -> Answer<Option<DailySong>>;
 
-    /// Takes back a dislike of a song, wherever it was met. Only for reasons
-    /// that are [`undoable`](DislikeReason::undoable).
+    /// Undoes a dislike, regardless of where the song was recommended. Only for
+    /// reasons that are [`undoable`](DislikeReason::undoable).
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()>;
 }
 
-/// Telling the service what was played.
+/// Reports playback to the service.
 pub trait Reporting: Send + Sync + 'static {
-    /// Puts it down for the account's history and answers when it is safe on
-    /// this machine; it is sent later, also after a restart. While reporting is
-    /// off nothing happens.
+    /// Records a play for the account's history. Resolves once the report is
+    /// saved on disk; it is sent later, even after a restart. Does nothing while
+    /// reporting is disabled.
     fn report(&self, report: PlayReport) -> Answer<()>;
 
-    /// Counts one more play of a playlist, for everybody to see. Belongs to
-    /// starting to play from it, not to every song. While reporting is off
-    /// nothing happens.
+    /// Increments the public play count of a playlist. Call it when playback
+    /// starts from the playlist, not for every song. Does nothing while
+    /// reporting is disabled.
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()>;
 
-    /// Turning it off throws away what was not sent yet.
+    /// Disabling reporting deletes the reports that have not been sent yet.
     fn set_reporting(&self, on: bool) -> Answer<()>;
 }
 
-/// One thing to play.
+/// A playable item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Track {
     Song(SongId),
     Episode(EpisodeId),
-    /// From the music library of this machine. The service cannot be asked
-    /// about it: a [`Backend`](crate::Backend) fails with
+    /// A file from the local music library. The service does not know it, so a
+    /// [`Backend`](crate::Backend) returns
     /// [`NotFound`](crate::ErrorKind::NotFound).
     File(FileId),
 }
 
-/// Which list something was played from.
+/// The list a track was played from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
@@ -103,37 +106,38 @@ pub enum Origin {
     Album(AlbumId),
     Artist(ArtistId),
     Podcast(PodcastId),
-    /// What a user listened to most.
+    /// A user's most played songs.
     Ranking(UserId, RankingSpan),
     /// Today's recommendations.
     Daily,
     Roam,
-    /// Results of a search.
+    /// Search results.
     Search,
-    /// What was played lately.
+    /// Recently played.
     Recent,
     /// The user's cloud drive.
     Cloud,
-    /// The music library of this machine.
+    /// The local music library.
     Local,
     LocalPart(LocalPart),
-    /// What was downloaded.
+    /// Downloaded songs.
     Downloads,
-    /// Has no page to go back to, like a selection of songs.
+    /// Has no page to return to, such as a selection of songs.
     Other,
 }
 
-/// Some of the music library of this machine.
+/// A part of the local music library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LocalPart {
-    /// By a number made of what tells it from others.
+    /// Albums and artists are identified by a hash of the key that groups their
+    /// songs.
     Album(u64),
     Artist(u64),
     Folder(FolderId),
 }
 
-/// How the queue goes on. One button goes through them in this order.
+/// The playback mode. The mode button cycles through them in this order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlayMode {
     Sequence,
@@ -158,13 +162,13 @@ impl PlayMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaRequest {
     pub track: Track,
-    /// The most that is wanted; the answer may be less.
+    /// The maximum quality; the response may have a lower one.
     pub quality: Quality,
     pub scene: Scene,
 }
 
-/// Where a song was put into the queue from. The service wants to know when
-/// asked for the sound, because rights can depend on it.
+/// Where a song was added to the queue from. Sent with every request for the
+/// audio address, because playback rights can depend on it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Scene {
     Liked,
@@ -176,77 +180,78 @@ pub enum Scene {
     Elsewhere,
 }
 
-/// Where to get the sound of a track, for a while.
+/// The audio address of a track. It is only valid for a limited time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Media {
     pub track: Track,
     pub url: Arc<str>,
-    /// What the server gave, which may be less than what was asked for. For a
-    /// file of the user's own, the level its bit rate comes closest to.
+    /// The quality the server returned, which may be lower than requested. For
+    /// the user's own files, the level closest to the bit rate.
     pub quality: Quality,
-    /// As the server names it. The decoder looks at the bytes instead.
+    /// As reported by the server. The decoder detects the format from the bytes
+    /// instead.
     pub container: Option<Container>,
     /// Bytes.
     pub size: u64,
     /// Bits per second.
     pub bitrate: u32,
-    /// Loudness correction in dB; missing when it was not measured.
+    /// Loudness correction in dB; `None` if it was not measured.
     pub gain: Option<f32>,
-    /// The loudest sample, 1 being full scale. Without it the sound cannot be
-    /// made louder safely.
+    /// The peak sample value, with 1 as full scale. If it is unknown, the volume
+    /// cannot be raised without risking clipping.
     pub peak: Option<f32>,
-    /// Lower-case hex digest of the file; names it in the cache.
+    /// MD5 of the file in lower-case hex; used as the cache key.
     pub md5: Option<Arc<str>>,
-    /// When the address stops working, counted from the answer.
+    /// How long the URL stays valid after the response.
     pub valid_for: Duration,
-    /// Of the whole track, also when the file is an excerpt of it. Missing where
-    /// the service does not tell.
+    /// Duration of the whole track, even if the file is only an excerpt. `None`
+    /// if the service does not provide it.
     pub duration: Option<Duration>,
     pub trial: Option<Trial>,
 }
 
-/// A file to keep.
+/// A file to download.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Download {
     pub media: Media,
     pub label: Label,
-    /// For an episode only.
+    /// Only set for episodes.
     pub episode: Option<EpisodeLabel>,
 }
 
-/// What the service's own client writes into a file it keeps and that no page
-/// shows. Other programs, and that client, recognise the song by it, so a file
-/// of ours must not have less.
+/// Metadata the official client writes into downloaded files but that no page
+/// shows. That client and other programs use it to identify the song, so our
+/// files need to contain the same fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Label {
-    /// That client would keep the file only in its own container.
+    /// The official client would only save this file in its encrypted container.
     pub sealed: bool,
     pub aliases: Arc<[Arc<str>]>,
     pub translations: Arc<[Arc<str>]>,
-    /// The disc as the service writes it, such as `01` or `1/2`.
+    /// The disc in the service's own format, such as `01` or `1/2`.
     pub disc: Arc<str>,
-    /// The picture's number; its address is with the song.
+    /// The image ID; its URL is part of the song.
     pub artwork: u64,
-    /// Zero without a video.
+    /// Zero if the song has no video.
     pub video: u64,
-    /// As the service sends them.
+    /// `fee` and `flag` are the unmodified values from the service.
     pub fee: i32,
     pub flag: i64,
 }
 
-/// The same for an episode: what goes into its file and is not part of an
+/// The same for an episode: metadata for the file that is not part of an
 /// [`Episode`](crate::Episode).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpisodeLabel {
-    /// The number its sound has among the songs.
+    /// The song ID of the episode's audio.
     pub sound: SongId,
     pub brand: Arc<str>,
-    /// As the service sends it. Not always the number of the episode.
+    /// Unmodified value from the service. Not always the episode number.
     pub serial: i64,
     pub podcast_description: Arc<str>,
     pub category: u64,
     pub category_name: Arc<str>,
-    /// As the service sends them.
+    /// Unmodified values from the service.
     pub podcast_fee: i32,
     pub podcast_fee_scope: i32,
 }
@@ -260,22 +265,22 @@ pub enum Container {
     Other,
 }
 
-/// The file is an excerpt: its first second is `start` in the whole song.
+/// Marks the file as an excerpt that begins at `start` in the whole song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trial {
     pub start: Duration,
     pub end: Duration,
 }
 
-/// Dropping it ends the transfer.
+/// Dropping the stream cancels the transfer.
 pub type AudioStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 
 #[derive(Debug, Clone)]
 pub struct AudioRequest {
     pub media: Media,
-    /// Bytes, within the size of the file.
+    /// In bytes. Must be within the size of the file.
     pub range: Range<u64>,
-    /// How long the whole file plays, as far as the song tells.
+    /// Duration of the whole file, according to the song's metadata.
     pub duration: Duration,
     pub purpose: Purpose,
 }
@@ -287,30 +292,30 @@ pub enum Purpose {
     Download,
 }
 
-/// Songs the service chose, for the heartbeat mode or for roaming.
+/// Songs chosen by the service for heartbeat mode or for roaming.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picks {
-    /// In the order to play them; the queue takes them as they are.
+    /// In playback order; the queue does not reorder them.
     pub picks: Vec<Pick>,
-    /// The details that came along. For liked songs there may be none:
-    /// [`Catalog::songs`](crate::Catalog::songs) has them.
+    /// The song details included in the response. They can be missing for liked
+    /// songs; load those with [`Catalog::songs`](crate::Catalog::songs).
     pub songs: Vec<Song>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     pub song: SongId,
-    /// `None` while the details of the song are not known.
+    /// `None` if the details of the song are not known yet.
     pub play: Option<Playability>,
-    /// New to the user, as opposed to one of the liked songs mixed in. Says
-    /// nothing for roaming.
+    /// True for a recommendation, false for a liked song that was mixed in. Has
+    /// no meaning for roaming.
     pub recommended: bool,
-    /// The service's name for why it chose the song. It wants it back when the
-    /// song is skipped or reported.
+    /// The service's identifier for why it chose the song. It must be sent back
+    /// when the song is skipped or reported.
     pub alg: Option<Arc<str>>,
 }
 
-/// A song that came up while roaming.
+/// A song that was recommended while roaming.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roamed {
     pub song: SongId,
@@ -318,69 +323,69 @@ pub struct Roamed {
     pub alg: Option<Arc<str>>,
 }
 
-/// Where a song was suggested.
+/// Where a song was recommended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MetIn {
-    /// Among today's songs.
+    /// In the daily recommendations.
     Daily,
     Roam,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DislikeReason {
-    /// To be shown as it is.
+    /// Shown as is.
     pub label: Arc<str>,
     pub about: DislikeAbout,
-    /// The service's name for it.
+    /// The service's identifier for the reason.
     pub key: Arc<str>,
-    /// Whether [`Recommendations::undo_dislike`] can take it back.
+    /// Whether [`Recommendations::undo_dislike`] can undo it.
     pub undoable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DislikeAbout {
     Song,
-    /// Whoever made it: other songs of theirs should go as well.
+    /// Applies to the artist, so other songs by them should be removed as well.
     Artist,
 }
 
-/// Something that happened to a track, at the moment of reporting it.
+/// A playback event together with the player state when it is reported.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayReport {
     pub event: PlayEvent,
-    /// A file that is a song of the catalogue is reported as that song, with
-    /// [`from_file`](Self::from_file); others are not reported.
+    /// A local file that matches a catalog song is reported as that song with
+    /// [`from_file`](Self::from_file) set. Other files are not reported.
     pub track: Track,
     pub origin: Origin,
     pub scene: Scene,
-    /// The list was started as a whole, not by picking this track.
+    /// The user started the whole list instead of picking this track.
     pub whole_list: bool,
-    /// Now, not when the track began.
+    /// The mode at the time of the report, not when the track started.
     pub mode: PlayMode,
     /// From its [`Pick`].
     pub alg: Option<Arc<str>>,
-    /// What really plays.
+    /// The quality that is actually played.
     pub quality: Quality,
-    /// Of the whole track.
+    /// Duration of the whole track.
     pub duration: Duration,
     pub trial: Option<Trial>,
-    /// Played from a file on this machine that is not the cache.
+    /// Played from a local file other than the cache.
     pub from_file: bool,
-    /// The window has the focus.
+    /// Whether the window has focus.
     pub focused: bool,
-    /// The small window has taken the place of the main one.
+    /// Whether the mini player is shown instead of the main window.
     pub mini: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayEvent {
-    /// Sound comes out: also when the quality was changed in the middle, but
-    /// not after a pause.
+    /// Playback became audible. Also reported after a quality change during
+    /// playback, but not when resuming from a pause.
     Started,
-    /// Not when only the quality was changed.
+    /// Not reported if only the quality changed.
     Ended {
         why: PlayEnd,
-        /// Time with sound since the last [`Started`](Self::Started).
+        /// Time actually played since the last [`Started`](Self::Started).
         listened: Duration,
     },
 }
@@ -388,20 +393,20 @@ pub enum PlayEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlayEnd {
     Finished,
-    /// The user went to another track.
+    /// The user switched to another track.
     Skipped,
-    /// Another list took the place of the queue.
+    /// The queue was replaced with another list.
     Replaced,
     Failed,
 }
 
-/// What the player is doing with the current song.
+/// The state of the current song in the player.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PlayState {
-    /// Nothing in the queue.
+    /// The queue is empty.
     #[default]
     Empty,
-    /// Asking for the address, or waiting for enough of the file.
+    /// Requesting the address, or buffering.
     Loading,
     Playing,
     Paused,

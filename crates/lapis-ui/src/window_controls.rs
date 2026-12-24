@@ -7,12 +7,13 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_
 
 static META: ComponentMeta = component_meta!("WindowControls");
 
-/// The minimise, maximise and close buttons of a window that draws its own
+/// The minimize, maximize and close buttons of a window that draws its own
 /// title bar. The system performs the actions: each button only declares
-/// which one it is, which also gives the maximise button its snap layouts.
+/// which one it is, which also gives the maximize button its snap layouts.
 ///
-/// Each takes the full height of the bar, up to the edge of the window, but
-/// only its icon answers to the pointer: a fill that tall is too heavy.
+/// Each button takes up the full height of the bar, up to the edge of the
+/// window, but only its icon reacts to the pointer, because a fill that tall
+/// would stand out too much.
 #[derive(IntoElement)]
 pub struct WindowControls {
     height: Pixels,
@@ -20,7 +21,7 @@ pub struct WindowControls {
 }
 
 impl WindowControls {
-    /// `height` is that of the title bar, so the icons sit on its centre line.
+    /// `height` is that of the title bar, so that the icons are centered in it.
     #[track_caller]
     pub fn new(height: Pixels) -> Self {
         Self {
@@ -112,9 +113,9 @@ struct OwnTitleBar {
 
 impl Global for OwnTitleBar {}
 
-/// Call from a window that draws its own title bar. What covers the whole
-/// window, such as the scrim of a dialog, then keeps the bar usable: the
-/// window can still be moved, minimised and closed.
+/// Call this from a window that draws its own title bar. Layers that cover the
+/// whole window, such as the scrim of a dialog, then keep the bar usable: the
+/// window can still be moved, minimized and closed.
 pub fn set_title_bar(window: &Window, height: Pixels, cx: &mut App) {
     cx.set_global(OwnTitleBar {
         window: window.window_handle().window_id(),
@@ -122,8 +123,8 @@ pub fn set_title_bar(window: &Window, height: Pixels, cx: &mut App) {
     });
 }
 
-/// The drag area and the window buttons again, to lay over a layer that
-/// covers the title bar. Nothing for a window with the system's title bar.
+/// Another drag area with window buttons, to place above a layer that covers the
+/// title bar. `None` for a window with the system's title bar.
 pub(crate) fn title_bar_overlay(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let (drag, controls) = title_bar_parts(window, cx)?;
     Some(
@@ -137,8 +138,8 @@ pub(crate) fn title_bar_overlay(window: &Window, cx: &App) -> Option<impl IntoEl
     )
 }
 
-/// The same apart from each other, for a layer that has something of its own
-/// in the title bar: the drag area belongs under that.
+/// The same as two separate elements, for a layer with its own content in the
+/// title bar: the drag area has to be below that content.
 pub(crate) fn title_bar_parts(
     window: &Window,
     cx: &App,

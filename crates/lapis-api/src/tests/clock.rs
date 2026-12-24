@@ -1,5 +1,5 @@
-//! Waiting for what happens elsewhere, by being told of it, and for time that
-//! passes only when a test says so.
+//! Waiting for events in other threads without polling, and a clock that only
+//! moves when a test advances it.
 
 use std::{
     pin::Pin,
@@ -14,14 +14,14 @@ use tokio::sync::oneshot;
 use super::PATIENCE;
 use crate::clock::{Clock, Sleep};
 
-/// How often something happened that somebody could be waiting for.
+/// Counts the events that a test could be waiting for.
 static NEWS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Has those who wait look again.
+/// Makes waiting tests check their condition again.
 pub fn tell() {
     *lock(&NEWS.0) += 1;
     NEWS.1.notify_all();
@@ -35,7 +35,7 @@ impl Wake for News {
     }
 }
 
-/// Waits for what [`tell`] is called after.
+/// Waits for a condition. Whatever makes it true must call [`tell`] afterwards.
 pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     let limit = Instant::now() + PATIENCE;
     loop {
@@ -53,7 +53,7 @@ pub fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Like `block_on`, for what a mistake could keep from ever being ready.
+/// Like `block_on`, but fails if the future never completes.
 pub fn wait_for<T>(what: &str, future: impl Future<Output = T>) -> T {
     let mut future = Box::pin(future);
     let waker = Arc::new(News).into();
@@ -64,10 +64,10 @@ pub fn wait_for<T>(what: &str, future: impl Future<Output = T>) -> T {
         }
         value.is_some()
     });
-    value.expect("it is ready")
+    value.expect("the future is ready")
 }
 
-/// Only for what nobody can tell of.
+/// Only for conditions that nothing reports with [`tell`].
 pub fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
     let limit = Instant::now() + PATIENCE;
     while !done() {
@@ -76,7 +76,7 @@ pub fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Stands still until it is moved.
+/// Stands still until it is advanced.
 pub struct TestClock {
     start: Instant,
     state: Mutex<State>,
@@ -85,9 +85,9 @@ pub struct TestClock {
 #[derive(Default)]
 struct State {
     passed: Duration,
-    /// Over as soon as they begin.
+    /// Sleeps of this length end immediately.
     skipped: Option<Duration>,
-    /// When each of them is over.
+    /// When each sleep ends.
     sleepers: Vec<(Duration, oneshot::Sender<()>)>,
 }
 
@@ -106,12 +106,12 @@ impl TestClock {
         state.passed += time;
         let now = state.passed;
         for (_, sleeper) in state.sleepers.extract_if(.., |(end, _)| *end <= now) {
-            // Whoever slept may be gone.
+            // The sleep may have been canceled.
             let _ = sleeper.send(());
         }
     }
 
-    /// Whether somebody will sleep for exactly so long.
+    /// Whether there is a sleep of exactly this length.
     pub fn is_asleep(&self, time: Duration) -> bool {
         let state = lock(&self.state);
         let end = state.passed + time;
@@ -119,13 +119,13 @@ impl TestClock {
         sleepers.any(|(known, sleeper)| *known == end && !sleeper.is_closed())
     }
 
-    /// Waits for somebody to sleep for so long, and lets the time pass.
+    /// Waits for a sleep of this length, then advances the clock by it.
     pub fn pass(&self, time: Duration) {
-        eventually("somebody sleeps", || self.is_asleep(time));
+        eventually("a sleep begins", || self.is_asleep(time));
         self.advance(time);
     }
 
-    /// Has everybody who wants to sleep for so long do without.
+    /// Makes all sleeps of this length end immediately.
     pub fn skip(&self, time: Duration) {
         lock(&self.state).skipped = Some(time);
     }
@@ -157,7 +157,7 @@ impl Future for Asleep {
     type Output = ();
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let end = self.0.as_mut().expect("not polled after its end");
+        let end = self.0.as_mut().expect("not polled after completion");
         Pin::new(end).poll(cx).map(drop)
     }
 }

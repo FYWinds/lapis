@@ -1,5 +1,4 @@
-//! Episodes of podcasts wherever they are listed: what one can do with them,
-//! what they look like in a row.
+//! Podcast episodes, wherever they are listed: their actions and their rows.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +24,7 @@ use crate::song_list::{Entry, Start};
 use crate::text::{common, episodes as text};
 use crate::things::song_actions::{self, Noun, Pick, copy_link, next_words};
 
-/// The ones known so far.
+/// The episodes loaded so far.
 pub type Episodes = Stock<Episode>;
 
 impl Stocked for Episode {
@@ -47,18 +46,19 @@ impl Stocked for Episode {
         profile.cache_episodes(episodes)
     }
 
-    /// They are corrected for a while after they come out.
+    /// Episodes are still corrected for a while after their release.
     fn lasts(&self) -> Duration {
         Duration::from_secs(24 * 60 * 60)
     }
 }
 
-/// Whether this is the one that plays, and `true` while it is not paused.
+/// `Some` if this is the current episode: `true` while it plays, `false` while it
+/// is paused.
 pub fn playing(id: EpisodeId, cx: &App) -> Option<bool> {
     services(cx).playback.read(cx).plays(Track::Episode(id))
 }
 
-/// Where episodes of one podcast are played from.
+/// The queue source for episodes of one podcast.
 pub fn source(podcast: PodcastId, title: &Arc<str>) -> Source {
     Source {
         origin: Origin::Podcast(podcast),
@@ -67,7 +67,8 @@ pub fn source(podcast: PodcastId, title: &Arc<str>) -> Source {
     }
 }
 
-/// The same for a list with episodes of several, known by its name.
+/// The queue source for a list with episodes of several podcasts, identified by
+/// its name.
 pub fn mixed(name: &str) -> Source {
     Source {
         origin: Origin::Other,
@@ -76,7 +77,7 @@ pub fn mixed(name: &str) -> Source {
     }
 }
 
-/// Why it cannot be heard, if it cannot.
+/// Why the episode cannot be played, or `None` if it can.
 pub fn blocked(episode: &Episode, cx: &App) -> Option<&'static str> {
     if services(cx).listened.read(cx).can_play(episode, cx) {
         return None;
@@ -87,7 +88,7 @@ pub fn blocked(episode: &Episode, cx: &App) -> Option<&'static str> {
     })
 }
 
-/// The same, and tells the user.
+/// Whether the episode cannot be played. Shows the reason in a toast.
 pub fn stops(episode: &Episode, cx: &mut App) -> bool {
     let why = blocked(episode, cx);
     if let Some(why) = why {
@@ -96,7 +97,7 @@ pub fn stops(episode: &Episode, cx: &mut App) -> bool {
     why.is_some()
 }
 
-/// The mark about money next to an episode, as long as there is one to be made.
+/// The badge about the price of an episode, if there is something to say.
 pub fn badge(episode: &Episode) -> Option<Badge> {
     price(episode).map(Badge::new)
 }
@@ -110,22 +111,22 @@ pub fn price(episode: &Episode) -> Option<&'static str> {
     })
 }
 
-/// When it came out, where the service tells.
+/// The release day, if the service provides it.
 pub fn day(episode: &Episode, calendar: &Calendar) -> Option<String> {
     episode.published_at.map(|at| calendar.on_day(at))
 }
 
-/// The same with the year, for a column of them.
+/// The release date with the year, for a column of dates.
 pub fn date(episode: &Episode, calendar: &Calendar) -> Option<String> {
     episode.published_at.map(|at| calendar.date(at))
 }
 
-/// How long it is, where the service tells.
+/// The duration, if the service provides it.
 pub fn time(episode: &Episode) -> Option<String> {
     (!episode.duration.is_zero()).then(|| length(episode.duration))
 }
 
-/// As a row of a [song list](crate::song_list::SongList).
+/// The episode as a row of a [song list](crate::song_list::SongList).
 pub fn entry(episode: &Episode, cx: &App) -> Entry {
     let mut entry = Entry::from(episode);
     if blocked(episode, cx).is_some()
@@ -150,14 +151,14 @@ fn picks(episodes: &[Arc<Episode>], cx: &App) -> Vec<Pick> {
     picks.collect()
 }
 
-/// As the player takes it.
+/// The episode as a queue entry for the player.
 pub fn candidate(episode: &Episode, cx: &App) -> Candidate {
     let track = Track::Episode(episode.id);
     pick(episode, cx).map_or_else(|| track.into(), |pick| pick.candidate())
 }
 
-/// Plays a list from one of its episodes on, or pauses that if it plays
-/// already. Says why if it cannot be heard.
+/// Plays the list starting at episode `at`, or pauses or resumes that episode if
+/// it is the current one. Shows a toast if it cannot be played.
 pub fn play(episodes: &[Arc<Episode>], at: usize, source: Source, cx: &mut App) {
     let Some(episode) = episodes.get(at) else {
         return;
@@ -207,14 +208,13 @@ pub fn download(episodes: &[Arc<Episode>], cx: &mut App) {
     song_actions::download_items(items, one, Noun::Episodes, cx);
 }
 
-/// Says that episodes were heard to their end, or not at all, and offers to
-/// take it back.
+/// Marks episodes as finished or unplayed, and shows a toast with an undo action.
 pub fn mark(episodes: &[Arc<Episode>], finished: bool, cx: &mut App) {
     mark_as(episodes, finished, true, cx);
 }
 
-/// The same with one that stands on its own, so that nobody has to be told
-/// which one it was.
+/// Marks a single episode as finished, for places that show only that one. The
+/// toast does not include its number.
 pub fn finish(episode: &Arc<Episode>, cx: &mut App) {
     mark_as(std::slice::from_ref(episode), true, false, cx);
 }
@@ -251,8 +251,8 @@ fn mark_as(episodes: &[Arc<Episode>], finished: bool, named: bool, cx: &mut App)
     );
 }
 
-/// Changes how far episodes were heard: to nothing if all of them were heard
-/// to the end, else to that.
+/// The menu item that marks episodes as finished, or as unplayed if all of them
+/// are finished.
 pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
     let listened = services(cx).listened.read(cx);
     let others: Vec<_> = (episodes.iter())
@@ -270,14 +270,15 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         .on_select(move |_, cx| mark(&marked, !all, cx))
 }
 
-/// Opens its page, which has something to show then before it has asked.
+/// Opens the episode's page. Stores the episode first, so that the page has
+/// something to show before its request completes.
 pub fn open(episode: &Arc<Episode>, cx: &mut App) {
     let known = services(cx).episodes.clone();
     known.update(cx, |known, cx| known.add([episode.clone()], cx));
     navigator::go(Route::Episode(episode.id), cx);
 }
 
-/// Of one episode or of several. `start` plays them.
+/// The menu of one or more episodes. `start` plays them.
 pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut App) -> Menu {
     let is_blocked = episodes.iter().all(|it| blocked(it, cx).is_some());
     let (icon, label) = next_words(cx);
@@ -317,7 +318,7 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     menu.item(share(&episode))
 }
 
-/// The podcast it is of. A list may tell no more than what that is called.
+/// The episode's podcast. Some lists only provide its name, not its ID.
 pub fn podcast_of(episode: &Episode) -> Option<PodcastId> {
     Some(episode.podcast.id).filter(|id| id.0 != 0)
 }
@@ -335,7 +336,7 @@ pub fn share(episode: &Arc<Episode>) -> MenuItem {
         .on_select(move |_, cx| copy_link("program", episode.id.0, &episode.title, cx))
 }
 
-/// What stands for an episode. Many have no picture but that of their podcast.
+/// The episode's artwork. Many have none and use that of their podcast.
 pub fn picture(episode: &Episode) -> &Artwork {
     match &episode.artwork {
         Artwork::None => &episode.podcast.artwork,
@@ -343,7 +344,7 @@ pub fn picture(episode: &Episode) -> &Artwork {
     }
 }
 
-/// The picture of a podcast or an episode. One without has a sign in its place.
+/// The cover of a podcast or an episode, or a podcast icon if it has none.
 pub fn art(artwork: &Artwork, size: Pixels, window: &mut Window, cx: &mut App) -> CoverArt {
     if *artwork == Artwork::None {
         return CoverArt::Sign(IconName::Podcast);
@@ -354,7 +355,7 @@ pub fn art(artwork: &Artwork, size: Pixels, window: &mut Window, cx: &mut App) -
     }
 }
 
-/// Episodes that stand together and play one after the other.
+/// Episodes that are listed together and play in sequence.
 #[derive(Clone)]
 pub struct Group {
     pub episodes: Rc<[Arc<Episode>]>,
@@ -373,7 +374,8 @@ impl Group {
         self.episodes.iter().any(|episode| episode.id == id)
     }
 
-    /// Plays them from this one on, or pauses it.
+    /// Plays the group starting at episode `at`, or pauses or resumes that
+    /// episode if it is the current one.
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
     }
@@ -389,7 +391,7 @@ impl Group {
         )
     }
 
-    /// From a moment of one of them on, whatever plays now.
+    /// Plays episode `at` from `moment`, or seeks there if it is the current one.
     pub fn play_from(&self, at: usize, moment: Duration, cx: &mut App) {
         let episode = &self.episodes[at];
         let track = Track::Episode(episode.id);
@@ -409,7 +411,8 @@ impl Group {
         self.play(at, cx);
     }
 
-    /// One of them, with its podcast, its day and its length under the title.
+    /// The row of an episode, with its podcast, release day and duration below
+    /// the title.
     pub fn row(
         &self,
         at: usize,
@@ -425,7 +428,7 @@ impl Group {
             .line(line)
     }
 
-    /// The same without its cover and the line.
+    /// The row without the cover and the line below the title.
     pub fn bare_row(&self, at: usize, _: &mut Window, cx: &mut App) -> EpisodeRow {
         let episode = self.episodes[at].clone();
         let id = episode.id;
@@ -444,14 +447,14 @@ impl Group {
     }
 }
 
-/// Whose it is and how long it takes, as far as that is known.
+/// The podcast's name and the episode's duration, as far as they are known.
 pub fn of_podcast(episode: &Episode) -> String {
     let title = Some(episode.podcast.title.to_string()).filter(|title| !title.is_empty());
     let words: Vec<_> = title.into_iter().chain(time(episode)).collect();
     words.join(" · ")
 }
 
-/// The name of its podcast, which leads there.
+/// The podcast's name, linked to its page.
 pub fn podcast_link(episode: &Episode) -> LinkText {
     let (link, title) = (LinkText::new("podcast"), episode.podcast.title.clone());
     match podcast_of(episode) {
@@ -463,7 +466,7 @@ pub fn podcast_link(episode: &Episode) -> LinkText {
     }
 }
 
-/// The same with some words after it.
+/// The podcast's name, linked to its page and followed by `words`.
 pub fn line(episode: &Episode, words: impl IntoIterator<Item = String>) -> LinkText {
     let link = podcast_link(episode);
     let words = words.into_iter().collect::<Vec<_>>().join(" · ");

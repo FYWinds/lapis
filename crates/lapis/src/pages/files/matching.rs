@@ -1,4 +1,4 @@
-//! Asks which song of the catalogue a file is.
+//! A dialog that asks which catalog song a file is.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,12 +22,12 @@ use crate::text::{common, files_matching};
 use crate::things::song_marks;
 use crate::words;
 
-/// After the last key, before the service is asked.
+/// Delay between the last keystroke and the search request.
 const PAUSE: Duration = Duration::from_millis(300);
-/// More of them would only make one doubt.
+/// Maximum number of results. More would only make the choice harder.
 const MOST: usize = 7;
 const ROW: f32 = 54.;
-/// Lengths that differ less than this are of the same recording.
+/// Songs whose lengths differ by less than this count as the same recording.
 const SAME: Duration = Duration::from_secs(2);
 
 pub struct Matching {
@@ -40,7 +40,7 @@ pub struct Matching {
     asking: Task<()>,
 }
 
-/// How much longer or shorter one is than the other, in words. `None`: hardly.
+/// Describes the difference between two lengths. `None` if it is negligible.
 pub fn difference(one: Duration, other: Duration) -> Option<String> {
     let gap = one.abs_diff(other);
     if gap < SAME {
@@ -117,7 +117,7 @@ impl Matching {
         });
     }
 
-    /// What it is taken for now comes first.
+    /// Puts the currently matched song first.
     fn ranked(&self, found: Vec<Song>) -> Vec<Arc<Song>> {
         let now = self.file.online.song().map(|song| song.id);
         let (first, rest): (Vec<_>, Vec<_>) =
@@ -193,7 +193,7 @@ impl Matching {
             });
         let mut under = song_marks::by(song, cx);
         if !album.name.is_empty() {
-            // Both on one line, which is in one script.
+            // Both are on one line, which can only have one script.
             let script = under.script().of_beside([&*album.name]);
             under = Wording::new(format!("{} · {}", under.text(), album.name), script);
         }

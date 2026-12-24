@@ -1,4 +1,4 @@
-//! Icons for the tray, the windows and the taskbar, which want an `HICON`.
+//! `HICON` icons for the tray, the windows and the taskbar.
 
 use lapis_ui::{LogoPaint, LogoPicture};
 use windows::{
@@ -15,12 +15,12 @@ use windows::{
     core::{PCWSTR, Result},
 };
 
-/// Of a square of pixels, for as long as it is kept.
+/// An owned square icon, destroyed on drop.
 pub struct Icon(HICON);
 
 impl Icon {
-    /// The logo. If the system does not take it, the usual one, which is part of
-    /// the program.
+    /// The logo. Falls back to the default icon embedded in the program if it
+    /// cannot be created.
     pub fn of_logo(paint: LogoPaint, side: i32) -> Result<Self> {
         LogoPicture::new(paint, side.unsigned_abs())
             .and_then(|picture| Self::new(side, picture.bgra()).ok())
@@ -28,7 +28,7 @@ impl Icon {
     }
 
     fn of_program(side: i32) -> Result<Self> {
-        /// As the build script has put it into the program.
+        /// The resource ID assigned by the build script.
         const NUMBER: PCWSTR = PCWSTR(1 as _);
         unsafe {
             let program = GetModuleHandleW(None)?.into();
@@ -44,7 +44,7 @@ impl Icon {
         }
     }
 
-    /// A square icon of BGRA pixels, row by row.
+    /// Creates a square icon from BGRA pixels, row by row.
     pub fn new(size: i32, picture: impl Iterator<Item = [u8; 4]>) -> Result<Self> {
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {

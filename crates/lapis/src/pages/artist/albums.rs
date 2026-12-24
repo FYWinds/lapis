@@ -1,4 +1,4 @@
-//! All albums, of one kind or year if one wants, in some order.
+//! All albums, filtered by kind and year, in the selected order.
 
 use std::{rc::Rc, time::Duration, time::Instant};
 
@@ -15,7 +15,8 @@ use crate::text;
 use crate::things::cards;
 use crate::words;
 
-/// This close to its end more of the list of albums is asked for.
+/// Distance in pixels from the end of the list at which more albums are
+/// requested.
 const NEAR_END: f32 = 300.;
 const FADE: Duration = Duration::from_millis(200);
 
@@ -38,10 +39,11 @@ impl AlbumOrder {
     }
 }
 
-/// Which albums are shown, and in what order.
+/// The filter and the order of the albums.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Choice {
-    /// What it is called: the service has kinds of its own.
+    /// The display name, because the service has kinds this client does not
+    /// know.
     pub kind: Option<SharedString>,
     pub year: Option<i16>,
     pub order: AlbumOrder,
@@ -57,11 +59,11 @@ impl Choice {
 
 pub(super) struct Shown {
     pub albums: Rc<[AlbumSummary]>,
-    /// For which albums and which choice this was worked out.
+    /// The list revision and the choice that `albums` was computed from.
     pub of: (usize, Choice),
 }
 
-/// More years than this can be chosen from.
+/// The year filter is only shown for more than this many years.
 const YEARS: usize = 3;
 
 impl ArtistPage {
@@ -136,8 +138,8 @@ impl ArtistPage {
             )
     }
 
-    /// The albums that were chosen, worked out again only when there are more
-    /// or others are wanted.
+    /// The filtered and sorted albums. Only recomputed if the list or the
+    /// choice has changed.
     pub(super) fn chosen(&mut self, cx: &App) -> Rc<[AlbumSummary]> {
         let albums = self.albums.read(cx);
         let all = &albums.items;
@@ -154,7 +156,7 @@ impl ArtistPage {
         };
         let mut albums: Vec<AlbumSummary> = all.iter().filter(is_chosen).cloned().collect();
         match choice.order {
-            // That is the order of the service, but not to the day.
+            // The service has the same order, but it is not exact to the day.
             AlbumOrder::New => {
                 albums.sort_by_key(|album| std::cmp::Reverse(album.released_at));
             }
@@ -227,7 +229,7 @@ impl ArtistPage {
             .child(body.when(part < 1., |body| body.opacity(part)))
     }
 
-    /// The kinds there are, to choose from.
+    /// The filter by kind, if there are several.
     pub(super) fn kinds(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let usual = [
             text::common::album(),

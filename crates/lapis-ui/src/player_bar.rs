@@ -32,14 +32,14 @@ type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 type SwitchHandler = Rc<dyn Fn(&mut Window, &mut App) -> SharedString>;
 type MuteHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
-/// A track that loads for less than this does not say so.
+/// How long a track may load before the bar shows that it is loading.
 const PATIENCE: Duration = Duration::from_millis(300);
 
-/// The bar along the bottom of the window: what is playing, the transport
-/// controls, and along its rim where playback is.
+/// The bar along the bottom of the window: the current track, the transport
+/// controls, and the playback progress along its rim.
 ///
-/// It fills its parent. What opens from its buttons floats over the whole bar:
-/// give the [`FloatRegion`] the bar was made with to the menus put into it.
+/// It fills its parent. Menus and popovers of its buttons float above the whole
+/// bar: pass them the [`FloatRegion`] the bar was created with.
 #[derive(IntoElement)]
 pub struct PlayerBar {
     id: ElementId,
@@ -58,7 +58,7 @@ pub struct PlayerBar {
     usage: ComponentUse,
 }
 
-/// How a track that should play is doing.
+/// State of a track that is supposed to play.
 #[derive(Clone, Default)]
 pub enum BarState {
     #[default]
@@ -68,7 +68,7 @@ pub enum BarState {
     Failed(Trouble),
 }
 
-/// Why a track does not play, and a second try.
+/// Why a track does not play, and a handler to try again.
 #[derive(Clone)]
 pub struct Trouble {
     pub icon: IconName,
@@ -76,7 +76,7 @@ pub struct Trouble {
     pub retry: Act,
 }
 
-/// A name that leads somewhere.
+/// A name with an optional link.
 #[derive(Clone)]
 pub struct Link {
     pub name: Wording,
@@ -84,7 +84,7 @@ pub struct Link {
 }
 
 impl Link {
-    /// A name that leads nowhere.
+    /// A name without a link.
     pub fn plain(name: impl Into<Wording>) -> Self {
         Self {
             name: name.into(),
@@ -106,8 +106,8 @@ impl PartialEq for Link {
     }
 }
 
-/// Several names in one line, each with a link of its own. All are in the
-/// script of the first.
+/// Several names in one line, each with a link of its own. All use the script
+/// of the first.
 #[derive(IntoElement)]
 pub struct Links {
     id: ElementId,
@@ -142,22 +142,22 @@ impl RenderOnce for Links {
     }
 }
 
-/// What the player bar says about the track that plays.
+/// What the player bar shows about the current track.
 pub struct NowPlaying {
     pub cover: CoverArt,
     pub title: Link,
     pub artists: Rc<[Link]>,
     pub progress: Progress,
     pub state: BarState,
-    /// What stands behind the title: a [`QualityMark`](crate::QualityMark) and
-    /// a [`LikeButton`](crate::LikeButton).
+    /// Shown after the title: a [`QualityMark`](crate::QualityMark) and a
+    /// [`LikeButton`](crate::LikeButton).
     pub marks: Vec<AnyElement>,
-    /// What a click on the cover does.
+    /// Runs when the cover is clicked.
     pub open: Act,
-    /// What a right click on the cover and the words opens.
+    /// Opened by a right click on the cover or the text.
     pub menu: MenuBuilder,
-    /// Where the cover is, for what takes it from there; it is not drawn while
-    /// it is away.
+    /// Tracks the position of the cover, for animations that start there. The
+    /// cover is not drawn while `is_away` is set.
     pub place: FloatRegion,
     pub is_away: bool,
 }
@@ -183,7 +183,7 @@ impl PlayerBar {
         }
     }
 
-    /// Without it the bar is that of an empty queue.
+    /// `None` shows the bar of an empty queue.
     pub fn now(mut self, now: Option<NowPlaying>) -> Self {
         self.now = now;
         self
@@ -194,13 +194,15 @@ impl PlayerBar {
         self
     }
 
-    /// A panel says what plays: there is a plain progress bar in its place.
+    /// While a panel shows the current track, the bar has a plain progress bar
+    /// in its place.
     pub fn panel_open(mut self, open: bool) -> Self {
         self.panel_open = open;
         self
     }
 
-    /// What a moment of the track is called, for the tip that says its time.
+    /// Returns the name of a position in the track, for the tooltip that shows
+    /// its time.
     pub fn naming(mut self, naming: impl Fn(Duration) -> Option<SharedString> + 'static) -> Self {
         self.naming = Some(Rc::new(naming));
         self
@@ -212,13 +214,13 @@ impl PlayerBar {
         self
     }
 
-    /// The button before the one that plays.
+    /// The button left of the play button.
     pub fn back(mut self, back: impl IntoElement) -> Self {
         self.back = Some(back.into_any_element());
         self
     }
 
-    /// The button after the one that plays.
+    /// The button right of the play button.
     pub fn forward(mut self, forward: impl IntoElement) -> Self {
         self.forward = Some(forward.into_any_element());
         self
@@ -230,7 +232,7 @@ impl PlayerBar {
         self
     }
 
-    /// Adds a control after the times.
+    /// Adds a control after the playback times.
     pub fn tool(mut self, tool: impl IntoElement) -> Self {
         self.tools.push(tool.into_any_element());
         self
@@ -241,22 +243,22 @@ impl PlayerBar {
         self
     }
 
-    /// Called with a position from 0 to 1 when the user lets go of the
-    /// progress.
+    /// Called with a position from 0 to 1 when the user releases the progress
+    /// bar.
     pub fn on_seek(mut self, handler: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
         self.on_seek = Some(Rc::new(handler));
         self
     }
 }
 
-/// How the large button in the middle looks.
+/// Appearance of the large play button.
 struct Disc {
     size: f32,
     icon: f32,
     ink: Hsla,
-    /// At rest, under the pointer and pressed.
+    /// Backgrounds at rest, under the pointer and pressed.
     grounds: [Hsla; 3],
-    /// Around it under the pointer.
+    /// Ring around the button while the pointer is over it.
     halo: Option<Hsla>,
 }
 
@@ -278,7 +280,7 @@ impl Disc {
     }
 }
 
-/// The large button in the middle. `None` for `playing`: nothing to play.
+/// The large play button. `playing` is `None` if there is nothing to play.
 fn play_button(
     look: Disc,
     playing: Option<bool>,
@@ -340,7 +342,7 @@ fn play_button(
     manner.apply(&id, button, Some(under), px(look.size / 2.), window, cx)
 }
 
-/// Whether something has been loading for so long that it is worth saying.
+/// Whether loading has taken longer than [`PATIENCE`].
 fn takes_long(is_loading: bool, window: &mut Window, cx: &mut App) -> bool {
     let wait = window.use_keyed_state("loading", cx, |_, _| None::<Wait>);
     if is_loading == wait.read(cx).is_some() {
@@ -365,12 +367,12 @@ fn takes_long(is_loading: bool, window: &mut Window, cx: &mut App) -> bool {
 
 struct Wait {
     is_over: bool,
-    /// Dropped when it no longer loads.
+    /// Dropped, and thereby canceled, when loading ends.
     _ends: Task<()>,
 }
 
-/// The button that plays and pauses, as a disc in the colour of the text around
-/// it: for where the background has colours of its own.
+/// The play/pause button as a disc in the text color, for places where the
+/// background has colors of its own.
 #[derive(IntoElement)]
 pub struct PlayDisc {
     look: Disc,
@@ -380,8 +382,8 @@ pub struct PlayDisc {
 }
 
 impl PlayDisc {
-    /// `ink` is the colour of what is behind it. `None` for `playing`: nothing
-    /// to play.
+    /// `ink` is the color of the icon and should match the background.
+    /// `playing` is `None` if there is nothing to play.
     pub fn new(
         size: Pixels,
         ink: Hsla,
@@ -425,7 +427,7 @@ impl RenderOnce for PlayDisc {
     }
 }
 
-/// The reason a track does not play, with a way to try again.
+/// The reason a track does not play, with a button to try again.
 #[derive(IntoElement)]
 pub struct TroubleLine(pub Trouble);
 
@@ -458,7 +460,7 @@ impl RenderOnce for TroubleLine {
     }
 }
 
-/// The cover, the title and who made it.
+/// The cover, the title and the artists.
 fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let words = swap("now-words", &(now.title, now.artists), window, cx);
     let theme = cx.theme();
@@ -541,7 +543,7 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
         )
 }
 
-/// What stands in the place of [`about`] while a panel says the same.
+/// The progress bar that replaces [`about`] while a panel shows the track.
 fn seeker(
     progress: Progress,
     dragged: &Dragged,
@@ -566,7 +568,7 @@ fn seeker(
 
 impl RenderOnce for PlayerBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Everything but the button in the middle comes and goes together.
+        // Everything but the play button appears and disappears together.
         let there = transition(
             (self.id.clone(), "there"),
             if self.now.is_some() { 1. } else { 0. },
@@ -678,7 +680,7 @@ impl RenderOnce for PlayerBar {
                 .children(self.tools)
         });
 
-        // It is the light of a sound: there is none while nothing sounds.
+        // The rim is lit by the sound, so it is hidden while there is none.
         let lit = there * (1. - beside);
         let rim = progress
             .zip(self.on_seek)
@@ -707,12 +709,12 @@ impl RenderOnce for PlayerBar {
             .text_color(theme.text)
             .child(Glass::large(radius).lit(trail).pane(cx))
             .child(self.region.measure())
-            // The outer two share what the transport leaves, so that it stays
-            // in the middle.
+            // The outer two share the space beside the transport controls,
+            // which keeps those in the middle.
             .child(div().relative().flex_1().h_full().min_w_0().children(left))
             .child(div().relative().child(transport))
             .child(div().relative().flex_1().min_w_0().children(tools))
-            // Last, so it is above the controls where they overlap its reach.
+            // Last, so it is above the controls where its hit area overlaps.
             .children(rim);
 
         let playing = self.playing;
@@ -723,9 +725,9 @@ impl RenderOnce for PlayerBar {
     }
 }
 
-/// The button that goes through the play modes. Its icon turns into the next
-/// one, a click says the name of the mode it switched to, and a right click
-/// lists them all.
+/// The button that cycles through the play modes. Its icon animates into the
+/// next one, a click shows the name of the new mode, and a right click lists
+/// all modes.
 #[derive(IntoElement)]
 pub struct ModeButton {
     id: ElementId,
@@ -743,7 +745,7 @@ pub struct ModeButton {
 }
 
 impl ModeButton {
-    /// `on_click` switches and returns the name of the mode it switched to.
+    /// `on_click` switches the mode and returns the name of the new one.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -768,7 +770,7 @@ impl ModeButton {
         }
     }
 
-    /// The mode is one that is switched on and off.
+    /// Highlights the button, for modes that are switched on and off.
     pub fn on(mut self, on: bool) -> Self {
         self.on = on;
         self
@@ -789,13 +791,13 @@ impl ModeButton {
         self
     }
 
-    /// Instead of that of text on glass.
+    /// Replaces the default color, which is that of text on glass.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// The menu opens above this region, which the button is part of.
+    /// Opens the menu above this region, which contains the button.
     pub fn over(mut self, region: &FloatRegion) -> Self {
         self.region = Some(region.clone());
         self
@@ -849,13 +851,13 @@ impl RenderOnce for ModeButton {
     }
 }
 
-/// How far one notch of the wheel turns the volume.
+/// Volume change per wheel notch or key press.
 const VOLUME_STEP: f32 = 5.;
-/// Where the volume goes when the sound is turned on again and there was none.
+/// Volume to set when the sound is turned back on and the volume is 0.
 const RESTORED: f32 = 50.;
 
-/// The speaker, which opens a strip with a slider over the bar. The wheel over
-/// the button or the strip changes the volume too.
+/// The speaker button, which opens a strip with a volume slider over the bar.
+/// The mouse wheel changes the volume over both the button and the strip.
 #[derive(IntoElement)]
 pub struct VolumeButton {
     id: ElementId,
@@ -871,9 +873,9 @@ pub struct VolumeButton {
 }
 
 impl VolumeButton {
-    /// `level` goes from 0 to 100 and is kept by the owner, who also turns the
-    /// sound off and on. `is_muted` is asked again and again by the strip, which
-    /// stays open while that changes.
+    /// `level` goes from 0 to 100. The owner keeps it, and also mutes and
+    /// unmutes the sound. The strip calls `is_muted` every time it is drawn,
+    /// because it stays open while that changes.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -905,7 +907,7 @@ impl VolumeButton {
         self
     }
 
-    /// Instead of that of text on glass.
+    /// Replaces the default color, which is that of text on glass.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
@@ -920,7 +922,7 @@ fn volume_icon(level: f32) -> IconName {
     }
 }
 
-/// Changes the volume by the wheel, and turns the sound back on.
+/// Changes the volume with the mouse wheel, and unmutes the sound.
 fn turn(
     event: &ScrollEvent,
     level: &Entity<SliderState>,
@@ -939,7 +941,8 @@ fn turn(
     true
 }
 
-/// Goes a step louder or, below nothing, quieter.
+/// Raises the volume by `up` steps, or lowers it if negative, and unmutes the
+/// sound.
 fn step(
     up: f32,
     level: &Entity<SliderState>,
@@ -1012,8 +1015,7 @@ impl RenderOnce for VolumeButton {
                         })
                         .act(move |window, cx| {
                             toggle(now > 0., window, cx);
-                            // Turned down to nothing, there is no volume to go
-                            // back to.
+                            // At volume 0 there is no volume to return to.
                             if now <= 0. && restored.read(cx).value().end() <= 0. {
                                 restored.update(cx, |level, cx| {
                                     level.set_value(RESTORED, window, cx);
@@ -1026,11 +1028,11 @@ impl RenderOnce for VolumeButton {
                     div()
                         .w(px(150.))
                         .px(px(6.))
-                        // Taking hold of the slider turns the sound back on.
+                        // Grabbing the slider unmutes the sound.
                         .capture_any_mouse_down(move |_: &MouseDownEvent, window, cx| {
                             unmute(false, window, cx);
                         })
-                        // The slider alone would go one at a time.
+                        // On its own the slider would move in steps of 1.
                         .capture_key_down(move |event, window, cx| {
                             let up = match event.keystroke.key.as_str() {
                                 "right" | "up" => 1.,
@@ -1061,7 +1063,7 @@ impl RenderOnce for VolumeButton {
         let button = div()
             .id("volume-wheel")
             .on_scroll(move |event, window, cx| {
-                // The strip says it as well.
+                // An open strip already shows the volume.
                 let is_told = floating::is_anything_open(window, cx);
                 if turn(event, &level, &on_mute, window, cx) && !is_told {
                     let now = level.read(cx).value().end();

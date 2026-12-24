@@ -1,4 +1,4 @@
-//! The sound itself, from the hosts that serve files.
+//! Loads audio data from the file hosts.
 
 use std::{
     ops::Range,
@@ -42,8 +42,8 @@ pub const HOST_GROUPS: [&[&str]; 4] = [
     &["m703", "m803"],
 ];
 
-/// Pieces waiting for the reader. More would only be read ahead of somebody
-/// who may never want them.
+/// Number of chunks buffered for the reader. A larger buffer would download
+/// data that may never be needed.
 const PIECES_AHEAD: usize = 4;
 
 impl Client {
@@ -55,7 +55,10 @@ impl Client {
             purpose,
         } = request;
         if range.is_empty() || range.end > media.size {
-            return Err(refused(ErrorKind::Protocol, "not a part of the file"));
+            return Err(refused(
+                ErrorKind::Protocol,
+                "the range is outside the file",
+            ));
         }
         let duration = media.duration.unwrap_or(duration);
         let mut url = address(&media.url)?;
@@ -63,17 +66,18 @@ impl Client {
             .audio_headers(&media, &range, duration, purpose)
             .await?;
 
-        let mut failure = refused(ErrorKind::Offline, "no host to ask");
+        let mut failure = refused(ErrorKind::Offline, "no host is available");
         for (at, host) in hosts(&url).into_iter().enumerate() {
             if at > 0 {
                 self.tuning.clock.sleep(self.host_pause()).await;
             }
-            // Only refused for addresses without a host, and this one has one.
+            // This only fails for URLs without a host, and this one has one.
             let _ = url.set_host(Some(&host));
             #[cfg(test)]
             if let Some(port) = self.tuning.files {
-                url.set_scheme("http").expect("both are for the web");
-                url.set_port(Some(port)).expect("it has a host");
+                url.set_scheme("http")
+                    .expect("https can be changed to http");
+                url.set_port(Some(port)).expect("the URL has a host");
             }
             let started = Instant::now();
 
@@ -99,8 +103,8 @@ impl Client {
         Err(failure)
     }
 
-    /// Gets as far as the first bytes: until then another host can take over
-    /// unnoticed.
+    /// Waits for the first bytes. Until then, another host can take over
+    /// without the caller noticing.
     async fn open(
         &self,
         url: Url,
@@ -131,14 +135,14 @@ impl Client {
             }
         }
         if !is_expected(response.headers(), range, size) {
-            let error = refused(ErrorKind::Protocol, "another part than asked for");
+            let error = refused(ErrorKind::Protocol, "the answer has a different range");
             return Err(Failed::Everywhere(error));
         }
 
         let (clock, silence) = (self.tuning.clock.clone(), self.tuning.silence);
         let first = match next(&mut response, &*clock, silence).await {
             Ok(Some(piece)) => piece,
-            Ok(None) => return Err(here("no bytes")),
+            Ok(None) => return Err(here("the answer is empty")),
             Err(reason) => return Err(here(reason)),
         };
         let (pieces, received) = mpsc::channel(PIECES_AHEAD);
@@ -150,9 +154,9 @@ impl Client {
         })
     }
 
-    /// The headers in the order the service's own client sends them, and none
-    /// besides: these hosts are not to learn who is listening. Files to keep
-    /// have one less.
+    /// Returns the headers in the order in which the official client sends
+    /// them, and no others, because these hosts must not learn who is
+    /// listening. Downloads have one header less.
     async fn audio_headers(
         self: &Arc<Self>,
         media: &Media,
@@ -170,7 +174,7 @@ impl Client {
         let tag = trace_tag(&version.appver, media, kind, membership, purpose);
 
         let mut headers = HeaderMap::with_capacity(5);
-        // Both ends count.
+        // Both ends are inclusive.
         let part = format!("bytes={}-{}", range.start, range.end - 1);
         headers.insert(RANGE, header(part)?);
         headers.insert(USER_AGENT, header(version.user_agent.clone())?);
@@ -183,7 +187,7 @@ impl Client {
         Ok(headers)
     }
 
-    /// Between one and two times the shortest pause.
+    /// Returns a random pause of one to two times the minimum.
     fn host_pause(&self) -> Duration {
         let [byte] = crypto::random();
         let shortest = self.tuning.host_pause;
@@ -192,7 +196,7 @@ impl Client {
 }
 
 enum Failed {
-    /// Another host may do better.
+    /// Another host may work.
     Here(Error),
     Everywhere(Error),
 }
@@ -201,10 +205,10 @@ fn refused(kind: ErrorKind, detail: &str) -> Error {
     Error::new(kind, format!("audio: {detail}"))
 }
 
-/// Encrypted whatever the service wrote, and nowhere but to its own hosts: the
-/// address comes from outside.
+/// Always uses HTTPS and only accepts the service's own hosts, because the URL
+/// comes from outside.
 fn address(text: &str) -> Result<Url> {
-    let wrong = || refused(ErrorKind::Protocol, "not an address of the service");
+    let wrong = || refused(ErrorKind::Protocol, "not a URL of the service");
     let mut url = Url::parse(text).map_err(|_| wrong())?;
     let is_ours = url.host_str().is_some_and(|host| host.ends_with(DOMAIN))
         && matches!(url.scheme(), "http" | "https")
@@ -218,7 +222,7 @@ fn address(text: &str) -> Result<Url> {
     Ok(url)
 }
 
-/// The host of the address, then those that can stand in for it.
+/// Returns the host of the URL, followed by those that can replace it.
 fn hosts(url: &Url) -> Vec<String> {
     let host = url.host_str().unwrap_or_default();
     let name = host.strip_suffix(DOMAIN).unwrap_or_default();
@@ -231,8 +235,8 @@ fn hosts(url: &Url) -> Vec<String> {
     [host.to_owned()].into_iter().chain(others).collect()
 }
 
-/// `Content-Range` has to name the start asked for and the size of the file.
-/// Less than asked for is fine: the stream then ends early and says so.
+/// `Content-Range` must have the requested start and the size of the file. A
+/// shorter range is accepted: the stream then ends early with an error.
 fn is_expected(headers: &HeaderMap, range: &Range<u64>, size: u64) -> bool {
     let read = || {
         let text = headers.get(CONTENT_RANGE)?.to_str().ok()?;
@@ -246,8 +250,8 @@ fn is_expected(headers: &HeaderMap, range: &Range<u64>, size: u64) -> bool {
     })
 }
 
-/// What the hosts log about a transfer. The experiments the service's own
-/// client takes part in are written the way it does without a group.
+/// The tag that the hosts log for a transfer. The official client's experiments
+/// are written the way it does when the user is not in any group.
 fn trace_tag(
     appver: &str,
     media: &Media,
@@ -256,7 +260,7 @@ fn trace_tag(
     purpose: Purpose,
 ) -> String {
     let rate = match media.quality {
-        // Differs from its rate everywhere else.
+        // Differs from the rate used everywhere else.
         Quality::Sky => 4099,
         quality => nominal_rate(quality),
     };
@@ -284,9 +288,9 @@ fn trace_tag(
     ))
 }
 
-/// The next bytes, unless none come for as long as `silence`. However slow, a
-/// connection that brings something is left alone. Only asked when the reader
-/// wants more, so its pauses do not count.
+/// Returns the next bytes, or an error if none arrive within `silence`. A slow
+/// connection is kept as long as it delivers data. This is only called when the
+/// reader wants more, so the reader's pauses do not count.
 async fn next(
     response: &mut Response,
     clock: &dyn Clock,
@@ -294,11 +298,11 @@ async fn next(
 ) -> Result<Option<Bytes>, &'static str> {
     match timeout(clock, silence, response.chunk()).await {
         Some(piece) => piece.map_err(|error| describe(&error)),
-        None => Err("no bytes for too long"),
+        None => Err("no data for too long"),
     }
 }
 
-/// Hands pieces over as fast as they are taken.
+/// Passes chunks on as fast as the reader takes them.
 async fn transfer(
     mut response: Response,
     clock: Arc<dyn Clock>,
@@ -322,7 +326,7 @@ async fn transfer(
 
 struct Sound {
     pieces: Receiver<Result<Bytes>>,
-    /// Bytes still to come; zero also after an error.
+    /// Number of bytes still to come. Also zero after an error.
     left: u64,
     transfer: AbortHandle,
 }
@@ -337,10 +341,10 @@ impl Stream for Sound {
         self.pieces.poll_recv(cx).map(|item| {
             let item = match item {
                 Some(Ok(piece)) if piece.len() as u64 > self.left => {
-                    Err(refused(ErrorKind::Protocol, "more bytes than asked for"))
+                    Err(refused(ErrorKind::Protocol, "more bytes than requested"))
                 }
                 Some(item) => item,
-                // Also when the client is closed under it.
+                // Also happens when the client is closed during the transfer.
                 None => Err(refused(ErrorKind::Offline, "the connection broke")),
             };
             self.left -= match &item {
@@ -468,7 +472,7 @@ mod tests {
         let mut transfer = Box::pin(transfer(response, clock.clone(), silence, first, sender));
         let mut take = || received.try_recv().ok();
 
-        // The reader may take its time.
+        // The reader may pause for any length of time.
         for piece in ["first", "second"] {
             assert_eq!(glance(&mut transfer), None);
             clock.advance(3 * silence);
@@ -478,7 +482,7 @@ mod tests {
         assert_eq!(glance(&mut transfer), None);
         assert_eq!(take(), Some(Ok("third".into())));
 
-        // The host may not.
+        // The host has to keep sending.
         clock.advance(silence / 2);
         assert_eq!(glance(&mut transfer), None);
         assert_eq!(take(), None);

@@ -1,4 +1,4 @@
-//! Recommended songs mixed with liked ones.
+//! Heartbeat mode: recommended songs mixed with liked ones.
 
 use std::sync::Arc;
 
@@ -29,13 +29,13 @@ struct PickRecord {
     alg: Option<Arc<str>>,
     #[serde(default, deserialize_with = "lax")]
     recommended: bool,
-    /// Only with recommended ones.
+    /// Only present for recommended songs.
     song_info: Option<SongRecord>,
 }
 
 impl Client {
     pub async fn heartbeat(self: Arc<Self>, seed: SongId) -> Result<Picks> {
-        let none = || Error::new(ErrorKind::NotFound, "the account likes no songs");
+        let none = || Error::new(ErrorKind::NotFound, "the account has no liked songs");
         let list = self.liked_list().await?.ok_or_else(none)?;
         let liked = self.clone().liked_songs().await?;
         let first = liked.first().ok_or_else(none)?;
@@ -62,7 +62,7 @@ impl Client {
             .into_iter()
             .map(|record| {
                 let song = SongId(record.id);
-                // The songs are in the order of their records.
+                // `songs` has the same order as the records.
                 match known.next_if(|known| known.id == song) {
                     Some(known) => picked(known, record.alg, record.recommended),
                     None => Pick {

@@ -1,5 +1,5 @@
-//! What lies over a picture so that text can be read on it, with a faint grain
-//! that hides the steps in wide, dark gradients.
+//! An overlay that keeps text on a picture readable, with a faint grain that
+//! hides the banding in wide, dark gradients.
 
 use std::sync::LazyLock;
 
@@ -19,11 +19,11 @@ float scrim_hash(float2 p) {
     return frac(p.x * p.y);
 }
 
-// params[0]: the colour, and how much of it lies everywhere; params[1]: height
-// and strength of the band at the top, the grain; params[2]: those of two bands
-// at the bottom; params[3]: the light behind some text: left, right, middle,
-// reach; params[4]: how soft that ends, and its strength; params[5].xy: the size
-// in logical pixels.
+// params[0]: the color, and its strength everywhere; params[1]: height and
+// strength of the band at the top, strength of the grain; params[2]: height and
+// strength of the two bands at the bottom; params[3]: the area around some text:
+// left, right, middle, reach; params[4]: softness of its edge, and its strength;
+// params[5].xy: the size in logical pixels.
 float4 shade(ShaderInput input) {
     float2 p = input.uv * params[5].xy;
     float below = params[5].y - p.y;
@@ -37,7 +37,7 @@ float4 shade(ShaderInput input) {
     float alpha = 1.0 - clear;
     alpha += (scrim_hash(input.position.xy) - 0.5) * (2.0 / 255.0) * saturate(alpha * 16.0);
     float3 color = params[0].rgb;
-    // Light grains are fewer than dark ones: they are seen more easily.
+    // Light grains are easier to see than dark ones, so they are fainter.
     float grain = scrim_hash(input.position.yx + 17.0) * 2.0 - 1.0;
     float grained = params[1].z * abs(grain) * (grain > 0.0 ? 0.35 : 1.0);
     float whole = grained + alpha * (1.0 - grained);
@@ -53,27 +53,27 @@ pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&SHADER, cx);
 }
 
-/// Fills its `relative` parent. All strengths go from 0 to 1.
+/// An overlay that fills its `relative` parent. All strengths go from 0 to 1.
 #[derive(IntoElement, Clone, Copy)]
 pub struct Scrim {
     params: [[f32; 4]; 6],
 }
 
 impl Scrim {
-    /// So much of a colour everywhere.
+    /// Covers the whole area with a color at the given strength.
     pub fn new(Rgb([r, g, b]): Rgb, strength: f32) -> Self {
         let mut params = [[0.; 4]; 6];
         params[0] = [r, g, b, strength];
         Self { params }
     }
 
-    /// More of it at the top, fading out within a height.
+    /// Adds a band at the top that fades out over `height`.
     pub fn top(mut self, height: Pixels, strength: f32) -> Self {
         (self.params[1][0], self.params[1][1]) = (height.as_f32(), strength);
         self
     }
 
-    /// And at the bottom, which may take two for a steeper end.
+    /// Adds two bands at the bottom; together they can give a steeper gradient.
     pub fn bottom(mut self, bands: [(Pixels, f32); 2]) -> Self {
         let [(high, weak), (low, strong)] = bands;
         self.params[2] = [high.as_f32(), weak, low.as_f32(), strong];
@@ -85,7 +85,8 @@ impl Scrim {
         self
     }
 
-    /// Softly around some text, at a place within the parent.
+    /// Adds a soft area around some text, whose bounds are relative to the
+    /// parent.
     pub fn around(mut self, text: Bounds<Pixels>, strength: f32) -> Self {
         let (width, height) = (text.size.width.as_f32(), text.size.height.as_f32());
         let reach = height / 2. + 26.;

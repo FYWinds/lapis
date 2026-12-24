@@ -1,4 +1,4 @@
-//! What makes something open: a press on a trigger, or a right press.
+//! Elements that open a float: triggers, and context menu targets.
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -17,7 +17,7 @@ use super::{
 };
 use crate::Glass;
 
-/// The path of the element `id`, asked while drawing it.
+/// The path of the element `id`. Call while drawing it.
 fn path_of(id: ElementId, window: &mut Window) -> GlobalElementId {
     window.with_global_id(id, |path, _| path.clone())
 }
@@ -27,14 +27,14 @@ fn has_opened(owner: &GlobalElementId, window: &Window, cx: &App) -> bool {
         .is_some_and(|open| matches!(&open.owner, Owner::Element(path) if path == owner))
 }
 
-/// The menu of a right press.
+/// The context menu of an element.
 #[derive(Clone)]
 struct Context {
     owner: GlobalElementId,
     build: MenuBuilder,
     /// Opens on this side of the child instead of at the pointer.
     side: Option<Side>,
-    /// Opens it with the menu key as well, while the child has this focus.
+    /// While this is focused, the menu key opens the menu too.
     focus: Option<FocusHandle>,
 }
 
@@ -60,16 +60,16 @@ impl Context {
     }
 }
 
-/// Lays its child out untouched and adds what a trigger needs around it.
+/// Adds trigger behavior to its child without changing the layout.
 struct TriggerFrame {
     child: AnyElement,
-    /// Receives where the child was laid out.
+    /// Set to the child's bounds after layout.
     bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
-    /// Has a tooltip by this name, which goes where the child does.
+    /// The id of the child's tooltip, which moves with the child.
     tip: Option<ElementId>,
     /// Called on a left press over the child.
     on_press: Option<Handler>,
-    /// What a right press over the child opens.
+    /// The menu that a right press over the child opens.
     context: Option<Context>,
 }
 
@@ -85,7 +85,7 @@ impl TriggerFrame {
     }
 }
 
-/// `child`, writing where it is into `bounds`.
+/// Wraps `child` and writes its bounds to `bounds`.
 pub(crate) fn measured(
     child: impl IntoElement,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -93,7 +93,7 @@ pub(crate) fn measured(
     measured_with_tip(child, bounds, None)
 }
 
-/// The same for something that has a tooltip by the name `tip`.
+/// Like [`measured`], for an element with a tooltip whose id is `tip`.
 pub(crate) fn measured_with_tip(
     child: impl IntoElement,
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -112,8 +112,9 @@ pub(crate) enum Opens {
     Panel { build: PanelBuilder, radius: Pixels },
 }
 
-/// Makes `trigger` open something on a press and close it on the next. It is
-/// given its click handler, which only has the keyboard left to answer.
+/// Makes `trigger` open something on a press and close it on the next one. The
+/// click handler passed to `trigger` only reacts to the keyboard, since mouse
+/// presses are handled here.
 pub(crate) fn opening(
     id: ElementId,
     side: Side,
@@ -149,7 +150,7 @@ pub(crate) fn opening(
     };
     let on_click: ClickHandler = {
         let toggle = toggle.clone();
-        // A press of the pointer has opened it already.
+        // The mouse press has already opened it.
         Box::new(move |event, window, cx| {
             if event.is_keyboard() {
                 toggle(true, window, cx);
@@ -182,7 +183,7 @@ pub(crate) fn context_target(
     }
 }
 
-/// Makes a right press on `child` open a menu above it, clear of `region`.
+/// Makes a right press on `child` open a menu above it and above `region`.
 pub(crate) fn context_over(
     id: ElementId,
     child: AnyElement,
@@ -262,7 +263,7 @@ impl Element for TriggerFrame {
         if let Some(hitbox) = hitbox.clone() {
             let (on_press, context) = (self.on_press.clone(), self.context.clone());
             let bounds = hitbox.bounds;
-            // Registered ahead of the child, so a target nested in it hears the
+            // Registered before the child, so that a nested target receives the
             // press first.
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {

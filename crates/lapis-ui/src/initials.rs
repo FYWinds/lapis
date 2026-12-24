@@ -1,8 +1,9 @@
-//! The letter a name is looked for under. Chinese goes by its pinyin, as the
-//! system sorts it: no table of characters is needed for that.
+//! The letter a name is indexed under. Chinese names use the first letter of
+//! their pinyin, which is derived from the system's sort order, so no character
+//! table is needed.
 
-/// Each letter pinyin can begin with, and the first character the system sorts
-/// under it.
+/// Every letter that pinyin can start with, and the first character the system
+/// sorts under it.
 #[cfg(windows)]
 const FIRSTS: [(char, char); 23] = [
     ('a', '吖'),
@@ -30,8 +31,8 @@ const FIRSTS: [(char, char); 23] = [
     ('z', '帀'),
 ];
 
-/// The letter or digit a name is under, in lower case. `None` for what has no
-/// place in the alphabet.
+/// The letter or digit a name is indexed under, in lower case. `None` if the
+/// name has no place in the alphabet.
 pub fn initial(name: &str) -> Option<char> {
     let first = name.chars().find(|letter| letter.is_alphanumeric())?;
     if first.is_ascii() {
@@ -43,7 +44,7 @@ pub fn initial(name: &str) -> Option<char> {
     None
 }
 
-/// Whether typing `letter` leads to `name`.
+/// Whether typing `letter` should jump to `name`.
 pub(crate) fn begins_with(name: &str, letter: char) -> bool {
     let same = |first: char| first.to_lowercase().eq(letter.to_lowercase());
     name.chars().next().is_some_and(same) || initial(name).is_some_and(same)

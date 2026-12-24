@@ -1,4 +1,4 @@
-//! Two songs that go over into each other, and the curves they can do it by.
+//! Drawings of a crossfade between two songs, and of the available fade curves.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -11,14 +11,15 @@ use lapis_ui::ActiveTheme;
 
 use crate::text::settings_sound as text;
 
-/// A curve is drawn in so many pieces.
+/// The number of segments a curve is drawn with.
 const PIECES: usize = 40;
-/// Seconds from one side of the drawing to the other.
+/// The width of the drawing in seconds.
 const SPAN: f32 = 22.;
 const HEIGHT: f32 = 112.;
 
 pub const NUMBERS: usize = PIECES + 2;
-/// For how long the songs overlap, then how loud the next one is on the way.
+/// The length of the overlap in seconds, followed by the loudness of the next
+/// song along the fade.
 pub type Shape = [f32; NUMBERS];
 
 pub fn shape(seconds: u8, curve: FadeCurve) -> Shape {
@@ -28,7 +29,8 @@ pub fn shape(seconds: u8, curve: FadeCurve) -> Shape {
     })
 }
 
-/// Of the song that comes. The other one goes the same way back.
+/// The loudness of the incoming song. The outgoing one uses the same curve in
+/// reverse.
 fn loudness(curve: FadeCurve, at: f32) -> f32 {
     match curve {
         FadeCurve::EqualPower => (at * FRAC_PI_2).sin(),
@@ -39,7 +41,7 @@ fn loudness(curve: FadeCurve, at: f32) -> f32 {
     }
 }
 
-/// How high a bar is, from 0.4 to 1. Always the same for the same one.
+/// The height of a bar, from 0.4 to 1. The same bar always gets the same height.
 fn noise(bar: usize, song: usize) -> f32 {
     let wild = (bar as f64 * 12.9898 + song as f64 * 7.).sin() * 43_758.545_3;
     (0.4 + 0.6 * (wild - wild.floor())) as f32
@@ -61,7 +63,7 @@ fn paint(path: PathBuilder, color: Hsla, window: &mut Window) {
 }
 
 struct Colors {
-    /// The bars of either song.
+    /// The outgoing song, then the incoming one.
     bars: [Hsla; 2],
     lines: [Hsla; 2],
     cut: Hsla,
@@ -92,13 +94,13 @@ fn paint_songs(shape: &Shape, colors: &Colors, bounds: Bounds<Pixels>, window: &
     let mut x = 3.;
     let mut bar = 0;
     while x < width - 1. {
-        // They take turns where both can be heard.
+        // While the songs overlap, the bars alternate between them.
         let song = if x > from && x < to {
             bar % 2
         } else {
             usize::from(x >= width / 2.)
         };
-        // Fullest where the songs meet: that is what this is about.
+        // The bars are highest at the transition to emphasise it.
         let swell = 0.72 + 0.28 * ((x - width / 2.) / 100.).cos();
         let height = half * noise(bar, song) * swell * of_song(song, x);
         if height > 0.6 {
@@ -138,7 +140,7 @@ fn paint_songs(shape: &Shape, colors: &Colors, bounds: Bounds<Pixels>, window: &
     }
 }
 
-/// `is_on` once there is an overlap, however far the drawing has come.
+/// `is_on` is whether an overlap is set, even if the drawing is still animating.
 pub fn songs(shape: Shape, is_on: bool, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let colors = Colors {
@@ -178,7 +180,8 @@ pub fn songs(shape: Shape, is_on: bool, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// The small picture of one curve: what comes over what goes.
+/// A small drawing of one curve, with the incoming song on top of the outgoing
+/// one.
 pub fn curve(curve: FadeCurve, is_chosen: bool, cx: &App) -> impl IntoElement + use<> {
     const STEPS: usize = 20;
     let theme = cx.theme();

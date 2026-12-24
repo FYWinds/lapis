@@ -1,4 +1,4 @@
-//! What the made-up account collected and whom it follows.
+//! The collection of the made-up account, and whom it follows.
 
 use std::collections::HashSet;
 
@@ -14,20 +14,20 @@ pub struct World {
     pub artists: Kept<ArtistId>,
     pub podcasts: Kept<PodcastId>,
     pub people: Kept<UserId>,
-    /// Something came out since one last looked.
+    /// There is new content since the last visit.
     pub news: bool,
     failed: HashSet<String>,
 }
 
 impl World {
-    /// Whether this question is one that fails the first time.
+    /// Whether this request fails. It only fails the first time.
     pub fn fails(&mut self, words: &str, from: Option<&Cursor>) -> bool {
         words == "断线" && from.is_some_and(|from| self.failed.insert(from.as_str().to_owned()))
     }
 
     pub fn saved_albums(&self, from: Option<&Cursor>) -> Page<AlbumSummary> {
         let all = self.albums.all().into_iter().map(albums::summary);
-        // Lists of albums do not tell the kind.
+        // Lists of saved albums do not include the kind.
         let all = all.map(|album| AlbumSummary {
             kind: None,
             ..album

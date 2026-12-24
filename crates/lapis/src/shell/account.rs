@@ -1,5 +1,5 @@
-//! Who is signed in, as the interface shows it, and what cannot be done while
-//! nobody is.
+//! The signed-in account as the interface shows it, and the actions that require
+//! one.
 
 use gpui::{
     App, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
@@ -19,19 +19,19 @@ use crate::shell::{navigator, route::Route};
 use crate::text::{common, shell_account as text};
 use crate::{login, settings};
 
-/// What only somebody who is signed in can do.
+/// An action that requires signing in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
-    /// A song.
+    /// Like a song.
     Like,
-    /// A comment.
+    /// Like a comment.
     Thumb,
     Reply,
-    /// A playlist, an album, or a song in a playlist.
+    /// Save a playlist or an album, or add a song to a playlist.
     Keep,
-    /// A person.
+    /// Follow a user or an artist.
     Follow,
-    /// A podcast.
+    /// Subscribe to a podcast.
     Subscribe,
 }
 
@@ -39,7 +39,7 @@ pub fn is_signed_in(cx: &App) -> bool {
     services(cx).library.read(cx).user().is_some()
 }
 
-/// Why this cannot be done now, for `locked` of the button that does it.
+/// Returns why `act` is unavailable right now, for the button's `locked`.
 pub fn locked(act: Act, cx: &App) -> Option<SharedString> {
     if is_signed_in(cx) {
         return None;
@@ -55,7 +55,7 @@ pub fn locked(act: Act, cx: &App) -> Option<SharedString> {
     Some(why.into())
 }
 
-/// An item of a menu that only works while somebody is signed in.
+/// Disables a menu item while nobody is signed in.
 pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     if is_signed_in(cx) {
         item
@@ -64,13 +64,13 @@ pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     }
 }
 
-/// The mark behind the name of anybody else: of them it is only known whether
-/// they are a member at all.
+/// The badge after another user's name. The service only tells whether they are a
+/// member, not at which level.
 pub fn member() -> Badge {
     Badge::new(common::member()).tone(BadgeTone::Accent)
 }
 
-/// The mark behind the name of the account.
+/// The badge after the name of the signed-in account.
 pub fn membership(level: Membership) -> Option<Badge> {
     match level {
         Membership::None => None,
@@ -79,7 +79,7 @@ pub fn membership(level: Membership) -> Option<Badge> {
     }
 }
 
-/// The picture of a user, or the first letter of their name until it is there.
+/// The user's avatar, or the first letter of their name until it has loaded.
 pub fn avatar(user: &UserRef, size: f32, window: &mut Window, cx: &mut App) -> Avatar {
     let avatar = Avatar::new(px(size)).name(user.name.clone());
     match artwork::cover(&user.avatar, user.id.0, px(size), window, cx) {
@@ -88,8 +88,8 @@ pub fn avatar(user: &UserRef, size: f32, window: &mut Window, cx: &mut App) -> A
     }
 }
 
-/// The capsule at the right end of the top bar: who is signed in, and the menu
-/// that belongs to that; or the way to sign in.
+/// The capsule at the right end of the top bar. Shows the account and opens its
+/// menu, or offers to sign in.
 pub struct AccountCapsule {
     _watching: Subscription,
 }
@@ -106,7 +106,7 @@ impl AccountCapsule {
 impl Render for AccountCapsule {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let account = services(cx).library.read(cx).user().cloned();
-        // The same button in both cases, so that the focus stays on it.
+        // Use the same button in both states so that it keeps the focus.
         let capsule = GlassButton::new("account", px(CAPSULE / 2.))
             .h(px(CAPSULE))
             .pl(px(6.))
@@ -156,7 +156,7 @@ impl Render for AccountCapsule {
     }
 }
 
-/// Each click goes on to the next one, and the menu stays for more.
+/// Each click switches to the next mode, and the menu stays open.
 fn appearance_item(cx: &App) -> MenuItem {
     let (icon, name, next) = match cx.theme().mode {
         AppearanceMode::System => (

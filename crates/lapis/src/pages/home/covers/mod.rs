@@ -1,8 +1,8 @@
-//! The home page with one thing at a time in front, as a large cover, and all
-//! of the page in its colours. The covers lie in a row; the next one slides
-//! over the one before. Below them the page goes on with denser suggestions.
+//! The home page variant that shows one item at a time as a large cover and
+//! tints the whole page with its colors. The covers lie in a row, and the next
+//! one slides over the previous one. Denser suggestions follow below.
 //!
-//! Everything that moves follows where the row is; see `turning`.
+//! All animations follow the position of the row; see `turning`.
 
 mod sizes;
 mod stage;
@@ -33,14 +33,14 @@ use crate::shell::account;
 use crate::shell::navigator;
 use crate::song_list::is_elsewhere;
 
-/// How long the colours take then.
+/// Duration of the color transition when a song is replaced.
 const TINT: Duration = Duration::from_millis(600);
 
-/// A song that took the place of another in one of the covers.
+/// A song that replaced another one in the same slot.
 struct Swapped {
     slot: Slot,
     since: Instant,
-    /// The colours before.
+    /// The colors of the previous song.
     from: [Rgb; 4],
 }
 
@@ -49,16 +49,16 @@ pub struct Covers {
     below: Entity<Below>,
     scroll: PageScroll,
     items: Rc<[Item]>,
-    /// The one in front, or on its way there, and the one before that.
+    /// The item in front or moving to the front, and the previous one.
     slot: Option<Slot>,
     from: Option<Slot>,
     turning: Turning,
-    /// When it last moved, as long as it does.
+    /// Time of the last frame while the row is moving.
     drawn: Option<Instant>,
     is_over: bool,
     over_next: bool,
     swapped: Option<Swapped>,
-    /// Since something else is in front, where nothing moves.
+    /// When the item in front last changed with reduced motion enabled.
     changed: Option<Instant>,
     deck: Rc<Cell<Bounds<Pixels>>>,
     stage: Rc<Cell<Bounds<Pixels>>>,
@@ -129,7 +129,7 @@ impl Covers {
         at.unwrap_or(0)
     }
 
-    /// Puts the row together from what is there by now.
+    /// Rebuilds the row from the data that has loaded so far.
     fn look(&mut self, cx: &mut Context<Self>) {
         let slots = Self::slots(cx);
         let front = self.slot.or(slots.first().copied());
@@ -142,8 +142,8 @@ impl Covers {
                 .collect()
         });
         if self.slot.is_none() && self.is_waiting(cx) {
-            // One begins with the first of them, not with whichever is first
-            // to be there.
+            // Wait, so that the page starts with the first slot instead of
+            // whichever item loads first.
             return cx.notify();
         }
         self.note_swap(&items, cx);
@@ -154,14 +154,14 @@ impl Covers {
             self.slot = self.items.first().map(|item| item.slot);
         }
         if self.turning.mix().len() != self.items.len() || now != before {
-            // Others came in: nothing moves for that.
+            // The set of items changed: jump there without an animation.
             self.rest();
         }
         self.ask_reasons(cx);
         cx.notify();
     }
 
-    /// While roaming another song takes the place of the last one.
+    /// Records the old colors when roaming moves on to another song.
     fn note_swap(&mut self, items: &[Item], cx: &App) {
         let song = |items: &[Item]| {
             let item = items.iter().find(|item| item.slot == Slot::Roam)?;
@@ -207,7 +207,7 @@ impl Covers {
                 self.changed = Some(Instant::now());
                 self.rest();
             }
-            // Those beside it are looked at next.
+            // The new neighbors now need their details.
             self.look(cx);
         }
         cx.notify();
@@ -227,7 +227,7 @@ impl Covers {
         }
     }
 
-    // What the hands do.
+    // Input.
 
     fn keys(cx: &mut Context<Self>) -> Subscription {
         let this = cx.weak_entity();
@@ -256,8 +256,8 @@ impl Covers {
         })
     }
 
-    /// Whether the wheel turned the covers, or would have, had there been
-    /// more: a page that suddenly moves instead is not what the hand expects.
+    /// Handles the wheel over the covers. Also returns true at the ends of the
+    /// row, so that the page does not suddenly start to scroll there.
     pub fn wheel(&mut self, pointer: Point<Pixels>, by: f32, cx: &mut Context<Self>) -> bool {
         let stage = self.stage.get();
         let index = Bounds::new(
@@ -305,7 +305,7 @@ impl Covers {
         }
     }
 
-    // How it looks.
+    // Drawing.
 
     fn colors(&self, window: &mut Window, cx: &App) -> Option<[Rgb; 4]> {
         let appearance = cx.theme().appearance;
@@ -345,7 +345,7 @@ impl Covers {
         (all > 0.).then(|| sum.map(|color| Rgb(color.map(|value| value / all))))
     }
 
-    /// Whether there is nothing to be put in front yet, but may be.
+    /// Whether any section the covers are built from is still loading.
     fn is_waiting(&self, cx: &App) -> bool {
         if services(cx).network.read(cx).is_offline() {
             return false;
@@ -359,7 +359,7 @@ impl Covers {
         self.data.read(cx).progress(&kinds, cx).is_waiting
     }
 
-    /// The colours of the page and how strong they are.
+    /// The colors of the page background and their strength.
     pub fn field(&self, window: &mut Window, cx: &App) -> Option<([Rgb; 4], f32)> {
         if self.is_waiting(cx) || self.items.is_empty() {
             return None;

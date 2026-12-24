@@ -1,4 +1,4 @@
-//! Makes the functions of what the components say.
+//! Generates the functions for the text shown by the components.
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

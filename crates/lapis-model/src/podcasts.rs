@@ -7,7 +7,7 @@ use crate::{
 };
 
 pub trait Podcasts: Send + Sync + 'static {
-    /// The ones the account subscribed to.
+    /// The podcasts the account subscribed to.
     fn my_podcasts(&self) -> Answer<Vec<PodcastSummary>>;
 
     fn podcast(&self, id: PodcastId) -> Answer<Podcast>;
@@ -21,35 +21,35 @@ pub trait Podcasts: Send + Sync + 'static {
 
     fn set_podcast_subscribed(&self, id: PodcastId, subscribed: bool) -> Answer<()>;
 
-    /// Episodes of the podcasts the account subscribed to, the latest first.
+    /// New episodes of the subscribed podcasts, latest first.
     fn podcast_updates(&self, from: Option<Cursor>) -> Answer<Page<Episode>>;
 
-    /// Charts, the first place first: podcasts everybody should hear, and the
-    /// episodes heard most today.
+    /// Charts in ranking order: recommended podcasts, and today's most played
+    /// episodes.
     fn top_podcasts(&self) -> Answer<Vec<PodcastSummary>>;
     fn top_episodes(&self) -> Answer<Vec<Episode>>;
 
-    /// The episodes of a podcast that have to do with the words.
+    /// Searches the episodes of a podcast.
     fn find_episodes(&self, podcast: PodcastId, words: Arc<str>) -> Answer<Vec<Episode>>;
 
-    /// With the songs heard in it.
+    /// Includes the songs played in the episode.
     fn episode(&self, id: EpisodeId) -> Answer<Episode>;
 
-    /// Whether the account may hear it. Only a question for episodes with a
-    /// [`mark`](Episode::mark).
+    /// Whether the account may play the episode. Only relevant for episodes with
+    /// a [`mark`](Episode::mark).
     fn can_play_episode(&self, id: EpisodeId) -> Answer<bool>;
 
-    /// Whether it is liked now is in
+    /// The current state is available from
     /// [`Social::reactions`](crate::Social::reactions).
     fn set_episode_liked(&self, id: EpisodeId, liked: bool) -> Answer<()>;
 
-    /// Any number of episodes, in the order asked for. Ones that are gone are
-    /// left out.
+    /// Returns any number of episodes in the requested order. Episodes that no
+    /// longer exist are omitted.
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>>;
 
     fn podcast_categories(&self) -> Answer<Vec<PodcastCategory>>;
 
-    /// `part` is one of the category's own parts; without it, all of them.
+    /// `part` is a subcategory of `category`; `None` includes all of them.
     fn podcasts_in(
         &self,
         category: PodcastCategoryId,
@@ -73,7 +73,7 @@ pub struct PodcastRef {
     pub artwork: Artwork,
 }
 
-/// A podcast as lists of podcasts show it.
+/// A podcast as shown in lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PodcastSummary {
     pub id: PodcastId,
@@ -83,21 +83,21 @@ pub struct PodcastSummary {
     pub category: Option<Arc<str>>,
     pub episode_count: u32,
     pub subscriber_count: u64,
-    /// When the latest episode came out.
+    /// When the latest episode was published.
     pub updated_at: Option<i64>,
     pub fee: PodcastFee,
 }
 
-/// What has to be paid for to hear all of a podcast.
+/// How a podcast is paid for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PodcastFee {
     #[default]
     Free,
-    /// Each episode is sold by itself.
+    /// Episodes are sold individually.
     PerEpisode,
     /// The podcast is sold as a whole.
     Whole,
-    /// Comes with a membership.
+    /// Included in a membership.
     Members,
 }
 
@@ -105,11 +105,11 @@ pub enum PodcastFee {
 pub struct Podcast {
     pub summary: PodcastSummary,
     pub host: Option<UserRef>,
-    /// By the account.
+    /// Whether the account subscribed to it.
     pub subscribed: bool,
-    /// The account paid for it.
+    /// Whether the account bought it.
     pub bought: bool,
-    /// There will be no more episodes.
+    /// The podcast has ended and will get no new episodes.
     #[serde(default)]
     pub finished: bool,
     pub comment_count: Option<u64>,
@@ -124,23 +124,23 @@ pub struct Episode {
     pub host: Option<UserRef>,
     pub play_count: u64,
     pub mark: Option<EpisodeMark>,
-    /// Which one of the podcast it is, counted from one.
+    /// The episode number within the podcast, starting at one.
     pub number: Option<u32>,
     pub published_at: Option<i64>,
     pub duration: Duration,
     pub description: Option<Arc<str>>,
-    /// The songs heard in it, where the service tells.
+    /// The songs played in it, if the service provides them.
     #[serde(default)]
     pub songs: Vec<Song>,
 }
 
-/// The one mark a row shows about payment.
+/// The payment badge of an episode. A row shows at most one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EpisodeMark {
     Paid,
     Bought,
     LimitedFree,
-    /// Comes with a membership.
+    /// Included in a membership.
     Members,
 }
 

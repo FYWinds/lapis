@@ -1,4 +1,4 @@
-//! What the service suggests.
+//! Recommendations.
 
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ pub fn serve(service: &Service) {
     });
 }
 
-/// Which blocks a request asks for.
+/// Returns the blocks that a request asks for.
 fn wanted(request: &Seen) -> Vec<String> {
     let cursor = request.params["cursor"].as_str().expect("text");
     let cursor: Value = serde_json::from_str(cursor).expect("a place");
@@ -62,11 +62,11 @@ fn sections_wanted_together_come_together_and_fail_apart() {
     let good = ask(HomeKind::Playlists);
     let bad = ask(HomeKind::SimilarSongs);
     let missing = ask(HomeKind::MemberSongs);
-    // Giving the first one up does not take the others along.
+    // Dropping the first one does not affect the others.
     drop(given_up);
     bench.clock.pass(gathering);
     let section = block_on(good).expect("no error");
-    // Without what this client does not know.
+    // Cards of unknown types are left out.
     let HomeContent::Playlists(cards) = section.expect("a section").content else {
         panic!("not playlists");
     };

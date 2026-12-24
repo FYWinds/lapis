@@ -1,4 +1,4 @@
-//! Finding out which songs files are.
+//! Matches files to songs in the catalog.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -32,7 +32,7 @@ struct MatchReply {
     result: Matches,
 }
 
-/// Two lists that belong together by position, so nothing may be left out while
+/// Two lists whose entries correspond by position, so none may be skipped when
 /// reading them.
 #[derive(Default, Deserialize)]
 struct Matches {
@@ -43,7 +43,7 @@ struct Matches {
 }
 
 impl<'a> FileRecord<'a> {
-    /// `place` is what the answer calls the file by.
+    /// `place` identifies the file in the answer.
     fn new(place: usize, tags: &'a FileTags) -> Self {
         // Whole seconds are written without a fraction.
         let seconds = tags.duration.as_secs_f64().to_string();
@@ -67,7 +67,7 @@ impl Matches {
             .zip(&self.songs.items)
             .filter_map(|(id, song)| {
                 let place = id.as_str()?.split('?').next()?.parse().ok()?;
-                // An episode of a podcast is no song.
+                // Podcast episodes are not songs.
                 let is_episode = song["djProgramId"].as_u64().is_some_and(|id| id != 0);
                 let song = song["id"].as_u64().filter(|_| !is_episode)?;
                 Some((place, SongId(song)))
@@ -81,7 +81,7 @@ impl Client {
         files: Vec<FileTags>,
     ) -> Result<Vec<Option<Song>>> {
         let mut found = vec![None; files.len()];
-        // Without a title there is nothing to go by.
+        // Files without a title cannot be matched.
         let records: Vec<FileRecord> = files
             .iter()
             .enumerate()

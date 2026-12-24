@@ -1,4 +1,4 @@
-//! Files on their way to the cloud drive.
+//! Uploads to the cloud drive.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -29,7 +29,7 @@ const FILES: Words = Words {
     all_cancelled: text::cancelled_files,
 };
 
-/// Shows the largest files of the drive.
+/// The uploads. `make_room` shows the largest files in the drive.
 pub struct UploadCarrier {
     pub make_room: Act,
 }

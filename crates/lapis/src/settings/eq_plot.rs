@@ -1,5 +1,6 @@
-//! The curve of the equalizer. It goes through every point the user has set and
-//! never past one: a bump between two bands would promise what is not heard.
+//! The curve of the equalizer. It passes through every point the user has set
+//! and never overshoots: a bump between two bands would show a gain that is not
+//! applied.
 
 use gpui::{
     App, Bounds, ContentMask, Hsla, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
@@ -8,25 +9,26 @@ use gpui::{
 };
 use lapis_store::settings::{BANDS, MAX_BAND_GAIN};
 
-/// Where a band is, as a part of the width.
+/// The horizontal position of a band, as a fraction of the width.
 pub fn across(band: usize) -> f32 {
     (band as f32 + 0.5) / BANDS as f32
 }
 
-/// Where a gain is, as a part of the height.
+/// The vertical position of a gain, as a fraction of the height.
 pub fn down(gain: f32) -> f32 {
     (MAX_BAND_GAIN - gain) / (2. * MAX_BAND_GAIN)
 }
 
-/// The gain at a part of the height, and the band at one of the width.
+/// The band and the gain at a position, given as fractions of the width and the
+/// height.
 pub fn at(x: f32, y: f32) -> (usize, f32) {
     let band = (x * BANDS as f32).clamp(0., (BANDS - 1) as f32);
     (band as usize, MAX_BAND_GAIN * (1. - 2. * y))
 }
 
-/// How much the curve rises by the control point after each of the points; it
-/// has fallen by the same at the one before. The harmonic mean of what is on
-/// either side keeps it between its neighbours.
+/// The difference in gain between each point and its control points: the one
+/// after it is higher by this amount, the one before it lower. The harmonic mean
+/// of the slopes on either side keeps the curve between neighboring points.
 fn rises(gains: &[f32; BANDS]) -> [f32; BANDS] {
     std::array::from_fn(|band| {
         if band == 0 || band == BANDS - 1 {
@@ -65,7 +67,8 @@ fn draw(path: &mut PathBuilder, gains: &[f32; BANDS], bounds: Bounds<Pixels>) {
     path.line_to(place(1., gains[BANDS - 1]));
 }
 
-/// Fills what is between the curve and zero: the further from it, the denser.
+/// Fills the area between the curve and zero. The color gets denser with the
+/// distance from zero.
 fn paint_area(gains: &[f32; BANDS], color: Hsla, bounds: Bounds<Pixels>, window: &mut Window) {
     const FAINT: f32 = 0.05;
     const DENSE: f32 = 0.6;
@@ -93,7 +96,8 @@ fn paint_area(gains: &[f32; BANDS], color: Hsla, bounds: Bounds<Pixels>, window:
             linear_color_stop(shade(lowest), 1.),
         ),
     ];
-    // A gradient has two colours and spans the whole of its path.
+    // A gradient has only two colors and spans its whole path, so each half is
+    // painted separately, with the path clipped to it.
     for ((half, from, to), gain) in halves.into_iter().zip([highest, lowest]) {
         if gain == 0. {
             continue;
@@ -111,7 +115,7 @@ fn paint_area(gains: &[f32; BANDS], color: Hsla, bounds: Bounds<Pixels>, window:
     }
 }
 
-/// `line` and `fill` are colours; the fill is thinned out towards zero.
+/// `line` and `fill` are colors. The fill gets fainter towards zero.
 pub fn curve(gains: [f32; BANDS], line: Hsla, fill: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -135,7 +139,7 @@ pub fn curve(gains: [f32; BANDS], line: Hsla, fill: Hsla) -> impl IntoElement {
     .size_full()
 }
 
-/// How high the plot is in a window of this height.
+/// The height of the plot for a window of this height.
 pub fn height(window: Pixels) -> Pixels {
     (window * 0.36).clamp(px(196.), px(280.))
 }

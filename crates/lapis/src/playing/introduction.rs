@@ -1,5 +1,5 @@
-//! What the introduction of an episode says: its text, the times it names, the
-//! parts those cut the episode into, and the songs heard in it.
+//! The introduction of an episode: its text, the timestamps in it, the chapters
+//! they define, and the songs used in the episode.
 
 use std::ops::{Deref, Range};
 use std::rc::Rc;
@@ -19,13 +19,14 @@ use crate::text::playing as text;
 use crate::things::episodes;
 use crate::things::song_rows::Group;
 
-/// Someone who was sent to a part is in it, not at the end of the one before.
+/// After a jump to a chapter the position can be slightly before its start.
+/// This tolerance keeps it from counting as the previous chapter.
 const SLACK: Duration = Duration::from_millis(10);
-/// Keeps a time in a text and the ground under it on one line.
+/// Keeps a timestamp and its background on one line.
 const NARROW: char = '\u{202f}';
 
-/// A part of an episode. The first one has no name if the introduction begins
-/// with a later time.
+/// A chapter of an episode. The first one has no name unless a line of the
+/// introduction starts with the timestamp 0:00.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chapter {
     pub start: Duration,
@@ -33,8 +34,8 @@ pub struct Chapter {
     pub name: SharedString,
 }
 
-/// The parts of an episode in order: at least one, and the first begins with
-/// it.
+/// The chapters of an episode in order. There is always at least one, and the
+/// first starts at zero.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chapters(Rc<[Chapter]>);
 
@@ -67,28 +68,28 @@ impl Chapters {
         )
     }
 
-    /// Whether there is more than one place to go to.
+    /// Whether there is more than one chapter.
     pub fn is_cut(&self) -> bool {
         self.len() > 1
     }
 
-    /// The one a moment falls into.
+    /// The index of the chapter at `moment`.
     pub fn at(&self, moment: Duration) -> usize {
         self.partition_point(|chapter| chapter.start <= moment + SLACK)
             .saturating_sub(1)
     }
 
-    /// What the part at a moment is called, if it has a name.
+    /// The name of the chapter at `moment`, if it has one.
     pub fn name_at(&self, moment: Duration) -> Option<SharedString> {
         let name = &self[self.at(moment)].name;
         (!name.is_empty()).then(|| name.clone())
     }
 }
 
-/// A line that begins with a time inside the episode.
+/// A line that starts with a timestamp within the episode.
 struct Mark {
     at: Duration,
-    /// As the text has it.
+    /// The timestamp as written in the text.
     written: SharedString,
     name: SharedString,
 }
@@ -110,8 +111,8 @@ fn mark(line: &str, length: Duration) -> Option<Mark> {
     })
 }
 
-/// The times inside an episode of this length that a text names, such as
-/// `12:45` and `1:02:30`.
+/// Finds timestamps such as `12:45` and `1:02:30` in a text. Those past the
+/// `length` of the episode are ignored.
 fn times(text: &str, length: Duration) -> impl Iterator<Item = (Range<usize>, Duration)> + '_ {
     let mut from = 0;
     std::iter::from_fn(move || {
@@ -151,15 +152,15 @@ fn time(written: &str) -> Option<Duration> {
 }
 
 enum Block {
-    /// A part to go to.
+    /// A chapter that can be clicked.
     Row(Mark),
     Heading(SharedString),
-    /// The times in it, and where they are.
+    /// A paragraph, and the timestamps in it with their positions.
     Text(SharedString, Vec<(Range<usize>, Duration)>),
 }
 
 impl Block {
-    /// The room before and after it. Between two the larger one counts.
+    /// The margins above and below. Between two blocks the larger one applies.
     fn margins(&self, after_row: bool) -> (f32, f32) {
         match self {
             Self::Row(_) => (0., 0.),
@@ -184,7 +185,7 @@ fn blocks(text: &str, length: Duration) -> Vec<Block> {
             if let Some(mark) = mark(line, length) {
                 return Block::Row(mark);
             }
-            // A short line of its own above others.
+            // A short line that starts a paragraph, with text right below it.
             let is_heading = line.chars().count() < 9
                 && is_empty(at.checked_sub(1))
                 && !is_empty(Some(at + 1))
@@ -209,8 +210,8 @@ fn blocks(text: &str, length: Duration) -> Vec<Block> {
         .collect()
 }
 
-/// An introduction, taken apart once. Whoever shows it keeps it, and draws it
-/// again while the episode plays: the part that is heard is lit.
+/// A parsed introduction. Views keep it instead of parsing again, because they
+/// redraw during playback to highlight the current chapter.
 pub struct Introduction {
     episode: Arc<Episode>,
     chapters: Chapters,
@@ -246,8 +247,8 @@ impl Introduction {
         &self.chapters
     }
 
-    /// What plays when one goes to a time in it, and which of them it is:
-    /// nothing but itself unless [`Self::set_among`] was told more.
+    /// The episodes to play from when the user clicks a timestamp, and the index
+    /// of this one. Only this episode unless [`Self::set_among`] was called.
     pub fn among(&self) -> &(episodes::Group, usize) {
         &self.among
     }
@@ -256,15 +257,16 @@ impl Introduction {
         self.among = (group, at);
     }
 
-    /// The part that is heard now; `None` while something else plays.
+    /// The index of the current chapter; `None` if this is not the current
+    /// track.
     pub fn current(&self, cx: &App) -> Option<usize> {
         let playback = services(cx).playback.read(cx);
         let is_it = playback.track() == Some(Track::Episode(self.episode.id));
         is_it.then(|| self.chapters.at(playback.position(cx).at))
     }
 
-    /// The text, in the size, the colour and the line height around it. The
-    /// rows of the parts reach 8 beyond it on both sides.
+    /// The text, which inherits its size, color and line height. Chapter rows
+    /// extend 8 px past it on both sides.
     pub fn text(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         if self.blocks.is_empty() {
             return div()
@@ -337,7 +339,7 @@ impl Introduction {
             .into_any_element()
     }
 
-    /// A paragraph with times in it, each on a ground of its own.
+    /// A paragraph with timestamps, each drawn on its own background.
     fn linked(
         &self,
         index: usize,
@@ -394,7 +396,7 @@ impl Introduction {
                     });
                 }
             });
-        // The ground is painted first, and the text knows by then where it is.
+        // The canvas paints before the text, whose layout is known by then.
         div()
             .relative()
             .child(ground)
@@ -402,8 +404,8 @@ impl Introduction {
             .into_any_element()
     }
 
-    /// The songs heard in it, with their heading; `None` without any. The rows
-    /// reach 8 beyond the text on both sides.
+    /// The songs used in the episode, with a heading; `None` if there are none.
+    /// The rows extend 8 px past the text on both sides.
     pub fn songs(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let songs = self.songs.as_ref()?;
         let count = songs.picks.len();
@@ -458,7 +460,7 @@ mod tests {
         };
         let times = [("63:15".into(), 3_795), ("1:02:30".into(), 3_750)];
         assert_eq!(found("原话在 63:15，1:02:30："), times);
-        // Past the end, no seconds, part of a word, an aspect of a picture.
+        // Past the end, invalid seconds, part of a word, an aspect ratio.
         assert_eq!(found("99:00 12:75 v1:20 12:45pm 1:2 1:2:3:04"), []);
     }
 

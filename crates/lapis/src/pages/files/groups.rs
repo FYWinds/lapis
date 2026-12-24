@@ -1,5 +1,5 @@
-//! The albums, the artists and the folders of the music on this machine: cards
-//! that play what is here, and lead to it.
+//! Albums, artists and folders of the local music: cards that play the local
+//! songs and open their page.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use crate::shell::route::Route;
 use crate::text::{common, files_downloads, files_local};
 use crate::things::song_actions;
 
-/// A number for a key, the same in every run.
+/// Hashes a key to a number that is the same in every run.
 pub fn key_of(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -41,7 +41,7 @@ impl GroupKind {
         }
     }
 
-    /// The same for showing it.
+    /// The title with its script, for display.
     pub fn name(self, group: &Group, cx: &App) -> Wording {
         let script = match self {
             Self::Album => scripts::pair(&group.name, &group.artist, cx).title,
@@ -59,7 +59,7 @@ impl GroupKind {
     }
 }
 
-/// Where songs are played from that are on this machine.
+/// A playback source for songs on this machine.
 fn source(origin: Origin, name: impl Into<Arc<str>>) -> Source {
     Source {
         origin,
@@ -80,7 +80,7 @@ pub fn part_source(part: LocalPart, title: &SharedString) -> Source {
     source(Origin::LocalPart(part), title.as_str())
 }
 
-/// The page of a group in the catalogue.
+/// The route of a group's page in the catalog.
 pub fn page_of(origin: Origin) -> Option<Route> {
     match origin {
         Origin::Album(id) => Some(Route::Album(id)),
@@ -100,7 +100,7 @@ fn candidates(songs: &[Arc<LocalSong>], cx: &mut App) -> Vec<Candidate> {
     entries.iter().filter_map(candidate).collect()
 }
 
-/// Plays them, or pauses and goes on if they are what plays.
+/// Plays the songs, or toggles playback if `source` is already the current one.
 pub fn toggle(songs: &[Arc<LocalSong>], source: Source, cx: &mut App) {
     let playback = services(cx).playback.clone();
     if playback.read(cx).plays_from(source.origin).is_some() {
@@ -173,7 +173,7 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     )
 }
 
-/// The picture of the first song, and what colours it if it has none.
+/// The cover of the first song, and the color seed for its placeholder.
 pub fn picture(songs: &[Arc<LocalSong>]) -> (Artwork, u64) {
     let Some(song) = songs.first() else {
         return (Artwork::None, 0);
@@ -182,7 +182,7 @@ pub fn picture(songs: &[Arc<LocalSong>]) -> (Artwork, u64) {
     (album.artwork.clone(), artwork::seed(&album))
 }
 
-/// An album or an artist among many.
+/// The card of an album or artist.
 pub fn card(
     kind: GroupKind,
     group: &Group,
@@ -220,17 +220,17 @@ pub fn card(
         .into_any_element()
 }
 
-/// What a page about one of them shows.
+/// The contents of the page of an album, artist or folder.
 pub struct Opened {
     pub title: Wording,
     pub songs: Arc<[Arc<LocalSong>]>,
-    /// Its page in the catalogue.
+    /// The matching page in the catalog.
     pub page: Option<Origin>,
     pub artist: SharedString,
     pub path: Option<Arc<Path>>,
 }
 
-/// `None`: there is nothing left of it.
+/// Returns `None` if the album, artist or folder is no longer in the library.
 pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
     let state = shelf(cx).read(cx).local().clone();
     let of = |kind: GroupKind, groups: Arc<[Group]>, key: u64, cx: &App| {

@@ -1,17 +1,18 @@
-//! Experiments: temporary switches between alternative behaviours.
+//! Experiments: temporary switches between alternative behaviors.
 //!
 //! An experiment is declared in code with [`experiment!`] and listed in
-//! [`registry::ALL`]. Code asks [`Experiments::get`] which treatment is active.
-//! The answer is the local override if one is set, otherwise the first
-//! treatment, which is the default. A layer for remotely supplied assignments
-//! would sit between those two in [`Experiments::active`]; none exists.
+//! [`registry::ALL`]. [`Experiments::get`] returns the active treatment: the
+//! local override if one is set, otherwise the first treatment, which is the
+//! default. There are no remotely supplied assignments. They would go between
+//! those two in [`Experiments::active`].
 //!
-//! An experiment is meant to be deleted. Each one states the condition for its
-//! removal and a date after which [`stale`] reports it, so a forgotten switch
-//! fails the test of the registry instead of staying in the code.
+//! Experiments are temporary. Each one states the condition for its removal and
+//! a date after which [`stale`] reports it, so that a forgotten experiment
+//! fails the test of the registry.
 //!
-//! Experiments are not user settings and not debug switches: a setting is a
-//! lasting choice of the user, a debug switch only exists in development builds.
+//! Experiments are neither user settings nor debug switches. A setting is a
+//! permanent choice of the user, and a debug switch only exists in development
+//! builds.
 
 pub mod registry;
 
@@ -39,7 +40,7 @@ pub struct Experiment {
     pub description: &'static str,
     /// `YYYY-MM-DD`.
     pub created: &'static str,
-    /// `YYYY-MM-DD`. From this day on [`stale`] reports the experiment.
+    /// `YYYY-MM-DD`. [`stale`] reports the experiment from this day on.
     pub review_by: &'static str,
     /// The condition under which the experiment is deleted from the code.
     pub remove_when: &'static str,
@@ -157,7 +158,7 @@ pub struct Experiments {
 }
 
 impl Experiments {
-    /// No overrides: every experiment is at its default.
+    /// Creates a set without overrides: every experiment uses its default.
     pub fn new(registry: &'static [&'static Experiment]) -> Self {
         Self {
             registry,
@@ -168,9 +169,9 @@ impl Experiments {
 
     /// Reads overrides from `path`; [`save`](Self::save) writes back to it.
     ///
-    /// A missing file means no overrides. Entries naming an experiment or
-    /// treatment that no longer exists are dropped and returned, so a deleted
-    /// experiment does not leave the file unreadable.
+    /// A missing file means no overrides. Entries for an experiment or treatment
+    /// that no longer exists are dropped and returned, so that the file stays
+    /// readable after an experiment is deleted.
     pub fn load(
         registry: &'static [&'static Experiment],
         path: &Path,
@@ -256,7 +257,7 @@ impl Experiments {
     }
 
     /// Writes the overrides to the file given to [`load`](Self::load).
-    /// Does nothing when there is no file.
+    /// Does nothing if there is no file.
     pub fn save(&self) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
@@ -278,7 +279,7 @@ impl Experiments {
     }
 }
 
-/// Problems in the declarations of `registry`; empty when it is well formed.
+/// Returns the problems in the declarations of `registry`.
 pub fn validate(registry: &[&Experiment]) -> Vec<String> {
     let mut problems = Vec::new();
     for (i, e) in registry.iter().enumerate() {
@@ -345,7 +346,7 @@ fn is_date(text: &str) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
-/// Days since 1970-01-01 to a proleptic Gregorian date.
+/// Converts days since 1970-01-01 to a proleptic Gregorian date.
 fn date_from_days(days: i64) -> String {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

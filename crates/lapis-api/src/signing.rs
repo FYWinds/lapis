@@ -1,5 +1,5 @@
-//! Who signs requests: finding a sign service, getting keys for it, giving it up,
-//! and what the interface is told about all that.
+//! Request signing: finding a signing service, requesting keys for it, stopping
+//! when it fails, and the status shown to the user.
 
 use std::{
     path::Path,
@@ -24,29 +24,29 @@ use crate::{
     version::Version,
 };
 
-/// The sign service names the endpoint itself.
+/// Label for key requests. The signing service determines the actual endpoint.
 const KEY_REQUEST: &str = "key request";
 
 const PROBE_FIRST: Duration = Duration::from_secs(300);
 const PROBE_LAST: Duration = Duration::from_secs(1200);
 
-/// Everything works without signing, too: unsigned requests are what the
-/// service expects of a client that has a problem with it.
+/// Everything also works without signing: the service expects unsigned requests
+/// from clients that have a problem with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningStatus {
-    /// There is neither a library nor a server to do it.
+    /// Neither a library nor a server is configured.
     NotSetUp,
-    /// Looking for who signs, or waiting for the first key. Requests go out
-    /// unsigned until then.
+    /// Searching for the signing service, or waiting for the first key.
+    /// Requests are sent unsigned until then.
     Connecting,
     Working(SignerKind),
-    /// Requests go out unsigned.
+    /// Requests are sent unsigned.
     Degraded {
         trouble: SigningTrouble,
         since: SystemTime,
-        /// A signed request is tried every few minutes, and signing goes on by
-        /// itself once one is accepted. Otherwise it takes
-        /// [`retry_signing`](crate::Api::retry_signing).
+        /// Whether a signed request is tried every few minutes. Signing resumes
+        /// automatically once one is accepted. If `false`, it only resumes
+        /// after [`retry_signing`](crate::Api::retry_signing).
         probing: bool,
     },
 }
@@ -59,29 +59,30 @@ pub enum SignerKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SigningTrouble {
-    /// The server does not answer.
+    /// The server does not respond.
     Unreachable,
-    /// The server does not accept the token.
+    /// The server rejects the token.
     WrongToken,
-    /// What was set up cannot be used: a file that is no such library, an
-    /// address that is none or not encrypted, a service of another kind.
+    /// The configured service cannot be used: the file is not a signing
+    /// library, the address is invalid or not encrypted, or the service is
+    /// incompatible.
     Unsuitable,
-    /// It worked and then failed.
+    /// Signing worked at first and then failed.
     Failed,
-    /// The music service has given out no key to sign with.
+    /// The music service has not issued a key to sign with.
     NoKey,
-    /// The music service has asked every client to stop.
+    /// The music service has asked all clients to stop signing.
     Paused,
-    /// The music service has turned down several signed requests.
+    /// The music service has rejected several signed requests.
     TurnedDown,
 }
 
-/// Tells who watches when the status is another one.
+/// Notifies watchers when the signing status changes.
 #[derive(Default)]
 pub struct Board {
     signal: Signal,
     told: Mutex<Option<SigningStatus>>,
-    /// Held while a sign service is looked for.
+    /// Held while searching for a signing service.
     turn: AsyncMutex<()>,
 }
 
@@ -105,11 +106,11 @@ impl Board {
     }
 }
 
-/// Who is to sign.
+/// Settings and state of the search for a signing service.
 pub struct Search {
     config: SignerConfig,
-    /// Whether there is anything to look for. Kept, because finding out takes
-    /// the disk and the interface asks for the status.
+    /// Whether there is a library or server to connect to. Cached, because
+    /// checking requires disk access and the UI asks for the status.
     is_set: bool,
     is_under_way: bool,
 }
@@ -124,8 +125,8 @@ impl Search {
     }
 }
 
-/// The search is under way for as long as this is there, also when whoever
-/// waits for it gives up halfway.
+/// Marks the search as in progress until dropped, which also covers a caller
+/// that is canceled halfway.
 struct Searching<'a> {
     client: &'a Client,
     _turn: AsyncMutexGuard<'a, ()>,
@@ -149,10 +150,10 @@ impl Drop for Searching<'_> {
     }
 }
 
-/// A sign service that was found.
+/// A connected signing service.
 pub struct Signing {
     signer: Signer,
-    /// Where it was found.
+    /// The settings it was found with.
     config: SignerConfig,
     gate: Mutex<Gate>,
 }
@@ -189,13 +190,14 @@ impl Client {
         }
     }
 
-    /// To be called without holding any lock, after everything that can have
+    /// Must be called without holding any lock, after anything that may have
     /// changed the status.
     pub fn tell_signing(&self) {
         self.board.tell(self.signing_status());
     }
 
-    /// The key goes with the service it is for.
+    /// Drops the saved key if the settings change, because it belongs to the
+    /// old service.
     pub fn set_signer(&self, config: SignerConfig) {
         let search = Search::new(config, &self.data_dir);
         let mut state = self.state();
@@ -206,8 +208,9 @@ impl Client {
         state.search.is_set = search.is_set;
     }
 
-    /// What requests are made up with. The first caller finds the sign service;
-    /// the others wait for it, so that nobody sees two versions at once.
+    /// Returns the engine for requests. The first caller connects to the
+    /// signing service and the others wait, so that all of them see the same
+    /// version.
     pub async fn start(self: &Arc<Self>) -> Arc<Engine> {
         if let Some(engine) = &self.state().engine {
             return engine.clone();
@@ -223,8 +226,8 @@ impl Client {
         engine
     }
 
-    /// Looks for the sign service again. Requests go on as before until it is
-    /// settled.
+    /// Searches for the signing service again. Requests keep using the current
+    /// engine until the search is finished.
     pub async fn reconnect(self: Arc<Self>) {
         let turn = self.board.turn.lock().await;
         self.connect(turn).await;
@@ -242,7 +245,8 @@ impl Client {
             let (engine, news) = {
                 let mut state = self.state();
                 if state.search.config != config || !Arc::ptr_eq(&state.device, &device) {
-                    // It was for something else. Once more.
+                    // The settings or the device changed in the meantime.
+                    // Retry.
                     continue;
                 }
                 let before = state.saved.version.clone();
@@ -273,7 +277,7 @@ impl Client {
                 (engine, state.saved.version != before)
             };
             if news {
-                // Only a head start for the next run; `save` logs failures.
+                // This only speeds up the next start; `save` logs failures.
                 let _ = self.save();
             }
             if engine.signing().is_some() {
@@ -283,14 +287,13 @@ impl Client {
         }
     }
 
-    /// Gets key material in the background. A failure leaves things as they
-    /// are: with an old key it goes on being used, without one requests stay
-    /// unsigned.
+    /// Requests key material in the background. If that fails, an existing key
+    /// stays in use; without one, requests stay unsigned.
     fn renew_key(self: &Arc<Self>, engine: &Arc<Engine>, kind: KeyRequestType) {
         let (client, engine) = (self.clone(), engine.clone());
         tokio::spawn(async move {
             if let Err(error) = client.request_key(&engine, kind).await {
-                log::warn!("no new key material: {error}");
+                log::warn!("could not get new key material: {error}");
                 if let Some(signing) = engine.signing() {
                     signing.gate().no_key();
                 }
@@ -304,7 +307,7 @@ impl Client {
         engine: &Arc<Engine>,
         kind: KeyRequestType,
     ) -> Result<()> {
-        let refused = |error| Error::new(ErrorKind::Server, format!("sign service: {error}"));
+        let refused = |error| Error::new(ErrorKind::Server, format!("signing service: {error}"));
         let Some(signing) = engine.signing() else {
             return Ok(());
         };
@@ -338,7 +341,7 @@ impl Client {
         let mut request = Request::to(wanted.path.into(), KEY_REQUEST, params)
             .with_check_token(wanted.check_token);
         if kind == KeyRequestType::Active {
-            // It belongs to the start, before anything is signed.
+            // Part of the startup, before anything is signed.
             request = request.routed(Route::Unsigned);
         }
         let reply = self.send(engine, &request).await?.accept()?;
@@ -355,8 +358,8 @@ impl Client {
         let key = opened.key_blob.as_str().into();
         let is_kept = {
             let mut state = self.state();
-            // The next sign service may be looked for already, and is to start
-            // without the key of this one.
+            // The search for another signing service may have started already,
+            // and that service must start without this key.
             let is_kept = state.is_current(engine) && state.search.config == signing.config;
             if is_kept {
                 state.saved.key = Some(SavedKey {
@@ -367,14 +370,15 @@ impl Client {
             is_kept
         };
         if is_kept {
-            // Only a head start for the next run; `save` logs failures.
+            // This only speeds up the next start; `save` logs failures.
             let _ = self.save();
         }
         signing.gate().set_key(key);
         Ok(())
     }
 
-    /// The body of a signed request, or `None` when it has to go unsigned.
+    /// Returns the body of a signed request, or `None` if the request has to be
+    /// sent unsigned.
     pub async fn seal(
         &self,
         engine: &Engine,
@@ -402,15 +406,15 @@ impl Client {
         match signing.signer.seal(&input).await {
             Ok(body) => Some(body),
             Err(error) => {
-                log::warn!("the sign service failed, going on without: {error}");
+                log::warn!("the signing service failed, continuing without it: {error}");
                 self.stop_signing(engine, signing);
                 None
             }
         }
     }
 
-    /// The sign service failed for good. Its key goes too: if that was the
-    /// cause, the next run would fail the same way.
+    /// Stops signing after the signing service has failed for good. Also drops
+    /// its key: if the key was the cause, the next run would fail the same way.
     fn stop_signing(&self, engine: &Engine, signing: &Signing) {
         signing.gate().give_up();
         let had_key = {
@@ -424,8 +428,8 @@ impl Client {
         self.tell_signing();
     }
 
-    /// Takes in what came with the answer to a signed request. Tells whether
-    /// the request was accepted.
+    /// Processes the signing headers in the answer to a signed request. Returns
+    /// whether the request was accepted.
     pub fn judge(self: &Arc<Self>, engine: &Arc<Engine>, headers: &HeaderMap) -> bool {
         let Some(signing) = engine.signing() else {
             return true;
@@ -440,7 +444,7 @@ impl Client {
             gate.judge(status, self.tuning.clock.now())
         };
         if !verdict.accepted {
-            log::warn!("a signed request was turned down: status {status:?}");
+            log::warn!("a signed request was rejected: status {status:?}");
         }
         if verdict.refresh_key {
             self.renew_key(engine, KeyRequestType::Passive);
@@ -452,7 +456,7 @@ impl Client {
         verdict.accepted
     }
 
-    /// Tries a signed request now and then until signing works again.
+    /// Tries a signed request periodically until signing works again.
     fn probe(self: &Arc<Self>, engine: &Arc<Engine>) {
         let (client, engine) = (self.clone(), engine.clone());
         tokio::spawn(async move {
@@ -469,7 +473,8 @@ impl Client {
                 }
                 let params = Params::default().with("deviceId", &*engine.device.identity.device_id);
                 let request = Request::new("/api/sniff/health", params).routed(Route::Signed);
-                // Its headers bring the state back; the answer itself says nothing.
+                // The response headers restore the state; the body is
+                // irrelevant.
                 if client.round_trip(&engine, &request, None).await.is_err() {
                     interval = (interval * 2).min(PROBE_LAST);
                 }

@@ -1,5 +1,5 @@
-//! Against a Discord that is made up, at pipes only the tests know of. The clock
-//! goes on by itself when nobody has anything left to do.
+//! Tests against a fake Discord on pipes that only the tests use. The clock is
+//! paused and advances automatically when all tasks are idle.
 
 use std::collections::HashMap;
 use std::io;
@@ -22,11 +22,11 @@ use super::{
 };
 
 fn block(test: impl Future<Output = ()>) {
-    // Longer than anything takes, by that clock.
+    // Longer than any test takes on the paused clock.
     const PATIENCE: Duration = Duration::from_secs(60 * 60);
     let mut runtime = Builder::new_current_thread();
     let runtime = runtime.enable_time().start_paused(true).build().unwrap();
-    runtime.block_on(async { timeout(PATIENCE, test).await.expect("it ends") });
+    runtime.block_on(async { timeout(PATIENCE, test).await.expect("test timed out") });
 }
 
 fn song(title: &str) -> Wish {
@@ -41,12 +41,12 @@ fn song(title: &str) -> Wish {
     Wish::Playing(Activity::new(about, Duration::ZERO, None, 1., now))
 }
 
-/// The pipes there are on a computer, by their numbers.
+/// The available pipes by number.
 #[derive(Clone, Default)]
 struct Pipes(Arc<Mutex<HashMap<usize, DuplexStream>>>);
 
 impl Pipes {
-    /// A client that is to show something.
+    /// Starts a client with an initial wish.
     fn start(&self, wish: Wish) -> (watch::Sender<Wish>, JoinHandle<()>) {
         let (tell, wishes) = watch::channel(Wish::Nothing);
         tell.send_replace(wish);
@@ -60,7 +60,7 @@ impl Pipes {
     }
 }
 
-/// The end of a pipe that Discord has.
+/// Discord's end of a pipe.
 struct Server<P> {
     pipe: P,
 }
@@ -74,15 +74,15 @@ impl Server<DuplexStream> {
 }
 
 impl<P: AsyncRead + AsyncWrite + Unpin> Server<P> {
-    /// Lets the client in.
+    /// Accepts the client's handshake.
     async fn welcome(&mut self) {
-        let (kind, hello) = self.hear().await.expect("a greeting");
+        let (kind, hello) = self.hear().await.expect("no handshake received");
         assert_eq!((kind, hello), (0, json!({ "v": 1, "client_id": "1234" })));
         self.say(1, &json!({ "cmd": "DISPATCH", "evt": "READY" }))
             .await;
     }
 
-    /// `None` once the client is gone.
+    /// Returns `None` once the client has disconnected.
     async fn hear(&mut self) -> Option<(u32, Value)> {
         let kind = self.pipe.read_u32_le().await.ok()?;
         let length = self.pipe.read_u32_le().await.ok()?;
@@ -98,9 +98,9 @@ impl<P: AsyncRead + AsyncWrite + Unpin> Server<P> {
         self.pipe.write_all(&message).await.unwrap();
     }
 
-    /// The title of the next thing to show, which it agrees to.
+    /// Confirms the next activity and returns its title.
     async fn title(&mut self) -> String {
-        let (kind, message) = self.hear().await.expect("the client is there");
+        let (kind, message) = self.hear().await.expect("the client has disconnected");
         assert_eq!((kind, &message["cmd"]), (1, &json!("SET_ACTIVITY")));
         assert_eq!(message["args"]["pid"], std::process::id());
         let nonce = &message["nonce"];
@@ -124,7 +124,7 @@ fn one_that_hangs_holds_nobody_up() {
         server.welcome().await;
         assert_eq!(server.title().await, "one");
 
-        // It hangs later on: the client goes, and comes again.
+        // The server hangs later: the client disconnects and connects again.
         wishes.send_replace(song("two"));
         assert!(server.hear().await.is_some());
         assert_eq!(server.hear().await, None);
@@ -134,7 +134,7 @@ fn one_that_hangs_holds_nobody_up() {
         drop(wishes);
         client.await.unwrap();
 
-        // Or it has not even said hello.
+        // The server hangs before answering the handshake.
         let mut hanging = Server::new(&pipes, 0);
         let (wishes, client) = pipes.start(song("one"));
         assert!(hanging.hear().await.is_some());
@@ -150,7 +150,7 @@ fn damaged_answers_end_the_talk_and_not_the_client() {
     block(async {
         let pipes = Pipes::default();
         let damaged = b"\x01\0\0\0\x02\0\0\0\xff\xfe";
-        // As if four gigabytes followed.
+        // The header announces four gigabytes.
         let endless = b"\x01\0\0\0\xff\xff\xff\xff";
         let mut server = Server::new(&pipes, 0);
         let (_wishes, _client) = pipes.start(song("one"));
@@ -170,7 +170,7 @@ fn damaged_answers_end_the_talk_and_not_the_client() {
     });
 }
 
-/// By the usual clock, but nothing waits for it.
+/// Uses the real clock, but does not wait for any delay.
 #[test]
 fn it_finds_its_way_through_a_pipe_of_windows() {
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
@@ -193,7 +193,7 @@ fn it_finds_its_way_through_a_pipe_of_windows() {
         server.welcome().await;
         assert_eq!(server.title().await, "one");
         presence.leave().await;
-        // It takes away what is shown.
+        // Leaving clears the activity.
         assert!(server.hear().await.is_some());
         assert_eq!(server.hear().await, None);
     });
@@ -234,7 +234,7 @@ mod in_the_app {
             playback.update(cx, |playback, cx| {
                 playback.play_list(vec![track.into()], Some(0), source, cx);
             });
-            until(cx, "that it plays", |cx| {
+            until(cx, "playback", |cx| {
                 let playback = playback.read(cx);
                 playback.track() == Some(track) && playback.snapshot().state == PlayState::Playing
             });
@@ -245,7 +245,7 @@ mod in_the_app {
             });
         };
         let wish = || heard.borrow().as_ref().map(|it| it.borrow().clone());
-        // What is shown of the page with this address.
+        // The activity shown, if it links to this page.
         let shown = |page: &str| match wish() {
             Some(Wish::Playing(activity)) => {
                 Some(activity.to_json()).filter(|it| it["details_url"] == page)
@@ -255,7 +255,7 @@ mod in_the_app {
 
         play(Track::Song(SongId(100_001)), cx);
         cx.run_until_parked();
-        assert_eq!(wish(), None, "nobody has asked for it");
+        assert_eq!(wish(), None, "the setting is off");
 
         turn(true, cx);
         let page = "https://music.163.com/song?id=100001";
@@ -273,9 +273,9 @@ mod in_the_app {
         cx.read(|cx| services(cx).engine.player().pause());
         until(cx, "a pause", |_| wish() == Some(Wish::Waiting));
         cx.read(|cx| services(cx).engine.player().resume());
-        until(cx, "the way on", |_| shown(page).is_some());
+        until(cx, "playback to resume", |_| shown(page).is_some());
         turn(false, cx);
-        until(cx, "the end", |_| {
+        until(cx, "the presence to be dropped", |_| {
             let heard = heard.borrow();
             heard.as_ref().is_some_and(|it| it.has_changed().is_err())
         });

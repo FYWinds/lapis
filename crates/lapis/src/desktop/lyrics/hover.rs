@@ -1,14 +1,16 @@
-//! What the pointer brings up beside the lyrics, and when that goes again.
+//! Decides which controls appear beside the lyrics as the pointer moves, and
+//! when they disappear again.
 
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::POINT;
 
-/// Long enough to cross the gap between the text and the strip.
+/// Long enough to move the pointer across the gap between text and strip.
 const LEAVE: Duration = Duration::from_millis(320);
-/// After locking it is said once what happened and where the way back is.
+/// How long the hint about unlocking stays after the user locks the lyrics.
 const TELL: Duration = Duration::from_millis(3600);
-/// Locked, the pointer has to rest on the text for the way back to come up.
+/// How long the pointer has to rest on locked lyrics before the unlock button
+/// appears.
 const REST: Duration = Duration::from_millis(380);
 const UNLOCK_LEAVES: Duration = Duration::from_millis(900);
 
@@ -16,10 +18,10 @@ const UNLOCK_LEAVES: Duration = Duration::from_millis(900);
 pub enum Shown {
     #[default]
     Nothing,
-    /// The ground, the grips and the controls.
+    /// The background, the grips and the controls.
     Controls,
     Unlock {
-        /// Also says that the lyrics are locked now.
+        /// Also shows the hint that the lyrics are now locked.
         tells: bool,
     },
 }
@@ -29,21 +31,22 @@ pub enum Shown {
 pub struct Pointer {
     pub at: POINT,
     pub on_text: bool,
-    /// On what is shown beside it.
+    /// On the controls beside the text.
     pub on_tools: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Hover {
     shown: Shown,
-    /// Since when the pointer is away from what is shown.
+    /// When the pointer left the text and the controls.
     away: Option<Instant>,
     locked: Option<Locked>,
 }
 
 #[derive(Debug)]
 struct Locked {
-    /// Where the pointer was then. Until it moves it says nothing.
+    /// The pointer position when the lyrics were locked. The pointer is ignored
+    /// until it moves away from there.
     at: POINT,
     tells_until: Option<Instant>,
     near: bool,
@@ -55,7 +58,8 @@ impl Hover {
         self.shown
     }
 
-    /// `tells`: the user has just done it, and not a former day.
+    /// `tells`: the user has just locked the lyrics, as opposed to a lock that
+    /// was already set.
     pub fn lock(&mut self, at: POINT, tells: bool, now: Instant) {
         self.away = None;
         self.shown = if tells {
@@ -71,14 +75,14 @@ impl Hover {
         });
     }
 
-    /// The controls come at once, and stay if the pointer is there.
+    /// Shows the controls immediately. They stay if the pointer is there.
     pub fn unlock(&mut self) {
         self.locked = None;
         self.away = None;
         self.shown = Shown::Controls;
     }
 
-    /// Whether something depends on where the pointer goes.
+    /// Whether the pointer position matters right now.
     pub fn is_watching(&self) -> bool {
         self.locked.is_some() || self.shown != Shown::Nothing
     }

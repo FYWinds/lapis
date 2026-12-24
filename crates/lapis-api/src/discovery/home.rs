@@ -1,7 +1,7 @@
 //! The sections of the home page.
 //!
-//! Most come from one endpoint that has them as blocks: a block has cards, and
-//! a card has resources, which are the things to show.
+//! Most come from one endpoint that returns them as blocks. A block contains
+//! cards, and a card contains resources, which are the items to show.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -30,7 +30,7 @@ use crate::{
 const BLOCKS: &str = "/api/homepage/block/page";
 const PICKS: usize = 12;
 
-/// Sections asked for at about the same time, to be had with one request.
+/// Sections requested at about the same time, to be loaded with one request.
 #[derive(Default)]
 pub struct Waiting(Mutex<Vec<Asked>>);
 
@@ -45,8 +45,8 @@ impl Waiting {
     }
 }
 
-/// Which blocks a request is for. Not `json!`, whose order depends on what else
-/// is in the build.
+/// Selects the blocks to request. Does not use `json!`, whose field order
+/// depends on what else is in the build.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Wanted<'a> {
@@ -93,7 +93,7 @@ struct Resource {
     resource_ext_info: Details,
 }
 
-/// How a block or a resource is to be shown.
+/// How a block or a resource is displayed.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Look {
@@ -116,7 +116,7 @@ struct Image {
     image_url: Option<Arc<str>>,
 }
 
-/// What a resource is; which of it is there depends on its type.
+/// Details of a resource. Its type determines which of them are present.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Details {
@@ -170,20 +170,21 @@ struct TodayItem {
     reason: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     cover_url: Option<Arc<str>>,
-    /// Tells kinds of the same type apart.
+    /// Distinguishes kinds that have the same type.
     #[serde(default, deserialize_with = "loose")]
     sub_resource_type: Option<String>,
-    /// Songs of its own are mostly told by their numbers; this is the one that
-    /// plays first.
+    /// The item's own songs are mostly sent as IDs only. This is the one that
+    /// is played first.
     #[serde(default, deserialize_with = "loose")]
     first_song_play_info: Option<Details>,
 }
 
 impl TodayItem {
-    /// `None` for a kind this client does not know.
+    /// Returns `None` for kinds this client does not support.
     fn target(&self) -> Option<FeatureTarget> {
         Some(match self.resource_type.as_str() {
-            // The others are lists of one style, which are nothing by themselves.
+            // The others are lists of a single style, which are no use on their
+            // own.
             "dailySongs" if self.sub_resource_type.as_deref() == Some("dailySong") => {
                 FeatureTarget::Daily
             }
@@ -214,8 +215,8 @@ struct Pick {
     dj_program: EpisodeRecord,
 }
 
-/// Takes the resources of some types out. Those that lack what `read` needs count
-/// as unreadable.
+/// Removes the resources of certain types from the list and returns them. Those
+/// that lack what `read` needs count as unreadable.
 fn take<T>(
     resources: &mut Vec<Resource>,
     is_wanted: impl Fn(&str) -> bool,
@@ -268,7 +269,7 @@ impl Client {
                 self.block("HOMEPAGE_BLOCK_STYLE_RCMD", Self::songs_only)
                     .await?
             }
-            // The service spells it like this.
+            // The missing "E" is how the service spells it.
             HomeKind::MemberSongs => {
                 self.block("HOMPAGE_BLOCK_VIP_RCMD", Self::songs_only)
                     .await?
@@ -337,7 +338,7 @@ impl Client {
         Ok(HomeContent::Episodes(episodes.collect()))
     }
 
-    /// One of the two is enough.
+    /// Fails only if neither the songs nor the albums can be read.
     fn releases(&self, resources: &mut Vec<Resource>) -> Result<HomeContent> {
         let songs = self.songs_among(resources);
         let is_album = |kind: &str| kind == "album" || kind == "digitalAlbum";
@@ -355,7 +356,7 @@ impl Client {
         let (answer, waiting) = oneshot::channel();
         let count = {
             let mut list = self.home.list();
-            // Whoever asks for the same one again wants another batch of it.
+            // A second request for the same section wants a new batch of it.
             if list.iter().any(|asked| asked.code == code) {
                 0
             } else {
@@ -366,14 +367,14 @@ impl Client {
         match count {
             0 => return Ok(self.blocks(&[code]).await?.pop()),
             1 => {
-                // A task of its own: the others need it even if the first one
-                // gives up.
+                // Runs in its own task, because the others need the answer even
+                // if the first caller is canceled.
                 tokio::spawn(self.clone().answer_waiting());
             }
             _ => {}
         }
         waiting.await.unwrap_or_else(|_| {
-            let detail = format!("{BLOCKS}: given up before its answer");
+            let detail = format!("{BLOCKS}: canceled before the answer arrived");
             Err(Error::new(ErrorKind::Server, detail))
         })
     }
@@ -391,12 +392,12 @@ impl Client {
                     .map(|at| blocks.swap_remove(at))),
                 Err(error) => Err(error.clone()),
             };
-            // Nobody may be waiting any more.
+            // The receiver may have been dropped.
             let _ = asked.answer.send(block);
         }
     }
 
-    /// Those of the blocks that the service has for this account.
+    /// Returns those of the blocks that the service has for this account.
     async fn blocks(self: &Arc<Self>, codes: &[&str]) -> Result<Vec<Block>> {
         let wanted = Wanted {
             offset: 0,
@@ -407,7 +408,7 @@ impl Client {
             BLOCKS,
             Params::default()
                 .with("cursor", wanted)
-                // Would name the experiments this account takes part in.
+                // Would contain the experiments this account takes part in.
                 .with("extInfo", r#"{"abInfo":{}}"#)
                 .with("newStyle", true),
         );
@@ -473,7 +474,7 @@ impl Client {
 
     async fn episode_picks(self: &Arc<Self>) -> Result<Option<HomeSection>> {
         let request = Request::new(
-            // Named after podcasts, and yet it has episodes.
+            // Despite its name, this returns episodes and not podcasts.
             "/api/pc/voicelist/rcmd/list",
             Params::default().with("limit", PICKS),
         );
@@ -497,8 +498,8 @@ fn is_empty(content: &HomeContent) -> bool {
     }
 }
 
-/// Like `2026-01-31 08:05:09`, by the clock on the wall: the service picks what
-/// fits the time of the day.
+/// Returns the local time as `2026-01-31 08:05:09`. The service's suggestions
+/// depend on the time of day.
 fn local_time() -> String {
     ZonedDateTime::now().strftime("%F %T").to_string()
 }

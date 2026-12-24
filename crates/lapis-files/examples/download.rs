@@ -1,10 +1,10 @@
-//! Downloads two of the account's liked songs, one that is kept as a plain file
-//! and one that goes into an `.ncm` file, with the session that the console of
-//! `lapis-api` signed in with. Each is interrupted once on the way. Then it
-//! looks at the files like anybody else would, and decodes them to the end.
+//! Downloads two of the account's liked songs, one as a plain file and one as an
+//! `.ncm` file, using the session created by the `console` example of `lapis-api`.
+//! Each download is paused and resumed once. The files are then read back like
+//! any other file and decoded completely.
 //!
-//! Sends nothing without `--live`, and logs every request with it. The first
-//! thing that goes wrong ends it: from then on nothing is sent.
+//! Sends nothing without `--live`, and logs every request with it. Stops at the
+//! first error and sends nothing after that.
 
 use std::{
     collections::BTreeSet,
@@ -52,23 +52,22 @@ use symphonia::core::{
 const HELP: &str = "\
 cargo run -p lapis-files --example download -- [options]
 
-  --live         talk to the service; without it nothing is sent
-  --to <dir>     where the songs go; needed with --live
-  --data <dir>   where the console of lapis-api keeps the session
+  --live         send requests to the service; nothing is sent without this
+  --to <dir>     target folder for the songs; required with --live
+  --data <dir>   where the console example of lapis-api keeps the session
                  (default: %LOCALAPPDATA%\\lapis-console)
-  --look <file>  only look at a file that is there already and decode it; sends
-                 nothing
+  --look <file>  only check and decode an existing file; sends nothing
 
-Run the console first to sign in:
+Run the console example first to sign in:
   cargo run -p lapis-api --example console -- --live
 
-Signed requests, when these are set:
+To sign requests, set one of these:
   LAPIS_SIGN_LIBRARY                  absolute path of a sign library
   LAPIS_SIGN_URL, LAPIS_SIGN_TOKEN    a sign server";
 
-/// For one song. Slow lines take their time.
+/// Timeout for one song, long enough for slow connections.
 const PATIENCE: Duration = Duration::from_secs(600);
-/// Two lengths that differ by more are not of the same song.
+/// The largest accepted difference between two durations of the same song.
 const TOLERANCE: Duration = Duration::from_secs(2);
 
 struct Options {
@@ -78,7 +77,7 @@ struct Options {
     look: Vec<PathBuf>,
 }
 
-/// Set by anything that is reported as an error, also in the background.
+/// Set when any error is logged, including errors in the background.
 static FAILED: AtomicBool = AtomicBool::new(false);
 
 type Outcome<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -99,21 +98,21 @@ fn main() -> ExitCode {
     } else if options.live {
         run(&options)
     } else {
-        println!("{HELP}\n\nNothing was sent. Add --live to talk to the service.");
+        println!("{HELP}\n\nNothing was sent. Use --live to send requests.");
         Ok(())
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Everything that is still under way went with the client.
-            eprintln!("\nSTOPPED, nothing more is sent.\n{error}");
+            // Dropping the client has canceled all running requests.
+            eprintln!("\nSTOPPED, no more requests are sent.\n{error}");
             ExitCode::FAILURE
         }
     }
 }
 
 fn run(options: &Options) -> Outcome<()> {
-    let to = options.to.as_deref().ok_or("--live needs --to <dir>")?;
+    let to = options.to.as_deref().ok_or("--live requires --to <dir>")?;
     let to = std::path::absolute(to)?;
     log::set_logger(&Stderr).map_err(|error| error.to_string())?;
     log::set_max_level(log::LevelFilter::Debug);
@@ -126,11 +125,12 @@ fn run(options: &Options) -> Outcome<()> {
     let lists = ask(service.pass(Api::my_playlists))?;
     let mut lists = lists.iter();
     let liked = lists.find(|list| list.kind == PlaylistKind::Liked);
-    let liked = liked.ok_or("There is no list of liked songs.")?.id;
+    let liked = liked.ok_or("The account has no list of liked songs.")?.id;
     let songs = ask(service.pass(|api| api.playlist(liked)))?.songs;
 
-    // The service only tells for sure along with the address, and asking for
-    // that may count. Songs for members are the ones that are sealed.
+    // Only the response with the download URL tells for certain whether a song
+    // is encrypted, and requesting it may count toward a quota. Encrypted songs
+    // are the ones for members.
     let pick = |tag: Option<Tag>| {
         let mut songs = songs.iter().filter(|song| {
             song.access.play == Playability::Playable
@@ -150,7 +150,7 @@ fn run(options: &Options) -> Outcome<()> {
         database,
         sound: service.clone(),
         catalog: service.clone(),
-        // Only for the user's own files, of which there are none here.
+        // Only used for cloud files, which this example does not download.
         cloud: service.api.clone(),
         pictures: Arc::new(move |address| picture(agent.clone(), address)),
         settings: DownloadSettings {
@@ -161,7 +161,7 @@ fn run(options: &Options) -> Outcome<()> {
     download(&downloads, &service, &plain, false)?;
     match sealed {
         Some(song) => download(&downloads, &service, &song, true)?,
-        None => println!("\nNo song for members among the first liked ones: no .ncm file."),
+        None => println!("\nNone of the first liked songs is for members: no .ncm file."),
     }
     println!("\nDone.");
     Ok(())
@@ -169,7 +169,7 @@ fn run(options: &Options) -> Outcome<()> {
 
 // Downloading.
 
-/// Loads one song with an interruption in the middle, and looks at what came.
+/// Downloads one song with a pause in the middle and checks the result.
 fn download(downloads: &Downloads, service: &OneStrike, song: &Song, sealed: bool) -> Outcome<()> {
     println!(
         "\n{}",
@@ -186,13 +186,13 @@ fn download(downloads: &Downloads, service: &OneStrike, song: &Song, sealed: boo
     let known: BTreeSet<_> = downloads.state().files().iter().map(|f| f.id).collect();
     let item = Item::Song(song.clone());
     let added = ask(downloads.add(vec![item], Quality::ExHigh))?;
-    let job = *added.jobs.first().ok_or("it was not added")?;
+    let job = *added.jobs.first().ok_or("the song was not queued")?;
 
     let stalled = until(downloads, service, job, || {
         service.seen().stalled || is_failed(downloads, job)
     });
     if service.seen().not_sealed {
-        println!("  The service gives it as a plain file, so it is left out.");
+        println!("  Skipped, because the service provides it as a plain file.");
         downloads.cancel(vec![job]);
         return Ok(());
     }
@@ -211,7 +211,7 @@ fn download(downloads: &Downloads, service: &OneStrike, song: &Song, sealed: boo
     let state = downloads.state();
     let mut files = state.files().iter();
     let file = files.find(|file| !known.contains(&file.id));
-    let file = file.ok_or("it is neither on its way nor here")?;
+    let file = file.ok_or("the song is neither queued nor downloaded")?;
     println!("  file: {}", file.path.display());
     let seen = std::mem::take(&mut *service.seen());
     tell_transfer(&seen, kept)?;
@@ -257,16 +257,16 @@ fn until(
             return Ok(());
         }
         if start.elapsed() > PATIENCE {
-            return Err("this takes too long".into());
+            return Err("timed out".into());
         }
         thread::sleep(Duration::from_millis(20));
     }
 }
 
 fn tell_transfer(seen: &Seen, kept: u64) -> Outcome<()> {
-    let media = seen.media.as_ref().ok_or("nobody asked for an address")?;
+    let media = seen.media.as_ref().ok_or("no download URL was requested")?;
     println!(
-        "  from the service: {:?} of {} bytes, {} kbps, {:?}, asked for the address {}x",
+        "  from the service: {:?}, {} bytes, {} kbps, {:?}, URL requested {}x",
         media.container,
         media.size,
         media.bitrate / 1000,
@@ -274,63 +274,63 @@ fn tell_transfer(seen: &Seen, kept: u64) -> Outcome<()> {
         seen.addresses
     );
     let [first, second] = &seen.ranges[..] else {
-        return Err(format!("not two transfers but {}", seen.ranges.len()).into());
+        return Err(format!("expected 2 transfers, got {}", seen.ranges.len()).into());
     };
     if first.start != 0 || second.start == 0 || second.start != kept {
-        return Err(format!("it did not go on where it was: {:?}", seen.ranges).into());
+        return Err(format!("the download was not resumed correctly: {:?}", seen.ranges).into());
     }
     println!("  resumed at byte {} after a pause: yes", second.start);
     let digest = hex(&Md5::digest(&seen.received));
     match &media.md5 {
         Some(expected) if digest.eq_ignore_ascii_case(expected) => println!("  md5 matches: yes"),
-        Some(_) => return Err("the md5 is another one".into()),
-        None => println!("  md5: the service gave none"),
+        Some(_) => return Err("the MD5 does not match".into()),
+        None => println!("  md5: not provided by the service"),
     }
     Ok(())
 }
 
-/// Compares the finished file with what the service sent and said.
+/// Compares the finished file with the data from the service.
 fn verify(file: &Downloaded, song: &Song, seen: &Seen) -> Outcome<()> {
     if file.untagged {
         return Err("the tags could not be written".into());
     }
     let looked = look(&file.path)?;
     if looked.sealed != file.sealed {
-        return Err("it is not in the container it should be in".into());
+        return Err("the file has the wrong container".into());
     }
     let noted = looked.note.as_ref().and_then(Note::song);
     if noted.map(|noted| noted.id) != Some(song.id) {
-        return Err("the note is not that of the song".into());
+        return Err("the note does not match the song".into());
     }
     if looked.length.abs_diff(song.duration) > TOLERANCE {
         let detail = format!("{:?} instead of {:?}", looked.length, song.duration);
-        return Err(format!("the length is not that of the song: {detail}").into());
+        return Err(format!("the duration does not match the song: {detail}").into());
     }
     println!(
-        "  length in the catalogue: {:.3} s",
+        "  duration in the catalog: {:.3} s",
         song.duration.as_secs_f64()
     );
     match (sound(&seen.received), sound(&looked.bytes)) {
         (Some(sent), Some(kept)) if sent == kept => {
-            println!("  sound is what the service sent, byte for byte: yes");
+            println!("  audio is identical to the data from the service: yes");
         }
-        (Some(_), Some(_)) => return Err("the sound was changed".into()),
-        _ => println!("  sound not compared: only done for MP3 and FLAC"),
+        (Some(_), Some(_)) => return Err("the audio was changed".into()),
+        _ => println!("  audio not compared: only supported for MP3 and FLAC"),
     }
     if !looked.has_cover {
-        return Err("there is no cover".into());
+        return Err("the file has no cover".into());
     }
     if file.lyrics {
         let text = std::fs::read_to_string(file.path.with_extension("lrc"))?;
         let sheet = parse_lyrics(&text);
-        println!("  lyrics beside it: {} lines", sheet.lines.len());
+        println!("  lyrics file: {} lines", sheet.lines.len());
     } else {
-        println!("  lyrics beside it: none");
+        println!("  lyrics file: none");
     }
     Ok(())
 }
 
-/// The part of a file that is neither tag nor picture.
+/// Returns the audio data of a file without tags and pictures.
 fn sound(file: &[u8]) -> Option<&[u8]> {
     let mut rest = file;
     if let [b'I', b'D', b'3', _, _, flags, size @ ..] = file {
@@ -363,22 +363,23 @@ fn sound(file: &[u8]) -> Option<&[u8]> {
     Some(if has_old_tag { &rest[..end] } else { rest })
 }
 
-// Looking at a file.
+// Checking a file.
 
 struct Looked {
     sealed: bool,
     note: Option<Note>,
     has_cover: bool,
     length: Duration,
-    /// Of the audio file, also when that is in an `.ncm` file.
+    /// The audio file, even if it is inside an `.ncm` file.
     bytes: Vec<u8>,
 }
 
-/// Reads a file back and decodes it. Prints what there is, but not what it says.
+/// Reads a file back and decodes it. Prints which tags exist, but not their
+/// contents.
 fn look(path: &Path) -> Outcome<Looked> {
     let info = lapis_files::read(path)?;
     if let Some(problem) = info.problem {
-        return Err(format!("the file does not read: {problem:?}").into());
+        return Err(format!("the file cannot be played: {problem:?}").into());
     }
     let file = AudioFile::open(path)?;
     println!(
@@ -405,7 +406,7 @@ fn look(path: &Path) -> Outcome<Looked> {
         Some(note) if note.kind == NoteKind::Song && note.song().is_some() => {
             println!("  163 key: {}", keys(&note.json)?.join(", "));
         }
-        Some(_) => println!("  163 key: not of a song"),
+        Some(_) => println!("  163 key: not for a song"),
         None => println!("  163 key: none"),
     }
     let cover = lapis_files::cover(path)?;
@@ -419,14 +420,14 @@ fn look(path: &Path) -> Outcome<Looked> {
         return Err("the file ends early".into());
     }
     if let Some(ncm) = file.ncm() {
-        println!("  .ncm: opened, {} bytes of sound inside", ncm.size());
+        println!("  .ncm: opened, contains {} bytes of audio", ncm.size());
     }
     let decoded = decode(bytes.clone())?;
     println!("  decoded to the end: {:.3} s", decoded.as_secs_f64());
     if let Some(told) = info.duration
         && told.abs_diff(decoded) > TOLERANCE
     {
-        return Err(format!("the file says {told:?} and has {decoded:?}").into());
+        return Err(format!("the file declares {told:?}, but lasts {decoded:?}").into());
     }
     Ok(Looked {
         sealed: info.sealed,
@@ -437,7 +438,7 @@ fn look(path: &Path) -> Outcome<Looked> {
     })
 }
 
-/// What the tags are called in the file itself.
+/// Returns the names of the tags as they are stored in the file.
 fn tag_names(file: &AudioFile, format: Format) -> Outcome<Vec<String>> {
     let options = ParseOptions::new().read_properties(false).to_owned();
     let mut from = BufReader::new(file.reader());
@@ -491,7 +492,7 @@ fn picture_kind(picture: &[u8]) -> &'static str {
             b'P',
             ..,
         ] => "WebP",
-        _ => "of an unknown kind",
+        _ => "unknown format",
     }
 }
 
@@ -501,23 +502,23 @@ fn hex(bytes: &[u8]) -> String {
 
 // Decoding.
 
-/// Decodes a file to its end and tells how much there was. Stricter than a
-/// player, which passes over what is damaged.
+/// Decodes a file completely and returns its duration. Unlike a player, this fails
+/// on damaged data instead of skipping it.
 fn decode(bytes: Vec<u8>) -> Outcome<Duration> {
     let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let probe = symphonia::default::get_probe();
     let mut reader = probe.probe(&Hint::new(), stream, Default::default(), Default::default())?;
     let track = reader.default_track(TrackType::Audio);
-    let track = track.ok_or("no sound track")?;
+    let track = track.ok_or("no audio track")?;
     let id = track.id;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|params| params.audio());
-    // Some files have a digest of their samples.
+    // Some files contain a checksum of their samples.
     let options = AudioDecoderOptions::default().verify(true);
     let codecs = symphonia::default::get_codecs();
-    let mut decoder = codecs.make_audio_decoder(params.ok_or("no sound track")?, &options)?;
+    let mut decoder = codecs.make_audio_decoder(params.ok_or("no audio track")?, &options)?;
     let (mut samples, mut rate) = (0, 0);
     while let Some(packet) = reader.next_packet()? {
         if packet.track_id == id {
@@ -527,38 +528,38 @@ fn decode(bytes: Vec<u8>) -> Outcome<Duration> {
         }
     }
     if decoder.finalize().verify_ok == Some(false) {
-        return Err("the samples are not those that were encoded".into());
+        return Err("the checksum of the decoded samples does not match".into());
     }
     if rate == 0 {
-        return Err("there is no sound in it".into());
+        return Err("the file contains no audio".into());
     }
     Ok(Duration::from_secs_f64(samples as f64 / f64::from(rate)))
 }
 
 // The service.
 
-/// What went on about the current song.
+/// The recorded requests for the current song.
 #[derive(Default)]
 struct Seen {
-    /// The song is only wanted if it is one that is sealed.
+    /// Abort unless the service provides the song as an `.ncm` file.
     only_sealed: bool,
     not_sealed: bool,
     addresses: usize,
     media: Option<Media>,
     ranges: Vec<Range<u64>>,
     received: Vec<u8>,
-    /// The first transfer has come to its middle and stays there.
+    /// The first transfer has reached its middle and waits there.
     stalled: bool,
 }
 
-/// Passes everything on until something fails. After that it answers by
-/// itself: nobody gets to try again.
+/// Forwards all requests until one fails. After that, it answers with an error
+/// itself, so that nothing is retried.
 struct OneStrike {
     api: Arc<Api>,
     seen: Arc<Mutex<Seen>>,
 }
 
-const OUT: &str = "nothing is sent after a failure";
+const OUT: &str = "no more requests are sent after a failure";
 
 fn lock(seen: &Mutex<Seen>) -> MutexGuard<'_, Seen> {
     seen.lock().unwrap_or_else(PoisonError::into_inner)
@@ -577,9 +578,9 @@ impl OneStrike {
         Box::pin(async { note(answer.await) })
     }
 
-    /// For what a download has no use for.
+    /// For requests that a download does not need.
     fn never<T: Send + 'static>(&self) -> Answer<T> {
-        let error = Error::new(ErrorKind::Refused, "nothing but downloads here");
+        let error = Error::new(ErrorKind::Refused, "this request is not part of a download");
         Box::pin(async { note(Err(error)) })
     }
 }
@@ -603,7 +604,7 @@ impl Sound for OneStrike {
             seen.media = Some(download.media.clone());
             if seen.only_sealed && !download.label.sealed {
                 seen.not_sealed = true;
-                return Err(Error::new(ErrorKind::Refused, "not a sealed one"));
+                return Err(Error::new(ErrorKind::Refused, "not an encrypted song"));
             }
             Ok(download)
         })
@@ -615,7 +616,7 @@ impl Sound for OneStrike {
         {
             let mut seen = self.seen();
             seen.ranges.push(request.range.clone());
-            // What did not get into the file comes again.
+            // Data that was not written to the file is transferred again.
             let start = usize::try_from(request.range.start).unwrap_or(usize::MAX);
             seen.received.truncate(start);
         }
@@ -626,7 +627,7 @@ impl Sound for OneStrike {
             let transfer = stream::poll_fn(move |cx| {
                 let mut seen = lock(&seen);
                 if stop.is_some_and(|stop| seen.received.len() as u64 >= stop) {
-                    // Only a pause ends this.
+                    // The transfer waits here until the download is paused.
                     seen.stalled = true;
                     return Poll::Pending;
                 }
@@ -684,10 +685,9 @@ impl Catalog for OneStrike {
     }
 }
 
-/// Pictures are there for everybody: whoever loads them says nothing about the
-/// account.
+/// Covers are public, so loading them does not reveal the account.
 fn picture_client() -> reqwest::Result<reqwest::blocking::Client> {
-    // What the client sends with all of its requests.
+    // The user agent of the official client.
     const AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 \
         (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 \
         NeteaseMusicDesktop/3.1.43.205627";
@@ -698,7 +698,7 @@ fn picture_client() -> reqwest::Result<reqwest::blocking::Client> {
         .build()
 }
 
-/// Loads what is at exactly this address: it has the size in it already.
+/// Loads the picture at exactly this URL, which already contains the size.
 fn picture(client: reqwest::blocking::Client, address: Arc<str>) -> Answer<Bytes> {
     let load = move || {
         if FAILED.load(Ordering::Relaxed) {
@@ -715,20 +715,20 @@ fn picture(client: reqwest::blocking::Client, address: Arc<str>) -> Answer<Bytes
                 true => ErrorKind::Offline,
                 false => ErrorKind::Server,
             };
-            Error::new(kind, format!("a cover: {error}"))
+            Error::new(kind, format!("cover request failed: {error}"))
         };
         let reply = reply.map_err(error)?;
         let status = reply.status();
         let bytes = reply.bytes().map_err(error)?;
         log::debug!(
-            "a cover: {status}, {} bytes, {} ms",
+            "cover: {status}, {} bytes, {} ms",
             bytes.len(),
             started.elapsed().as_millis()
         );
-        if !status.is_success() || picture_kind(&bytes) == "of an unknown kind" {
+        if !status.is_success() || picture_kind(&bytes) == "unknown format" {
             return Err(Error::new(
                 ErrorKind::Protocol,
-                "a cover that is no picture",
+                "the cover is not a picture",
             ));
         }
         Ok(bytes)
@@ -740,12 +740,12 @@ fn ask<T>(answer: impl Future<Output = Result<T>>) -> Outcome<T> {
     let value = block_on(answer).map_err(|error| {
         let hint = match error.kind {
             ErrorKind::SignedOut => "The service does not accept the session.",
-            ErrorKind::Verification => "The service wants a human check first.",
+            ErrorKind::Verification => "The service requires human verification.",
             ErrorKind::Offline => "The service cannot be reached.",
-            ErrorKind::Protocol => "The answer makes no sense to this client.",
-            _ => "The service refused.",
+            ErrorKind::Protocol => "The response could not be parsed.",
+            _ => "The service refused the request.",
         };
-        format!("{hint} Find out why before running this again.\n{error}")
+        format!("{hint} Find the cause before running this again.\n{error}")
     })?;
     check()?;
     Ok(value)
@@ -758,8 +758,8 @@ fn check() -> std::result::Result<(), &'static str> {
     Ok(())
 }
 
-/// Both would be the same device to the service. Nobody knows what it makes of
-/// two sessions there.
+/// Both clients would appear as the same device. How the service handles two
+/// sessions on one device is unknown.
 fn warn_of_the_official_client() -> Outcome<()> {
     const NAME: &str = "cloudmusic.exe";
     let list = Command::new("tasklist")
@@ -770,7 +770,7 @@ fn warn_of_the_official_client() -> Outcome<()> {
         .contains(NAME);
     if running {
         print!(
-            "The official client ({NAME}) is running as the same device. \
+            "The official client ({NAME}) is running and uses the same device identity. \
              Close it, then press Enter: "
         );
         io::stdout().flush()?;
@@ -797,7 +797,7 @@ fn open(options: &Options) -> io::Result<Api> {
         },
         upkeep: Upkeep {
             refresh: false,
-            // The first refusal is to be seen, not answered.
+            // The first rejection has to be visible, so do not recover from it.
             recover: false,
         },
     })
@@ -813,7 +813,7 @@ fn options() -> std::result::Result<Options, String> {
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let arg = arg.to_string_lossy();
-        let mut value = || args.next().ok_or(format!("{arg} needs a value"));
+        let mut value = || args.next().ok_or(format!("{arg} requires a value"));
         match &*arg {
             "--live" => options.live = true,
             "--data" => options.data = value()?.into(),

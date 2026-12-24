@@ -1,8 +1,8 @@
-### Settings, 播放页: the page of the current song, the lyrics, and the queue.
-### `.hint` is below the name of an item; `.words` are other words it is found by,
-### and nobody sees them. The rest are what there is to choose from.
+### Settings, 播放页: the player page, lyrics and the queue. `.hint` is shown below
+### the name of an item. `.words` are hidden keywords for the settings search.
+### Other attributes are options.
 
-# Titles of cards.
+# Card titles.
 settings-player-group-style = 样式
 
 # `.see` is a button that opens the page.
@@ -10,7 +10,7 @@ settings-player-style = 播放页样式
     .see = 打开播放页
     .words = 全屏 背景 封面 分栏
 
-# The styles have these names in the first steps as well.
+# The first-run setup uses the same style names.
 settings-player-style-split = 分栏
 settings-player-style-lyrics = 歌词为主
 settings-player-style-cover = 封面铺满
@@ -27,7 +27,7 @@ settings-player-lyric-size = 歌词字号
     .large = 大
     .words = 大小 字体
 
-# All but the first are names of fonts that come with Windows.
+# All but the first are fonts that come with Windows.
 settings-player-lyric-font = 歌词字体
     .interface = 跟随界面
     .song = 宋体
@@ -49,8 +49,8 @@ settings-player-translation = 显示翻译
 settings-player-romanization = 显示音译
     .words = 罗马音 拼音 注音
 
-# Where a song goes that is to be played next: in front of those that were put
-# there before, or behind them. Each has its own hint.
+# Where 下一首播放 inserts a song: before or after the songs that were added
+# earlier. Each option has its own hint.
 settings-player-play-next = { common-play-next }
     .front = 插到最前
     .line = 依次排队
@@ -64,7 +64,7 @@ settings-player-mode-animation = 播放模式按钮的切换动画
     .draw = 描边
     .words = 图标 动效 随机 循环
 
-# The translation of an invented Japanese song that shows how lyrics will look:
+# Sample lyrics for the preview, translated from an invented Japanese song:
 # 夜明け前の駅で / 君の声を探していた.
 settings-player-sample-first = 在黎明前的车站
 settings-player-sample-second = 我寻找着你的声音

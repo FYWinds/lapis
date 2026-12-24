@@ -1,5 +1,5 @@
-//! Shortcuts that work whatever program is in front. The system gives each
-//! combination to one program only, and does not say which one has it.
+//! Global shortcuts. Windows gives each combination to one program only and
+//! does not say which one has it.
 
 use gpui::App;
 use lapis_store::settings::{Action, Reach, Shortcut};
@@ -22,15 +22,15 @@ use crate::playing::{
 use crate::seams;
 use crate::services::services;
 
-/// Those that do more the longer they are held.
+/// Actions that repeat while the keys are held.
 const REPEATED: [Action; 2] = [Action::VolumeUp, Action::VolumeDown];
 
 pub struct Hotkeys {
-    /// Is told when one is pressed. Of this thread, like whoever calls this.
+    /// Receives `WM_HOTKEY`. Must belong to the calling thread.
     hwnd: HWND,
     wanted: Vec<(Action, Shortcut)>,
     held: Vec<Action>,
-    /// Somebody else has the shortcut of these.
+    /// Actions whose shortcut is taken by another program.
     taken: Vec<Action>,
     is_paused: bool,
 }
@@ -50,7 +50,7 @@ impl Hotkeys {
         self.wanted.clear();
         for action in self.held.drain(..) {
             if let Err(error) = unsafe { UnregisterHotKey(Some(self.hwnd), action as i32) } {
-                log::warn!("the shortcut of {action:?} stays: {error}");
+                log::warn!("cannot unregister the shortcut of {action:?}: {error}");
             }
         }
     }
@@ -63,7 +63,7 @@ impl Hotkeys {
         self.taken.clear();
         for (action, shortcut) in &wanted {
             let Some((mut held, key)) = codes(shortcut) else {
-                log::warn!("this keyboard has no {shortcut}");
+                log::warn!("the keyboard layout has no key for {shortcut}");
                 continue;
             };
             if !REPEATED.contains(action) {
@@ -73,7 +73,7 @@ impl Hotkeys {
             match unsafe { RegisterHotKey(Some(self.hwnd), id, held, key.0.into()) } {
                 Ok(()) => self.held.push(*action),
                 Err(error) => {
-                    log::info!("{shortcut} is not to be had: {error}");
+                    log::info!("cannot register {shortcut}: {error}");
                     self.taken.push(*action);
                 }
             }
@@ -82,7 +82,8 @@ impl Hotkeys {
     }
 }
 
-/// What the system calls it. `None` if the keyboard has no such key.
+/// Converts a shortcut to Windows key codes. Returns `None` if the keyboard
+/// layout has no such key.
 fn codes(shortcut: &Shortcut) -> Option<(HOT_KEY_MODIFIERS, VIRTUAL_KEY)> {
     let mut held = HOT_KEY_MODIFIERS(0);
     for (is_held, modifier) in [
@@ -145,7 +146,7 @@ fn wanted(cx: &App) -> Vec<(Action, Shortcut)> {
     Action::ALL.into_iter().filter_map(of).collect()
 }
 
-/// Has the system know the shortcuts there are now.
+/// Registers the shortcuts from the current settings.
 pub fn follow(cx: &mut App) {
     let wanted = wanted(cx);
     if let Some(hotkeys) = hotkeys(cx) {
@@ -153,8 +154,8 @@ pub fn follow(cx: &mut App) {
     }
 }
 
-/// Lets go of all of them for a while: the system does not pass on to the
-/// window what is pressed otherwise.
+/// Releases all shortcuts for a while, because the system does not send the
+/// keys of a registered shortcut to the window.
 pub fn pause(is_paused: bool, cx: &mut App) {
     if !cx.has_global::<Desktop>() {
         return;
@@ -168,7 +169,7 @@ pub fn pause(is_paused: bool, cx: &mut App) {
     follow(cx);
 }
 
-/// Whoever had one of them may be gone.
+/// Tries again, in case the program that had a shortcut has exited.
 pub fn retry(cx: &mut App) {
     if taken(cx).is_empty() {
         return;
@@ -179,7 +180,7 @@ pub fn retry(cx: &mut App) {
     follow(cx);
 }
 
-/// The actions whose shortcut another program has.
+/// The actions whose shortcut is taken by another program.
 pub fn taken(cx: &App) -> &[Action] {
     let running = cx
         .try_global::<Desktop>()
@@ -187,7 +188,7 @@ pub fn taken(cx: &App) -> &[Action] {
     running.map_or(&[], |running| &running.hotkeys.taken)
 }
 
-/// One of them was pressed.
+/// Runs the action of a shortcut.
 pub fn press(action: Action, cx: &mut App) {
     let (main, handle) = {
         let desktop = cx.global::<Desktop>();
@@ -201,7 +202,7 @@ pub fn press(action: Action, cx: &mut App) {
         Action::Next => transport::player(cx).next(),
         Action::VolumeUp => transport::turn_volume(VOLUME_STEP, cx),
         Action::VolumeDown => transport::turn_volume(-VOLUME_STEP, cx),
-        // The heart in the window says what came of it.
+        // Handled by the window, whose heart button shows the result.
         Action::Like if is_used(handle) => {
             let _ = main.update(cx, |_, window, cx| {
                 window.dispatch_action(Box::new(keys::Like), cx);
@@ -215,7 +216,7 @@ pub fn press(action: Action, cx: &mut App) {
         Action::DesktopLyrics => {
             transport::toggle_desktop_lyrics(cx);
         }
-        // These are only for a window that is in front.
+        // These have no global shortcuts.
         Action::NowPlaying
         | Action::Queue
         | Action::Search
@@ -226,7 +227,7 @@ pub fn press(action: Action, cx: &mut App) {
 }
 
 fn is_used(handle: Handle) -> bool {
-    // There it never comes to the front.
+    // In background mode the window never comes to the front.
     if seams::is_in_background() {
         return handle.is_shown();
     }

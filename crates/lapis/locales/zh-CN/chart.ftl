@@ -1,14 +1,14 @@
-### The page of one chart.
+### The page of a single chart.
 
 chart-find = 在榜单中搜索
 
-# Which places are shown, by how a song came to its place.
+# Filters by how a song's position changed.
 chart-new-entry = 新上榜
 chart-up = 上升
 chart-down = 下降
 
-# When it changed last. $schedule is how often it does, in the words of the
-# service, such as 每周四更新.
+# When the chart was last updated. $schedule is how often it is updated, as
+# worded by the service, e.g. 每周四更新.
 chart-updated-today = 今日已更新
 chart-updated-on = 上次更新：{ $date }
 chart-scheduled-today = { $schedule }，今日已更新
@@ -16,7 +16,7 @@ chart-scheduled-on = { $schedule }，上次更新：{ $date }
 
 chart-saved-by = { $count } 人收藏
 
-# Instead of the songs, or of the page.
+# Empty and error states of the song list and the page.
 chart-no-songs = 榜单暂无歌曲
     .hint = 榜单更新后会显示在这里
 chart-none-of-these = 本期没有符合条件的歌曲

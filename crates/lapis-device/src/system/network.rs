@@ -23,11 +23,11 @@ use windows_sys::Win32::{
 use super::control;
 use crate::derive::{Mac, is_usable};
 
-/// Asks a network driver for one of its statistics; not in the Windows
+/// Queries a statistic from a network driver. Not included in the Windows
 /// metadata.
 const IOCTL_NDIS_QUERY_GLOBAL_STATS: u32 = 0x0017_0002;
 
-/// The address of the first adapter that has a 6-byte one, virtual or not.
+/// The address of the first adapter with a 6-byte address, including virtual ones.
 pub fn first_mac() -> Option<Mac> {
     let adapters = adapter_list(|buffer, size| {
         // SAFETY: the buffer is `size` bytes long.
@@ -51,8 +51,8 @@ pub fn first_mac() -> Option<Mac> {
     }
 }
 
-/// The address burnt into the first physical network card, or else into the
-/// one this computer's own name leads to.
+/// The permanent address of the first physical network card. The fallback is the
+/// adapter that has the address to which this computer's name resolves.
 pub fn permanent_mac() -> Option<Mac> {
     first_card_mac()
         .filter(is_usable)
@@ -98,7 +98,7 @@ fn own_address_mac() -> Option<Mac> {
         // SAFETY: the buffer is `size` bytes long.
         unsafe { GetAdaptersInfo(buffer.cast(), size) }
     })?;
-    // SAFETY: as in `first_mac`; the texts in an adapter are NUL-terminated.
+    // SAFETY: as in `first_mac`; the strings in an adapter are NUL-terminated.
     unsafe {
         let first = adapters.as_ptr().cast::<IP_ADAPTER_INFO>().as_ref();
         let adapter = std::iter::successors(first, |adapter| adapter.Next.as_ref()).find(|a| {
@@ -114,13 +114,13 @@ fn own_address_mac() -> Option<Mac> {
     }
 }
 
-/// The first IPv4 address of this computer's name.
+/// The first IPv4 address that this computer's name resolves to.
 fn own_address() -> Option<Ipv4Addr> {
     struct WinSock;
 
     impl Drop for WinSock {
         fn drop(&mut self) {
-            // SAFETY: only made after a successful start.
+            // SAFETY: only created after a successful WSAStartup.
             unsafe { WSACleanup() };
         }
     }
@@ -133,8 +133,8 @@ fn own_address() -> Option<Ipv4Addr> {
     let _winsock = WinSock;
 
     let mut name = [0u8; 256];
-    // SAFETY: the buffer is passed with its length. The answer belongs to
-    // WinSock and stays until this thread's next call; its address list ends
+    // SAFETY: the buffer is passed with its length. The result belongs to WinSock
+    // and stays valid until the next call on this thread; its address list ends
     // with a null pointer.
     unsafe {
         if gethostname(name.as_mut_ptr(), name.len() as i32) != 0 {
@@ -149,8 +149,8 @@ fn own_address() -> Option<Ipv4Addr> {
     }
 }
 
-/// Runs one of the functions that fill a buffer with a linked list and say how
-/// long it has to be. The buffer is made of u64 for the alignment.
+/// Calls a function that fills a buffer with a linked list and reports the
+/// required size. The buffer consists of u64 for the alignment.
 fn adapter_list(mut fill: impl FnMut(*mut c_void, &mut u32) -> u32) -> Option<Vec<u64>> {
     let mut size = 16 * 1024;
     loop {

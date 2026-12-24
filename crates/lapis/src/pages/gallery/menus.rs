@@ -1,4 +1,4 @@
-//! Gallery cards for menus, the context menu, the dropdown menu and the popover.
+//! Gallery cards for menus, context menus, dropdown menus and popovers.
 
 use std::collections::BTreeSet;
 
@@ -12,7 +12,7 @@ use lapis_ui::{
     TrackColumn, TrackRow, VolumeButton,
 };
 
-/// Rows in the context menu card.
+/// Number of rows in the context menu card.
 const TRACKS: usize = 5;
 const PLACES: [&str; 8] = [
     "午夜",
@@ -62,7 +62,7 @@ fn duration(index: usize) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// Which card's note a chosen item updates.
+/// Selects the card note that a menu item updates.
 type Note = fn(&mut MenusDemo) -> &mut SharedString;
 
 pub struct MenusDemo {
@@ -102,7 +102,7 @@ impl MenusDemo {
         }
     }
 
-    /// A handler that changes the demo and redraws it.
+    /// Returns a handler that changes the demo and redraws it.
     fn act(
         this: &WeakEntity<Self>,
         change: impl Fn(&mut Self) + 'static,
@@ -116,7 +116,7 @@ impl MenusDemo {
         }
     }
 
-    /// A handler that writes `text` into the note of a card.
+    /// Returns a handler that sets the note of a card to `text`.
     fn note(
         this: &WeakEntity<Self>,
         note: Note,
@@ -286,7 +286,7 @@ impl MenusDemo {
             )
     }
 
-    /// Every kind of entry, for the inline preview.
+    /// A menu with every kind of entry, for the inline preview.
     fn preview_menu(&self, this: &WeakEntity<Self>) -> Menu {
         let note: Note = |demo| &mut demo.menu_note;
         Menu::new()
@@ -440,7 +440,7 @@ impl Render for MenusDemo {
                 });
             },
         );
-        // A bar the volume opens above of.
+        // The volume popover opens above this bar.
         let volume = div()
             .relative()
             .h(px(48.))

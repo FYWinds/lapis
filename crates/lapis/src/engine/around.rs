@@ -1,5 +1,5 @@
-//! What only the pages for the settings and the first start ask for: the folders
-//! on this machine, how to reach the network, and who signs requests.
+//! Engine functions that only the settings pages and the onboarding use: local
+//! folders and caches, the proxy, and request signing.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,17 +13,18 @@ use lapis_store::settings as stored;
 
 use super::{Engine, lock, settings};
 
-/// Whether this names a server, or needs none.
+/// Whether these settings are valid: a complete proxy server, or a mode that
+/// needs none.
 pub fn is_proxy(proxy: &stored::Proxy) -> bool {
     settings::proxy(proxy).is_some()
 }
 
-/// What is kept on this machine only to be there faster, in bytes.
+/// Size of the caches on this machine, in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Cached {
-    /// Songs that were played.
+    /// Played songs.
     pub songs: u64,
-    /// Pictures, and what pages showed.
+    /// Pictures and page contents.
     pub rest: u64,
 }
 
@@ -34,18 +35,17 @@ impl Cached {
 }
 
 impl Engine {
-    /// Where downloads go.
     pub fn download_folder(&self) -> PathBuf {
         settings::download_folder(&self.preferences().get().downloads, &self.ground.music)
     }
 
-    /// Where they go when nothing else was chosen.
+    /// The default download folder.
     pub fn usual_download_folder(&self) -> &Path {
         &self.ground.music
     }
 
-    /// How much is kept. All of it is brought within the limits of the settings
-    /// first, so that a new one shows at once.
+    /// Returns the size of the caches after trimming them to the limits in the
+    /// settings, so that a new limit shows at once.
     pub fn cached(&self) -> impl Future<Output = Cached> + Send + use<> {
         let now = self.preferences().get();
         let limit = settings::cache_limit(now.cache.limit_gb);
@@ -61,14 +61,14 @@ impl Engine {
         }
     }
 
-    /// Removes all of it but the song that plays. Gives what is left.
+    /// Clears the caches except for the current song. Returns what is left.
     pub fn clear_cached(&self) -> impl Future<Output = Cached> + Send + use<> {
         let songs = self.player.clear_cache();
         let (cleared, pictures) = (self.store.clear_cache(), self.pictures.clear());
         let pages = self.store.cache_size();
         async move {
             if let Err(error) = cleared.await {
-                log::warn!("what the pages showed stays in the cache: {error}");
+                log::warn!("the page cache cannot be cleared: {error}");
             }
             Cached {
                 songs: songs.await,
@@ -77,14 +77,14 @@ impl Engine {
         }
     }
 
-    /// Removes what the pages showed, so that all of it is asked for again.
+    /// Clears the page cache, so that everything is requested again.
     #[cfg(feature = "devtools")]
     pub fn clear_pages(&self) {
         drop(self.store.clear_cache());
     }
 
-    /// Whether the service can be reached this way. `None` if this is no proxy
-    /// at all.
+    /// Tests whether the service can be reached through this proxy. `None` if
+    /// the settings do not describe a valid proxy.
     pub fn try_proxy(&self, proxy: &stored::Proxy) -> Option<Answer<()>> {
         Some(self.connection.try_proxy(settings::proxy(proxy)?))
     }
@@ -97,9 +97,9 @@ impl Engine {
         self.connection.watch_signing()
     }
 
-    /// Has somebody else sign from now on, and answers with what came of it.
-    /// The settings are changed with it: whoever follows them would connect a
-    /// second time otherwise. Not for the interface thread.
+    /// Switches to another signer and returns the resulting status. Also updates
+    /// the applied settings: otherwise [`Engine::follow_settings`] would connect
+    /// a second time. Do not call on the UI thread.
     pub fn set_signing(&self, signing: stored::Signing) -> Answer<SigningStatus> {
         let mut applied = lock(&self.applied);
         Arc::make_mut(&mut applied.settings).signing = signing.clone();
@@ -109,7 +109,7 @@ impl Engine {
         self.connection.set_signer(signer)
     }
 
-    /// Looks for who signs once more. Answers with what came of it.
+    /// Tries to connect to the signer again and returns the resulting status.
     pub fn retry_signing(&self) -> Answer<SigningStatus> {
         self.connection.retry_signing()
     }

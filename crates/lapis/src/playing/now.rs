@@ -1,4 +1,4 @@
-//! What the player bar and the panel say about what plays, in the same words.
+//! How the player bar and the side panel describe the current track.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,22 +29,23 @@ use crate::text::{common, playing as text};
 use crate::things::{episodes, song_actions};
 use crate::{player, words};
 
-/// A track as the interface tells of it.
+/// A track as shown in the interface.
 pub struct Now {
     pub track: Track,
     pub title: Wording,
     pub by: Rc<[Link]>,
-    /// Where it is from: the album, or the podcast.
+    /// The album or the podcast.
     pub from: Option<Link>,
     pub artwork: Artwork,
-    /// Colours what stands in for a cover.
+    /// Determines the color of the placeholder for a missing cover.
     pub seed: u64,
-    /// In the catalogue; files need not be.
+    /// The ID in the catalog, which local files may not have.
     pub song: Option<SongId>,
     pub length: std::time::Duration,
 }
 
-/// A name that leads to its page. What only a file says has none.
+/// A name that links to its page, or plain text if there is no page, as for
+/// names that only come from a file.
 fn link(name: &Arc<str>, script: Script, page: Option<Route>) -> Link {
     let name = Wording::new(name.clone(), script);
     match page {
@@ -53,7 +54,7 @@ fn link(name: &Arc<str>, script: Script, page: Option<Route>) -> Link {
     }
 }
 
-/// Which one of its podcast an episode is, and from when.
+/// The number and the release date of an episode.
 pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
     let number = episode.number.map(common::episode_number);
     let words = number.into_iter().chain(episodes::date(episode, calendar));
@@ -61,8 +62,8 @@ pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
 }
 
 impl Now {
-    /// The current track; `None` while there is none, or nobody knows yet what
-    /// it is.
+    /// The current track; `None` if there is none or its details are not known
+    /// yet.
     pub fn get(cx: &App) -> Option<Self> {
         let playback = services(cx).playback.read(cx);
         let track = playback.track()?;
@@ -104,7 +105,7 @@ impl Now {
         }
     }
 
-    /// Everybody it is by, in one line.
+    /// All artists, or the podcast, in one line.
     pub fn by_text(&self) -> Wording {
         match &*self.by {
             [] => Wording::default(),
@@ -116,7 +117,7 @@ impl Now {
         }
     }
 
-    /// The album or the podcast it is from; empty without one.
+    /// The name of the album or podcast; empty if there is none.
     pub fn origin(&self) -> SharedString {
         self.from
             .as_ref()
@@ -124,7 +125,7 @@ impl Now {
             .unwrap_or_default()
     }
 
-    /// `None` for what cannot be liked, now or ever.
+    /// `None` if the track cannot be liked, either right now or at all.
     pub fn is_liked(&self, cx: &App) -> Option<bool> {
         if !account::is_signed_in(cx) {
             return None;
@@ -167,7 +168,7 @@ impl Now {
         Some(button.locked(account::locked(account::Act::Like, cx)))
     }
 
-    /// What stands for the heart with an episode of a podcast.
+    /// The like button for podcast episodes, shown instead of the heart.
     pub fn thumb_button(&self, id: &'static str, cx: &App) -> Option<BarButton> {
         let Track::Episode(episode) = self.track else {
             return None;
@@ -190,11 +191,12 @@ impl Now {
         )
     }
 
-    /// The quality it plays in, which opens the choice of one.
+    /// Shows the playback quality and opens the quality menu.
     pub fn quality_mark(&self, over: Option<&FloatRegion>, cx: &App) -> QualityMark {
         let playback = services(cx).playback.read(cx);
         let snapshot = playback.snapshot();
-        // Until something plays, no better than the catalogue has the song.
+        // Before playback starts, show the chosen quality, but no better than
+        // the best one available for the song.
         let quality = snapshot.stream.map_or_else(
             || {
                 let wanted = snapshot.settings.quality;
@@ -212,8 +214,8 @@ impl Now {
     }
 }
 
-/// What the current track was started from: what kind of thing that is, and
-/// what it is called. Not for what the user put into the queue.
+/// What the current track was started from, as its kind (such as a playlist) and
+/// its name. `None` for tracks the user added to the queue.
 pub fn source(queue: &Queue, cx: &App) -> Option<(&'static str, Wording)> {
     if queue.is_from_line() {
         return None;
@@ -234,7 +236,7 @@ pub fn source(queue: &Queue, cx: &App) -> Option<(&'static str, Wording)> {
     Some((kind, Wording::new(name.clone(), script)))
 }
 
-/// The page of what the current track was started from.
+/// The page the current track was started from.
 fn source_route(cx: &mut App) -> Option<Route> {
     let queue = services(cx).playback.read(cx).snapshot().queue.clone();
     if queue.is_roaming() {
@@ -259,7 +261,7 @@ fn source_route(cx: &mut App) -> Option<Route> {
     }
 }
 
-/// Likes a song or takes that back, and says which it was.
+/// Toggles the like of a song and returns the message to show.
 fn give(song: SongId, cx: &mut App) -> &'static str {
     let library = services(cx).library.clone();
     let liked = !library.read(cx).is_liked(song);
@@ -267,7 +269,8 @@ fn give(song: SongId, cx: &mut App) -> &'static str {
     song_actions::liked_words(liked)
 }
 
-/// The same for what plays, by a key. `None` for what cannot be liked.
+/// Toggles the like of the current track, for shortcuts, and returns the
+/// message to show. `None` if the track cannot be liked.
 pub fn like(now: &Now, cx: &mut App) -> Option<SharedString> {
     if let Track::Episode(episode) = now.track {
         return like_episode(episode, cx);
@@ -276,8 +279,8 @@ pub fn like(now: &Now, cx: &mut App) -> Option<SharedString> {
     Some(account::locked(account::Act::Like, cx).unwrap_or_else(|| give(song, cx).into()))
 }
 
-/// Likes an episode or takes that back, and says which it was. `None` while it
-/// is not known how it is.
+/// Toggles the like of an episode and returns the message to show. `None` if
+/// its current state is not known yet.
 pub fn like_episode(episode: EpisodeId, cx: &mut App) -> Option<SharedString> {
     if let Some(why) = account::locked(account::Act::Thumb, cx) {
         return Some(why);
@@ -295,7 +298,7 @@ pub fn like_episode(episode: EpisodeId, cx: &mut App) -> Option<SharedString> {
     )
 }
 
-/// Why the current track does not play.
+/// Why the current track failed to play.
 pub fn trouble(cx: &App) -> Option<Trouble> {
     let playback = services(cx).playback.read(cx);
     let PlayState::Failed(error) = &playback.snapshot().state else {
@@ -329,7 +332,7 @@ pub fn quality_name(quality: Quality) -> &'static str {
     }
 }
 
-/// Who may listen in it.
+/// The membership required to listen in this quality.
 pub fn needs(quality: Quality) -> Membership {
     match quality {
         Quality::Standard | Quality::Higher | Quality::ExHigh => Membership::None,
@@ -338,7 +341,7 @@ pub fn needs(quality: Quality) -> Membership {
     }
 }
 
-/// What the account lacks to have songs in it, if it lacks something.
+/// The membership the account lacks for this quality, if any.
 pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
     let needs = needs(quality);
     match needs {
@@ -349,7 +352,7 @@ pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
     }
 }
 
-/// What the account has. Nobody has none.
+/// The membership of the account. `Membership::None` when signed out.
 pub fn membership(cx: &App) -> Membership {
     let account = services(cx).library.read(cx).user();
     account.map_or(Membership::None, |account| account.membership)
@@ -430,7 +433,7 @@ pub fn mode_menu(cx: &App) -> Menu {
     })
 }
 
-/// A word that does something, at the end of a line of small text.
+/// A small text button at the end of a line.
 pub fn text_button(
     id: &'static str,
     label: &'static str,
@@ -454,13 +457,13 @@ pub fn text_button(
         .into_any_element()
 }
 
-/// `1.25×`.
+/// Formats a speed, such as `1.25×`.
 pub fn speed_name(speed: f32) -> String {
     let text = format!("{speed:.2}");
     format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
-/// How many comments, where that is worth saying.
+/// The number of comments as text; empty if it is zero or unknown.
 pub fn comments(count: Option<u64>) -> SharedString {
     match count {
         None | Some(0) => SharedString::default(),
@@ -468,7 +471,7 @@ pub fn comments(count: Option<u64>) -> SharedString {
     }
 }
 
-/// Where what plays was started from, with the way there.
+/// Shows what the current track was started from, with a link to its page.
 pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     let queue = &services(cx).playback.read(cx).snapshot().queue;
     let line = div().flex().min_w_0();

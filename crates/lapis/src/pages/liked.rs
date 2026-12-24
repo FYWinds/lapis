@@ -10,8 +10,8 @@ use crate::shell::{
     route::Route,
 };
 
-/// The way to the liked songs, which cannot be named before the playlists are
-/// there.
+/// Redirects to the playlist of liked songs, whose ID is unknown until the
+/// playlists are loaded.
 pub struct LikedPage {
     library: Entity<Library>,
     scroll: PageScroll,

@@ -1,5 +1,6 @@
-//! Changing the playlists of the account. What one sees changes at once, and
-//! goes back if the service does not take it; whoever asked says so.
+//! Changes to the playlists of the account. Song changes, subscriptions and
+//! deletions are shown at once and reverted if the service rejects them; the
+//! others are shown once it has accepted them. The caller reports errors.
 
 use std::sync::Arc;
 
@@ -12,23 +13,23 @@ use lapis_model::{
 use super::{Library, LibraryEvent};
 use crate::services::services;
 
-/// What is done to the songs of a playlist.
+/// A change to the songs of a playlist.
 #[derive(Debug, Clone)]
 pub enum SongsChange {
-    /// Put at its top.
+    /// Adds songs at the top.
     Add(Vec<SongId>),
     Remove(Vec<SongId>),
-    /// Back in after they were removed, with all songs in the order they had.
+    /// Adds removed songs again and restores the previous order of all songs.
     Restore {
         songs: Vec<SongId>,
         order: Vec<SongId>,
     },
-    /// All of its songs in a new order.
+    /// Puts all songs in a new order.
     Order(Vec<SongId>),
 }
 
 impl SongsChange {
-    /// How many more songs there are afterwards.
+    /// By how much the number of songs changes.
     fn more(&self) -> i64 {
         match self {
             Self::Add(songs) | Self::Restore { songs, .. } => songs.len() as i64,
@@ -56,13 +57,13 @@ impl Library {
         playlists.iter().find(|playlist| playlist.id == id)
     }
 
-    /// The ones the user can put songs into, without the liked songs.
+    /// The playlists the user can add songs to, without the liked songs.
     pub fn own_playlists(&self) -> impl Iterator<Item = &PlaylistSummary> {
         let playlists = self.playlists.value().into_iter().flatten();
         playlists.filter(|playlist| playlist.kind == PlaylistKind::Own)
     }
 
-    /// Changes one that is shown already, if it is there.
+    /// Changes a playlist in the list, if it is there.
     pub fn alter(
         &mut self,
         id: PlaylistId,
@@ -84,8 +85,8 @@ impl Library {
         self.alter(id, add, cx);
     }
 
-    /// Asks the service, and does something with its answer unless the account
-    /// it is about has left.
+    /// Waits for the answer and passes it to `then`, unless the account has
+    /// changed in the meantime.
     fn ask<T: 'static>(
         &self,
         answer: impl Future<Output = Result<T>> + 'static,
@@ -104,8 +105,8 @@ impl Library {
         })
     }
 
-    /// Several changes to one playlist reach the service in the order they
-    /// were made in. The task has to be kept.
+    /// Changes to the same playlist reach the service in the order they were
+    /// made. The task has to be kept.
     pub fn change_songs(
         &mut self,
         id: PlaylistId,
@@ -130,7 +131,7 @@ impl Library {
         self.ask(answer, then, cx)
     }
 
-    /// Tells the page of a playlist what that says about itself now.
+    /// Tells the page of a playlist about its new details.
     pub fn tell_edited(&self, playlist: Playlist, cx: &mut Context<Self>) {
         cx.emit(LibraryEvent::Edited(Box::new(playlist)));
     }
@@ -151,7 +152,7 @@ impl Library {
             let (Ok(made), Some(playlists)) = (answer, this.playlists.value_mut()) else {
                 return;
             };
-            // New ones are at the top of the user's own.
+            // New ones go to the top of the user's own playlists.
             let at = (playlists.iter()).position(|it| it.kind != PlaylistKind::Liked);
             playlists.insert(at.unwrap_or(playlists.len()), made.clone());
             cx.notify();
@@ -165,7 +166,7 @@ impl Library {
         self.put_back_unless(answer, gone, cx)
     }
 
-    /// Subscribes to a playlist or gives that up.
+    /// Subscribes to a playlist or unsubscribes from it.
     pub fn set_subscribed(
         &mut self,
         playlist: &PlaylistSummary,

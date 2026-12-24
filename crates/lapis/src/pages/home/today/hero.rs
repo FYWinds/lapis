@@ -1,5 +1,5 @@
-//! The large tile: what to listen to at this time of the day, and the covers
-//! of the songs to come in a pile. With the next song the pile moves one step.
+//! The large tile: a suggestion for the current time of day, with the covers of
+//! the upcoming songs in a pile. The pile moves one step with each new song.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,14 +30,14 @@ use crate::text::{common, home_today as text};
 use crate::things::song_marks;
 use crate::things::{self, Kind, Summary, Thing};
 
-/// How long the pile takes to move.
+/// How long the pile takes to move one step.
 const STEP: Duration = Duration::from_millis(420);
 const PILE: usize = 4;
-/// Of more songs than this nobody adds up how long they take.
+/// Playlists with more songs than this do not show a total duration.
 const SUMMED: usize = 200;
 const SLEEPS: [u64; 3] = [15, 30, 60];
 
-/// One thing it can show.
+/// One of the suggestions the tile can show.
 #[derive(Clone)]
 pub struct Choice {
     title: SharedString,
@@ -45,20 +45,20 @@ pub struct Choice {
     from: SharedString,
     route: Route,
     play: Play,
-    /// The first songs of it, or all of them.
+    /// The first songs, or all of them.
     songs: Vec<Arc<Song>>,
-    /// They are still to come.
+    /// The songs are still loading.
     waits: bool,
     facts: SharedString,
 }
 
-/// A cover on the pile. Where it is goes from 0, in front, to the back.
+/// A cover in the pile. Position 0 is the front; larger values are further back.
 struct Card {
     song: Arc<Song>,
     from: f32,
     to: f32,
     since: Instant,
-    /// It was not there before.
+    /// The cover is new and fades in.
     comes: bool,
     leaves: bool,
 }
@@ -80,8 +80,8 @@ impl Card {
 }
 
 impl Pile {
-    /// The songs to come, the first in front. Each keeps its cover, which only
-    /// moves.
+    /// Shows the upcoming songs, the first one in front. Covers that are already
+    /// in the pile are kept and only move.
     fn set(&mut self, songs: &[Arc<Song>]) {
         self.cards.retain(|card| !card.leaves || card.done() < 1.);
         let there = self.cards.iter().filter(|card| !card.leaves);
@@ -137,17 +137,17 @@ impl Pile {
     }
 }
 
-/// A list the service puts in front.
+/// A playlist or chart to suggest.
 struct Offer {
     id: PlaylistId,
     title: Arc<str>,
     why: Option<Arc<str>>,
-    /// What the list is called, where that is not the title.
+    /// The name of the playlist, if it differs from the title.
     from: Option<Arc<str>>,
     artwork: Artwork,
 }
 
-/// `near` is whether it is the one that is shown, of which all is asked for.
+/// `near` is set for the suggestion on screen, whose full playlist is requested.
 fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) -> Choice {
     let Offer {
         id,
@@ -205,8 +205,8 @@ fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) 
     }
 }
 
-/// What it offers now. Of the one that `shown` counts to all is asked for.
-/// Without a network it is what was downloaded, if there is any.
+/// The current suggestions. The full playlist is requested only for the one that
+/// `shown` selects. Offline, the downloaded songs are suggested, if any.
 fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Choice>> {
     if services(cx).network.read(cx).is_offline() {
         let group = data.read(cx).downloads();
@@ -234,7 +234,7 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
         stand => return stand.map(|_| Vec::new()),
     }
     let features = data.read(cx).features(cx).iter();
-    // The other two have tiles of their own.
+    // Daily songs and Roam have their own tiles.
     let lists = features.filter_map(|it| match it.target {
         FeatureTarget::Playlist(id) => Some(Offer {
             id,
@@ -279,7 +279,7 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
     Stand::There(all.collect(), None)
 }
 
-/// When playing stops by itself, as a time of the day.
+/// When the sleep timer will stop playback, as a time of day.
 fn stops(cx: &App) -> Option<String> {
     match services(cx).playback.read(cx).snapshot().timer? {
         Timer::TrackEnd => Some(text::stops_after_song().to_owned()),
@@ -316,14 +316,14 @@ fn sleep_menu(cx: &App) -> Menu {
     }
 }
 
-/// How large everything is in it.
+/// The layout sizes for a given tile size.
 struct Sizes {
     side: f32,
     step: f32,
     around: (f32, f32),
     gap: f32,
     title: f32,
-    /// The pile stands over the words.
+    /// The pile is above the text.
     is_high: bool,
 }
 
@@ -354,8 +354,8 @@ impl Sizes {
 }
 
 impl Today {
-    /// The songs on the pile: what plays from it and what comes after, or its
-    /// first ones.
+    /// The songs in the pile: the current and upcoming tracks if the suggestion
+    /// is playing, otherwise its first songs.
     fn coming(choice: &Choice, playing: Option<bool>, cx: &mut App) -> Vec<Arc<Song>> {
         let first = || choice.songs.iter().take(PILE).cloned().collect();
         if playing.is_none() {
@@ -373,12 +373,12 @@ impl Today {
         let ids: Vec<SongId> = ids.take(PILE).collect();
         let songs = ids.iter().filter_map(|id| store.song(*id).cloned());
         let mut songs: Vec<Arc<Song>> = songs.collect();
-        // After a start of the program only their numbers are known.
+        // Right after startup, only the song IDs are known.
         if songs.len() < ids.len() {
             let store = services.songs.clone();
             store.update(cx, |store, cx| store.want(ids.into_iter(), cx));
         }
-        // The same one again is no other cover.
+        // Show a repeated song only once.
         let mut seen = Vec::new();
         songs.retain(|song| {
             let is_new = !seen.contains(&song.id);
@@ -439,11 +439,11 @@ impl Today {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<bool>) {
-        // What plays is what it shows.
+        // Show the suggestion that is playing.
         let from = all
             .iter()
             .position(|choice| choice.play.playing(cx).is_some());
-        // It comes to the front when it begins, and can be turned away from.
+        // Switch to it when it starts. The user can still switch away from it.
         if from != self.playing {
             self.playing = from;
             self.shown = from.unwrap_or(self.shown);
@@ -611,7 +611,7 @@ impl Today {
         if self.pile.cards.is_empty() {
             return match &choice.play {
                 _ if choice.waits => waiting_pile(sizes, cx),
-                // Its songs cannot be had, but it plays.
+                // The songs could not be loaded, but the playlist can be played.
                 Play::Thing(thing) => {
                     let cover = artwork::cover(&thing.artwork, 0, px(side), window, cx);
                     let cover = Cover::new(cover, px(side)).radius(cx.theme().radius_lg);
@@ -622,7 +622,7 @@ impl Today {
         }
         let mut moving = false;
         let mut cards = Vec::new();
-        // The ones behind are drawn first, and the one that goes last.
+        // Draw from back to front, with covers that are leaving on top.
         let mut order: Vec<usize> = (0..self.pile.cards.len()).collect();
         order.sort_by(|&a, &b| {
             let depth = |at: usize| {
@@ -747,8 +747,8 @@ impl Today {
                 Play::Thing(thing) => things::song_menu(thing, id, cx),
                 _ => Menu::new(),
             };
-            // An effect leaves what can be pressed where it was laid out, so that
-            // is a part of its own, where the cover is seen.
+            // An effect moves only the pixels and not the hit area, so a separate
+            // element handles the pointer where the cover is visible.
             let small = side * (1. - scale);
             let target = div()
                 .absolute()
@@ -769,7 +769,7 @@ impl Today {
     }
 }
 
-/// Plays from one of the covers on, or pauses what plays.
+/// Plays from the given cover on, or toggles playback of the current track.
 fn start_at(choice: &Choice, id: SongId, cx: &mut App) {
     let playback = services(cx).playback.read(cx);
     if choice.play.playing(cx).is_some() && playback.track() == Some(Track::Song(id)) {

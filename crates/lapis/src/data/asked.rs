@@ -1,6 +1,6 @@
-//! One thing a page asks the service for: a section, a tile, a list. Each is
-//! asked for by itself, shows what was kept from last time until the answer is
-//! there, and can fail and be asked for again without the others.
+//! A single request of a page to the service, for a section, a tile or a list.
+//! Each is sent on its own, shows the cached answer until the new one arrives,
+//! and can fail and be retried independently of the others.
 
 use std::future::pending;
 use std::pin::{Pin, pin};
@@ -24,7 +24,7 @@ type Ask<T> = Rc<dyn Fn(&Arc<dyn Backend>) -> Answer<T>>;
 
 type Kept<T> = Pin<Box<dyn Future<Output = Result<Option<Cached<T>>>>>>;
 
-/// Where answers are kept between runs.
+/// Where answers are cached between runs.
 struct Shelf<T> {
     read: Box<dyn Fn(Profile) -> Kept<T>>,
     write: Box<dyn Fn(Profile, T) -> Reply<()>>,
@@ -33,27 +33,27 @@ struct Shelf<T> {
 pub struct Asked<T> {
     ask: Ask<T>,
     shelf: Option<Shelf<T>>,
-    /// What was kept before this is of no use any more, in milliseconds.
+    /// Older cached answers are discarded, in milliseconds since the epoch.
     fresh_since: i64,
     load: Load<T>,
     is_old: bool,
-    /// When there was an answer to a question somebody waited for.
+    /// When an answer arrived while there was nothing to show yet.
     pub came: Option<Instant>,
     asking: Task<()>,
 }
 
-/// An answer is there, which may be that there is none.
+/// An answer has arrived, or the request has failed.
 pub struct Answered;
 
 impl<T: 'static> EventEmitter<Answered> for Asked<T> {}
 
-/// What is there could not be brought up to date.
+/// The current value could not be updated.
 pub struct Stale(pub Error);
 
 impl<T: 'static> EventEmitter<Stale> for Asked<T> {}
 
-/// Waits for an answer. What is kept from last time is shown until then, or in
-/// its place if there is none; but not after it.
+/// Waits for an answer. The cached value is shown until the answer arrives, or
+/// in its place if the request fails, but never after a successful answer.
 pub async fn or_kept<K, T>(
     kept: Option<impl Future<Output = Result<Option<Cached<K>>>>>,
     answer: Answer<T>,
@@ -82,7 +82,7 @@ pub async fn or_kept<K, T>(
 }
 
 impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
-    /// Asks at once. `key` is what the answer is kept as.
+    /// Sends the request at once. The answer is cached under `key`.
     pub fn new(
         key: impl Fn() -> CacheKey<T> + 'static,
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
@@ -91,8 +91,8 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
         Self::since(i64::MIN, Duration::ZERO, key, ask, cx)
     }
 
-    /// The same for what seldom changes: what was kept so short a time ago will
-    /// do, and nobody is asked before [`Self::again`].
+    /// Like [`Self::new`], for data that seldom changes: a cached answer younger
+    /// than `lasts` is used, and no request is sent before [`Self::again`].
     pub fn lasting(
         lasts: Duration,
         key: impl Fn() -> CacheKey<T> + 'static,
@@ -102,8 +102,8 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
         Self::since(i64::MIN, lasts, key, ask, cx)
     }
 
-    /// The same for what is out of date some day: what was kept before
-    /// `fresh_since` is not shown.
+    /// Like [`Self::lasting`], for data that expires at a certain time: anything
+    /// cached before `fresh_since` is not shown.
     pub fn since(
         fresh_since: i64,
         lasts: Duration,
@@ -121,7 +121,7 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
     }
 }
 
-/// For what is large and drawn as a whole: it is passed on without a copy.
+/// For large values that are drawn as a whole: they are shared, not copied.
 impl<T: Clone + Send + Sync + 'static> Asked<Arc<T>> {
     pub fn shared(
         key: impl Fn() -> CacheKey<T> + 'static,
@@ -169,7 +169,7 @@ impl<T: Clone + Send + Sync + 'static> Asked<Arc<T>> {
 }
 
 impl Asked<Arc<Playlist>> {
-    /// Playlists are kept where each can be found by itself.
+    /// Playlists are cached separately, so that each can be looked up by its id.
     pub fn playlist(id: PlaylistId, cx: &mut Context<Self>) -> Self {
         Self::shelved(
             move |profile| profile.cached_playlist(id),
@@ -181,8 +181,8 @@ impl Asked<Arc<Playlist>> {
 }
 
 impl Asked<Playlist> {
-    /// The same where no more than the first songs are shown. `ask` sees to it
-    /// that those come with it.
+    /// For places that show only the first `count` songs. `ask` must make sure
+    /// that the answer includes them.
     pub fn first_songs(
         id: PlaylistId,
         count: usize,
@@ -207,7 +207,7 @@ impl Asked<Playlist> {
 }
 
 impl<T: Clone + Send + 'static> Asked<T> {
-    /// For what is not kept.
+    /// For answers that are not cached.
     pub fn fleeting(
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
@@ -215,7 +215,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         Self::build(None, i64::MIN, Duration::ZERO, ask, cx)
     }
 
-    /// For what is there from the start, of which nobody is asked.
+    /// For values that are known up front and never requested.
     pub fn given(value: T) -> Self {
         Self::with(None, i64::MIN, |_| Box::pin(pending()), Load::ready(value))
     }
@@ -264,7 +264,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         this
     }
 
-    /// Takes what is kept if that is young enough, and asks otherwise.
+    /// Uses the cached answer if it is recent enough, or sends the request.
     fn recall(&mut self, lasts: Duration, cx: &mut Context<Self>) {
         let Some(shelf) = &self.shelf else {
             return self.again(cx);
@@ -282,7 +282,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
                         cx.notify();
                     }
                     None => {
-                        // This is the end of that task, which must not be
+                        // This code runs inside that task, which must not be
                         // dropped while it runs.
                         std::mem::replace(&mut this.asking, Task::ready(())).detach();
                         this.again(cx);
@@ -300,12 +300,12 @@ impl<T: Clone + Send + 'static> Asked<T> {
         self.load.value()
     }
 
-    /// What is there is from last time, and may not be so any more.
+    /// Whether the value is from the cache and may be outdated.
     pub fn is_old(&self) -> bool {
         self.is_old
     }
 
-    /// Changes what is shown and kept, when the user changed it at the service.
+    /// Updates the value and the cache after the user changed it at the service.
     pub fn change(&mut self, change: impl FnOnce(&mut T), cx: &mut Context<Self>) {
         if let Some(value) = self.load.value_mut() {
             change(value);
@@ -315,13 +315,13 @@ impl<T: Clone + Send + 'static> Asked<T> {
         }
     }
 
-    /// Asks again. What is there stays until there is something else.
+    /// Sends the request again. The current value stays until a new one arrives.
     pub fn again(&mut self, cx: &mut Context<Self>) {
         self.load.begin();
         cx.notify();
         let services = services(cx);
         let answer = services.ask(&*self.ask);
-        // Somebody else may be signed in when the answer is there.
+        // Another account may be signed in by the time the answer arrives.
         let profile = services.engine.profile();
         let kept = (self.shelf.as_ref()).filter(|_| self.load.value().is_none());
         let kept = kept.map(|shelf| (shelf.read)(profile.clone()));
@@ -343,10 +343,11 @@ impl<T: Clone + Send + 'static> Asked<T> {
         });
     }
 
-    /// Forgets what is there, so that one sees that something else is coming.
+    /// Requests a new value and clears the current one, so that the page shows
+    /// that it is loading.
     pub fn renew(&mut self, cx: &mut Context<Self>) {
         self.load.clear();
-        // What is kept is what was just there.
+        // Skip the cache, which holds the value that was just cleared.
         let shelf = self.shelf.take();
         self.again(cx);
         self.shelf = shelf;
@@ -372,7 +373,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
 
     fn keep(&self, profile: Profile, value: T) {
         if let Some(shelf) = &self.shelf {
-            // It is written whether or not anybody waits.
+            // The write completes even if the reply is dropped.
             drop((shelf.write)(profile, value));
         }
     }
@@ -387,7 +388,8 @@ mod tests {
 
     use super::*;
 
-    /// What is shown on the way to an answer, if the disk takes so long.
+    /// Returns what is shown before the answer, and the answer, if reading from
+    /// disk takes `times` polls.
     fn see(times: usize, answer: Result<u32>) -> (Vec<u32>, Result<u32>) {
         let kept = async {
             for _ in 0..times {
@@ -429,7 +431,7 @@ mod window_tests {
     fn what_is_young_will_do_and_stays_when_there_is_no_answer(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let asks = Rc::new(Cell::new(0));
-        // It answers twice.
+        // It succeeds twice and then fails.
         let ask = move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
             asks.set(asks.get() + 1);
             let answer = match asks.get() {
@@ -453,7 +455,7 @@ mod window_tests {
             assert_eq!(shows(&second, cx), Some(2));
         }
 
-        // Like what is recommended for a day, on the next one.
+        // Like the daily recommendations on the next day.
         let old = cx.new(|cx| Asked::since(i64::MAX, HOUR, key, ask, cx));
         assert_eq!(shows(&old, cx), None);
     }

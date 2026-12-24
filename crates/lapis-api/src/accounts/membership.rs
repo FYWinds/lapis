@@ -1,5 +1,5 @@
-//! Which kind of member an account is. The numbers that come with profiles do not
-//! tell the kinds apart; only the dates until which they are paid do.
+//! The account's membership type. The numbers in profiles do not distinguish
+//! the types; only the expiry dates do.
 
 use std::time::Duration;
 
@@ -21,14 +21,14 @@ struct MembershipReply {
 
 #[derive(Deserialize)]
 struct Terms {
-    /// The clock of the service, which the dates go by.
+    /// The service's current time, which the expiry dates are compared with.
     #[serde(default, deserialize_with = "lax")]
     now: i64,
     redplus: Option<Term>,
     associator: Option<Term>,
 }
 
-/// Stays when the membership ends, with a date in the past.
+/// Still present after the membership has ended, with a date in the past.
 #[derive(Deserialize)]
 struct Term {
     #[serde(default, deserialize_with = "lax", rename = "expireTime")]
@@ -59,7 +59,8 @@ pub fn request(user: &UserRef) -> Request {
     )
 }
 
-/// `None` when it cannot be found out, which is no reason to fail.
+/// Returns `None` if the membership cannot be loaded. Callers can continue
+/// without it.
 pub async fn read(
     clock: &dyn Clock,
     answer: impl Future<Output = Result<Reply>>,
@@ -73,7 +74,7 @@ pub async fn read(
     match reply {
         Ok(reply) => Some(reply.data.membership()),
         Err(error) => {
-            log::warn!("which kind of member the account is stays open: {error}");
+            log::warn!("could not determine the membership type: {error}");
             None
         }
     }

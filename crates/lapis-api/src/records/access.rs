@@ -1,4 +1,4 @@
-//! What an account may do with a song, worked out from the service's bit sets.
+//! What an account may do with a song, derived from the service's bit sets.
 
 use lapis_model::{Access, Block, Playability, Quality, Tag};
 use serde::{Deserialize, Deserializer};
@@ -6,7 +6,7 @@ use serde_json::value::RawValue;
 
 use super::json::{anything, lax};
 
-/// What the account may do with a song.
+/// What the account may do with a song, as sent by the service.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Privilege {
@@ -23,7 +23,7 @@ pub struct Privilege {
     pub flag: i64,
     #[serde(default, deserialize_with = "lax")]
     pub toast: bool,
-    /// Its album is sold ahead of it.
+    /// The album is on sale before the song is released.
     #[serde(default, deserialize_with = "lax")]
     pub pre_sell: bool,
     /// In the user's cloud drive.
@@ -32,7 +32,7 @@ pub struct Privilege {
     #[serde(default, deserialize_with = "lax")]
     pub maxbr: i64,
     pub max_br_level: Option<String>,
-    /// What the account can hear, and what it can have as a file.
+    /// The best quality the account can stream, and the best it can download.
     pub pl_level: Option<String>,
     pub dl_level: Option<String>,
     #[serde(default, deserialize_with = "lax")]
@@ -46,18 +46,18 @@ pub struct FreeTrial {
     pub res_consumable: bool,
     #[serde(default, deserialize_with = "lax")]
     pub user_consumable: bool,
-    /// Text or a number; what the numbers mean is not known, only that there is
-    /// something.
+    /// Text or a number. The meaning of the numbers is unknown; only their
+    /// presence matters.
     #[serde(default, deserialize_with = "anything")]
     pub free_limit_tag_type: Option<String>,
 }
 
-/// The privilege inside of a song. An unreadable one does not take the song
-/// along, but it does not go unnoticed: without one a song counts as playable.
+/// Reads the privilege inside a song. If it is unreadable, the song is kept,
+/// but this is logged because a song without a privilege counts as playable.
 pub fn embedded<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Privilege>, D::Error> {
     let text = <&'de RawValue>::deserialize(deserializer)?.get();
     Ok(serde_json::from_str(text).unwrap_or_else(|_| {
-        log::warn!("an unreadable privilege left out");
+        log::warn!("skipped an unreadable privilege");
         None
     }))
 }
@@ -65,13 +65,13 @@ pub fn embedded<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Pri
 const FLAG_EXCLUSIVE: i64 = 1 << 6;
 const FLAG_TRIAL: i64 = 1 << 10;
 const FLAG_DOWNLOAD_ONLY: i64 = 1 << 11;
-/// From this bit on, nobody has said what they mean.
+/// The meaning of this bit and all higher ones is unknown.
 const FLAG_UNKNOWN: i64 = 1 << 22;
 
 const FEE_MEMBERS: i64 = 1;
 pub const FEE_ALBUM: i64 = 4;
-/// The bits of `payed` that stand for having bought the song or its album. The
-/// first one is also there for what comes with a membership.
+/// The bits of `payed` which mean that the song or its album was bought. The
+/// lowest bit is not included, because a membership also sets it.
 const PAYED_FOR: i64 = 6;
 const FEE_DOWNLOAD_ONLY: i64 = 16;
 const FEE_MEMBERS_ONLY: i64 = 32;
@@ -79,7 +79,7 @@ const FEE_UNKNOWN: i64 = 64;
 
 const REGION: i64 = -100;
 
-/// A quality's name on the wire, and what tells that a song has it.
+/// A quality's name in the protocol, and how to tell whether a song has it.
 const QUALITIES: [(Quality, &str, Has); 10] = [
     (Quality::Standard, "standard", Has::Kbps(128)),
     (Quality::Higher, "higher", Has::Kbps(192)),
@@ -93,7 +93,7 @@ const QUALITIES: [(Quality, &str, Has); 10] = [
     (Quality::Vivid, "vivid", Has::Flag(1 << 21)),
 ];
 
-// The table is looked up by the number of the quality.
+// The table is indexed by the quality's discriminant.
 const _: () = {
     let mut at = 0;
     while at < QUALITIES.len() {
@@ -120,9 +120,9 @@ pub fn quality_named(name: &str) -> Option<Quality> {
         .map(|(quality, ..)| *quality)
 }
 
-/// The quality to ask for when `wanted` is set. The plain ones are asked for as
-/// they are, since the service steps down by itself; the special ones only for
-/// songs that have them.
+/// The quality to request when `wanted` is set. The normal qualities are
+/// requested as they are, because the service falls back by itself. The special
+/// ones are only requested for songs that have them.
 pub fn quality_to_ask(wanted: Quality, flags: i64) -> Quality {
     use Quality::*;
 
@@ -149,7 +149,7 @@ pub fn is_special(quality: Quality) -> bool {
     quality > Quality::HiRes
 }
 
-/// `privilege` is missing for songs the service said nothing about.
+/// `privilege` is `None` for songs without information from the service.
 pub fn access(privilege: Option<&Privilege>, is_member: bool) -> Access {
     let Some(privilege) = privilege else {
         return Access::FREE;
@@ -166,20 +166,20 @@ pub fn access(privilege: Option<&Privilege>, is_member: bool) -> Access {
     }
 }
 
-/// Whether the service's own client keeps this file only in its container.
-/// Both are from the answer with the address, not from the song's privilege.
+/// Whether the official client only stores this file in its container format.
+/// Both values are from the answer with the URL, not from the song's privilege.
 pub fn is_sealed(flag: i64, payed: i64) -> bool {
     flag & 4 != 0 && payed & PAYED_FOR == 0 || flag & 32 != 0
 }
 
-/// Whether an album is bought, going by its songs; `None` when it is not sold by
-/// itself.
+/// Whether an album was bought, judging by its songs. `None` if it is not sold
+/// separately.
 pub fn is_bought(songs: &[Privilege]) -> Option<bool> {
     let is_sold = songs.iter().any(|song| song.fee & FEE_ALBUM != 0);
     is_sold.then(|| songs.iter().any(|song| song.payed & PAYED_FOR != 0))
 }
 
-/// The first rule that applies decides.
+/// The first matching rule applies.
 fn playability(p: &Privilege) -> Playability {
     let block = if p.pl > 0 || p.flag & FLAG_TRIAL != 0 {
         return Playability::Playable;
@@ -201,12 +201,12 @@ fn playability(p: &Privilege) -> Playability {
     Playability::Blocked(block)
 }
 
-/// Several marks can apply. What the user will notice first when playing wins:
-/// an excerpt, then free for now, then what kind of payment it takes.
+/// Several tags can apply. The one the user notices first during playback wins:
+/// a preview clip, then free for a limited time, then the required payment.
 fn tag(p: &Privilege, is_member: bool) -> Option<Tag> {
     let trial = &p.free_trial_privilege;
     let limit = trial.free_limit_tag_type.as_deref();
-    // The whole song may be tried.
+    // The whole song can be tried.
     let whole = trial.res_consumable && trial.user_consumable;
 
     let excerpt = p.flag & FLAG_TRIAL != 0
@@ -237,8 +237,8 @@ fn tag(p: &Privilege, is_member: bool) -> Option<Tag> {
     }
 }
 
-/// The service names the best quality itself; its bit rate and flags do not
-/// always agree with that name, so they only stand in for a missing one.
+/// The service names the best quality itself. The bit rate and flags do not
+/// always match that name, so they are only used if it is missing.
 fn best(p: &Privilege) -> Option<Quality> {
     if let Some(name) = p.max_br_level.as_deref() {
         return quality_named(name);
@@ -270,7 +270,7 @@ mod tests {
             ((0, 0, 1, 0, 0, false), Blocked(Payment)),
             ((0, 2048, 1, 0, 0, false), Blocked(DownloadOnly)),
             ((0, 0, 64, 0, 0, false), Blocked(Unsupported)),
-            // The order of the rules.
+            // Several rules match; the first one applies.
             ((0, 1 << 22, 16, 1, -200, true), Blocked(Unsupported)),
             ((0, 0, 1, 1, -200, false), Blocked(DownloadOnly)),
             ((320_000, 1 << 22, 64, 1, -200, true), Playable),
@@ -330,7 +330,7 @@ mod tests {
             ..song(4, 1024)
         };
         assert_eq!(tag(&bought, false), Some(Tag::Paid));
-        // The whole song may be tried.
+        // The whole song can be tried.
         let whole = Privilege {
             free_trial_privilege: FreeTrial {
                 res_consumable: true,
@@ -350,7 +350,7 @@ mod tests {
             flag,
             ..Privilege::default()
         };
-        // The rate can say less than the name.
+        // The bit rate can indicate a lower quality than the name.
         assert_eq!(
             best(&song(Some("lossless"), 900_000, 0)),
             Some(Quality::Lossless)

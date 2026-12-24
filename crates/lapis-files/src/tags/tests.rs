@@ -26,7 +26,7 @@ fn note() -> String {
     Note { kind, json }.text()
 }
 
-/// One of the files that the decoders are tried with.
+/// Loads one of the test files of the decoder.
 fn audio(name: &str) -> Vec<u8> {
     let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../lapis-audio/tests/audio");
     fs::read(Path::new(tests).join(name)).unwrap()
@@ -37,7 +37,7 @@ fn find(file: &[u8], what: &[u8]) -> usize {
     places.position(|window| window == what).unwrap()
 }
 
-/// With its description in front of the sound, as it comes over the network.
+/// An M4A file with its metadata before the audio, as in a stream.
 fn m4a() -> Vec<u8> {
     let mut file = audio("first.m4a");
     let (sound, end) = (find(&file, b"mdat") - 4, find(&file, b"moov") - 4);
@@ -85,7 +85,7 @@ fn what_is_written_can_be_read() {
         );
         assert_eq!(info.note.as_deref(), Some(&*note), "{name}");
         assert_eq!(cover(&new).unwrap().unwrap(), tags.cover.unwrap(), "{name}");
-        // The sound is the same, and where the file says it is.
+        // The audio is unchanged, and its offset in the file is correct.
         let after = fs::read(&new).unwrap();
         let sound = &bytes[bytes.len() - 800..];
         assert!(after.windows(sound.len()).any(|w| w == sound), "{name}");
@@ -101,7 +101,7 @@ fn what_is_written_can_be_read() {
 fn other_tags_of_a_file_stay() {
     let dir = tempfile::tempdir().unwrap();
     let path = put(&dir, "a.mp3", &testing::mp3(9));
-    // An older and a newer version of the tag.
+    // ID3v2.3 and ID3v2.4.
     for version_3 in [true, false] {
         let mut tag = Id3v2Tag::new();
         for (id, text) in [("TIT2", "old"), ("TCON", "Pop"), ("TPE2", "群星")] {
@@ -140,7 +140,7 @@ fn other_tags_of_a_file_stay() {
 #[test]
 fn a_tag_in_front_of_the_wrong_kind_of_file_is_read() {
     let dir = tempfile::tempdir().unwrap();
-    // The tag of an MP3 file, and something else behind it.
+    // The tag of an MP3 file, followed by an M4A file.
     let note = note();
     let tags = NewTags {
         title: "歌",
@@ -161,7 +161,7 @@ fn a_tag_in_front_of_the_wrong_kind_of_file_is_read() {
     assert_eq!((info.format, info.problem), (Format::M4a, None));
     assert_eq!((&*info.tags.title, info.note), ("歌", Some(note.into())));
     assert_eq!(cover(&new).unwrap().unwrap(), b"picture");
-    // Whoever plays it only sees what is behind the tag.
+    // For playback, the file starts after the tag.
     let file = AudioFile::open(&new).unwrap();
     assert_eq!(file.size(), inside.len() as u64);
     let mut start = [0; 100];
@@ -175,7 +175,7 @@ fn sound_far_behind_the_tag_is_found() {
     let bytes = [vec![0; 5000], testing::mp3(9)].concat();
     let info = read(&put(&dir, "a.mp3", &bytes)).unwrap();
     assert_eq!((info.format, info.problem), (Format::Mp3, None));
-    // The name alone makes no song.
+    // The extension alone does not make it a valid file.
     let info = read(&put(&dir, "b.mp3", &[b'x'; 5000])).unwrap();
     assert_eq!(info.problem, Some(Problem::Damaged));
 }
@@ -201,8 +201,8 @@ fn what_plays_is_told_from_what_does_not() {
         ("a.ogg", "first.ogg", Format::Ogg, 0.756),
         ("a.m4a", "first-alac.m4a", Format::M4a, 0.756),
         ("a.aac", "sweep.aac", Format::Aac, 6.0),
-        // HE-AAC says that it is half of what it is, and here it even has
-        // another name.
+        // HE-AAC declares half of its sample rate, and one of these files even has
+        // the wrong extension.
         ("a.aac", "he.aac", Format::Aac, 1.65),
         ("a.mp3", "he.m4a", Format::M4a, 1.65),
     ] {
@@ -239,13 +239,13 @@ fn quality_goes_by_the_sound() {
         info.quality()
     };
     let (mp3, flac) = (Format::Mp3, Format::Flac);
-    // A note is no proof.
+    // The note is not trusted over the audio itself.
     assert_eq!(quality(mp3, (44_100, 0), 128_000, 999_000), Standard);
     assert_eq!(quality(flac, (96_000, 24), 1_500_000, 999_000), HiRes);
-    // However little there is to hear.
+    // Lossless audio stays lossless even at a low bit rate.
     assert_eq!(quality(flac, (44_100, 16), 300_000, 0), Lossless);
-    // Only the note tells those apart.
+    // Only the note distinguishes the levels above Hi-Res.
     assert_eq!(quality(flac, (192_000, 24), 4_000_000, 4_999_000), JyMaster);
-    // Records from before do not have the rest.
+    // Records of older versions have no sample rate or bit depth.
     assert_eq!(quality(flac, (0, 0), 900_000, 0), Lossless);
 }

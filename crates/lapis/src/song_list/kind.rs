@@ -1,5 +1,5 @@
-//! Lists whose rows are more than songs of the catalogue: files, episodes.
-//! Such a page has the last word on how its rows look and what they do.
+//! Lists whose rows are not just catalog songs, such as files and episodes.
+//! Their pages customize how rows look and what they do.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,25 +16,25 @@ use crate::text::common;
 use crate::things::song_actions::{Pick, like};
 use crate::things::song_marks;
 
-/// Starts what a menu is about.
+/// Plays the rows a menu was opened for.
 pub type Start = Rc<dyn Fn(&mut App)>;
 
-/// The songs of such a list come with its entries and are not looked up. The
-/// row has the cover, the title, the album and the length by itself.
+/// Songs in such a list come with its entries and are not looked up. The cover,
+/// title, album and duration are already set on the row.
 pub trait Kind {
     fn dress(&self, row: TrackRow, drawn: &Drawn<'_>, cx: &mut App) -> TrackRow;
 
-    /// Asked before a row is played that does not play already. With `true`
-    /// there is nothing to play, and the user was told why.
+    /// Called before playing a row that is not the current track. Returns
+    /// `true` if it cannot be played and the user has been told why.
     fn stops(&self, _track: Track, _cx: &mut App) -> bool {
         false
     }
 
-    /// For one row or several. What is the same for every list comes after it.
+    /// The menu for one or more rows. Items common to all lists are appended.
     fn menu(&self, picks: Vec<Pick>, start: Start, cx: &mut App) -> Menu;
 }
 
-/// The row that is being drawn.
+/// The row being drawn.
 pub struct Drawn<'a> {
     pub(super) list: &'a Entity<SongList>,
     pub(super) entry: u32,
@@ -43,12 +43,12 @@ pub struct Drawn<'a> {
 }
 
 impl Drawn<'_> {
-    /// The artists, each leading to their page if they have one.
+    /// Adds the artists, each linked to their page if they have one.
     pub fn artists(&self, row: TrackRow, cx: &App) -> TrackRow {
         row.artists(song_marks::artists(self.song, cx))
     }
 
-    /// The heart of the song this is in the catalogue.
+    /// Adds the like button for the matching catalog song.
     pub fn heart(&self, row: TrackRow, id: SongId, cx: &App) -> TrackRow {
         let liked = services(cx).library.read(cx).is_liked(id);
         row.liked(liked)
@@ -57,7 +57,7 @@ impl Drawn<'_> {
             })
     }
 
-    /// The button that puts this song of the catalogue into a playlist.
+    /// Adds the button that saves the matching catalog song to a playlist.
     pub fn keep(&self, row: TrackRow, id: SongId, cx: &App) -> TrackRow {
         row.act(
             "keep",
@@ -68,7 +68,7 @@ impl Drawn<'_> {
         )
     }
 
-    /// What is in the row above, if there is one.
+    /// The track in the row above, if there is one.
     pub fn before(&self, cx: &App) -> Option<Track> {
         let list = self.list.read(cx);
         let above = list.row_of(self.entry)?.checked_sub(1)?;
@@ -78,7 +78,7 @@ impl Drawn<'_> {
 
 type OnPicked = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 
-/// A button on the bar for several rows.
+/// A button on the batch bar.
 #[derive(Clone)]
 pub enum BatchAct {
     Play,

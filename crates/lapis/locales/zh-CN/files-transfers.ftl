@@ -1,8 +1,8 @@
-### What is on its way down or up, in a block over the lists of downloads and of
-### the cloud drive. `.songs` and `.episodes` are downloaded, `.files` are sent to
-### the drive. Songs with episodes among them are counted as songs.
+### Active downloads and uploads, shown above the lists of downloads and of the
+### cloud drive. `.songs` and `.episodes` are downloads, `.files` are uploads. A
+### mix of songs and episodes is counted as songs.
 
-# The heading: what goes on. It has one line, together with the facts below.
+# The heading. It shares a single line with the details below.
 files-transfers-running =
     .songs = 正在下载 { $count } 首
     .episodes = 正在下载 { $count } 期
@@ -12,7 +12,7 @@ files-transfers-not-done =
     .episodes = { $count } 期下载失败
     .files = { $count } 个上传失败
 
-# The state of one thing, and with an attribute the heading for all of them.
+# The state of one item. The attributes are the headings for all items.
 files-transfers-paused = 已暂停
     .download = 下载已暂停
     .upload = 上传已暂停
@@ -21,7 +21,7 @@ files-transfers-waiting = 等待中
     .episodes = { $count } 期等待中
     .files = { $count } 个等待中
 
-# Facts beside the heading.
+# Details next to the heading.
 files-transfers-more-waiting =
     .songs = 另有 { $count } 首等待中
     .episodes = 另有 { $count } 期等待中
@@ -31,12 +31,12 @@ files-transfers-failed =
     .episodes = { $count } 期失败
     .files = { $count } 个失败
 
-# How long the rest will take. $length is in minutes and hours, in words.
+# Estimated time left. $length is a duration in hours and minutes.
 files-transfers-almost-done = 即将完成
 files-transfers-seconds-left = 约剩 { $seconds } 秒
 files-transfers-time-left = 约剩 { $length }
 
-# Why nothing goes on, instead of the heading.
+# Shown instead of the heading when all transfers are blocked.
 files-transfers-stuck-offline = 网络已断开，恢复后自动继续
 files-transfers-stuck-signed-out =
     .download = 登录后继续下载
@@ -58,7 +58,7 @@ files-transfers-first =
     .download = 优先下载
     .upload = 优先上传
 
-# What failed can be taken off the list.
+# Retrying failed transfers and removing them from the list.
 files-transfers-retry-failed = 重试失败项
 files-transfers-drop-failed = 移除失败项
 files-transfers-drop = 从列表移除
@@ -67,7 +67,7 @@ files-transfers-dropped = 已移除《{ $title }》
     .episodes = 已移除 { $count } 期
     .files = 已移除 { $count } 个
 
-# What has not failed is cancelled.
+# Canceling transfers that have not failed.
 files-transfers-cancel-all =
     .download = 取消全部下载
     .upload = 取消全部上传
@@ -78,16 +78,16 @@ files-transfers-cancelled =
     .episodes = 已取消 { $count } 期
     .files = 已取消 { $count } 个
 
-# How far one thing is.
+# Progress of one item.
 files-transfers-connecting = 正在连接
 files-transfers-stopped-at = 停在 { $percent }%
 files-transfers-processing = 上传完成，服务器正在处理
 
-# A size that was guessed.
+# An estimated size.
 files-transfers-about = 约 { $size }
 
-# Why a download failed. `.stuck` is the heading when nothing goes on because of
-# it. $disk is the name of a disk, like `D 盘`.
+# Why a download failed. `.stuck` is the heading when this blocks all downloads.
+# $disk is a disk name, e.g. `D 盘`.
 files-transfers-no-file = 服务器未提供文件
 files-transfers-not-offered =
     .song = 此歌曲不提供下载
@@ -106,10 +106,10 @@ files-transfers-no-folder = 下载文件夹不存在
 files-transfers-in-use = 文件被其他程序占用
 files-transfers-disk-failed = { $disk }写入失败
 
-# The folder that was chosen for downloads does not work.
+# The selected download folder cannot be used.
 files-transfers-bad-folder = 无法下载到此文件夹
 
-# Why sending a file failed. $format is the ending of its name, like TXT.
+# Why an upload failed. $format is the file extension, e.g. TXT.
 files-transfers-not-taken = 服务器未接收文件，请稍后重试
 files-transfers-verification = 需要身份验证，请先在官方客户端登录一次
     .stuck = 需要身份验证，上传已中断
@@ -121,7 +121,7 @@ files-transfers-drive-full = 云盘空间不足
 files-transfers-refused = 云盘拒绝了此文件，可能涉嫌违规
 files-transfers-unreadable = 无法读取此文件
 
-# Either of them failed.
+# Why a download or an upload failed.
 files-transfers-signed-out =
     .download = 登录后才能下载
     .upload = 登录后才能上传

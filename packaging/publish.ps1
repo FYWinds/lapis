@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-Releases on GitHub what pack.ps1 and notes.ps1 have made of a version.
+Publishes the output of pack.ps1 and notes.ps1 as a GitHub release.
 
 .DESCRIPTION
-Nobody sees the release before all of its files are there. After a preview, those
-that are older than the last few are removed with their tags. Uses gh.
+Creates a draft, uploads all files and then publishes it. After publishing a
+preview, deletes old previews and their tags. Requires gh.
 
 .PARAMETER Commit
-What the version was made from.
+The commit the version was built from.
 
 .PARAMETER Keep
-How many previews stay. lapis looks at no more than 50 releases.
+Number of previews to keep. lapis only reads the latest 50 releases.
 #>
 #Requires -Version 7.4
 [CmdletBinding()]
@@ -31,7 +31,7 @@ $files = Get-ChildItem $place -File | Where-Object Name -NE 'notes.md'
 
 $releases = gh release list --limit 100 --json 'tagName,isDraft' | ConvertFrom-Json
 if ($releases | Where-Object { $_.isDraft -and $_.tagName -eq $tag }) {
-    # From a try that did not get to its end.
+    # Left over from a failed run.
     gh release delete $tag --yes
 }
 $kind = @(if ($isPreview) { '--prerelease' })
@@ -42,7 +42,7 @@ if ($isPreview) {
     $previews = $releases | Where-Object { -not $_.isDraft -and $_.tagName -match '^v.+-canary\.' } | ForEach-Object {
         [semver] $_.tagName.TrimStart('v')
     }
-    # The new one is not among them.
+    # The list was read before the new release was created.
     $previews | Sort-Object -Descending | Select-Object -Skip ($Keep - 1) | ForEach-Object {
         Write-Host "Removing $_"
         gh release delete "v$_" --cleanup-tag --yes

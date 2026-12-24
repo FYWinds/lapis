@@ -3,24 +3,25 @@ use rubato::{
     audioadapter_buffers::direct::InterleavedSlice,
 };
 
-/// Length of the filter in frames of the lower rate, roughly: long enough to leave
-/// all of the audible range alone when going from or to 44.1 kHz.
+/// Approximate length of the filter in frames of the lower rate. This is long
+/// enough to preserve the whole audible range when converting from or to
+/// 44.1 kHz.
 const CHUNK: usize = 1024;
 
-/// Turns stereo samples of one rate into another, without a delay and with
-/// exactly as many samples as the length calls for.
+/// Converts stereo samples from one sample rate to another, without a delay and
+/// with exactly the number of samples that matches the duration.
 ///
-/// It can be handed on from one track to the next: samples pushed one after
-/// the other come out as one continuous signal, whichever file they are from.
+/// It can be passed on from one track to the next. The output is one continuous
+/// signal, even if the samples come from different files.
 pub(crate) struct Resampler {
     from: u32,
     to: u32,
-    /// Missing when there is nothing to convert.
+    /// `None` if both rates are the same.
     fft: Option<Fft<f32>>,
-    /// Input that does not fill a chunk yet.
+    /// Input that does not fill a whole chunk yet.
     input: Vec<f32>,
     chunk: Vec<f32>,
-    /// Frames the filter still puts before the first real one.
+    /// Frames to drop from the output because of the delay of the filter.
     delay: usize,
     taken: u64,
     given: u64,
@@ -30,8 +31,9 @@ impl Resampler {
     pub fn new(from: u32, to: u32) -> Self {
         let fft = (from != to).then(|| {
             let (from, to) = (from as usize, to as usize);
-            // In the smallest unit both rates can be cut into, and an even number
-            // of them: the middle of an odd filter is half a frame off.
+            // A chunk has to be a multiple of the smallest unit that both rates
+            // can be divided into. The multiple has to be even, because the
+            // middle of an odd filter is half a frame off.
             let unit = from / gcd(from, to);
             let size = (CHUNK * from).div_ceil(to).max(CHUNK);
             let chunk = size.div_ceil(unit).next_multiple_of(2) * unit;
@@ -58,15 +60,15 @@ impl Resampler {
         self.from
     }
 
-    /// Frames of output that `frames` more frames of input will lead to,
-    /// counting the ones already owed.
+    /// Returns how many frames of output there will be after `frames` more
+    /// frames of input, including those that are still pending.
     pub fn yields(&self, frames: u64) -> u64 {
         let total = u128::from(self.taken + frames) * u128::from(self.to);
         let total = (total + u128::from(self.from / 2)) / u128::from(self.from);
         (total as u64).saturating_sub(self.given)
     }
 
-    /// Appends what comes out of `samples` to `out`.
+    /// Converts `samples` and appends the available output to `out`.
     pub fn push(&mut self, samples: &[f32], out: &mut Vec<f32>) {
         self.taken += samples.len() as u64 / 2;
         let Some(fft) = &mut self.fft else {
@@ -92,7 +94,7 @@ impl Resampler {
         self.input.drain(..whole);
     }
 
-    /// Appends the rest: what is still in the filter.
+    /// Appends the remaining output that is still in the filter.
     pub fn finish(&mut self, out: &mut Vec<f32>) {
         let mut owed = self.yields(0);
         let Some(fft) = &mut self.fft else {
@@ -123,8 +125,8 @@ fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
-/// Converts one chunk, of which only the first `partial` frames count, and
-/// appends at most `limit` frames.
+/// Converts one chunk and appends at most `limit` frames. With `partial`, only
+/// that many frames of the input are used.
 fn convert(
     fft: &mut Fft<f32>,
     input: &[f32],
@@ -163,7 +165,7 @@ mod tests {
     fn tones_keep_their_pitch_place_and_length() {
         for (from, to) in [(44_100, 48_000), (48_000, 44_100), (96_000, 44_100)] {
             let frames = from as usize / 2 + 7;
-            // Up to where hearing ends.
+            // 20 kHz is the upper limit of hearing.
             for pitch in [1000.0, 20_000.0] {
                 let mut resampler = Resampler::new(from, to);
                 let mut output = Vec::new();

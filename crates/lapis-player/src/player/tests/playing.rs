@@ -16,7 +16,7 @@ fn songs_follow_each_other_without_a_gap() {
     assert_eq!(songs(&heard), [1, 2]);
     assert!(heard.iter().all(|sample| *sample != 0.0));
     assert!(heard.len().abs_diff(2 * 2 * RATE as usize) <= 2);
-    // One question for each, all told where the song is from.
+    // One request per song, with the scene it was played from.
     let calls = rig.calls().into_iter();
     let media: Vec<_> = calls
         .filter(|call| matches!(call, Call::Media(..)))
@@ -41,7 +41,7 @@ fn nobody_is_told_when_nothing_is_new() {
 #[test]
 fn a_song_still_fades_in_when_another_quality_is_wanted_on_the_way() {
     let rig = Rig::with_songs(2..=2);
-    // It must not be over before the other one is there.
+    // Long enough not to end before song 2 is ready.
     rig.sell([1], 20.0);
     rig.player.set_fade(Fade {
         duration: Duration::from_millis(500),
@@ -67,7 +67,7 @@ fn a_song_still_fades_in_when_another_quality_is_wanted_on_the_way() {
 fn another_quality_goes_on_at_the_same_place() {
     let rig = Setup::default().start();
     rig.sell(1..=2, 5.0);
-    // The same song at another level, to tell them apart.
+    // The same song with another level, to tell the qualities apart.
     rig.backend
         .sell(1, Quality::Lossless, wav(level(11), RATE, 5.0));
     rig.play(1..=2);
@@ -92,7 +92,7 @@ fn another_quality_goes_on_at_the_same_place() {
     );
     rig.hear(0.4);
     assert_eq!(songs(&rig.desk.heard()), [1, 11]);
-    // The next song has nothing better, but that has to be asked for.
+    // The next song has no better quality, but the service has to be asked.
     rig.until_next_is(2);
     assert_eq!(rig.backend.0.get().media(), [1, 2, 1, 2]);
 }
@@ -113,7 +113,7 @@ fn only_episodes_play_at_another_speed() {
     rig.desk.until_silent();
     let heard = rig.desk.heard();
     assert_eq!(songs(&heard), [1, 2, 3]);
-    // Two episodes of two seconds at twice the speed, and a song.
+    // Two episodes of two seconds at double speed, and one song.
     let of = |song| heard.iter().filter(|s| is_level(**s, song)).count() as f64;
     let seconds = [1, 2, 3].map(|song| of(song) / f64::from(RATE));
     for (seconds, expected) in seconds.iter().zip([1.0, 1.0, 2.0]) {
@@ -125,7 +125,7 @@ fn only_episodes_play_at_another_speed() {
 fn it_stops_after_the_track_and_goes_on_with_the_next() {
     let rig = Rig::with_songs(1..=2);
     rig.play(1..=2);
-    // Also when the next one was made ready before.
+    // This has to work even if the next track is already prepared.
     rig.until_next_is(2);
     rig.player.stop_after_track();
     let snapshot = rig.player.snapshot();
@@ -172,8 +172,8 @@ fn only_the_last_of_quick_skips_is_heard() {
         rig.player.next();
         assert_eq!(rig.song(), song);
     }
-    rig.until("the old song stops", |core| core.engine_is_silent());
-    // Whatever was asked for is answered now, in any order.
+    rig.until("the old song to stop", |core| core.engine_is_silent());
+    // All pending requests are answered now, in any order.
     rig.backend.change(|shop| shop.held.clear());
     rig.until_playing();
     rig.hear(0.5);
@@ -242,7 +242,7 @@ fn songs_fade_over_unless_they_are_of_one_album() {
     }
 }
 
-/// The catalogue tells before any of them is asked for.
+/// The loudness values come from the catalog before any song is requested.
 #[test]
 fn an_album_keeps_its_loud_and_quiet_songs() {
     let rig = Setup {
@@ -261,7 +261,7 @@ fn an_album_keeps_its_loud_and_quiet_songs() {
     rig.until_next_is(2);
     rig.hear(3.0);
     let heard = rig.desk.heard();
-    // The loudest one is brought to -14, and the other goes with it.
+    // The louder song is played at -14, and the other keeps its distance to it.
     for song in [1, 2] {
         let sample = heard[(2 * song - 1) * RATE as usize];
         let turned = 20.0 * (sample / level(song as u64)).log10();
@@ -286,7 +286,7 @@ fn without_a_device_the_song_waits() {
     rig.until_playing();
     assert_eq!(rig.song(), 1);
 
-    // It is unplugged: the song does not go on aloud from another one.
+    // When the device is unplugged, playback must not continue on another one.
     rig.desk.set_devices(&["speakers"]);
     rig.until_state(PlayState::Paused);
 }
@@ -318,7 +318,7 @@ fn it_stops_after_some_time() {
     rig.play(1..=2);
     rig.until_playing();
     rig.player.stop_in(minute);
-    // It counts from the last time it was set.
+    // Setting the timer again restarts it.
     rig.player.stop_in(2 * minute);
     rig.pass(minute);
     rig.until_playing();
@@ -326,7 +326,7 @@ fn it_stops_after_some_time() {
     rig.until_state(PlayState::Paused);
     assert_eq!(rig.player.snapshot().timer, None);
 
-    // Taken back, it does not ring.
+    // A canceled timer has no effect.
     rig.player.resume();
     rig.player.stop_in(minute);
     rig.player.cancel_timer();
@@ -342,6 +342,6 @@ fn a_song_that_loads_while_paused_stays_silent() {
     rig.player.pause();
     rig.desk.allow(Duration::from_secs(1));
     rig.backend.change(|shop| shop.held.clear());
-    rig.until("the engine has it", Core::engine_is_paused);
+    rig.until("the engine to have the song", Core::engine_is_paused);
     assert!(rig.desk.heard().is_empty());
 }

@@ -1,4 +1,4 @@
-//! What tests have to wait for and nobody else needs to know.
+//! Internal state that only the tests need to wait for.
 
 use super::*;
 
@@ -7,13 +7,13 @@ impl Core {
         self.load().is_some_and(Load::has_started)
     }
 
-    /// What the engine was told to play next, by its number there.
+    /// The next track passed to the engine, with the engine's ID for it.
     pub fn next_in_engine(&self) -> Option<(Track, TrackId)> {
         let next = self.next.as_ref()?;
         Some((next.wish.track, next.id()?))
     }
 
-    /// The engine can go on with the next track at any moment.
+    /// Whether the engine has opened the next track and can advance to it.
     pub fn is_next_open(&self) -> bool {
         self.next.as_ref().is_some_and(is_open)
     }
@@ -26,7 +26,7 @@ impl Core {
         matches!(self.kind(), Some(Kind::Cached(_)))
     }
 
-    /// The current track was put into the cache while it plays.
+    /// Whether the current track was added to the cache while playing.
     pub fn is_kept(&self) -> bool {
         matches!(self.kind(), Some(Kind::Download(download)) if download.kept.get().is_some())
     }
@@ -35,7 +35,7 @@ impl Core {
         Some(&self.sound()?.kind)
     }
 
-    /// The engine has read all there is and waits for more.
+    /// Whether the engine has read all loaded data and is waiting for more.
     pub fn is_starving(&self) -> bool {
         matches!(self.kind(), Some(Kind::Download(download)) if download.is_waited_for())
     }
@@ -50,7 +50,7 @@ impl Core {
         )
     }
 
-    /// What is known of the current track and the next one, in LUFS.
+    /// The known loudness of the current and the next track, in LUFS.
     pub fn loudness(&self) -> Vec<f32> {
         let sounds = self.sound().into_iter();
         let sounds = sounds.chain(self.next.as_ref().and_then(Load::sound));
@@ -58,13 +58,13 @@ impl Core {
         known.map(|loudness| loudness.integrated).collect()
     }
 
-    /// A failure is shown and the next track about to start.
+    /// Whether a failure is shown and the next track is about to start.
     pub fn is_skipping(&self) -> bool {
         self.jobs.contains_key(&Errand::Skip)
     }
 
-    /// Makes the engine take in at once what the output did, and its decoders how
-    /// much was played.
+    /// Makes the engine process the state of the output immediately, and tells
+    /// its decoders how much has been played.
     pub fn nudge_engine(&self) {
         self.engine.set_speed(self.speed());
     }

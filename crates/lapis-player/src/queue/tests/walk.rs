@@ -1,6 +1,6 @@
-//! Thousands of random operations on one queue, against what little a naive
-//! description of it says: which tracks are in the list and in line, that
-//! nothing gets lost, and that what it shows is what plays.
+//! Runs thousands of random operations on a queue and compares it with a simple
+//! model: which tracks are in the list and in the line, that no track gets lost,
+//! and that the upcoming tracks are the ones that are played.
 
 use super::*;
 
@@ -10,12 +10,12 @@ struct Walk {
     queue: Queue,
     rng: Rng,
     now: i64,
-    /// What has to be in the list, whatever its order.
+    /// The expected tracks in the list, in any order.
     list: Tracks,
-    /// The same for the list behind the heartbeat mode, with the tracks the user
+    /// The same for the list saved by heartbeat mode, and the tracks the user has
     /// added since.
     before: Option<(Tracks, Tracks)>,
-    /// The last question for songs of that mode, also when it is out of date.
+    /// The seed of the last heartbeat request, even if it is out of date.
     seed: Option<Seed>,
 }
 
@@ -27,8 +27,8 @@ fn shown(queue: &Queue, section: Section) -> Vec<Track> {
 }
 
 impl Walk {
-    /// Few different songs, so that they meet again all the time. Every episode
-    /// is of the podcast with its own number.
+    /// Uses only a few different songs so that they often repeat. Every episode
+    /// belongs to the podcast with the same ID.
     fn some(&mut self, most: usize) -> Vec<Candidate> {
         let count = self.rng.usize(..=most);
         let mut one = || match self.rng.u8(..12) {
@@ -51,7 +51,7 @@ impl Walk {
         picks(ids).unwrap()
     }
 
-    /// What of these the queue has to take, each once.
+    /// The candidates the queue must accept, without duplicates.
     fn usable(&self, candidates: &[Candidate], without: Option<Track>) -> Vec<Track> {
         let mut seen: Tracks = without.into_iter().collect();
         let good = candidates.iter().filter(|candidate| {
@@ -67,7 +67,7 @@ impl Walk {
         sections[self.rng.usize(..2)]
     }
 
-    /// One that the section shows, or now and then any other.
+    /// Usually a track shown in the section, occasionally any other.
     fn any(&mut self, section: Section) -> Track {
         let shown = shown(&self.queue, section);
         if shown.is_empty() || self.rng.u8(..5) == 0 {
@@ -192,10 +192,10 @@ impl Walk {
                 self.queue.set_mode(mode);
                 assert_eq!(self.queue.mode(), mode);
                 if old.mode() == mode {
-                    assert_eq!(self.queue, old, "it is no reason to shuffle again");
+                    assert_eq!(self.queue, old, "must not reshuffle");
                 }
-                // The old list is back, with the current track and what the user
-                // put in and did not get to hear.
+                // The old list is restored, with the current track and the tracks
+                // the user added that have not been played.
                 if let Some((before, added)) = self.before.take() {
                     let ahead: Tracks = old.lineup.ahead().iter().copied().collect();
                     self.list = &before | &(&added & &ahead);
@@ -236,7 +236,7 @@ impl Walk {
                 let _ = self
                     .queue
                     .dislike(self.now, |track| id(track).is_multiple_of(5));
-                // Any of the two may have gone on with the line.
+                // Either call may have advanced to a track from the line.
                 line = shown(&self.queue, Section::Line);
             }
             97 => {
@@ -378,9 +378,9 @@ impl Walk {
         assert_eq!(
             list.len(),
             queue.lineup.list.len(),
-            "a track is there twice"
+            "duplicate track in the list"
         );
-        assert_eq!(list, self.list, "a track was lost or came from nowhere");
+        assert_eq!(list, self.list, "a track was lost or unexpectedly added");
         assert_eq!(queue.heart.is_some(), self.before.is_some());
 
         let upcoming = shown(queue, Section::List);
@@ -414,7 +414,7 @@ impl Walk {
             assert!(self.list.contains(&track));
         }
 
-        // All of what is shown plays, in that order.
+        // The tracks are played exactly in the order shown.
         let mut ahead = queue.clone();
         let line = shown(queue, Section::Line);
         for (track, seconds) in line.into_iter().chain(upcoming).zip(1..) {

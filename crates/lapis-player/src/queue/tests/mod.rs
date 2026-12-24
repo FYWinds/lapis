@@ -38,7 +38,7 @@ fn playlist(id: u64) -> Source {
     }
 }
 
-/// A queue in some mode that plays `list` from the song at `start`.
+/// A queue in the given mode that plays `list` from index `start`.
 fn playing(mode: PlayMode, list: impl IntoIterator<Item = u64>, start: usize) -> Queue {
     let mut queue = Queue::new(7);
     queue.set_mode(mode);
@@ -61,7 +61,7 @@ fn picks(ids: impl IntoIterator<Item = u64>) -> Option<Vec<Pick>> {
 }
 
 fn now(queue: &Queue) -> u64 {
-    id(queue.current().expect("something plays").track)
+    id(queue.current().expect("a current track").track)
 }
 
 fn upcoming(queue: &Queue) -> Vec<u64> {

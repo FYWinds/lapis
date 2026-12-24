@@ -1,5 +1,5 @@
-//! The folder that the service's own client downloads into: going on in it
-//! instead of beginning anew somewhere else.
+//! The download folder of the official client, which the user can keep using
+//! instead of starting over in a new one.
 
 use std::path::{Path, PathBuf};
 
@@ -11,14 +11,14 @@ use crate::services::services;
 use crate::text::files_transfers;
 use crate::{onboarding, settings};
 
-/// Whether downloads go there already.
+/// Whether downloads already go to this folder.
 pub fn is_used(folder: &Path, cx: &App) -> bool {
     let key = |path: &Path| path.to_string_lossy().replace('/', "\\").to_lowercase();
     key(&services(cx).engine.download_folder()) == key(folder)
 }
 
-/// Asks once, as soon as somebody can answer. Not if the user has chosen a
-/// folder already.
+/// Asks once, as soon as onboarding is over. Skipped if the user has already
+/// chosen a folder.
 pub fn ask_once(cx: &mut App) {
     onboarding::after(cx, |cx| {
         if !is_open_question(cx) {
@@ -48,17 +48,17 @@ pub fn was_asked(cx: &mut App) {
     settings::change(cx, |settings| settings.remembered.asked_for_folder = true);
 }
 
-/// Has the downloads go there. Says why if they cannot.
+/// Switches downloads to the folder, or returns why it cannot be used.
 pub fn use_it(folder: PathBuf, cx: &App) -> Task<Result<(), SharedString>> {
     download_folder::try_folder(folder, cx)
 }
 
-/// The same where there is no other place to say it.
+/// Like [`use_it`], but shows the error in a toast.
 pub fn start_using(folder: PathBuf, cx: &App) {
     say_why_not(use_it(folder, cx), cx);
 }
 
-/// What a switch does: there, or to where downloads usually go.
+/// Handles a switch: uses this folder, or goes back to the default one.
 pub fn set_used(folder: PathBuf, used: bool, cx: &App) {
     let folder = match used {
         true => folder,

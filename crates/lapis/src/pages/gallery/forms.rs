@@ -1,5 +1,5 @@
-//! Gallery cards for the checkbox, the select, text fields, tabs and the avatar,
-//! and for what needs an account.
+//! Gallery cards for checkboxes, selects, text fields, tabs and avatars, and for
+//! controls that require an account.
 
 use std::{sync::Arc, time::Duration};
 
@@ -17,7 +17,7 @@ use super::{card, row};
 const SECTIONS: [&str; 5] = ["歌曲", "专辑", "歌手", "歌单", "播客"];
 const LIBRARY: [&str; 4] = ["全部", "最近播放", "本地与下载", "云盘"];
 const TRACKS: [&str; 3] = ["雾港来信", "夜航的鲸", "Paper Lanterns"];
-/// Label and detail of each audio quality; the last one is not available.
+/// Label and detail of each audio quality. The last one is unavailable.
 const QUALITIES: [(&str, &str); 5] = [
     ("标准", "128 kbps"),
     ("较高", "192 kbps"),
@@ -36,13 +36,13 @@ pub struct FormsDemo {
     library: usize,
     portrait: Option<Arc<RenderImage>>,
     name: Entity<InputState>,
-    /// That of the playlist in the dialog.
+    /// The name field in the dialog for a new playlist.
     new_name: Entity<InputState>,
     address: Entity<InputState>,
     about: Entity<TextareaState>,
     creating: bool,
     private: bool,
-    /// Somebody wanted a playlist without a name.
+    /// Whether the user tried to create a playlist without a name.
     nameless: bool,
     likes: TipAnchor,
 }
@@ -71,7 +71,7 @@ impl FormsDemo {
         }
     }
 
-    /// A handler that changes the demo and redraws it.
+    /// Returns a handler that changes the demo and redraws it.
     fn set<T: 'static>(
         cx: &mut Context<Self>,
         change: impl Fn(&mut Self, T) + 'static,
@@ -86,7 +86,7 @@ impl FormsDemo {
     }
 }
 
-/// What can be typed into, and a dialog that begins in a field.
+/// Text fields, and a dialog that focuses a field when it opens.
 impl FormsDemo {
     fn fields(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let wrong = !self.address.read(cx).value().is_empty()
@@ -206,7 +206,7 @@ impl FormsDemo {
     }
 }
 
-/// An invented portrait: a soft diagonal gradient, made once.
+/// A made-up portrait: a soft diagonal gradient, generated once.
 fn portrait() -> Option<Arc<RenderImage>> {
     const SIZE: u32 = 96;
     let mut bgra = Vec::with_capacity((SIZE * SIZE * 4) as usize);
@@ -231,7 +231,7 @@ fn note(text: impl Into<SharedString>, cx: &gpui::App) -> Div {
         .child(text.into())
 }
 
-/// A captioned column, for a control shown in one of its states.
+/// A column with a caption above a control, to show one of its states.
 fn labelled(caption: &'static str, control: impl IntoElement, cx: &gpui::App) -> Div {
     div()
         .flex()

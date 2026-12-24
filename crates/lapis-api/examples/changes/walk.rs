@@ -1,4 +1,4 @@
-//! What the groups have in common: asking, comparing, and undoing.
+//! Code shared by the groups: requests, comparisons, and undoing changes.
 
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::{
     upload::Drive,
 };
 
-/// Between two requests.
+/// The pause between two requests.
 pub const PAUSE: Duration = Duration::from_secs(5);
 
 pub const TITLE: &str = "lapis test";
@@ -31,22 +31,22 @@ pub struct Step {
     pub run: fn(&mut Walk) -> Outcome<()>,
 }
 
-/// How to take something back. Written down before the change is asked for: when
-/// the answer gets lost it may have been made all the same.
+/// How to undo a change. Recorded before the change is requested, because it
+/// may have been made even if the answer is lost.
 #[derive(Clone, Copy)]
 pub enum Undo {
     Unlike(SongId),
-    /// A test playlist may exist, but nobody knows its number yet.
+    /// A test playlist may exist, but its ID is not known yet.
     FindPlaylist,
     DeletePlaylist(PlaylistId),
     Uncollect(Thing),
-    /// Whatever the user has written about the test playlist.
+    /// All comments the user has written on the test playlist.
     DeleteComments(PlaylistId),
-    /// The test file may have come into the drive.
+    /// The test file may be in the drive.
     DeleteUpload,
 }
 
-/// How things were in the beginning.
+/// The state before the test.
 #[derive(Default)]
 pub struct Before {
     pub lists: Vec<PlaylistSummary>,
@@ -60,25 +60,25 @@ pub struct Walk {
     pub api: Api,
     pub me: UserId,
     pub before: Before,
-    /// What still has to be taken back, the latest last.
+    /// Changes that still have to be undone, the latest last.
     pub undos: Vec<Undo>,
-    /// The test playlist while there is one.
+    /// The test playlist, while it exists.
     pub list: Option<PlaylistId>,
-    /// From a chart, none of them liked: A, B, C, and the one to like.
+    /// Songs from a chart that are not liked: A, B, C, and the one to like.
     pub songs: [SongId; 4],
-    /// Not collected yet, one of each kind.
+    /// Items that are not in the library yet, one of each kind.
     pub things: Vec<Thing>,
-    /// The file that is uploaded; gone with this.
+    /// The uploaded file. It is deleted when this is dropped.
     pub sound: Option<crate::upload::Sound>,
 }
 
-/// Not what was expected: reason enough to stop.
+/// Fails if `is_so` is false, which stops the test.
 pub fn expect(is_so: bool, what: &str) -> Outcome<()> {
     if is_so {
         println!("    ok: {what}");
         Ok(())
     } else {
-        Err(format!("NOT SO: {what}").into())
+        Err(format!("FAILED: {what}").into())
     }
 }
 
@@ -96,15 +96,15 @@ impl Walk {
         }
     }
 
-    /// Waits for an answer, and looks for alarms that an answer can come with
-    /// all the same.
+    /// Waits for an answer. Also fails if there was an alarm, which is possible
+    /// even if the request succeeded.
     pub fn get<T>(&self, answer: Answer<T>) -> Outcome<T> {
         let value = ask(answer)?;
         self.no_alarm()?;
         Ok(value)
     }
 
-    /// Everything there is in a list that comes in pages.
+    /// Returns all items of a paginated list.
     pub fn all<T>(&self, page: impl Fn(Option<Cursor>) -> Answer<Page<T>>) -> Outcome<Vec<T>> {
         let mut items = Vec::new();
         let mut from = None;
@@ -136,7 +136,7 @@ impl Walk {
         println!("    {} playlists", lists.len());
         if lists.iter().any(is_ours) {
             return Err(format!(
-                "there is a playlist called \"{TITLE}\" already; delete it by hand first"
+                "there is already a playlist called \"{TITLE}\"; delete it manually first"
             )
             .into());
         }
@@ -150,7 +150,7 @@ impl Walk {
         Ok(())
     }
 
-    /// The first chart that is `wanted`.
+    /// Returns the first chart that is `wanted`.
     pub fn chart(&self, wanted: impl Fn(PlaylistId) -> bool) -> Outcome<Playlist> {
         let charts = self.get(self.api.charts())?;
         let charts = charts.iter().flat_map(|group| &group.charts);
@@ -158,24 +158,24 @@ impl Walk {
         self.get(self.api.playlist(chart.ok_or("there is no chart to use")?))
     }
 
-    /// All playlists but the one from here. `liked` is how many songs more
-    /// there are among the liked ones. What others do to their playlists is no
-    /// business of this.
+    /// Checks all playlists except the test playlist. `liked` is how many songs
+    /// have been added to the liked ones. Changes to the playlists of other
+    /// users are ignored.
     pub fn others_are_the_same(&self, liked: u32) -> Outcome<()> {
         let now = self.get(self.api.my_playlists())?;
         let ours = now.iter().filter(|list| Some(list.id) == self.list).count();
         expect(
             ours == usize::from(self.list.is_some()),
             match self.list {
-                Some(_) => "it is among the playlists",
-                None => "it is not among the playlists",
+                Some(_) => "it is in the list of playlists",
+                None => "it is not in the list of playlists",
             },
         )?;
         let others = now.iter().filter(|list| Some(list.id) != self.list);
         let now: Vec<_> = others.map(|list| place(list, 0)).collect();
         let before = self.before.lists.iter();
         let before: Vec<_> = before.map(|list| place(list, liked)).collect();
-        expect(now == before, "all others are as they should be")
+        expect(now == before, "all other playlists are as expected")
     }
 
     pub fn no_new_devices(&self) -> Outcome<()> {
@@ -183,37 +183,37 @@ impl Walk {
         expect(now <= self.before.devices, "there are no new devices")
     }
 
-    /// Takes back what was done, as far as the service lets it.
+    /// Undoes the changes as far as the service allows.
     pub fn undo(&mut self) {
         if self.undos.is_empty() {
             println!("\nThere is nothing to undo.");
             return;
         }
-        println!("\nUndoing what was done.");
-        // Once more, although there may have been an alarm.
+        println!("\nUndoing the changes.");
+        // Needed again, because an alarm may have stopped all requests.
         self.api.careful(PAUSE);
         while let Some(undo) = self.undos.pop() {
             let (what, by_hand) = match undo {
                 Undo::Unlike(_) => (
                     "CHANGE /api/song/like              like=false",
-                    "The newest liked song may have to be taken out by hand.",
+                    "The latest liked song may have to be unliked manually.",
                 ),
                 Undo::FindPlaylist => (
-                    "read   /api/user/playlist, and delete the test playlist if it is there",
-                    "There may be a playlist \"lapis test\" to be deleted by hand.",
+                    "read   /api/user/playlist, and delete the test playlist if it exists",
+                    "The playlist \"lapis test\" may exist and have to be deleted manually.",
                 ),
                 Undo::DeletePlaylist(_) => (
                     "CHANGE /api/playlist/delete",
-                    "The playlist \"lapis test\" may have to be deleted by hand.",
+                    "The playlist \"lapis test\" may have to be deleted manually.",
                 ),
                 Undo::Uncollect(thing) => (thing.cancel(), thing.by_hand()),
                 Undo::DeleteComments(_) => (
-                    "read   the comments, and delete those that are there",
-                    "The comments on \"lapis test\" may have to be deleted by hand.",
+                    "read   the comments, and delete them",
+                    "The comments on \"lapis test\" may have to be deleted manually.",
                 ),
                 Undo::DeleteUpload => (
-                    "read   /api/v1/cloud/get, and delete the test file if it is there",
-                    "There may be a file \"lapis test.wav\" in the cloud drive to be deleted by hand.",
+                    "read   /api/v1/cloud/get, and delete the test file if it exists",
+                    "The file \"lapis test.wav\" may be in the cloud drive and have to be deleted manually.",
                 ),
             };
             println!("{what}");
@@ -258,8 +258,8 @@ fn is_ours(list: &PlaylistSummary) -> bool {
     list.kind == PlaylistKind::Own && [TITLE, OTHER_TITLE].contains(&&*list.title)
 }
 
-/// What must not change about a playlist, with `liked` songs more in that of the
-/// liked ones.
+/// The properties of a playlist that must not change. `liked` is added to the
+/// number of liked songs.
 fn place(list: &PlaylistSummary, liked: u32) -> (PlaylistId, PlaylistKind, Option<u32>) {
     let count = match list.kind {
         PlaylistKind::Liked => list.song_count.map(|count| count + liked),

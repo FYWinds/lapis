@@ -17,7 +17,7 @@ fn ended(why: PlayEnd, listened: Duration) -> PlayEvent {
 }
 
 impl Rig {
-    /// Waits for this many reports in total, and gives the last ones.
+    /// Waits for this many reports in total and returns the last ones.
     #[track_caller]
     fn reports<const N: usize>(&self, count: usize) -> [PlayReport; N] {
         self.backend
@@ -39,7 +39,7 @@ impl Rig {
 #[test]
 fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     let rig = Rig::with_songs(1..=9);
-    // That this fails is nothing to the music.
+    // Failing reports do not affect playback.
     rig.backend
         .change(|shop| shop.refuse_reports = Some(ErrorKind::Storage));
     rig.backend.change(|shop| shop.duration = Some(2 * SECOND));
@@ -63,7 +63,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     };
     assert_eq!(first, expected);
 
-    // Silence is not listening.
+    // Paused time does not count as listening time.
     rig.player.pause();
     rig.pass(10 * SECOND);
     rig.player.resume();
@@ -84,7 +84,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     };
     assert_eq!(end, expected);
 
-    // To its end, and into the next one.
+    // Song 2 plays to its end, and song 3 starts.
     rig.until_next_is(3);
     rig.pass(2 * SECOND);
     rig.desk.allow(2 * SECOND);
@@ -95,7 +95,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     );
     assert_eq!((start.track, start.event), (track(3), PlayEvent::Started));
 
-    // Another song of the same list, and then another list.
+    // Play another song of the same list, then another list.
     rig.play(4..=5);
     rig.until_playing();
     let [end, _] = rig.reports(7);
@@ -113,7 +113,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     let [added] = rig.reports(11);
     assert_eq!((added.origin, added.whole_list), (source().origin, false));
 
-    // Leaving is not going to another song.
+    // Switching accounts is not reported as skipping.
     rig.switch_to(None);
     rig.play([9]);
     rig.until_playing();
@@ -133,12 +133,12 @@ fn a_playlist_counts_once_each_time_it_is_started() {
     rig.until_failed(ErrorKind::NotFound);
     play(None, source());
     rig.until_failed(ErrorKind::NotFound);
-    assert_eq!(counted(), [0; 0], "nothing was heard");
+    assert_eq!(counted(), [0; 0], "nothing was audible");
     rig.player.next();
     rig.until_playing();
     rig.backend.0.until("the count", |shop| shop.counted == [1]);
 
-    // Going to other songs of it is not starting it.
+    // Switching to other songs of the playlist does not count again.
     rig.player.next();
     rig.until_playing();
     play(Some(3), source());
@@ -146,21 +146,21 @@ fn a_playlist_counts_once_each_time_it_is_started() {
     rig.reports::<1>(5);
     assert_eq!(counted(), [1]);
 
-    // Coming from elsewhere is, also with one of its songs, and so is playing
-    // all of it anew.
+    // Returning from another list counts, even with a selected song. So does
+    // starting the whole playlist again.
     play(Some(1), album());
     rig.until_playing();
     play(Some(2), source());
     rig.until_playing();
     rig.backend
         .0
-        .until("the second", |shop| shop.counted == [1, 1]);
+        .until("the second count", |shop| shop.counted == [1, 1]);
     play(None, source());
     rig.player.next();
     rig.until_playing();
     rig.backend
         .0
-        .until("the third", |shop| shop.counted == [1, 1, 1]);
+        .until("the third count", |shop| shop.counted == [1, 1, 1]);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn the_last_reports_are_handed_over_before_leaving() {
         rig.until_playing();
         rig.player.next();
         rig.until_playing();
-        // The first one is on its way, two more wait behind it.
+        // The first report is being sent, and two more are waiting.
         rig.reports::<1>(1);
         let Rig {
             player,
@@ -187,7 +187,7 @@ fn the_last_reports_are_handed_over_before_leaving() {
             leaving.join().unwrap();
             assert_eq!(backend.0.get().reports.len(), 3);
         } else {
-            // Nobody waits forever.
+            // Shutdown does not wait forever.
             clock.pass(SECOND);
             leaving.join().unwrap();
             assert_eq!(backend.0.get().reports.len(), 1);
@@ -207,10 +207,10 @@ fn another_quality_is_a_start_even_if_it_is_the_same_file() {
         (PlayEvent::Started, Quality::ExHigh)
     );
 
-    // Not before there is sound.
+    // Nothing is reported before playback is audible.
     rig.player.pause();
     rig.player.set_quality(Quality::HiRes);
-    rig.until("the answer", |core| !core.is_switching());
+    rig.until("the response", |core| !core.is_switching());
     rig.reports::<1>(2);
     rig.player.resume();
     let [start] = rig.reports(3);
@@ -227,7 +227,7 @@ fn the_last_song_ends_only_once_it_is_over() {
     rig.player.set_mode(PlayMode::Sequence);
     rig.play([1]);
     rig.listen(SECOND);
-    // There is no next one, so it goes on.
+    // There is no next song, so the current one keeps playing.
     rig.player.next();
     rig.listen(SECOND);
     rig.reports::<1>(1);
@@ -266,14 +266,14 @@ fn only_what_was_heard_is_reported_as_failed() {
 
 #[test]
 fn the_same_recording_is_asked_for_in_place_of_a_song_that_is_not_given() {
-    // There is no sound for 1.
+    // Song 1 has no audio.
     let rig = Rig::with_songs(5..=5);
     let mut song = details(1, 0);
     song.access.stand_in = Some(SongId(5));
     rig.player.learn([&song]);
     rig.play(1..=1);
     rig.until_playing();
-    assert_eq!(rig.song(), 1, "it is still the song that was chosen");
+    assert_eq!(rig.song(), 1, "the queue still contains the original song");
     let [report] = rig.reports(1);
     assert_eq!(report.track, track(5));
 }
@@ -297,7 +297,7 @@ fn what_one_account_played_is_not_reported_for_the_next() {
         rig.until_playing();
         rig.player.next();
         rig.until_playing();
-        // The first one is on its way, two more wait behind it.
+        // The first report is being sent, and two more are waiting.
         rig.reports::<1>(1);
         change(&rig, other);
         rig.backend.change(|shop| shop.hold_reports = false);

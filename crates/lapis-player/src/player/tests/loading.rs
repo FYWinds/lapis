@@ -15,21 +15,21 @@ fn seeking_loads_from_there_and_nothing_twice() {
     rig.hear(0.5);
     rig.backend
         .0
-        .until("the transfer stops", |shop| shop.given(1) == there);
+        .until("the transfer to stop", |shop| shop.given(1) == there);
     let buffered = rig.player.position().buffered;
     assert!(buffered.end.abs_diff(Duration::from_secs(3)) < Duration::from_millis(10));
 
-    // Within what is there, no question is needed.
+    // Seeking within the buffered part needs no request.
     rig.player.seek(Duration::from_secs(1));
     rig.hear(0.5);
     assert_eq!(rig.backend.0.get().audio(1).len(), 1);
 
-    // From further on there is another transfer. Once that is at the end, the
-    // part that was left out follows.
+    // Seeking further ahead starts another transfer. When it reaches the end, the
+    // skipped part is loaded.
     let far = Duration::from_secs(15);
     rig.player.seek(far);
-    // A bit of what is there may still be heard.
-    rig.until("it plays from there", |core| {
+    // Some audio from before the seek may still be played.
+    rig.until("playback at the new position", |core| {
         if rig.desk.is_done() {
             rig.desk.allow(Duration::from_millis(10));
         }
@@ -40,7 +40,7 @@ fn seeking_loads_from_there_and_nothing_twice() {
     let moved = rig.player.position().at - from;
     assert!(moved.abs_diff(Duration::from_millis(400)) < Duration::from_millis(50));
     rig.backend.change(|shop| shop.stop_at.clear());
-    rig.until("all of the file", |core| core.is_complete());
+    rig.until("the complete file", |core| core.is_complete());
     let shop = rig.backend.0.get();
     let end = 20 * SECOND + 44;
     let from = shop.audio(1)[1].start;
@@ -57,7 +57,7 @@ fn a_transfer_that_breaks_again_and_again_is_given_up() {
         .change(|shop| shop.break_at.insert(1, breaks.into()));
     rig.play([1, 2]);
     for _ in 0..3 {
-        rig.until("something is needed", Core::is_starving);
+        rig.until("the engine to run out of data", Core::is_starving);
         rig.clock.sleep_over(RETRY);
     }
     rig.desk.allow(Duration::from_secs(10));
@@ -76,14 +76,14 @@ fn a_new_address_for_another_file_is_of_no_use() {
     rig.play([1, 2]);
     rig.backend
         .0
-        .until("it breaks", |shop| shop.given(1) == half);
+        .until("the transfer to fail", |shop| shop.given(1) == half);
     rig.backend.change(|shop| {
         shop.expired = 1;
         shop.replaced.insert(1);
     });
-    rig.until("something is needed", Core::is_starving);
+    rig.until("the engine to run out of data", Core::is_starving);
     rig.clock.sleep_over(RETRY);
-    // What was there before is heard.
+    // The part loaded before is played.
     rig.desk.allow(Duration::from_secs(10));
     rig.until_failed(ErrorKind::Expired);
     assert_eq!(songs(&rig.desk.heard()), [1]);
@@ -103,8 +103,8 @@ fn there_can_be_three_new_addresses_in_three_minutes() {
         for (number, part) in parts.into_iter().enumerate() {
             rig.backend
                 .0
-                .until("it breaks", |shop| shop.given(1) == part);
-            rig.until("something is needed", Core::is_starving);
+                .until("the transfer to fail", |shop| shop.given(1) == part);
+            rig.until("the engine to run out of data", Core::is_starving);
             rig.backend.change(|shop| shop.expired = number as u64 + 1);
             rig.clock.until_asleep(RETRY);
             let long = wait && number == 3;
@@ -146,10 +146,10 @@ fn the_next_song_does_not_take_the_network_from_the_current_one() {
     rig.backend.change(stop_at(40));
     rig.backend
         .0
-        .until("more of it", |shop| shop.given(1) == 40 * second);
+        .until("more data", |shop| shop.given(1) == 40 * second);
     look();
     rig.until_next_is(2);
-    // Only the beginning for now.
+    // Only the beginning is preloaded for now.
     let shop = rig.backend.0.get();
     assert!(shop.audio(2).iter().all(|range| range.end < 30 * second));
 }

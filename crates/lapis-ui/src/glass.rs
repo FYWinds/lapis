@@ -1,8 +1,8 @@
-//! The one material of everything that floats: the sidebar, the player bar,
+//! The glass material of all floating elements: the sidebar, the player bar,
 //! the capsules of the top bar, menus, tooltips, messages and dialogs. Blocks
 //! inside a page are not glass; they use [`Theme::ink`].
 //!
-//! Every number of the material is in [`GlassTheme::new`].
+//! All parameters of the material are defined in [`GlassTheme::new`].
 
 use gpui::{
     App, Backdrop, BackdropShadow, Bleed, Corners, DispatchPhase, Effect, Entity, Hsla,
@@ -16,81 +16,82 @@ use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::metrics::TOP_BAR;
 use crate::{ActiveTheme, Appearance, Theme, motion};
 
-/// How a piece of glass treats what is behind it.
+/// How a piece of glass changes the backdrop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassBody {
     /// Standard deviation of the blur.
     pub blur: Pixels,
-    /// The same at the edge.
+    /// Standard deviation of the blur at the edge.
     pub edge_blur: Pixels,
     pub saturation: f32,
-    /// What black and white behind it become. The narrower the range, the
-    /// better text reads on it; it follows the theme, never the backdrop.
+    /// The colors that black and white in the backdrop are mapped to. A
+    /// narrower range makes text easier to read. They depend only on the theme,
+    /// never on the backdrop.
     pub black: f32,
     pub white: f32,
-    /// How much light it takes from what is light behind it, so that dark glass
+    /// How much bright areas of the backdrop are dimmed, so that dark glass
     /// stays dark over a white cover. From 0 to 0.5.
     pub compression: f32,
-    /// Width of the bevel, and how far it shifts what is behind the edge. Much
-    /// more than a quarter of the width draws letters out.
+    /// Width of the bevel, and how far it displaces the backdrop at the edge.
+    /// Much more than a quarter of the width visibly stretches text.
     pub bevel: Pixels,
     pub bend: Pixels,
-    /// Width of the strip along the edge that mirrors what is further inside,
-    /// and from how far inside.
+    /// Width of the strip along the edge that mirrors the backdrop, and how far
+    /// inside the mirrored area is.
     pub mirror: Pixels,
     pub mirrored: Pixels,
 }
 
-/// The light on the edge of a piece of glass, from above and from below.
+/// The light on the edge of the glass, from above and from below.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassLight {
     pub above: f32,
     pub below: f32,
-    /// How bright the line at the edge is, and what is left of it in the glow
-    /// behind it.
+    /// Brightness of the line at the edge, and how much of it is left in the
+    /// glow behind it.
     pub line: f32,
     pub glow: f32,
 }
 
-/// How the light of the progress shines into the glass of the player bar.
+/// The progress light in the glass of the player bar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassTrail {
-    /// How white the line is, and what it turns into at its head.
+    /// Whiteness of the line, and of its leading end.
     pub white: f32,
     pub tip: f32,
-    /// The part that has not been played.
+    /// Color of the part that has not been played.
     pub groove: Hsla,
-    /// How bright the glow is right next to it on both sides of the edge.
+    /// Brightness of the narrow glow on both sides of the edge.
     pub halo: f32,
-    /// How bright the wide glow in the glass is, what it adds to what is dark
-    /// up to which brightness, and how much it colours what is light.
+    /// Brightness of the wide glow in the glass, how much it adds to dark areas
+    /// and up to which brightness, and how strongly it tints light areas.
     pub glow: f32,
     pub lift: f32,
     pub ceiling: f32,
     pub shade: f32,
 }
 
-/// What glass is made of in one appearance.
+/// The parameters of all glass in one appearance.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassTheme {
     /// Capsules, menus, tooltips, messages.
     pub small: GlassBody,
-    /// The sidebar and the player bar. Covers and letters passing under them
-    /// stay recognisable.
+    /// The sidebar and the player bar. Covers and text that pass under them
+    /// stay recognizable.
     pub large: GlassBody,
-    /// Darkens glass in light surroundings, and lightens it in dark ones.
+    /// Darkens glass in light surroundings and lightens it in dark ones.
     pub darken: f32,
     pub lighten: f32,
-    /// Mixed into every piece that has no backing of its own.
+    /// Tint of glass without a backing.
     pub fill: Hsla,
-    /// What glass looks like over the empty window, for [`Glass::backing`].
+    /// The color of glass over an empty window, for [`Glass::backing`].
     pub ground: Hsla,
     pub light: GlassLight,
     pub trail: GlassTrail,
-    /// The dark line around it, where the edge faces the light and elsewhere.
+    /// Opacity of the dark outline where the edge faces the light, and elsewhere.
     pub outline_lit: f32,
     pub outline: f32,
-    /// Light from next to it that falls on its edge.
+    /// Strength of the light that adjacent content casts on the edge.
     pub spill: f32,
     pub shadow: f32,
 }
@@ -194,7 +195,7 @@ impl GlassTheme {
 }
 
 impl GlassTheme {
-    /// On the way from one to the other.
+    /// Interpolates between two themes.
     pub(crate) fn mix(from: &Self, to: &Self, amount: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * amount;
         let body = |from: &GlassBody, to: &GlassBody| GlassBody {
@@ -235,13 +236,13 @@ impl GlassTheme {
     }
 }
 
-/// A piece of glass: which body, how round, and how much of its own colour it
-/// carries.
+/// A piece of glass: its body, corner radius, and how much of its own color it
+/// has.
 ///
 /// ```ignore
-/// // A bar that stays: the glass goes behind the content.
+/// // A static bar: the glass is drawn behind the content.
 /// div().relative().child(Glass::large(px(20.)).pane(cx)).child(content)
-/// // Something that grows and fades: the glass carries the content with it.
+/// // Something that grows and fades: the glass and its content are one layer.
 /// with_effect(content, Glass::small(px(12.)).effect(cx).scale(s).opacity(o))
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -252,14 +253,14 @@ pub struct Glass {
     tint: Option<Hsla>,
     /// Extra light on the edge, from 0 to 1.
     lift: f32,
-    /// How much darker its shadow is than that of other glass.
+    /// Opacity added to the shadow.
     shade: f32,
     touch: Option<Touch>,
     trail: Option<LightTrail>,
 }
 
 impl Glass {
-    /// For what is about as large as a menu, or smaller.
+    /// For elements about the size of a menu, or smaller.
     pub fn small(radius: Pixels) -> Self {
         Self {
             large: false,
@@ -277,13 +278,13 @@ impl Glass {
         self.radius
     }
 
-    /// For what lies on something with text, from 0 to 1.
+    /// Makes the shadow darker, for glass on top of text. From 0 to 1.
     pub fn shaded(mut self, amount: f32) -> Self {
         self.shade = amount;
         self
     }
 
-    /// A line of light along its upper edge.
+    /// Adds a line of light along the top edge.
     pub(crate) fn lit(mut self, trail: Option<LightTrail>) -> Self {
         self.trail = trail;
         self
@@ -297,16 +298,16 @@ impl Glass {
         }
     }
 
-    /// Lets this much less of what is behind it show, in the colour it has over
-    /// the empty window. For more text than a label: 0.35 for a message, 0.7 for
-    /// a dialog.
+    /// Makes less of the backdrop visible by mixing in the color glass has over
+    /// an empty window. For content with more text than a label: 0.35 for a
+    /// message, 0.7 for a dialog.
     pub fn backing(mut self, amount: f32) -> Self {
         self.backing = amount;
         self
     }
 
-    /// Lays this colour over it instead of the usual one, for what is on
-    /// something with colours of its own.
+    /// Replaces the default tint, for glass on top of content with its own
+    /// colors.
     pub fn tinted(mut self, tint: Hsla) -> Self {
         self.tint = Some(tint);
         self
@@ -348,7 +349,7 @@ impl Glass {
                 key: glass.light.above,
                 fill_angle: Radians(std::f32::consts::PI),
                 fill: glass.light.below,
-                // Upright edges catch a little of both.
+                // Vertical edges get a little of both lights.
                 spread: -0.1,
                 width: px(0.75),
                 glow_width: px(7.),
@@ -376,34 +377,34 @@ impl Glass {
             }),
             touch: self.touch,
             trail: self.trail,
-            // Keeps wide, flat blurs from banding.
+            // Prevents banding in wide, evenly colored areas.
             noise: 0.003,
             ..Backdrop::default()
         }
     }
 
-    /// The effect that draws this glass behind an element and composites both
-    /// as one. Text inside is antialiased in grey, so use it for what moves,
-    /// scales or fades, and [`Self::pane`] for what stays.
+    /// The effect that draws this glass behind an element and composites both as
+    /// one layer. Text inside gets grayscale antialiasing, so use this for
+    /// elements that move, scale or fade, and [`Self::pane`] for static ones.
     pub fn effect(self, theme: &Theme) -> Effect {
         Effect::new().backdrop(self.material(theme))
     }
 
-    /// The glass alone, filling its `relative` parent. Put it first.
+    /// Only the glass, filling its `relative` parent. Add it as the first child.
     pub fn pane(self, cx: &App) -> impl IntoElement + use<> {
         with_effect(div().absolute().inset_0(), self.effect(cx.theme()))
     }
 }
 
-/// Where a pressable piece of glass is in its reaction to the pointer.
+/// The pointer state of a glass button.
 struct Pressed {
     hovered: bool,
     down: bool,
     at: Point<Pixels>,
 }
 
-/// A capsule of glass that is a button: its edge brightens under the pointer,
-/// and a press spreads light from where it lands.
+/// A glass capsule that acts as a button. Its edge brightens on hover, and a
+/// press spreads light from the point that was pressed.
 #[derive(IntoElement)]
 pub struct GlassButton {
     id: gpui::ElementId,
@@ -426,7 +427,7 @@ impl GlassButton {
         }
     }
 
-    /// Draws it as hovered while what it opened is open.
+    /// Keeps the hovered look while the menu or panel it opened is open.
     pub fn held(mut self, held: bool) -> Self {
         self.held = held;
         self
@@ -494,7 +495,7 @@ impl RenderOnce for GlassButton {
         let theme = cx.theme();
         let tint = theme.hover.opacity(lift);
         let (hover, press, release) = (state.clone(), state.clone(), state.clone());
-        // A release anywhere ends the press, also over what the press opened.
+        // Releasing anywhere ends the press, even over the float it opened.
         let ends = canvas(
             |_, _, _| {},
             move |_, _, window, _| {
@@ -512,7 +513,7 @@ impl RenderOnce for GlassButton {
             },
         )
         .absolute();
-        // Behind whatever content it was given.
+        // Added last, so that the glass and the tint are behind it.
         let content = self.base;
         div()
             .id(self.id)
@@ -546,14 +547,15 @@ impl RenderOnce for GlassButton {
     }
 }
 
-/// Where a page slides under the capsules of the top bar: blurred more and
-/// more towards the window's edge and fading into the window's colour, so
-/// there is no line. Mount it between the page and the top bar.
+/// The area where a page scrolls under the capsules of the top bar. The page is
+/// blurred more towards the edge of the window and fades into the window's
+/// color, so there is no visible line. Place it between the page and the top
+/// bar.
 #[derive(IntoElement)]
 pub struct ScrollEdge {
-    /// Whether something has scrolled under it.
+    /// Whether content has scrolled under it.
     under: bool,
-    /// The head of a list has stopped right below the top bar.
+    /// Whether a list header is stuck right below the top bar.
     headed: bool,
 }
 
@@ -565,8 +567,8 @@ impl ScrollEdge {
         }
     }
 
-    /// Ends with the top bar, stronger until there, so that it does not blur
-    /// the head of a list that has stopped below it.
+    /// Limits the effect to the top bar and makes it stronger there, so that it
+    /// does not blur a list header stuck below the bar.
     pub fn headed(mut self, headed: bool) -> Self {
         self.headed = headed;
         self
@@ -587,7 +589,7 @@ impl RenderOnce for ScrollEdge {
         if shown <= 0. {
             return edge;
         }
-        // Two fixed blurs, the stronger one ending sooner.
+        // Two fixed blurs. Unless `headed` is set, the stronger one ends first.
         let blurred = |blur: f32, solid: f32, end: f32| {
             let mask = LinearMask::new(
                 point(px(0.), px(0.)),
@@ -612,15 +614,15 @@ impl RenderOnce for ScrollEdge {
                 linear_color_stop(window_color.opacity(to), 1.),
             )
         };
-        // Where the tint turns, as a share of the height, and how strong it is
-        // at the top and there.
+        // Where the gradient changes slope, as a fraction of the height, and its
+        // strength at the top and at that point.
         let (turn, top, middle) = if self.headed {
             (0.6, 0.72, 0.50)
         } else {
             (0.45, 0.55, 0.30)
         };
-        // The lower half begins where the upper one is drawn to: between them the
-        // page would show as a line.
+        // Rounded the same way as the height of the upper half, because a gap
+        // between the halves would show the page as a line.
         let turn = window.box_length(height * turn);
         let strong = if self.headed {
             blurred(10., 0.6, 1.)

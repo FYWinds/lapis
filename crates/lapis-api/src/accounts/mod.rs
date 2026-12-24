@@ -1,4 +1,4 @@
-//! Signing in and out, and where else the account is signed in.
+//! Signing in and out, and the devices on which the account is signed in.
 
 mod devices;
 mod login;
@@ -25,8 +25,8 @@ impl Accounts for Api {
         self.run(async |client: Arc<Client>| {
             let account = client.state().account().cloned();
             if account.is_some() {
-                // The app is about to use the session: get it going, without
-                // keeping the answer waiting.
+                // The app is about to use the session, so prepare it without
+                // delaying the answer.
                 tokio::spawn(async move {
                     client.start().await;
                 });
@@ -61,7 +61,7 @@ impl Accounts for Api {
     }
 
     fn session_ends(&self) -> SessionEnds {
-        // Not on the runtime: see `Ending::next`.
+        // Not run on the runtime; see `Ending::next`.
         Box::pin(stream::unfold(self.client.clone(), async |client| {
             let end = client.ending.next().await?;
             Some((end, client))
@@ -78,7 +78,7 @@ impl Accounts for Api {
     }
 }
 
-/// Asks who the cookies belong to.
+/// Returns the account that the cookies belong to.
 const ACCOUNT: &str = "/api/w/nuser/account/get";
 
 #[derive(Deserialize)]
@@ -94,15 +94,15 @@ struct AccountRecord {
 }
 
 impl AccountReply {
-    /// `None` when they belong to nobody.
+    /// Returns `None` if the cookies do not belong to an account.
     fn into_account(self) -> Option<Account> {
         let profile = self.profile?;
         let is_member =
             profile.is_member() || self.account.is_some_and(|account| account.vip_type != 0);
         Some(Account {
             user: profile.into_ref()?,
-            // A guess: which kind of member it is, this answer does not tell.
-            // See `membership`.
+            // A guess, because this answer does not contain the membership
+            // type. See `membership`.
             membership: if is_member {
                 Membership::Vip
             } else {
@@ -128,7 +128,7 @@ impl Client {
             match membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await
             {
                 Some(membership) => membership,
-                // Still a member: better the kind that was found out before.
+                // Still a member: prefer the type that was found earlier.
                 None if account.membership != Membership::None => {
                     account.membership.max(known.membership)
                 }
@@ -143,7 +143,7 @@ impl Client {
             is_news
         };
         if is_news {
-            // The answer is right all the same; `save` logs failures.
+            // The answer is correct even if this fails; `save` logs failures.
             let _ = self.save();
         }
         Ok(account)

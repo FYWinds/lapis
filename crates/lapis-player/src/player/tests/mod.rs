@@ -20,16 +20,16 @@ use crate::testing::{
     until, wav,
 };
 
-/// Bytes of a second of the songs that `Rig` sells.
+/// Bytes per second of the songs created by [`Rig::sell`].
 const SECOND: u64 = RATE as u64 * 8;
 
-/// A player with everything around it made up.
+/// A player in a fake environment.
 struct Rig {
     player: Player,
     desk: Arc<Desk>,
     backend: TestBackend,
     clock: Arc<TestClock>,
-    /// What the statistics were told.
+    /// What was passed to the `on_heard` callback.
     heard: Arc<Mutex<Vec<Heard>>>,
 }
 
@@ -53,7 +53,7 @@ impl Default for Setup {
             files: None,
             on_better: None,
             queue: Queue::new(1).into(),
-            // Songs are told apart by how loud they are.
+            // The tests identify songs by their level.
             settings: Settings {
                 normalize: false,
                 ..Settings::default()
@@ -115,7 +115,7 @@ impl Setup {
 }
 
 impl Rig {
-    /// With songs of two seconds each that can be bought.
+    /// Creates a rig with songs of two seconds each in the catalog.
     fn with_songs(songs: impl IntoIterator<Item = u64>) -> Self {
         let rig = Setup::default().start();
         rig.sell(songs, 2.0);
@@ -134,27 +134,27 @@ impl Rig {
         self.player.play(songs, Some(0), source()).unwrap();
     }
 
-    /// Puts another account in place, with nothing to play.
+    /// Switches to another account with an empty queue.
     fn switch_to(&self, listener: Option<Listener>) -> Paused {
         self.player.switch_account(listener, Queue::new(1).into())
     }
 
-    /// Makes time pass, and lets everything happen that was waiting for it.
+    /// Advances the clock and lets everything run that was waiting for it.
     fn pass(&self, time: Duration) {
         self.clock.pass(time);
         self.settle();
     }
 
-    /// Lets the player do all there is to do for it now. Its thread takes one
-    /// after the other, and what that leads to comes in the next round.
+    /// Lets the player finish all pending work. Its thread runs one task after
+    /// another, and follow-up tasks run in the next round.
     fn settle(&self) {
         for _ in 0..3 {
             block_on(self.player.executor.spawn(async {}));
         }
     }
 
-    /// Waits until something is true of the player. Everything it can be true
-    /// of comes with a change of the snapshot, or shortly after a call.
+    /// Waits until a condition is true for the player. Every such condition
+    /// changes together with the snapshot, or shortly after a call.
     #[track_caller]
     fn until(&self, what: &str, is: impl Fn(&Core) -> bool) {
         let core = || self.player.shared.core();
@@ -162,7 +162,7 @@ impl Rig {
             || is(&core()),
             || {
                 let state = core().snapshot().state;
-                format!("{what}. Now {state:?}, {:?}", self.calls())
+                format!("{what}. State: {state:?}, calls: {:?}", self.calls())
             },
         );
     }
@@ -175,20 +175,20 @@ impl Rig {
 
     #[track_caller]
     fn until_failed(&self, kind: ErrorKind) {
-        let what = format!("failed because of {kind:?}");
+        let what = format!("failure with {kind:?}");
         self.until(
             &what,
             |core| matches!(core.snapshot().state, PlayState::Failed(error) if error.kind == kind),
         );
     }
 
-    /// Lets a little be heard at a time until the current song is known to
-    /// play. At first that may still be the end of the one before.
+    /// Plays a little audio at a time until the current song is known to be
+    /// playing. At first, this may still be the end of the previous one.
     #[track_caller]
     fn until_playing(&self) {
         let looks = Cell::new(0);
-        self.until("the song plays", |core| {
-            // Word of what was heard takes a moment to come here.
+        self.until("the song to play", |core| {
+            // The state is updated slightly after the audio was played.
             looks.set(looks.get() + 1);
             if self.desk.is_done() && looks.get() % 5 == 1 {
                 self.desk.allow(Duration::from_millis(10));
@@ -197,11 +197,11 @@ impl Rig {
         });
     }
 
-    /// Waits until the engine knows what comes next and is ready for it.
+    /// Waits until the engine has opened this song as the next one.
     #[track_caller]
     fn until_next_is(&self, song: u64) {
         self.until_playing();
-        self.until(&format!("song {song} is next"), |core| {
+        self.until(&format!("song {song} to be next"), |core| {
             let next = core.next_in_engine().map(|(next, _)| number(next));
             next == Some(song) && core.is_next_open()
         });
@@ -237,10 +237,10 @@ fn now(snapshot: &Snapshot) -> u64 {
     number(snapshot.queue.current().unwrap().track)
 }
 
-/// The songs that were heard for some time, one after the other.
+/// The songs that were played for some time, in order.
 fn songs(heard: &[f32]) -> Vec<u64> {
     let mut songs = Vec::new();
-    // A fade comes past the levels of others, but does not stay there.
+    // A fade passes through the levels of other songs without staying there.
     for part in heard.chunk_by(|a, b| (a - b).abs() < 1e-6) {
         let song = (part[0] / level(1)).round() as u64;
         let lasts = part.len() >= 480 && part[0] != 0.0;

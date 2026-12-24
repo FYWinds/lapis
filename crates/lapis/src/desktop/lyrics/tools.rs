@@ -1,5 +1,5 @@
-//! The window beside the text: the strip of controls and the panels that open
-//! from it, or the way out of the lock.
+//! The window beside the text: the control strip and the panels that open from
+//! it, or the unlock button.
 
 use std::time::Duration;
 
@@ -31,10 +31,10 @@ use crate::text::{common, desktop_lyrics as text};
 
 const APPEAR: Duration = Duration::from_millis(150);
 const TIP_DELAY: Duration = Duration::from_millis(520);
-/// How long it stays said what a press did.
+/// How long the result of a click stays visible as a tooltip.
 const TIP_FLASH: Duration = Duration::from_millis(1300);
 const TIP: f32 = 28.;
-/// A press on one of the letters.
+/// Change of the font size per click on one of the letter buttons.
 const STEP: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,10 +51,10 @@ pub enum Key {
     Close,
 }
 
-/// How the controls are lined up: where each begins and how long it is.
+/// Layout of the controls: the start and length of each one along the strip.
 pub struct Strip {
     keys: Vec<(Key, f32, f32)>,
-    /// Lines between them.
+    /// Positions of the separators.
     rules: [f32; 2],
     pub length: f32,
 }
@@ -90,12 +90,12 @@ impl Strip {
         let second = add(if has_retry { &looks } else { &looks[1..] });
         let last = add(&[Key::Lock, Key::Close]);
         strip.rules = [first, second];
-        // After the last one there is only the edge.
+        // There is no separator after the last group, only the edge.
         strip.length = last - APART;
         strip
     }
 
-    /// Where a control is in the window, if it is there.
+    /// Bounds of a control in the window, if the strip has it.
     pub fn key(&self, key: Key, tools: &Tools, is_vertical: bool) -> Option<Bounds<Pixels>> {
         let (_, start, side) = self.keys.iter().find(|(own, ..)| *own == key)?;
         Some(self.at(*start, *side, *side, tools, is_vertical))
@@ -145,7 +145,7 @@ pub fn unlock_size(tells: bool) -> Size<Pixels> {
     size(px(if tells { 212. } else { 72. }), px(34.))
 }
 
-/// Why the second line is not what was chosen for it.
+/// Explains why the chosen second line is not shown.
 pub fn hint(desk: &DesktopLyrics, cx: &App) -> Option<&'static str> {
     let sheet = services(cx).lyrics.read(cx).sheet()?;
     match desk.look().second_line {
@@ -158,7 +158,7 @@ pub fn hint(desk: &DesktopLyrics, cx: &App) -> Option<&'static str> {
 struct Tip {
     key: Key,
     text: SharedString,
-    /// It says what a press did, for a moment and wherever the pointer goes.
+    /// Shows the result of a click for a moment, wherever the pointer goes.
     is_flash: bool,
 }
 
@@ -166,13 +166,12 @@ pub struct ToolsView {
     desk: Entity<DesktopLyrics>,
     tip: Option<Tip>,
     waiting: Task<()>,
-    /// What is drawn while it leaves.
+    /// The last panel, which is still drawn while it fades out.
     panel: Panel,
     tells: bool,
     _watching: [Subscription; 3],
 }
 
-/// What a control shows and says.
 struct Face {
     icon: Option<IconName>,
     size: f32,
@@ -205,7 +204,7 @@ impl ToolsView {
         }
     }
 
-    // What the controls say.
+    // Tooltips.
 
     fn say(&mut self, key: Key, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let theme = cx.theme();
@@ -241,7 +240,7 @@ impl ToolsView {
             return;
         }
         if !is_over {
-            // Another one may have taken over already.
+            // Another control may already have opened its tooltip.
             if self.tip.as_ref().is_none_or(|tip| tip.key == key) {
                 self.hush(cx);
             }
@@ -257,7 +256,7 @@ impl ToolsView {
         });
     }
 
-    /// Says for a moment what a press did.
+    /// Shows the result of a click for a moment.
     fn flash(&mut self, key: Key, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.say(key, text, window, cx);
         self.tip.iter_mut().for_each(|tip| tip.is_flash = true);
@@ -272,7 +271,7 @@ impl ToolsView {
         });
     }
 
-    // What they do.
+    // Actions.
 
     fn act(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
         self.hush(cx);
@@ -615,7 +614,7 @@ impl ToolsView {
     }
 }
 
-/// Exactly there in its parent.
+/// Places an element at `bounds` in its parent.
 fn put<E: Styled>(element: E, bounds: Bounds<Pixels>) -> E {
     element
         .absolute()
@@ -625,7 +624,7 @@ fn put<E: Styled>(element: E, bounds: Bounds<Pixels>) -> E {
         .h(bounds.size.height)
 }
 
-/// Small enough for the room that is left around things in this window.
+/// Must fit into `place::SHADOW`; anything beyond that is cut off.
 fn shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: black().opacity(0.24),
@@ -645,7 +644,7 @@ fn plate(bounds: Bounds<Pixels>, ground: &Ground) -> Div {
         .bg(ground.color)
 }
 
-/// A row of choices for one thing.
+/// A segmented control for one setting.
 fn chooser<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: &[(T, &'static str)],
@@ -659,8 +658,8 @@ fn chooser<T: Copy + PartialEq + 'static>(
         .on_change(move |at, _, cx| choose(values[at], cx))
 }
 
-/// The colour on a ground that is half dark and half light: it has to hold on
-/// both.
+/// Shows the color on a half dark, half light background, because it has to be
+/// readable on both.
 fn swatch(color: LyricColor, cover: Option<Palette>, cx: &App) -> impl IntoElement + use<> {
     const SIZE: Pixels = px(17.);
     let ink = Ink::new(color, cover.as_ref());
@@ -716,7 +715,7 @@ impl Render for ToolsView {
         let strip = amount("strip", shown == Shown::Controls, cx);
         let unlock = amount("unlock", matches!(shown, Shown::Unlock { .. }), cx);
         let open = amount("panel", panel.is_some(), cx);
-        // The tone alone, which no cover changes.
+        // Only light or dark matters here, which does not depend on the cover.
         let ground = Ground::under(&Ink::new(color, None));
         let faded = |amount: f32, part: AnyElement| {
             let layer = div().absolute().inset_0().child(part);

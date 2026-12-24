@@ -1,4 +1,4 @@
-//! The current track, and the one after it.
+//! Playback of the current track and preloading of the next one.
 
 use super::{
     load::{Found, Load, Stage, Turn, Wish},
@@ -12,30 +12,30 @@ use crate::{
 
 /// How long a failure is shown before the next track starts.
 const SHOW_FAILURE: Duration = Duration::from_secs(1);
-/// Loading the next track must not take the network from the current one, so
-/// this much of that has to be there first.
+/// The current track must have this much buffered before the next one is loaded,
+/// so that preloading does not slow it down.
 const COMFORT: Duration = Duration::from_secs(12);
-/// Nor is it worth it before somebody has listened for this part of a track.
+/// Preloading also waits until this fraction of the current track has played.
 const SETTLED: f64 = 0.05;
-/// How much of the next track is loaded while this much of the current one has
-/// played. Most of what is skipped is skipped early.
+/// How much of the next track to preload while less than the given fraction of
+/// the current one has played. Most skips happen early in a track.
 const AHEAD: [(f64, Duration); 3] = [
     (0.3, Duration::from_secs(10)),
     (0.5, Duration::from_secs(20)),
     (0.8, Duration::from_secs(60)),
 ];
-/// And after that.
+/// The amount to preload after that.
 const MOST_AHEAD: Duration = Duration::from_secs(600);
-/// The old quality goes over into the new one.
+/// The crossfade from the old quality to the new one.
 const SWITCH: Crossfade = Crossfade {
     duration: Duration::from_millis(200),
     curve: Curve::EqualPower,
 };
 
-/// What becomes of the current track.
-#[expect(clippy::large_enum_variant, reason = "there is one of it")]
+/// The state of the current track.
+#[expect(clippy::large_enum_variant, reason = "only one instance exists")]
 pub(super) enum Now {
-    /// Nobody asked for it yet.
+    /// Not requested yet.
     Idle,
     Track {
         load: Load,
@@ -44,19 +44,19 @@ pub(super) enum Now {
     },
     Failed {
         error: Error,
-        /// What there is of it, if the reason is one that may pass.
+        /// The loaded part of the track, kept if the error may be temporary.
         held: Option<Load>,
     },
-    /// The last song to roam is over, or was left, and no other is there yet.
-    /// With a failure, none is on its way either.
+    /// The last roaming song has ended or was skipped, and there is no other yet.
+    /// If `failed` is set, no request is pending either.
     OutOfSongs { failed: Option<Error> },
 }
 
-/// Who wants another track.
+/// What caused a track change.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
     User,
-    /// The one before is over, or does not play.
+    /// The previous track ended or cannot be played.
     Itself,
 }
 
@@ -81,7 +81,7 @@ impl Core {
         self.jobs.remove(&Errand::Skip);
     }
 
-    /// All that the engine may have.
+    /// All loads the engine may know about.
     fn loads(&mut self) -> impl Iterator<Item = &mut Load> {
         let (load, switch) = match &mut self.now {
             Now::Track { load, switch } => (Some(load), switch.as_mut()),
@@ -110,7 +110,7 @@ impl Core {
             Step::Restock => return self.ask_for_songs(),
             Step::RunDry => {
                 self.ask_for_songs();
-                // The song that was to be left goes on until there is another.
+                // The song the user wants to skip plays until there is another.
                 if by == By::Itself || !self.is_audible() {
                     self.wait_for_songs(by);
                 }
@@ -136,12 +136,12 @@ impl Core {
         !self.paused && self.engine_state == State::Playing
     }
 
-    /// Where a track starts when it is not told.
+    /// The default start position of a track.
     fn start_of(&self, track: Track) -> Duration {
         self.starts.get(&track).copied().unwrap_or_default()
     }
 
-    /// Plays a track in place of whatever there is now.
+    /// Plays a track, replacing the current one.
     pub(super) fn start(&mut self, track: Track, from: Duration, by: By) {
         let mut fade = None;
         if by == By::User {
@@ -153,8 +153,7 @@ impl Core {
         let fits = |load: &Load| load.fits(wish);
         let old = match mem::replace(&mut self.now, Now::Idle) {
             Now::Track { load, .. } if load.is_complete() => Some(load).filter(fits),
-            // What was loaded before the network was gone need not be loaded
-            // again.
+            // Data loaded before the network failed can be reused.
             Now::Failed { held, .. } => {
                 let held = held.filter(fits);
                 if let Some(found) = held.as_ref().and_then(Load::found) {
@@ -180,14 +179,15 @@ impl Core {
         if is_ready {
             self.hand_over();
         } else if fade.is_some() {
-            // The old one goes on until this one is there, but not further.
+            // The old track plays until the new one is ready, but the engine must
+            // not advance past it.
             self.engine.set_next(None);
         } else {
             self.engine.stop();
         }
     }
 
-    /// Asks for the sound of a track, which may not be this one.
+    /// Starts opening a track without making it the current one.
     fn open(&mut self, track: Track, bad: Option<Bad>) -> Load {
         let number = self.number();
         let wish = self.wish(track);
@@ -211,8 +211,8 @@ impl Core {
         Load::new(number, wish, Stage::Opening { _asking })
     }
 
-    /// Asks for the current track once more. What there is of it goes on until
-    /// the answer is there.
+    /// Requests the current track again. The old audio keeps playing until the
+    /// new one is ready.
     pub(super) fn reopen(&mut self) {
         let Some(track) = self.load().map(|load| load.wish.track) else {
             return;
@@ -245,7 +245,7 @@ impl Core {
             }
             Err(error) if is_current => return self.fail(error),
             Err(error) => {
-                log::warn!("a track cannot be loaded ahead: {error}");
+                log::warn!("failed to preload a track: {error}");
                 Stage::Broken
             }
         };
@@ -264,8 +264,8 @@ impl Core {
     fn load_file(&self, number: u64, loader: Loader) -> Task<()> {
         let download = loader.download.clone();
         let question = loader.question;
-        // An error reaches the engine through the source, when there is nothing
-        // left to play.
+        // The engine gets an error from the source once the loaded data has been
+        // played.
         self.spawn(loader.run(), move |core, media| {
             core.loaded(number, download, media, question);
         })
@@ -273,7 +273,7 @@ impl Core {
 
     fn loaded(&mut self, number: u64, download: Arc<Download>, media: Media, question: Question) {
         let fetcher = self.fetcher.clone();
-        // Not lost when the next track starts at this moment.
+        // Detached so that it completes even if the next track starts now.
         let keep = async move { fetcher.keep(download, media, question).await };
         self.executor.spawn(keep).detach();
         let is_it = |load: &&mut Load| load.number == number;
@@ -291,12 +291,12 @@ impl Core {
         }
     }
 
-    /// Has the loudness taken over once it is known. `None` if there is nothing
-    /// to wait for, or not yet.
+    /// Waits for the measured loudness and applies it. `None` if nothing is being
+    /// measured, or if the audio is not complete yet.
     fn await_loudness(&self, sound: &Sound) -> Option<Task<()>> {
         let measuring = match (&sound.measuring, &sound.kind) {
             (Some(measuring), _) => measuring.clone(),
-            // Whoever gave it knows no more.
+            // The provider of the file has nothing more to offer.
             (None, Kind::File(_)) => return None,
             (None, _) if sound.loudness.is_some() || !sound.is_complete() => return None,
             (None, _) => {
@@ -314,7 +314,7 @@ impl Core {
     }
 
     fn measured(&mut self, source: &Arc<dyn ByteSource>, loudness: Loudness) {
-        // A track that is repeated is there twice.
+        // A repeated track is loaded twice.
         let mut given = Vec::new();
         for found in self.loads().filter_map(Load::found_mut) {
             if Arc::ptr_eq(&found.sound.source, source) {
@@ -328,7 +328,8 @@ impl Core {
         }
     }
 
-    /// The current track is all there, and better than the file of it.
+    /// Queues the callback if the current track is fully loaded and better than
+    /// its local file.
     fn tell_better(&mut self) {
         let Now::Track { load, .. } = &mut self.now else {
             return;
@@ -344,7 +345,7 @@ impl Core {
         }
     }
 
-    /// Gives the current track to the engine.
+    /// Passes the current track to the engine.
     fn hand_over(&mut self) {
         let id = self.number();
         let speed = self.speed();
@@ -365,26 +366,25 @@ impl Core {
             self.engine.pause();
         }
         if let Some(next) = &mut self.next {
-            // The engine has forgotten it.
+            // `Engine::play` also discards the next track.
             next.take_back();
         }
     }
 
-    /// Goes on in the other quality, now that it is there.
+    /// Continues in the other quality once it is ready.
     fn switch_over(&mut self) {
         let Now::Track { load: old, switch } = &mut self.now else {
             return;
         };
-        // The old quality is better than none.
+        // If the new quality failed to load, keep playing the old one.
         let Some(mut new) = switch.take().filter(|new| new.sound().is_some()) else {
             return;
         };
         let file = |load: &Load| load.sound().map(|sound| (sound.stream, sound.size));
         if file(old) == file(&new) {
-            // There is no other one.
+            // The service returned the same file for both qualities.
             old.wish = new.wish;
-            // Which quality is asked for makes no difference to a file that is
-            // on this machine.
+            // The requested quality does not matter for a local file.
             let is_file = |sound: &Sound| matches!(sound.kind, Kind::File(_));
             if !old.sound().is_some_and(is_file) {
                 self.reporter.outdate();
@@ -409,7 +409,7 @@ impl Core {
         self.obey(step, By::Itself);
     }
 
-    /// Goes along with the engine if that goes over to this track by itself.
+    /// Updates the state if the engine advances to this track without a command.
     fn follow(&mut self, track: Track) -> bool {
         let is_given = |next: &mut Load| next.wish.track == track && next.id().is_some();
         let Some(mut load) = self.next.take_if(is_given) else {
@@ -426,14 +426,14 @@ impl Core {
         true
     }
 
-    /// The current track does not play, or not any further.
+    /// Called when the current track cannot be played, or not any further.
     fn fail(&mut self, error: Error) {
         self.reporter.ended(PlayEnd::Failed);
         self.engine.stop();
         if let Some(next) = &mut self.next {
             next.take_back();
         }
-        // With these the next track would fail as well, and the one after it.
+        // With these errors, the following tracks would fail as well.
         let holds = matches!(
             error.kind,
             ErrorKind::Offline | ErrorKind::SignedOut | ErrorKind::Verification
@@ -447,7 +447,7 @@ impl Core {
             return;
         }
         self.later(Errand::Skip, self.clock.sleep(SHOW_FAILURE), |core, ()| {
-            // What is wrong stays to be seen.
+            // On `Step::Stop`, keep showing the error.
             match core.queue().failed() {
                 Step::Stop => {}
                 step => core.obey(step, By::Itself),
@@ -455,7 +455,7 @@ impl Core {
         });
     }
 
-    // What the engine tells.
+    // Engine events.
 
     pub fn heard_from_engine(&mut self, event: audio::Event) {
         match event {
@@ -499,20 +499,20 @@ impl Core {
             self.hear();
             self.plan();
         } else if given.turn == Turn::ComesByItself {
-            // The engine went on before it heard that something else is next.
+            // The engine advanced before it was told that the next track changed.
             self.hand_over();
         }
     }
 
-    /// `at` is where it was heard last.
+    /// `at` is the last audible position.
     fn broken(&mut self, id: TrackId, error: &audio::Error, at: Duration) {
-        // A file may have been damaged since it was put there. If the one in the
-        // cache is of an unknown kind, another one of the service would be, too.
+        // The file may have been damaged on disk. If a cached file has an unknown
+        // format, downloading it again would not help.
         let is_unknown = matches!(error, audio::Error::Unsupported(_));
         let bad = |load: &Load| match &load.sound()?.kind {
             Kind::Cached(entry) if !is_unknown => Some(Bad::Cached(entry.clone())),
             Kind::File(_) if !matches!(load.wish.track, Track::File(_)) => Some(Bad::File),
-            // It is worse, but plays without the network.
+            // The local file has a lower quality but does not need the network.
             Kind::Download(_) if load.sound()?.over.is_some() => Some(Bad::Online),
             _ => None,
         };
@@ -523,14 +523,14 @@ impl Core {
             if bad.is_none() {
                 return self.fail(translate(error));
             }
-            log::warn!("another file of the track has to play: {error}");
+            log::warn!("switching to another source for the current track: {error}");
             self.reporter.ended(PlayEnd::Failed);
             self.next = None;
             let load = self.open(track, bad);
             self.put_on(load, at, None);
         } else if let Some(next) = self.next.as_ref().filter(is_it) {
             let (track, bad) = (next.wish.track, bad(next));
-            log::warn!("the next track does not play: {error}");
+            log::warn!("the next track cannot be played: {error}");
             if bad.is_some() {
                 self.next = Some(self.open(track, bad));
             } else if let Some(next) = &mut self.next {
@@ -539,9 +539,9 @@ impl Core {
         }
     }
 
-    // What comes next.
+    // The next track.
 
-    /// Sees to it that the next track is loaded in time, and is the right one.
+    /// Makes sure that the right next track is loaded in time.
     pub(super) fn plan(&mut self) {
         let wish = self.queue.following().map(|track| self.wish(track));
         if let Some(mut old) = self.next.take_if(|next| Some(next.wish) != wish)
@@ -563,7 +563,7 @@ impl Core {
         };
         if self.next.is_none() {
             if wish.track == load.wish.track {
-                // Two can read the same file, but only once it is complete.
+                // Two loads can share a file, but only once it is complete.
                 let can_share = load.fits(wish) && load.is_complete();
                 let Some(sound) = load.sound().filter(|_| can_share).cloned() else {
                     return;
@@ -577,15 +577,15 @@ impl Core {
         self.hand_next();
     }
 
-    /// The engine must not go on to the next track by itself: it is time to
-    /// stop then, or that plays at another speed.
+    /// Whether the engine must not advance to the next track on its own, because
+    /// the timer stops playback first or the next track has a different speed.
     fn plays_alone(&self) -> bool {
         let next = self.next.as_ref();
         self.timer == Some(Timer::TrackEnd)
             || next.is_some_and(|next| self.speed_of(next.wish.track) != self.speed())
     }
 
-    /// Whether loading something else does not disturb the current track.
+    /// Whether loading another track would not disturb the current one.
     fn has_time(&self) -> bool {
         if self.load().is_some_and(Load::is_complete) {
             return true;
@@ -595,8 +595,8 @@ impl Core {
             && position.buffered.end.saturating_sub(position.at) > COMFORT.mul_f32(self.speed())
     }
 
-    /// Tells the engine what comes next, once that is there, and lets as much
-    /// of it load as is worth it.
+    /// Passes the next track to the engine once it is ready, and sets how much of
+    /// it to preload.
     fn hand_next(&mut self) {
         let Some(next) = &self.next else {
             return;
@@ -627,8 +627,8 @@ impl Core {
         let how = (fade, from, joins);
         match &mut found.given {
             Some(given) if (next.fade, next.from, next.joins) == how => {
-                // It may have been measured, or another order chosen. What is
-                // heard already is left as it is.
+                // The album loudness changes if a track was measured or the order
+                // changed. Audio that is already playing is left unchanged.
                 if given.album != album {
                     given.album = album;
                     let id = given.id;
@@ -644,7 +644,8 @@ impl Core {
         }
     }
 
-    /// Whether the music of the current track goes on in this one.
+    /// Whether the next track continues the music of the current one, because both
+    /// belong to an album that is played in order.
     fn joins(&self, next: Track) -> bool {
         let is_other = |current: &Track| *current != next;
         let current = self.track().filter(is_other);
@@ -659,7 +660,7 @@ impl Core {
         }
     }
 
-    /// How the current track goes over into this one at its end.
+    /// The crossfade from the current track to the next one at its end.
     fn fade_into(&self, next: Track) -> Option<Crossfade> {
         let fade = &self.settings.fade;
         let current = self.track()?;
@@ -667,7 +668,7 @@ impl Core {
         (fade.at_end && !keep).then(|| self.crossfade())
     }
 
-    /// How long the file of a load plays, as well as that is known.
+    /// The best available estimate of how long the file of a load plays.
     pub(super) fn plays(&self, load: &Load) -> Option<Duration> {
         let sound = load.sound();
         let trial = sound.and_then(|sound| sound.stream.trial);
@@ -700,7 +701,7 @@ fn engine_track(id: TrackId, found: &Found, from: Duration, joins: bool) -> audi
     }
 }
 
-/// Finds the reason that was given to the engine through a source.
+/// Extracts the original error that reached the engine through a source.
 fn translate(error: &audio::Error) -> Error {
     let audio::Error::Source(source) = error else {
         return Error::new(ErrorKind::Protocol, error.to_string());

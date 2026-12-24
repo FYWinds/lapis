@@ -1,4 +1,4 @@
-//! The way out: which proxy requests go through, and the clients that take it.
+//! Proxy selection, and the HTTP clients that use the selected proxy.
 
 use std::{
     fmt, io,
@@ -11,14 +11,14 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 
 use crate::{client::Tuning, playback::Post};
 
-/// How often the system is asked at most whether its proxy is another one.
+/// Minimum interval between checks for changes to the system proxy.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 
-/// How requests to the music service leave this machine. Those to a sign
-/// service never go through a proxy.
+/// The proxy for requests to the music service. Requests to a signing service
+/// never use a proxy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Proxy {
-    /// Whatever Windows is set to, also when that changes.
+    /// Uses the proxy configured in Windows and follows changes to it.
     #[default]
     System,
     None,
@@ -28,22 +28,22 @@ pub enum Proxy {
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProxyServer {
     protocol: ProxyProtocol,
-    /// With the port.
+    /// Including the port.
     address: Arc<str>,
-    /// Name and password.
+    /// User name and password.
     login: Option<(Arc<str>, Arc<str>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyProtocol {
     Http,
-    /// Names of hosts are looked up by the proxy.
+    /// The proxy resolves host names.
     Socks5,
 }
 
 impl ProxyServer {
-    /// `None` when that is no host or no port. A `user` is what makes it one
-    /// that wants a login.
+    /// Returns `None` if the host or the port is invalid. The proxy is used
+    /// with authentication if `user` is set.
     pub fn new(
         protocol: ProxyProtocol,
         host: &str,
@@ -52,7 +52,7 @@ impl ProxyServer {
         password: Option<&str>,
     ) -> Option<Self> {
         let host = host.trim();
-        // People write addresses of the newer kind without brackets.
+        // IPv6 addresses are often entered without brackets.
         let host = if host.contains(':') && !host.starts_with('[') {
             format!("[{host}]")
         } else {
@@ -60,7 +60,7 @@ impl ProxyServer {
         };
         let address = format!("{host}:{port}");
         let url = reqwest::Url::parse(&format!("http://{address}/")).ok()?;
-        // Anything else that was in there would have ended up elsewhere.
+        // These characters would have put part of `host` elsewhere in the URL.
         let is_host = !host.is_empty()
             && !host.contains(['/', '\\', '@', '?', '#', '%'])
             && !host.contains(char::is_whitespace)
@@ -73,7 +73,7 @@ impl ProxyServer {
         })
     }
 
-    /// In the form everybody understands who makes connections.
+    /// Returns the URL in the format that HTTP clients expect.
     pub fn url(&self) -> String {
         let scheme = match self.protocol {
             ProxyProtocol::Http => "http",
@@ -103,15 +103,15 @@ impl fmt::Debug for ProxyServer {
     }
 }
 
-/// The clients for everything that leaves the machine, all of them on the same
-/// way. Whoever is using them when another way is chosen goes on using them.
+/// The HTTP clients for all outgoing requests, using the same proxy. Requests
+/// in progress keep their client when the proxy changes.
 pub struct Lines {
-    /// For the service itself.
+    /// For the service's API.
     pub http: reqwest::Client,
-    /// For the hosts that serve files. Without a limit on silence, which
-    /// must not count while nobody is reading.
+    /// For the file hosts. Has no read timeout, because it would also run while
+    /// nothing is being read.
     pub files: reqwest::Client,
-    /// For what was played.
+    /// For playback reports.
     pub logs: Post,
 }
 
@@ -145,12 +145,13 @@ impl Lines {
     }
 }
 
-/// The lines for the proxy that is set, made anew when it is another one.
+/// The HTTP clients for the current proxy, rebuilt when it changes.
 pub struct Exit {
     proxy: Proxy,
     lines: Arc<Lines>,
-    /// What the lines were made for, and when that was last looked at. The text
-    /// for debugging is all that can be compared of it; it leaves out logins.
+    /// The system proxy that `lines` was built for, and when it was last
+    /// checked. The type can only be compared by its debug output, which omits
+    /// credentials.
     system: String,
     looked: Instant,
 }
@@ -169,18 +170,18 @@ impl Exit {
     pub fn lines(&mut self, tuning: &Tuning) -> Arc<Lines> {
         if self.proxy == Proxy::System && self.looked.elapsed() >= LOOK_AGAIN {
             self.looked = Instant::now();
-            // Nothing tells when it changes, and lines to a proxy that is gone
-            // would lead nowhere.
+            // There is no notification for changes, and clients for a proxy
+            // that is gone cannot connect.
             let matcher = matcher(&self.proxy);
             let system = format!("{matcher:?}");
             if system != self.system {
                 match Lines::new(&self.proxy, &matcher, tuning) {
                     Ok(lines) => {
-                        log::info!("the system has another proxy now");
+                        log::info!("the system proxy has changed");
                         self.lines = Arc::new(lines);
                         self.system = system;
                     }
-                    Err(error) => log::warn!("the other proxy cannot be used: {error}"),
+                    Err(error) => log::warn!("the new proxy cannot be used: {error}"),
                 }
             }
         }

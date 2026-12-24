@@ -1,8 +1,8 @@
-//! How this copy of the program came to be where it is, as Velopack has noted
-//! it down, and what that has to do when a new version takes its place.
+//! How this copy of the program was installed, according to Velopack's files,
+//! and how a new version replaces it.
 //!
-//! Velopack keeps the program in `current` and beside it `Update.exe`, which
-//! puts another version there while nothing of it runs.
+//! Velopack keeps the program in `current`. `Update.exe` next to that folder
+//! replaces its contents while no program in it is running.
 
 use std::{
     ffi::OsStr,
@@ -20,14 +20,15 @@ use velopack::{
 };
 use windows_registry::{CURRENT_USER, Key};
 
-/// What the installer has told the system, by the id of the package.
+/// Registry key of the installed programs. The installer adds an entry named
+/// after the package id.
 const INSTALLED: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
-/// Which version was to take over the last time, beside the packages.
+/// File next to the packages with the version of the last attempted update.
 const TRIED: &str = "lapis-tried";
 
-/// Does what the installer and the updater start the program for, and ends it
-/// then: it is not to be seen, and none of its files are to be touched.
-/// `forget` removes what the system knows of it before it is uninstalled.
+/// Handles the calls from the installer and the updater, then exits: no window
+/// may open, and none of the program's files may be touched. `forget` removes
+/// what the program has registered with Windows before it is uninstalled.
 pub fn answer_updater(forget: impl FnOnce()) {
     let mut args = std::env::args().skip(1);
     if args.next().is_some_and(|it| it.starts_with("--veloapp-")) {
@@ -38,14 +39,14 @@ pub fn answer_updater(forget: impl FnOnce()) {
     }
 }
 
-/// A copy that updates itself. All others are looked after by whoever has put
-/// them where they are: a package manager, or the user.
+/// A copy that updates itself. All others are updated by a package manager or by
+/// the user.
 pub struct Home {
     paths: VelopackLocatorConfig,
 }
 
 impl Home {
-    /// The one of this process.
+    /// The copy this process runs from.
     pub fn here() -> Option<&'static Self> {
         static HERE: OnceLock<Option<Home>> = OnceLock::new();
         let find = || Self::of(&std::env::current_exe().ok()?, CURRENT_USER);
@@ -54,8 +55,8 @@ impl Home {
 
     fn of(program: &Path, user: &Key) -> Option<Self> {
         let folder = program.parent()?;
-        // Velopack's own search looks at every `current` in the path, and makes
-        // folders on the way.
+        // Velopack's own lookup checks every `current` in the path, and creates
+        // folders along the way.
         if !folder.file_name()?.eq_ignore_ascii_case("current") {
             return None;
         }
@@ -63,13 +64,14 @@ impl Home {
         if !paths.UpdateExePath.is_file() || !paths.ManifestPath.is_file() {
             return None;
         }
-        // The folder of an installed one can be copied. The copy is none: its
-        // updates would have the system take it for the installed one.
+        // The folder of an installed copy can be duplicated. The duplicate does
+        // not count as installed: after an update, Windows would treat it as the
+        // installed one.
         (paths.IsPortable || is_installed(&paths, user)).then_some(Self { paths })
     }
 
-    /// Where a portable one keeps everything. What is in `current` would be
-    /// gone with the next version.
+    /// The data directory of a portable copy. It is outside `current`, whose
+    /// contents are replaced by every update.
     pub fn data(&self) -> Option<PathBuf> {
         let is_portable = self.paths.IsPortable;
         is_portable.then(|| self.paths.RootAppDir.join("data"))
@@ -82,43 +84,42 @@ impl Home {
         UpdateManager::new(source, None, Some(self.paths.clone()))
     }
 
-    /// Removes what is left of files that did not come to their end. Velopack
-    /// only does so before it loads the next one.
+    /// Removes incomplete downloads. Velopack only does so before the next
+    /// download.
     pub(super) fn sweep(&self) {
         let files = fs::read_dir(&self.paths.PackagesDir).into_iter().flatten();
         let paths = files.flatten().map(|file| file.path());
         for path in paths.filter(|path| path.extension().is_some_and(|it| it == "partial")) {
             if let Err(error) = fs::remove_file(path) {
-                log::warn!("a part of a new version stays: {error}");
+                log::warn!("an incomplete download cannot be removed: {error}");
             }
         }
     }
 
-    /// Forgets the previews that were loaded and wait to take over: they would at
-    /// the next start.
+    /// Removes downloaded previews that would be installed at the next start.
     pub(super) fn withdraw_previews(&self) -> Result<(), velopack::Error> {
         let manager = self.manager(NoneSource {})?;
         while let Some(next) = manager.get_update_pending_restart()
             && Version::parse(&next.Version).is_ok_and(|version| !version.pre.is_empty())
         {
             fs::remove_file(self.paths.PackagesDir.join(&next.FileName))?;
-            log::info!("lapis {} is not to take over any more", next.Version);
+            log::info!("lapis {} will not be installed", next.Version);
         }
         Ok(())
     }
 
-    /// Leaves the folder of the program, which it is usually started in. It is
-    /// passed on to every program that is started from here, and as long as one
-    /// of them is in it no other version can take its place.
+    /// Changes the working directory, which is usually the program folder. Every
+    /// program started from here inherits it, and the folder cannot be replaced
+    /// by an update while one of them uses it.
     pub fn step_out(&self) {
         let elsewhere = dirs::home_dir().ok_or(io::ErrorKind::NotFound.into());
         if let Err(error) = elsewhere.and_then(std::env::set_current_dir) {
-            log::warn!("programs that are opened may be in the way of an update: {error}");
+            log::warn!("programs opened from lapis may block an update: {error}");
         }
     }
 
-    /// Has the version that was loaded take over once this process is gone, and
-    /// start with these arguments. If that cannot be, this one starts again.
+    /// Installs the downloaded version once this process has exited, and starts
+    /// it with these arguments. If that fails, this version starts again.
     pub fn hand_over(
         &self,
         args: impl IntoIterator<Item: AsRef<OsStr>>,
@@ -126,23 +127,24 @@ impl Home {
         let manager = self.manager(NoneSource {})?;
         let next = manager
             .get_update_pending_restart()
-            .ok_or_else(|| velopack::Error::Other("there is no other version".into()))?;
+            .ok_or_else(|| velopack::Error::Other("no downloaded update found".into()))?;
         if let Err(error) = self.note_try(&next.Version) {
-            log::warn!("an update that fails will not be noticed: {error}");
+            log::warn!("a failed update will not be detected: {error}");
         }
-        log::info!("lapis {} takes over", next.Version);
+        log::info!("updating to lapis {}", next.Version);
         manager.wait_exit_then_apply_updates(next, true, true, args)
     }
 
-    /// The same for a version that was loaded in an earlier run. Each is tried
-    /// once without being asked for: one that fails takes its time, and would
-    /// do so at every start. False if there is none. Only while no other
-    /// process works with the data: the updater ends all that run.
+    /// The same for a version that was downloaded in an earlier run. Each
+    /// version is only tried once automatically, because a failing update would
+    /// otherwise slow down every start. Returns false if there is none. Call
+    /// only while no other process uses the data: the updater ends all running
+    /// instances.
     pub fn finish_update(&self) -> bool {
         match self.try_finish() {
             Ok(is_leaving) => is_leaving,
             Err(error) => {
-                log::error!("the new version does not take over: {error}");
+                log::error!("the new version cannot be installed: {error}");
                 false
             }
         }
@@ -156,14 +158,13 @@ impl Home {
         if self.tried().as_deref() == Some(&next.Version) {
             return Ok(false);
         }
-        // Without the note it could go on forever.
+        // Without this record a failing update would be retried forever.
         self.note_try(&next.Version)?;
         self.hand_over(std::env::args_os().skip(1))?;
         Ok(true)
     }
 
-    /// Whether this version was started again because the new one could not
-    /// take over.
+    /// Whether this version was started again because the update failed.
     pub fn has_failed(&self) -> bool {
         std::env::var_os(constants::HOOK_ENV_RESTART).is_some()
             && self.tried().is_some_and(|tried| is_newer(&tried))
@@ -179,10 +180,9 @@ impl Home {
     }
 }
 
-/// The version of this program.
 pub(super) fn current() -> Version {
     let version = Version::parse(env!("CARGO_PKG_VERSION"));
-    version.expect("cargo takes no other")
+    version.expect("cargo only accepts valid versions")
 }
 
 fn is_newer(version: &str) -> bool {
@@ -222,7 +222,7 @@ mod tests {
 <version>0.0.1</version><channel>win</channel><mainExe>lapis.exe</mainExe>
 </metadata></package>"#;
 
-    /// Puts down what the packages have, and gives the path of the program.
+    /// Creates the files of a package, and returns the path of the program.
     pub(super) fn lay_out(root: &Path) -> io::Result<PathBuf> {
         let current = root.join("current");
         fs::create_dir_all(&current)?;
@@ -237,26 +237,26 @@ mod tests {
         let user = CURRENT_USER.create(&path)?;
         let dir = tempfile::tempdir()?;
 
-        // As a package manager has it: the same name for a folder, but no more.
+        // A package manager may use the same folder name, but nothing else.
         let plain = dir.path().join(r"scoop\current\lapis.exe");
         assert!(Home::of(&plain, &user).is_none());
 
         let program = lay_out(&dir.path().join("installed"))?;
-        assert!(Home::of(&program, &user).is_none(), "nobody installed it");
+        assert!(Home::of(&program, &user).is_none(), "not registered");
         let entry = user.create(format!(r"{INSTALLED}\Test.Lapis"))?;
         let place = dir.path().join("INSTALLED");
         entry.set_string("InstallLocation", place.to_string_lossy())?;
-        let installed = Home::of(&program, &user).ok_or("it is installed")?;
+        let installed = Home::of(&program, &user).ok_or("not recognized as installed")?;
         assert_eq!(installed.data(), None);
         let copy = lay_out(&dir.path().join("copy"))?;
-        assert!(Home::of(&copy, &user).is_none(), "another one is installed");
+        assert!(Home::of(&copy, &user).is_none(), "only a duplicate");
 
         let program = lay_out(&dir.path().join("portable"))?;
         fs::write(dir.path().join(r"portable\.portable"), "")?;
-        let portable = Home::of(&program, &user).ok_or("it is portable")?;
+        let portable = Home::of(&program, &user).ok_or("not recognized as portable")?;
         assert_eq!(portable.data(), Some(dir.path().join(r"portable\data")));
         fs::remove_file(dir.path().join(r"portable\Update.exe"))?;
-        assert!(Home::of(&program, &user).is_none(), "nothing can update it");
+        assert!(Home::of(&program, &user).is_none(), "no updater");
         CURRENT_USER.remove_tree(&path)?;
         Ok(())
     }

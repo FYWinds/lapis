@@ -1,4 +1,4 @@
-//! The colours of a cover, flowing: what is behind the page that is all lyrics.
+//! The animated background of the full lyrics page, in the cover's colors.
 
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -12,13 +12,13 @@ use gpui_base::Easing;
 use crate::palette::{MESH, MESH_ROWS, Palette, Rgb, Tone, distance};
 use crate::{ActiveTheme, Appearance, Coast, motion};
 
-/// How long the colours take to those of the next cover.
+/// How long the colors take to fade to those of the next cover.
 const FOLLOW: Duration = Duration::from_millis(1200);
-/// It has come to rest about a second and a half after the music.
+/// Slow-down rate: the animation stops about 1.5 seconds after the music.
 const REST: f32 = 1.8;
 
-/// What both have in common: noise, and the darker bands above and below, on
-/// which the controls stand.
+/// Code shared by both shaders: noise, and the darker bands at the top and
+/// bottom, behind the controls.
 macro_rules! flow_shader {
     ($body:literal) => {
         LazyLock::new(|| {
@@ -38,7 +38,7 @@ float flow_noise(float2 p) {
         lerp(flow_hash(i + float2(0.0, 1.0)), flow_hash(i + float2(1.0, 1.0)), u.x), u.y);
 }
 
-// Also with the edges the wrong way round.
+// Also works if `from` is greater than `to`.
 float flow_smooth(float from, float to, float x) {
     float t = saturate((x - from) / (to - from));
     return t * t * (3.0 - 2.0 * t);
@@ -65,8 +65,8 @@ static const float2 FLOW_HOME[5] = {
     float2(0.94, 0.92), float2(0.52, 0.02)
 };
 
-// params[0..5]: the colour and the radius of each cloud; params[5]: what is
-// between them; params[6]: the edges; params[7].xy: how high those are.
+// params[0..5]: color and radius of each cloud; params[5]: color between
+// them; params[6]: color of the edges; params[7].xy: height of the edges.
 float4 shade(ShaderInput input) {
     float2 uv = float2(input.uv.x, 1.0 - input.uv.y);
     float aspect = input.size.x / input.size.y;
@@ -102,12 +102,12 @@ float4 net_weights(float t) {
         3.0 * s * s * s - 6.0 * s * s + 4.0, t * t * t) / 6.0;
 }
 
-// params[0..15]: the knots, five by three; params[15]: the edges. How high
-// those are is in the alphas of the first two.
+// params[0..15]: the color grid, five by three; params[15]: color of the
+// edges. The height of the edges is in the alphas of the first two.
 float4 shade(ShaderInput input) {
     float t = input.time;
     float2 p = input.uv;
-    // Pulled about in long waves, each in the course of the one before.
+    // Distort with long waves; the second step builds on the first.
     p += 0.13 * float2(sin(t * 0.17 + p.y * 4.6), cos(t * 0.14 + p.x * 3.9 + 0.9));
     p += 0.09 * float2(sin(t * 0.11 + p.y * 7.1 + 1.7), cos(t * 0.13 + p.x * 6.3 + 2.3));
     float2 from = p - 0.5;
@@ -131,23 +131,22 @@ float4 shade(ShaderInput input) {
 "#
 );
 
-/// Compiles the shaders of this module before the first frame needs them.
+/// Compiles this module's shaders ahead of the first frame that uses them.
 pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&CLOUDS, cx);
     window.prepare_shader(&NET, cx);
 }
 
-/// How the colours flow.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum FlowStyle {
-    /// Clouds that noise stirs.
+    /// Clouds of color distorted by noise.
     #[default]
     Clouds,
-    /// The cover as a net of colours that is pulled about.
+    /// A grid of the cover's colors, distorted by waves.
     Mesh,
 }
 
-/// Everything about a cover that is seen of it here.
+/// All colors of a cover that the background uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Colors {
     clouds: [(Rgb, f32); 5],
@@ -156,8 +155,8 @@ struct Colors {
     edge: Rgb,
 }
 
-/// The five colours that make the cover out, with the share of each. The most
-/// colourful one is among them however little of it there is.
+/// Picks the five main colors of a cover, each with its share. The most
+/// vibrant one is always included, no matter how small its share is.
 fn pick(palette: &Palette) -> [(Rgb, f32); 5] {
     const ALIKE: f32 = 0.085;
     let mut picked: Vec<(Rgb, f32)> = Vec::new();
@@ -181,7 +180,7 @@ fn pick(palette: &Palette) -> [(Rgb, f32); 5] {
     let found = picked.len().clamp(1, 5);
     std::array::from_fn(|at| match picked.get(at) {
         Some(&color) => color,
-        // Variations of what there is.
+        // Fill up with variations of the colors found.
         None => {
             let (color, weight) = picked
                 .get(at % found)
@@ -250,8 +249,8 @@ impl Colors {
     }
 }
 
-/// Fills its `relative` parent. While it only flows on, the window does that
-/// without drawing anything again.
+/// Fills its `relative` parent. While the colors stay the same, the window
+/// animates it without rendering any element again.
 #[derive(IntoElement)]
 pub struct Flow {
     palette: Palette,
@@ -270,7 +269,7 @@ impl Flow {
         }
     }
 
-    /// How high the bars are that lie over its top and its bottom.
+    /// Heights of the bars that cover its top and bottom.
     pub fn bands(mut self, top: Pixels, bottom: Pixels) -> Self {
         self.bands = (top, bottom);
         self
@@ -329,7 +328,7 @@ impl RenderOnce for Flow {
                 window.paint_shader(bounds, Corners::default(), shader, uniforms, cx);
             },
         );
-        // There is nothing in it that half the pixels could not say.
+        // Smooth enough to be drawn at half the size and scaled up.
         with_effect(
             field.absolute().top_0().left_0().size(relative(0.5)),
             Effect::new().origin(px(0.), px(0.)).scale(2.),

@@ -1,4 +1,4 @@
-# Packs a version and releases it. The other two say which one, and when.
+# Builds and publishes one version. Called by canary.yml and release.yml.
 name: pack
 
 on:
@@ -10,7 +10,7 @@ on:
 
 permissions:
   contents: write
-  # To vouch for which commit the files were made from.
+  # For the build provenance attestation.
   id-token: write
   attestations: write
 
@@ -25,13 +25,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # What has changed is told from the history.
+          # git-cliff needs the full history and all tags.
           fetch-depth: 0
-      # Before the version is written to Cargo.toml: what is cached goes by it.
+      # Before pack.ps1 changes the version in Cargo.toml, which is part of the
+      # cache key.
       - uses: ./.github/actions/setup
         with:
           cache: dist
-      - name: Get the version before
+      - name: Download the previous version
         run: |
           $before = packaging/fetch-before.ps1 -Version $env:VERSION
           "BEFORE=$before" >> $env:GITHUB_ENV
@@ -42,9 +43,9 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/${{ inputs.version }}/SHA256SUMS.txt
-      - name: Write what has changed
+      - name: Generate release notes
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: packaging/notes.ps1 -Version $env:VERSION -Before $env:BEFORE -Commit $env:GITHUB_SHA
-      - name: Release
+      - name: Publish
         run: packaging/publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA

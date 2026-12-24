@@ -1,4 +1,4 @@
-//! Finding things by words.
+//! Keyword search.
 
 use std::sync::PoisonError;
 
@@ -17,7 +17,7 @@ fn query() -> SearchQuery {
 #[test]
 fn there_is_more_although_the_service_does_not_say_so() {
     let bench = Bench::new();
-    // Without a word about more, the total tells.
+    // If the answer does not say whether there is more, the total decides.
     let found = json!({"albums": [{"id": 6}, {"name": "lost"}], "albumCount": 5});
     let answer = json!({"code": 200, "result": found});
     let path = "/api/v1/search/album/get";
@@ -25,7 +25,7 @@ fn there_is_more_although_the_service_does_not_say_so() {
     let albums = block_on(bench.api.search_albums(query(), None)).expect("albums");
     assert_eq!(albums.next, Some(Cursor::new("2")));
 
-    // Its `more` is false while there is more.
+    // `more` is false although there is more.
     let found = json!({"song": {"id": 1}, "highlightText": "words",
         "matchedLyric": "a\nwith words\nb"});
     let data = json!({"resources": [found], "totalCount": 60, "more": false});
@@ -56,7 +56,7 @@ fn an_overview_has_what_can_be_read_of_it() {
         block("search_block_artist", artist),
         json!({}),
     ];
-    // The code is that of a failure all the same.
+    // The code means failure, but there are results.
     let answer = json!({"code": 599, "data": {"blocks": blocks}});
     bench.service.say(OVERVIEW, Say::json(answer));
     let found = block_on(bench.api.search(query())).expect("an overview");
@@ -71,7 +71,7 @@ fn an_overview_has_what_can_be_read_of_it() {
 #[test]
 fn who_asked_does_not_get_into_errors_and_logs() {
     let bench = Bench::new();
-    // Answers to searches repeat who asked, and from where.
+    // Answers to searches repeat who sent the request, and from where.
     let who = json!({"deviceId": SECRET, "userId": SECRET, "ip": SECRET, "header": {"ip": SECRET}});
     let mut answers = Vec::new();
     for (code, data) in [
@@ -84,7 +84,7 @@ fn who_asked_does_not_get_into_errors_and_logs() {
     ] {
         answers.push(json!({"code": code, "data": data, "extra": who}));
     }
-    // The whole of it in the place of something else.
+    // Text in place of an object.
     answers.push(json!({"code": 200, "data": SECRET}));
     for answer in answers {
         bench.service.say(OVERVIEW, Say::json(answer.clone()));
@@ -105,11 +105,11 @@ fn who_asked_does_not_get_into_errors_and_logs() {
 #[test]
 fn podcasts_are_found_although_the_service_repeats_itself() {
     let bench = Bench::new();
-    // `json!` cannot write a field twice.
+    // `json!` cannot write duplicate fields.
     let podcast = r#"{"id":4,"name":"Show","subed":false,"programCount":2,"subed":false}"#;
     let info = format!(r#"{{"baseInfo":{{"pubDJRadioData":{podcast}}}}}"#);
     let block = format!(r#"{{"blockCode":"search_block_voicelist","resources":[{info}]}}"#);
-    // Also around all that.
+    // There are duplicate fields at the top level as well.
     let answer = format!(r#"{{"code":200,"code":200,"data":{{"blocks":[{block}]}}}}"#);
     bench.service.say(OVERVIEW, Say::text(&answer));
     let found = block_on(bench.api.search(query())).expect("an overview");

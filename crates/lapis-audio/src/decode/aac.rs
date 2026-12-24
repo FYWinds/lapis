@@ -1,44 +1,44 @@
-//! Tells HE-AAC from the plain kind.
+//! Tells HE-AAC apart from AAC-LC.
 //!
-//! HE-AAC is a plain stream at half the sample rate with a description of the
-//! upper half of the spectrum (SBR) in every packet. symphonia leaves that out
-//! without a word, and what plays then is dull. Files need not say what they
-//! are: only one of three ways to mark them makes it refuse.
+//! HE-AAC is an AAC-LC stream at half the sample rate, with a description of
+//! the upper half of the spectrum (SBR) in every packet. symphonia silently
+//! ignores SBR, so the result sounds dull. Files do not have to declare SBR,
+//! and symphonia only rejects one of the three ways to signal it.
 
 use symphonia::core::packet::Packet;
 
-/// How many different packets are looked at.
+/// Number of distinct packets to check for SBR.
 pub(super) const SAMPLED: usize = 16;
-/// And how far to go for them, when it begins with silence: a few seconds.
+/// Maximum number of packets to read for that when the file starts with
+/// silence: a few seconds.
 pub(super) const FARTHEST: usize = 256;
 
-/// How much later the sound comes out of the filters of SBR, in samples of the
-/// plain stream.
+/// Delay of the SBR filters, in samples at the sample rate of the AAC-LC core.
 pub(super) const SBR_DELAY: u64 = 481;
 
-/// The plain stream inside.
+/// Parameters of the AAC-LC core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Core {
     pub sample_rate: u32,
     pub channels: u32,
 }
 
-/// The configuration in an MP4 file.
+/// The decoder configuration in an MP4 file.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Config {
     pub core: Core,
-    /// Whether there is SBR. `None` when it says nothing.
+    /// Whether there is SBR. `None` if the configuration does not specify it.
     pub sbr: Option<bool>,
 }
 
 impl Config {
-    /// `None` for one that is cut off, or of a stream that is not plain inside.
+    /// Returns `None` if the configuration is cut off or the core is not AAC-LC.
     pub fn read(config: &[u8]) -> Option<Self> {
-        /// Marks an addition that older decoders pass over.
+        /// Marks an extension that older decoders ignore.
         const EXTENSION: u32 = 0x2b7;
         const LC: u32 = 2;
         const SBR: u32 = 5;
-        /// SBR, and stereo made of one channel.
+        /// SBR with parametric stereo.
         const PS: u32 = 29;
 
         let mut bits = Bits {
@@ -54,7 +54,7 @@ impl Config {
         };
         let is_first = kind == SBR || kind == PS;
         if is_first {
-            // The rate it comes to with SBR.
+            // The sample rate with SBR.
             bits.take_rate()?;
             kind = bits.take(5)?;
         }
@@ -62,7 +62,7 @@ impl Config {
             return None;
         }
         let mut addition = || {
-            // Three flags of the plain kind come before it.
+            // The extension follows three flags of the AAC-LC configuration.
             bits.take(3)?;
             (bits.take(11)? == EXTENSION && bits.take(5)? == SBR).then_some(())?;
             Some(bits.take(1)? == 1)
@@ -72,8 +72,8 @@ impl Config {
     }
 }
 
-/// Whether most of the packets have SBR in them. In a single one the same bits
-/// can come about by chance.
+/// Whether most of the packets contain SBR. A single packet can match by
+/// chance.
 pub(super) fn found<'a>(packets: impl IntoIterator<Item = &'a Packet>) -> bool {
     let (mut with, mut all) = (0, 0);
     for packet in packets {
@@ -83,17 +83,17 @@ pub(super) fn found<'a>(packets: impl IntoIterator<Item = &'a Packet>) -> bool {
     all >= SAMPLED / 4 && 4 * with > 3 * all
 }
 
-/// SBR is a filler, for decoders that do not know it. It comes after the sound,
-/// which cannot be stepped over without decoding it. But a filler has its length
-/// in front: one that leads, over more of them if there are any, exactly to the
-/// end of the packet is one.
+/// SBR is stored in a fill element, which decoders without SBR support skip. It
+/// follows the audio data, which cannot be skipped without decoding it. But a
+/// fill element starts with its length. This searches for one that ends exactly
+/// at the end of the packet, either directly or through further fill elements.
 fn ends_with_sbr(packet: &[u8]) -> bool {
     const ID: usize = 3;
     const FILLER: u32 = 6;
     const LONGEST: usize = ID + 4 + 8 + (14 + 255) * 8;
 
     let bits = |at: usize, count| Bits { data: packet, at }.take(count);
-    // Three ones are the end, and zeros fill up the last byte.
+    // A packet ends with three one bits, padded with zeros to a full byte.
     let Some(last) = packet.last().filter(|last| **last != 0) else {
         return false;
     };
@@ -121,7 +121,7 @@ fn ends_with_sbr(packet: &[u8]) -> bool {
         if !leads_to_end.contains(&(body + 8 * length)) {
             continue;
         }
-        // With or without a checksum.
+        // SBR without or with a checksum.
         if length > 0 && matches!(bits(body, 4), Some(13 | 14)) {
             return true;
         }
@@ -137,7 +137,7 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
-    /// Up to 24 of them.
+    /// Reads up to 24 bits.
     fn take(&mut self, count: usize) -> Option<u32> {
         let end = self.at + count;
         if end > self.data.len() * 8 {

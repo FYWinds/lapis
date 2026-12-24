@@ -1,5 +1,5 @@
-//! What a development build has of its own: made-up data, and what the
-//! development panel can change about the app.
+//! Features of development builds: mock data, and the options in the
+//! development panel.
 
 mod account;
 mod desktop;
@@ -22,15 +22,15 @@ use crate::services::{self, Services, services};
 use crate::shell::{navigator, route::Route};
 use crate::song_list;
 
-/// How a value is remembered and what the panel calls it.
+/// A value, the ID it is saved under, and its label in the panel.
 type Named<T> = (T, &'static str, &'static str);
 
 const MADE_UP: &str = "made-up";
 const OFF_AND_ON: [Named<bool>; 2] = [(false, "off", "关"), (true, "on", "开")];
 
-/// The service, unless this build is told to make everything up: by
-/// `LAPIS_DEV_DATA`, or else in the development panel. `quiet` there is the
-/// service without the sound, with its files in `LAPIS_DEV_DIR`.
+/// The data source, chosen with `LAPIS_DEV_DATA` or else in the development
+/// panel. The default is the real service. `quiet` is the real service without
+/// sound, with its files in `LAPIS_DEV_DIR`.
 pub fn source() -> Source {
     let wanted = std::env::var("LAPIS_DEV_DATA").ok();
     let wanted = wanted.or_else(|| lapis_devtools::saved_choice("data"));
@@ -41,26 +41,26 @@ pub fn source() -> Source {
         _ => return Source::Service,
     }
     let backend = Arc::<FakeBackend>::default();
-    // For what is only seen before anything was kept.
+    // For states that only appear before anything has been saved.
     if let Ok(scene) = std::env::var("LAPIS_DEV_SCENE")
         && let Some((scene, ..)) = Scene::ALL.iter().find(|it| it.1 == scene)
     {
         backend.set_scene(*scene);
     }
-    // A portable copy has it where it has everything.
+    // A portable copy keeps the mock data in its own data directory.
     let portable = Home::here().and_then(Home::data);
     let dir =
         portable.unwrap_or_else(|| dir.unwrap_or_else(std::env::temp_dir).join("lapis-made-up"));
     Source::MadeUp { backend, dir }
 }
 
-/// The tools, without anything to change.
+/// Installs the development tools without any options.
 pub fn install(cx: &mut App) {
     // Source locations reported by the pick tool are relative to the workspace.
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
-        .expect("the crate is two levels down");
+        .expect("the crate is two levels below the workspace");
     lapis_devtools::init(
         cx,
         lapis_devtools::AppInfo {
@@ -84,15 +84,18 @@ pub fn init(source: &Source, cx: &mut App) {
         cx,
         Choice::of(
             "data",
-            "数据从哪里来",
-            &[(false, "service", "网易云音乐"), (true, MADE_UP, "假数据")],
+            "数据来源",
+            &[
+                (false, "service", "网易云音乐"),
+                (true, MADE_UP, "模拟数据"),
+            ],
             move |cx| {
                 let chosen = lapis_devtools::chosen("data", cx);
                 chosen.map_or(is_made_up, |chosen| chosen == MADE_UP)
             },
             |_, _| {},
         )
-        .note("下次启动时生效。假数据不联网、不出声，存在单独的临时目录里"),
+        .note("下次启动时生效。使用模拟数据时不联网、不播放声音，数据保存在单独的临时目录中"),
     );
     if let Source::MadeUp { backend, .. } = source {
         lapis_ui::clipboard::pretend(cx);
@@ -108,7 +111,7 @@ pub fn init(source: &Source, cx: &mut App) {
     desktop::offer(cx);
 }
 
-/// Offers a setting: where it is, and a value for each option.
+/// Offers a setting. `place` is the field, `values` are the options.
 fn setting<T: Copy + PartialEq + 'static>(
     id: &'static str,
     title: &'static str,
@@ -134,11 +137,11 @@ fn setting<T: Copy + PartialEq + 'static>(
             }
         },
     );
-    lapis_devtools::offer(cx, choice.note("改的是设置里的那一项"));
+    lapis_devtools::offer(cx, choice.note("会修改设置中的对应选项"));
 }
 
-/// Offers something that happens when it is chosen, once the services are
-/// there.
+/// Offers actions that run when they are chosen. They do nothing until the
+/// services exist.
 fn deeds<T: Copy + 'static>(
     id: &'static str,
     title: &'static str,
@@ -155,7 +158,7 @@ fn deeds<T: Copy + 'static>(
     lapis_devtools::offer(cx, Choice::deeds(id, title, deeds, run).note(note));
 }
 
-/// The service that makes everything up, while it is that one.
+/// The mock service. Only set if it is in use.
 struct MadeUp(Arc<FakeBackend>);
 
 impl Global for MadeUp {}
@@ -164,7 +167,7 @@ fn made_up(cx: &App) -> &FakeBackend {
     &cx.global::<MadeUp>().0
 }
 
-/// They only come with the main window.
+/// The services do not exist until the main window has started the engine.
 fn has_services(cx: &App) -> bool {
     cx.has_global::<Services>()
 }
@@ -187,16 +190,16 @@ fn offer_scenes(cx: &mut App) {
     };
     let choice = Choice::of(
         "scene",
-        "假数据",
+        "模拟场景",
         &Scene::ALL,
         |cx| made_up(cx).scene(),
         choose,
     );
-    let note = "编造的服务怎么回答。切换后重新打开当前页面";
+    let note = "模拟服务返回的结果。切换后会重新打开当前页面";
     lapis_devtools::offer(cx, choice.note(note));
 }
 
-/// What a script that works the window wants to know about it.
+/// The current state as text, for scripts that control the window.
 fn report(window: &mut Window, cx: &mut App) -> String {
     if !has_services(cx) {
         return "starting".to_owned();

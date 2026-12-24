@@ -1,4 +1,4 @@
-//! The engine and the services on made-up data, for tests of the interface.
+//! Runs the engine and the services on mock data, for interface tests.
 
 use std::future::poll_fn;
 use std::pin::pin;
@@ -18,22 +18,22 @@ use crate::engine::{Engine, Ground, Notice, Source, Taken};
 use crate::services::{self, Services};
 use lapis_fixtures::{FakeBackend, Scene};
 
-/// Hold on to it for as long as anything is asked, and get it before whatever
-/// may hold on to a part of the application.
+/// Keep this alive for the whole test, and create it before anything that may
+/// hold a part of the application, so that it is dropped last.
 pub struct World {
     pub backend: Arc<FakeBackend>,
     cx: TestAppContext,
-    /// Until the end.
+    /// `None` once it is being dropped.
     engine: Option<Arc<Engine>>,
-    /// Everything is kept in there.
+    /// The data directory of the test.
     _dir: TempDir,
 }
 
 impl Drop for World {
-    /// Ends the application and then the engine: the directory stays if a file in
-    /// it is still open.
+    /// Quits the application, then closes the engine. The directory cannot be
+    /// deleted while a file in it is open.
     fn drop(&mut self) {
-        // A failure may have left the application in the middle of something.
+        // After a failure the application may be in an inconsistent state.
         if thread::panicking() {
             return;
         }
@@ -42,16 +42,16 @@ impl Drop for World {
         };
         let cx = &mut self.cx;
         cx.quit();
-        until(cx, "the last who uses the engine", |cx| {
+        until(cx, "the last reference to the engine", |cx| {
             Arc::strong_count(&engine) == 1 + usize::from(cx.has_global::<Services>())
         });
         let closed = engine.closed();
         cx.update(App::clear_globals);
         drop(engine);
-        // Nothing may go on without the services. What was going to is dropped,
-        // with the records it had.
+        // No task can run without the services. Drop the pending ones, which also
+        // releases the records they hold.
         cx.dispatcher.drain_tasks();
-        come(cx, "the end of the records", closed);
+        come(cx, "the records to close", closed);
     }
 }
 
@@ -65,12 +65,12 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     world
 }
 
-/// The engine alone, for what is to do without the services.
+/// Starts only the engine, for tests that do not need the services.
 pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Arc<Engine>, Receiver<Notice>) {
-    // The engine has threads of its own.
+    // The engine has its own threads.
     cx.executor().allow_parking();
     lapis_fixtures::answer_at_once();
-    let dir = tempfile::tempdir().expect("there is a place for files");
+    let dir = tempfile::tempdir().expect("cannot create a temporary directory");
     let backend = Arc::<FakeBackend>::default();
     backend.set_scene(scene);
     let source = Source::MadeUp {
@@ -78,10 +78,10 @@ pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Arc<Engine>, Rec
         dir: dir.path().join("data"),
     };
     let Ok(Taken::Ours(ground)) = Ground::take(&source) else {
-        panic!("the directory is new");
+        panic!("cannot take a new directory");
     };
     let opened = block_on(Engine::open(Arc::new(ground), source));
-    let (engine, notices) = opened.expect("the engine runs");
+    let (engine, notices) = opened.expect("cannot open the engine");
     let engine = Arc::new(engine);
     cx.update(|cx| {
         looks::init(&Appearance::default(), cx);
@@ -97,23 +97,23 @@ pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Arc<Engine>, Rec
     (world, engine, notices)
 }
 
-/// Only something that never ends takes this long.
+/// Timeout for waiting. Nothing in the tests takes this long normally.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// Says what did not come when the test ends over it.
+/// Prints what the test was waiting for if it fails.
 struct Wanted<'a>(&'a str);
 
 impl Drop for Wanted<'_> {
     fn drop(&mut self) {
         if thread::panicking() {
-            eprintln!("never came: {}", self.0);
+            eprintln!("still waiting for: {}", self.0);
         }
     }
 }
 
-/// Goes on until something is so. It is looked at again whenever anything has
-/// happened, also on threads the test knows nothing of. No time passes: what
-/// waits for a timer needs the clock of the test to be advanced.
+/// Runs the application until `is` returns true. It is checked again after every
+/// event, including those from threads the test does not control. The test clock
+/// does not advance; do that separately if something waits for a timer.
 #[track_caller]
 pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
     let is_so = poll_fn(|_| {
@@ -126,7 +126,7 @@ pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
     come(cx, what, is_so);
 }
 
-/// Goes on until something has come.
+/// Runs the application until `something` completes.
 #[track_caller]
 fn come(cx: &TestAppContext, what: &str, something: impl Future<Output = ()>) {
     let _wanted = Wanted(what);
@@ -136,7 +136,7 @@ fn come(cx: &TestAppContext, what: &str, something: impl Future<Output = ()>) {
         let come = something.as_mut().poll(context);
         assert!(
             come.is_ready() || begun.elapsed() < PATIENCE,
-            "it goes on without an end"
+            "timed out waiting for {what}"
         );
         come
     }));

@@ -1,11 +1,11 @@
-//! What time it is for whoever looks at the pages.
+//! The current time as shown in the UI.
 
 use jiff::Timestamp;
 
 #[cfg(feature = "devtools")]
 static AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// How far a development build pretends that the clock has run on.
+/// Sets how far the clock runs ahead of the real time, for testing.
 #[cfg(feature = "devtools")]
 pub fn set_ahead(ahead: jiff::SignedDuration) {
     AHEAD.store(ahead.as_secs(), std::sync::atomic::Ordering::Relaxed);

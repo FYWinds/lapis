@@ -11,12 +11,12 @@ use lapis_store::Opened;
 use super::song::{FileState, LocalSong, in_album};
 use crate::{tags::joined, text};
 
-/// How the library is at a moment. Cheap to clone.
+/// A snapshot of the library. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct LibraryState {
-    /// The records of the last time are there. Until then everything is empty.
+    /// Whether the saved records have been loaded. Until then the rest is empty.
     pub loaded: bool,
-    /// Whether they were lost, or are not kept.
+    /// Whether the saved records were lost or cannot be saved.
     pub opened: Opened,
     pub folders: Arc<[Folder]>,
     /// The files of [`LibraryOptions::loose`](super::LibraryOptions::loose), if
@@ -30,43 +30,41 @@ pub struct LibraryState {
 pub struct Folder {
     pub id: FolderId,
     pub path: Arc<Path>,
-    /// Otherwise its disk is not connected, or it is gone. Its songs are not in
-    /// the lists then, but they are counted here.
+    /// Whether the folder exists. If not, for example because its disk is not
+    /// connected, its songs are not in the lists but still counted here.
     pub here: bool,
-    /// All of it, the last time.
+    /// When the whole folder was last scanned.
     pub scanned_at: Option<i64>,
     pub songs: u32,
     pub duration: Duration,
-    /// Bytes.
+    /// In bytes.
     pub size: u64,
 }
 
-/// Looking through the folders. Songs are in the lists as soon as they are
-/// found.
+/// A scan in progress. Songs are added to the lists as soon as they are found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scan {
     pub folder: FolderId,
-    /// How many of the new and changed files of this folder were read, and how
-    /// many there are. Both are zero while they are being looked for.
+    /// Number of new and changed files in this folder that have been read, and
+    /// their total number. Both are zero until the files have been listed.
     pub read: usize,
     pub found: usize,
 }
 
-/// The songs of the library, the one added last at the end.
+/// The songs of the library, the most recently added last.
 #[derive(Debug, Default)]
 pub struct Songs {
     all: Vec<Arc<LocalSong>>,
     unplayable: Vec<Arc<LocalSong>>,
     away: Vec<Arc<LocalSong>>,
-    /// The best file there is of each song of the catalogue: where it is among
-    /// all.
+    /// The index in `all` of the best existing file of each catalog song.
     online: HashMap<SongId, usize>,
     albums: Arc<[Group]>,
     artists: Arc<[Group]>,
 }
 
 impl Songs {
-    /// All in the order of their ids.
+    /// All lists must be sorted by id.
     pub(super) fn new(
         all: Vec<Arc<LocalSong>>,
         unplayable: Vec<Arc<LocalSong>>,
@@ -82,12 +80,12 @@ impl Songs {
         }
     }
 
-    /// What plays, and what would if its file was not missing.
+    /// Playable songs, including those whose file is missing.
     pub fn all(&self) -> &[Arc<LocalSong>] {
         &self.all
     }
 
-    /// What will be back with its folder, which is not there now.
+    /// Songs in folders that are currently unavailable.
     pub fn away(&self) -> &[Arc<LocalSong>] {
         &self.away
     }
@@ -100,7 +98,7 @@ impl Songs {
         })
     }
 
-    /// A file that is there of a song of the catalogue. Can be asked for every
+    /// Returns an existing file of a catalog song. Fast enough to call for every
     /// row of a long list.
     pub fn of_online(&self, id: SongId) -> Option<&Arc<LocalSong>> {
         self.all.get(*self.online.get(&id)?)
@@ -111,7 +109,7 @@ impl Songs {
         songs.cloned().collect()
     }
 
-    // What needs the user's attention.
+    // Songs that need the user's attention.
 
     pub fn missing(&self) -> Vec<Arc<LocalSong>> {
         let songs = self.all.iter();
@@ -119,7 +117,7 @@ impl Songs {
         missing.cloned().collect()
     }
 
-    /// Nobody knows what these are.
+    /// Songs with neither tags nor a match in the catalog.
     pub fn unnamed(&self) -> Vec<Arc<LocalSong>> {
         let unknown = |song: &&Arc<LocalSong>| {
             song.unnamed && song.online.song().is_none() && song.state == FileState::Here
@@ -131,12 +129,12 @@ impl Songs {
         &self.unplayable
     }
 
-    /// In the order of their keys, like the artists.
+    /// Sorted by key, like the artists.
     pub fn albums(&self) -> Arc<[Group]> {
         self.albums.clone()
     }
 
-    /// A song of several artists is with each of them.
+    /// A song by several artists is listed under each of them.
     pub fn artists(&self) -> Arc<[Group]> {
         self.artists.clone()
     }
@@ -160,24 +158,24 @@ fn online(songs: &[Arc<LocalSong>]) -> HashMap<SongId, usize> {
     online
 }
 
-/// An album or an artist, with the songs of it that are here.
+/// An album or an artist, with its songs in the library.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
-    /// The same after a restart. Not meant to be shown.
+    /// Stays the same after a restart. Not meant for display.
     pub key: Arc<str>,
-    /// Empty for the songs that do not say.
+    /// Empty for the songs without an album or artist.
     pub name: Arc<str>,
-    /// Whose album it is. Empty for an artist.
+    /// The artist of an album. Empty for an artist.
     pub artist: Arc<str>,
-    /// Its page in the service's catalogue, if one of the songs has one.
+    /// Its page in the catalog of the service, if one of the songs has one.
     pub page: Option<Origin>,
-    /// Those of an album are in its order.
+    /// The songs of an album are in album order.
     pub songs: Arc<[Arc<LocalSong>]>,
-    /// The last one of them.
+    /// When the latest of the songs was added.
     pub added_at: i64,
 }
 
-/// The ones whose name, or whose album it is, has all of the words.
+/// Returns the groups whose name or album artist contains all of the words.
 pub fn find_groups(groups: &[Group], words: &str) -> Vec<Group> {
     let words = text::fold(words);
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -226,8 +224,8 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             only_online.push((song, online, id));
             continue;
         }
-        // Many albums have the same name. Whose it is tells them apart, or else
-        // where the files are.
+        // Many albums have the same name. They are distinguished by their artist
+        // or, without one, by the directory of the files.
         let key = if name.is_empty() {
             name
         } else if tags.album_artist.is_empty() {
@@ -250,14 +248,14 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
         }
         group.songs.push(song.clone());
     }
-    // Files that do not say are with those that do.
+    // Files without an album name are added to the album with the same page.
     let mut pages: HashMap<Origin, String> = (groups.iter())
         .filter_map(|(key, group)| Some((group.page?, key.clone())))
         .collect();
     for (song, online, id) in only_online {
         let page = Origin::Album(id);
         let key = pages.entry(page).or_insert_with(|| {
-            // No name can begin like this.
+            // Keys made from a name never start like this.
             format!("\n{id}")
         });
         let group = groups.entry(key.clone()).or_insert_with(|| {
@@ -300,7 +298,7 @@ fn artists(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             if let Some(id) = online {
                 group.page.get_or_insert(Origin::Artist(id));
             }
-            // The same name can be there twice.
+            // The same name can occur twice.
             if group.songs.last().is_none_or(|last| last.id != song.id) {
                 group.songs.push(song.clone());
             }

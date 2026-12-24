@@ -1,12 +1,12 @@
 //! Development mode of the lapis client. The app links this crate only with
-//! its `devtools` feature; release builds contain none of it.
+//! its `devtools` feature; release builds do not contain it.
 //!
-//! - Experiment overrides and debug switches, in a window of their own
+//! - Experiment overrides and debug switches, in a separate window
 //!   (`Ctrl+Shift+D`).
 //! - The pick tool (`Ctrl+Shift+C`): pick a region of the main window, write a
 //!   comment, and send both to a coding agent through `lapis-dev-bridge`.
-//! - The page and the window frame are remembered between runs, so a rebuild
-//!   and restart comes back to the same place.
+//! - The page and the window frame are saved between runs, so that a restart
+//!   after a rebuild returns to the same place.
 
 mod capture;
 mod even;
@@ -42,23 +42,23 @@ pub(crate) const FLAG_COMPONENT_OUTLINES: &str = "component-outlines";
 /// Debug switch: measure the time between frames.
 pub(crate) const FLAG_FRAME_LOG: &str = "frame-log";
 
-/// Makes the choice of the option at an index.
+/// Applies the option at an index.
 type Choose = Rc<dyn Fn(usize, &mut App)>;
 
-/// Something of the app the development panel can change. What was chosen is
-/// remembered for the next run.
+/// Something in the app that the development panel can change. The selected
+/// option is saved for the next run.
 pub struct Choice {
     id: &'static str,
     title: &'static str,
     note: &'static str,
-    /// Identifier and name of each.
+    /// Identifier and name of each option.
     options: Vec<(&'static str, &'static str)>,
     current: Box<dyn Fn(&App) -> usize>,
     choose: Choose,
 }
 
 impl Choice {
-    /// One of these values, each with an identifier and a name.
+    /// A choice between values, each with an identifier and a name.
     pub fn of<T: Copy + PartialEq + 'static>(
         id: &'static str,
         title: &'static str,
@@ -77,8 +77,9 @@ impl Choice {
         }
     }
 
-    /// Something that happens when it is chosen. The first one is no more than
-    /// what there is to go back to.
+    /// A choice whose options trigger an action when they are selected. The
+    /// panel always shows the first option as the current one; it only serves
+    /// as a neutral state.
     pub fn deeds<T: Copy + 'static>(
         id: &'static str,
         title: &'static str,
@@ -101,7 +102,7 @@ impl Choice {
     }
 }
 
-/// What the app tells the development tools about itself.
+/// Information about the app for the development tools.
 pub struct AppInfo {
     /// Name and version, as reported to the agent.
     pub app: String,
@@ -115,14 +116,14 @@ pub(crate) struct DevTools {
     pub(crate) state: DevState,
     main_window: Option<AnyWindowHandle>,
     panel_window: Option<AnyWindowHandle>,
-    /// Those besides the main one that a script can work.
+    /// Windows other than the main one that scripts can control, by name.
     windows: Vec<(&'static str, AnyWindowHandle)>,
     pub(crate) picker: Option<Entity<picker::Picker>>,
-    /// The pick tool's side panel is showing in the main window.
+    /// Whether the main window shows the side panel of the pick tool.
     pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
-    /// How often each window was drawn.
+    /// Number of times each window was drawn.
     drawn: HashMap<AnyWindowHandle, u64>,
     pub(crate) report: Option<Report>,
     pub(crate) open: Option<fn(&str, &mut App) -> bool>,
@@ -149,14 +150,14 @@ fn dir() -> PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("lapis-dev"))
 }
 
-/// What was chosen last for a [`Choice`], by its identifier. Also works before
-/// [`init`], for what has to be known earlier.
+/// The saved option of the [`Choice`] with this identifier. Also works before
+/// [`init`], for choices that are needed earlier during startup.
 pub fn saved_choice(id: &str) -> Option<String> {
     let mut state = DevState::load(&dir().join("state.json"));
     state.choices.remove(id)
 }
 
-/// The same as it is now.
+/// Same as [`saved_choice`], but reads the current state instead of the file.
 pub fn chosen<'a>(id: &str, cx: &'a App) -> Option<&'a str> {
     let choices = &cx.global::<DevTools>().state.choices;
     choices.get(id).map(String::as_str)
@@ -222,7 +223,7 @@ fn load_experiments(path: &std::path::Path) -> Experiments {
     }
 }
 
-/// Adds a choice to the development panel, and makes it as it was made in the
+/// Adds a choice to the development panel and applies the option saved in the
 /// last run.
 pub fn offer(cx: &mut App, choice: Choice) {
     let dev = cx.global_mut::<DevTools>();
@@ -250,13 +251,13 @@ pub(crate) fn choose(cx: &mut App, choice: usize, option: usize) {
     cx.refresh_windows();
 }
 
-/// Has the app say something about itself to a script that asks for it, such as
-/// how far a page is scrolled.
+/// Sets the callback that describes the state of the app for scripts, such as
+/// the scroll position of a page.
 pub fn set_report(cx: &mut App, report: Report) {
     cx.global_mut::<DevTools>().report = Some(report);
 }
 
-/// Lets a script open a page by what it is saved as.
+/// Sets the callback that opens a page by its saved route, for scripts.
 pub fn set_open(cx: &mut App, open: fn(&str, &mut App) -> bool) {
     cx.global_mut::<DevTools>().open = Some(open);
 }
@@ -266,7 +267,7 @@ pub fn saved_route(cx: &App) -> Option<String> {
     cx.global::<DevTools>().state.route.clone()
 }
 
-/// Remembers the page the app is showing.
+/// Saves the route of the page that the app is showing.
 pub fn set_route(cx: &mut App, route: &str) {
     let dev = cx.global_mut::<DevTools>();
     dev.state.route = Some(route.to_owned());
@@ -279,15 +280,17 @@ pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     remote::listen(window.window_handle(), cx);
 }
 
-/// Lets a script find another window by this name. Call while building it.
+/// Registers a window under a name, so that scripts can find it. Call while
+/// building the window.
 pub fn name_window(name: &'static str, window: &Window, cx: &mut App) {
     let windows = &mut cx.global_mut::<DevTools>().windows;
     windows.retain(|(own, _)| *own != name);
     windows.push((name, window.window_handle()));
 }
 
-/// How much of its width the main window has for the panel of the pick tool, in
-/// pixels of the system. It was widened by that, unless it is maximized.
+/// The width of the main window that the panel of the pick tool occupies, in
+/// logical pixels at the scale of the system. The window was widened by this
+/// amount, unless it is maximized.
 pub fn added_width(window: &Window, cx: &App) -> Pixels {
     if !cx.global::<DevTools>().picker_open {
         return px(0.);
@@ -295,8 +298,8 @@ pub fn added_width(window: &Window, cx: &App) -> Pixels {
     picker_width(window) * (window.scale_factor() / window.display_scale_factor())
 }
 
-/// Whether nothing may come to the front: a tool looks at the windows while
-/// the user works on.
+/// Whether windows must stay in the background, because a tool inspects them
+/// while the user continues to work.
 pub fn is_in_background() -> bool {
     std::env::var_os("LAPIS_DEV_BACKGROUND").is_some()
 }
@@ -305,34 +308,34 @@ thread_local! {
     pub(crate) static CURSOR: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
 }
 
-/// Where a script says that the pointer is on the desktop, for windows that
-/// look for it there. To be asked on the main thread.
+/// The pointer position on the desktop set by a script, for windows that query
+/// the desktop pointer. Call on the main thread.
 pub fn cursor() -> Option<(i32, i32)> {
     CURSOR.get()
 }
 
-/// Adapts the options of the main window to the debug switches. With
-/// `LAPIS_DEV_BACKGROUND` set it opens behind the window in use, for a tool
-/// that looks at it while the user works on.
+/// Adapts the options of the main window to the debug switches. If
+/// `LAPIS_DEV_BACKGROUND` is set, the window opens behind the active one, so
+/// that a tool can inspect it while the user continues to work.
 pub fn window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
     if is_in_background() {
         options.focus = false;
     }
     if cx.global::<DevTools>().state.flag(FLAG_FRAME_LOG) || remote::dir().is_some() {
-        // Otherwise a window in the background only gets thirty a second.
+        // Background windows are limited to 30 frames per second by default.
         options.inactive_frame_interval = None;
     }
     options
 }
 
-/// Whether something looks at the components of the whole window: a view that
-/// is not drawn again does not report the ones in it.
+/// Whether a tool needs the components of the whole window. Views that are not
+/// redrawn do not report the components inside them.
 pub fn watches_components(cx: &App) -> bool {
     let dev = cx.global::<DevTools>();
     dev.picker_open || dev.state.flag(FLAG_COMPONENT_OUTLINES)
 }
 
-/// Call at the start of the render of a window's root view.
+/// Call at the start of `render` in the root view of a window.
 pub fn begin_frame(window: &Window, cx: &mut App) {
     ComponentFrame::begin(window, cx);
     count_frame(window, cx);
@@ -343,13 +346,13 @@ pub fn begin_frame(window: &Window, cx: &mut App) {
     }
 }
 
-/// Call when a window without components to look at is drawn.
+/// Call when drawing a window that does not report components.
 pub fn count_frame(window: &Window, cx: &mut App) {
     let drawn = &mut cx.global_mut::<DevTools>().drawn;
     *drawn.entry(window.window_handle()).or_default() += 1;
 }
 
-/// How often the main window was drawn so far, and those with a name.
+/// Returns how often the main window and each named window were drawn so far.
 pub fn drawn(cx: &App) -> String {
     let dev = cx.global::<DevTools>();
     let of = |window: &AnyWindowHandle| dev.drawn.get(window).copied().unwrap_or(0);
@@ -360,7 +363,7 @@ pub fn drawn(cx: &App) -> String {
     })
 }
 
-/// What the development tools draw over the main window, if anything.
+/// The overlay that the development tools draw over the main window, if any.
 pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
     if !cx.global::<DevTools>().state.flag(FLAG_COMPONENT_OUTLINES) {
         return None;
@@ -380,8 +383,8 @@ pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
     Some(outlines.absolute().top_0().left_0().size_full())
 }
 
-/// The entry points of the development tools, for the app's sidebar.
-/// `low` for a window with little height, where they are a row of icons.
+/// The buttons of the development tools for the app's sidebar. `low` is for
+/// windows with little height, where the buttons are a row of icons.
 pub fn sidebar_controls(low: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
@@ -402,7 +405,8 @@ pub fn sidebar_controls(low: bool, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// gpui gives its inspector panel this much of the window's right side.
+/// The width that gpui reserves for its inspector panel on the right side of
+/// the window.
 pub(crate) fn picker_width(window: &Window) -> Pixels {
     rems(30.).to_pixels(window.rem_size())
 }
@@ -417,8 +421,8 @@ pub(crate) fn toggle_picker(cx: &mut App) {
             let opening = !cx.global::<DevTools>().picker_open;
             window.toggle_inspector(cx);
             cx.global_mut::<DevTools>().picker_open = opening;
-            // The panel takes its width out of the content. Widen the window
-            // by as much, so the UI under inspection keeps its layout.
+            // The panel reduces the width of the content. Widen the window by
+            // the same amount, so that the inspected UI keeps its layout.
             if !window.is_maximized() {
                 let mut viewport = window.viewport_size();
                 let panel = picker_width(window);

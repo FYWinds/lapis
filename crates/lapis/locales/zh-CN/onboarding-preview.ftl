@@ -1,13 +1,12 @@
-### The first start: a made-up world of music that the preview shows the pages of
-### the application with. Other languages may make up their own. In lists, every
-### line is one thing, with its parts apart by " / ".
+### Fictional music data for the page previews in the first-run setup. Other
+### languages may use their own. In lists, each line is one item, with its fields
+### separated by " / ".
 
-# Whoever is signed in.
+# The signed-in user.
 onboarding-preview-user = 小满
 
-# Songs with their artist and their album. The first one is what plays; the first
-# six are in the list on the phone as well, where there is room for few
-# characters.
+# Songs with artist and album. The first one is the current song. The first six
+# also appear in the list on the phone, which has room for only a few characters.
 onboarding-preview-songs =
     站台第三节 / 北岛电台 / 末班车时刻表
     旧汽水 / 南方旅馆 / 玻璃瓶里的夏天
@@ -34,7 +33,7 @@ onboarding-preview-songs =
     小镇来电 / 空房间乐团 / 旧号码
     像风一样走 / 木星邮局 / 像风一样走
 
-# When the first six of them were heard, in the list on the phone.
+# When the first six songs were played, in the list on the phone.
 onboarding-preview-heard =
     刚刚
     昨天
@@ -43,7 +42,7 @@ onboarding-preview-heard =
     3 天前
     上周
 
-# The words of the first song.
+# Lyrics of the first song.
 onboarding-preview-lyrics =
     站台的灯一盏一盏熄灭
     你的背影被夜色慢慢折叠
@@ -62,13 +61,13 @@ onboarding-preview-lyrics =
     没说完的话留给下一个夏天
     下一站 请坐稳扶好
 
-# Why the first songs of the day were chosen.
+# Why the first daily recommendations were chosen.
 onboarding-preview-reasons =
     因为你常听北岛电台
     根据你喜欢的《慢风铃》
     适合一个人的晚上
 
-# The playlist of the liked songs, the user's own ones, and saved ones.
+# The liked songs playlist, the user's own playlists, and saved playlists.
 onboarding-preview-liked = 我喜欢的音乐
 onboarding-preview-own =
     夜里听的
@@ -79,7 +78,7 @@ onboarding-preview-saved =
     写代码时听
     独立音乐精选
 
-# Playlists that are suggested.
+# Recommended playlists.
 onboarding-preview-playlists =
     傍晚的阳台
     适合散步的歌
@@ -89,20 +88,20 @@ onboarding-preview-playlists =
     周末大扫除
     深夜便利店
 
-# What is put in front today: with a title of its own, and why. The first ones of
-# the playlists above.
+# Today's featured playlists, each with its own title and the reason. These are the
+# first playlists in the list above.
 onboarding-preview-features =
     把脚步放慢一点 / 你最近常听节奏舒缓的歌
     出门走走 / 适合边走边听
 
-# Charts, and how often each changes.
+# Charts and how often each is updated.
 onboarding-preview-charts =
     热歌榜 / 每天更新
     新歌榜 / 每天更新
     飙升榜 / 每天更新
 onboarding-preview-chart-group = 官方榜
 
-# Episodes with their podcast.
+# Episodes and their podcast.
 onboarding-preview-episodes =
     为什么我们总在夜里想起一首歌 / 耳朵散步
     一座海岛和它的四家唱片行 / 声音地图

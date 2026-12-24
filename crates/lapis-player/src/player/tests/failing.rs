@@ -32,7 +32,7 @@ fn skipping_by_hand_does_not_skip_twice() {
     assert_eq!(rig.song(), 2);
 }
 
-/// Going through all of the queue would make it worse.
+/// Trying every song of the queue would make the situation worse.
 #[test]
 fn the_queue_stays_where_it_is_while_nobody_is_signed_in_or_verified() {
     for kind in [ErrorKind::SignedOut, ErrorKind::Verification] {
@@ -60,7 +60,7 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     rig.play(1..=2);
     rig.hear(0.5);
     rig.backend.change(|shop| shop.offline = true);
-    // What is there plays first.
+    // The buffered part is played first.
     rig.desk.allow(Duration::from_secs(60));
     rig.clock.sleep_over(Duration::from_millis(500));
     rig.until_failed(ErrorKind::Offline);
@@ -81,9 +81,9 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     assert!(rig.player.position().at >= at);
     assert_eq!(rig.song(), 1);
 
-    // Only what was missing is loaded, from the address there was.
+    // Only the missing part is loaded, using the same address.
     let end = 10 * SECOND + 44;
-    rig.until("all of the song", Core::is_complete);
+    rig.until("the complete song", Core::is_complete);
     let shop = rig.backend.0.get();
     assert_eq!(shop.given(1), end);
     let ranges = shop.audio(1);

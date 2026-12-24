@@ -1,5 +1,5 @@
-//! Says, while the main window is not in front, what plays now and what has
-//! been downloaded.
+//! Notifications about new songs and finished downloads, shown while the main
+//! window is not in front.
 
 use std::{
     path::{Path, PathBuf},
@@ -25,33 +25,35 @@ use crate::services::services;
 use crate::shell::{navigator, route::Route};
 use crate::text::{common, desktop as text};
 
-/// One name for all that the system keeps for lapis. A development build must
-/// not write over what an installed one has told it.
+/// The ID under which the system stores everything about lapis. A development
+/// build must not overwrite the data of an installed one.
 pub const APP_ID: &str = if cfg!(feature = "devtools") {
     "FYWinds.Lapis.Dev"
 } else {
     "FYWinds.Lapis"
 };
 
-/// A song is announced without its cover rather than when it is half over.
+/// Maximum wait for the cover before a song is announced without it.
 const COVER_TAKES: Duration = Duration::from_secs(3);
 
 type Like = Rc<dyn Fn(&mut App)>;
 
 #[derive(Default)]
 pub struct Notices {
-    /// From the first notice on.
+    /// Created with the first notification.
     toasts: Option<Arc<Toasts>>,
-    /// The logo the system has for them, or gets at the moment.
+    /// The logo registered with the system, or being registered.
     logo: Option<LogoPaint>,
     is_logo_coming: bool,
-    /// The last one there was.
+    /// The last track seen.
     track: Option<Track>,
-    /// It is another one than before, and has not begun to play.
+    /// The track has changed and has not started playing yet.
     is_new: bool,
-    /// Two files take turns: the system may still be reading the last one.
+    /// Counts the covers. They alternate between two files, because the system
+    /// may still be reading the last one.
     covers: usize,
-    /// Likes what the notice is about, whatever plays when it is pressed.
+    /// Likes or unlikes the song in the notification, even if another track is
+    /// playing by the time the button is pressed.
     like: Option<Like>,
     announcing: Option<Task<()>>,
 }
@@ -65,7 +67,7 @@ fn is_in_front(cx: &App) -> bool {
     cx.global::<Desktop>().handle.is_in_front()
 }
 
-/// Something about what plays has changed.
+/// Call when the playback state has changed.
 pub fn follow(shown: &Shown, cx: &mut App) {
     let Some(now) = &shown.now else {
         return;
@@ -74,7 +76,7 @@ pub fn follow(shown: &Shown, cx: &mut App) {
         return;
     };
     if notices.track != Some(now.track) {
-        // What was left open the last time is not news.
+        // The first track is restored from the last session, so it is not new.
         notices.is_new = notices.track.is_some();
         notices.track = Some(now.track);
         notices.announcing = None;
@@ -113,7 +115,7 @@ fn announce(cx: &mut App) {
             })?;
             Some((folder.join(format!("cover-{number}.jpg")), picture))
         });
-        // Whether it is liked may have become known only now.
+        // Built here because the like state may have been loaded meanwhile.
         let Some(said) = cx.update(|cx| Said::about(&now, cx)) else {
             return;
         };
@@ -125,7 +127,7 @@ fn announce(cx: &mut App) {
             toasts.show(&said.toast(cover.as_deref()))
         });
         if let Err(error) = shown.await {
-            log::warn!("the system does not announce the song: {error}");
+            log::warn!("cannot show the song notification: {error}");
         }
     });
     if let Some(notices) = notices(cx) {
@@ -188,8 +190,8 @@ impl Said {
     }
 }
 
-/// The way to say something, and where the pictures for it go. `None` where
-/// the system has none.
+/// Returns the notifier, created on first use, and the folder for its images.
+/// `None` if the system does not support notifications.
 async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     let folder = cx.update(|cx| services(cx).engine.dir().join("notices"));
     if let Some(toasts) = cx.update(|cx| notices(cx)?.toasts.clone()) {
@@ -206,7 +208,7 @@ async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     let toasts = match made.await {
         Ok(toasts) => Arc::new(toasts),
         Err(error) => {
-            log::warn!("there are no notifications: {error}");
+            log::warn!("cannot set up notifications: {error}");
             return None;
         }
     };
@@ -226,7 +228,7 @@ fn register(
     events: Sender<Event>,
 ) -> windows::core::Result<Toasts> {
     std::fs::create_dir_all(folder)?;
-    // Nothing is left that was said with one of those.
+    // No notification that uses the old logo files is left.
     for file in std::fs::read_dir(folder)?.flatten() {
         if file.file_name().to_string_lossy().starts_with(LOGO) {
             _ = std::fs::remove_file(file.path());
@@ -236,15 +238,15 @@ fn register(
     Toasts::new(APP_ID, events)
 }
 
-/// How the files with the logo begin.
+/// Prefix of the logo files.
 const LOGO: &str = "icon";
 
-/// Tells the system what lapis looks like. Every logo has a file of its own:
-/// what is already said may still be shown with another.
+/// Registers the logo with the system. Every logo has its own file, because
+/// earlier notifications may still be shown with another one.
 fn introduce(folder: &Path, paint: LogoPaint) -> windows::core::Result<()> {
     let LogoPaint { mark, ground, .. } = paint;
     let name = format!("{LOGO}-{mark:?}-{ground:06x}.png");
-    // The system only finds it by a path as it would write it itself.
+    // The system only accepts absolute paths in its own notation.
     let path = std::path::absolute(folder.join(name))?;
     match LogoPicture::new(paint, 256) {
         Some(picture) => std::fs::write(&path, picture.png())?,
@@ -253,14 +255,14 @@ fn introduce(folder: &Path, paint: LogoPaint) -> windows::core::Result<()> {
     toast::introduce(APP_ID, &path)
 }
 
-/// Has the notices come with the logo as it is now.
+/// Updates the logo used in notifications.
 pub fn show_logo(cx: &mut App) {
     let paint = looks::logo(cx);
     let folder = services(cx).engine.dir().join("notices");
     let Some(notices) = notices(cx) else {
         return;
     };
-    // Before the first of them the system need not know.
+    // The logo is registered with the first notification, not before.
     if notices.toasts.is_none() || notices.is_logo_coming || notices.logo == Some(paint) {
         return;
     }
@@ -269,22 +271,22 @@ pub fn show_logo(cx: &mut App) {
     let told = cx.background_spawn(async move { introduce(&folder, paint) });
     cx.spawn(async move |cx| {
         if let Err(error) = told.await {
-            log::warn!("the notifications keep the logo they have: {error}");
+            log::warn!("cannot update the logo in notifications: {error}");
         }
         cx.update(|cx| {
             if let Some(notices) = self::notices(cx) {
                 notices.is_logo_coming = false;
             }
-            // It may be another one again.
+            // The logo may have changed again in the meantime.
             show_logo(cx);
         });
     })
     .detach();
 }
 
-/// Call for what was pressed on a notice, besides what is on the taskbar too.
+/// Handles the like button of a song notification.
 pub fn like(cx: &mut App) {
-    // It is done once, as the button says.
+    // Only once, because the label of the button does not change.
     if let Some(like) = notices(cx).and_then(|notices| notices.like.take()) {
         like(cx);
     }
@@ -295,7 +297,7 @@ pub fn open_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
 }
 
-/// Says when nothing is left to download, not after each of a hundred songs.
+/// Shows a notification when all downloads are finished, not after each one.
 pub fn watch_downloads(cx: &App) {
     let mut watch = services(cx).engine.downloads().watch();
     cx.spawn(async move |cx| {
@@ -319,16 +321,17 @@ pub fn watch_downloads(cx: &App) {
     .detach();
 }
 
-/// What has been downloaded and not been spoken of.
+/// Finished downloads that have not been announced yet.
 #[derive(Default)]
 struct Done {
-    /// Later ones have higher numbers. `None` until the old ones are known.
+    /// The highest ID so far. Newer downloads have higher ones. `None` until
+    /// the existing downloads are loaded.
     last: Option<DownloadId>,
     fresh: Vec<Arc<Item>>,
 }
 
 impl Done {
-    /// All of it, once nothing more is to come.
+    /// Returns all new downloads once none are pending.
     fn look(&mut self, state: &DownloadsState) -> Option<Vec<Arc<Item>>> {
         if !state.loaded {
             return None;
@@ -379,7 +382,7 @@ fn say_done(finished: Vec<Arc<Item>>, cx: &mut App) {
             })
         });
         if let Err(error) = shown.await {
-            log::warn!("the system does not say what was downloaded: {error}");
+            log::warn!("cannot show the download notification: {error}");
         }
     })
     .detach();

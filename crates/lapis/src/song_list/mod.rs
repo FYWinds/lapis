@@ -1,9 +1,8 @@
-//! A list of songs as every page shows it: what a row says about its song,
-//! putting the rows in order, finding and picking some of them, playing from
-//! it, and getting about in it. A page says with a [`ListSpec`] what is
-//! special about its own, puts the list into its frame, and gives the frame
-//! the list's [`guide`](SongList::guide) and what floats
-//! [`above`](SongList::above) it.
+//! The song list used by every page: row content, sorting, searching,
+//! selection, playback and keyboard navigation. A page describes its list with
+//! a [`ListSpec`], puts the list into its frame, and passes the frame the
+//! list's [`guide`](SongList::guide) and the overlays from
+//! [`above`](SongList::above).
 
 mod batch;
 mod drag;
@@ -49,30 +48,31 @@ use crate::text::{common, song_list as text};
 use crate::things::song_actions::{Noun, Pick};
 use crate::words;
 
-/// From so many songs on it matters when one was added, also in a narrow list.
+/// With more songs than this, even a narrow list has the "added" column.
 const MANY: usize = 200;
-/// A list this wide has room for that anyway.
+/// Lists at least this wide always have the "added" column.
 const WIDE: f32 = 1060.;
-/// A list up to this long gets all of its songs at once: it can then say how
-/// long it is, and be put in order without a wait.
+/// Lists up to this length load all their songs at once, so that the total
+/// duration is known and sorting does not have to wait.
 const SHORT: usize = 1_000;
-/// One question for songs that are not on screen, and how many are open.
+/// Songs per request when loading those that are not on screen, and the number
+/// of parallel requests.
 const LOT: usize = 500;
 const LANES: usize = 2;
-/// Up to so many rows are put in order while the click is handled, so that it
-/// shows with the next frame.
+/// Lists up to this length are sorted while the click is handled, so that the
+/// result shows in the next frame.
 const AT_ONCE: usize = 600;
-/// How long a row takes to fade when it is taken out, and the others to close
-/// the gap.
+/// How long removed rows take to fade out, and how long the others take to
+/// close the gap.
 const FADE: Duration = Duration::from_millis(160);
 const SLIDE: Duration = Duration::from_millis(300);
-/// Rows never come from farther than this; one would not see them come.
+/// The longest slide, in rows. Movement from farther away would not be visible.
 const FARTHEST: f32 = 12.;
-/// How long the line about songs on their way takes to go.
+/// How long the loading status line takes to fade out.
 const STATUS_GOES: Duration = Duration::from_millis(200);
-/// Pictures are asked for so many rows ahead.
+/// Covers are requested this many rows ahead.
 const AHEAD: usize = 6;
-/// The height of a heading between rows.
+/// The height of a group heading.
 const HEADING: f32 = 44.;
 
 pub type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
@@ -86,61 +86,61 @@ type Dress = Rc<dyn Fn(TrackRow, Track, &mut App) -> TrackRow>;
 type Also = Rc<dyn Fn(&[Pick], &mut App) -> Option<MenuItem>>;
 type Wording = fn(&Calendar, i64) -> String;
 
-/// What makes the list of one page different from those of others.
+/// Page-specific settings of a list.
 #[derive(Clone)]
 pub struct ListSpec {
-    /// Where the player is told its songs come from.
+    /// The playback source reported to the player.
     pub source: Source,
-    /// The columns for a width and a number of rows, the first ones first. What
-    /// does not fit is left out in any case.
+    /// The columns for a given width and number of songs, in display order.
+    /// Columns that do not fit are left out automatically.
     pub columns: Columns,
-    /// Other names for some of them.
+    /// Replacement names for some of the columns.
     pub labels: Vec<(TrackColumn, SharedString)>,
-    /// What can be done to have songs gone from this list.
+    /// The action that removes songs from this list.
     pub taking_out: Option<TakingOut>,
-    /// Told when rows were dragged to other places. Without it they cannot be.
+    /// Called after rows were dragged. Rows cannot be dragged without it.
     pub on_order: Option<Ordered>,
-    /// For rows that are not just songs of the catalogue.
+    /// For rows that are not just catalog songs.
     pub kind: Option<Rc<dyn Kind>>,
-    /// What the bar for several rows offers, besides taking them out.
+    /// The actions on the batch bar, apart from removing rows.
     pub batch: Vec<BatchAct>,
-    /// What the rows are.
+    /// Whether the rows are songs or episodes.
     pub noun: Noun,
-    /// One line to a row.
+    /// Shows each row as a single line.
     pub dense: bool,
-    /// The names of the columns are left out.
+    /// Hides the column headers.
     pub headless: bool,
-    /// A click on the name of a column puts the rows in order.
+    /// Clicking a column header sorts the rows.
     pub sortable: bool,
-    /// The page says already what its songs cost.
+    /// Hides the price marks, because the page already shows that information.
     pub free: bool,
-    /// Whose songs they are, for a list where that goes without saying. Only
-    /// others are named then, in [their column](TrackColumn::Guests).
+    /// The main artists of the list. If set, rows only name other artists, in
+    /// the [guests column](TrackColumn::Guests).
     pub hosts: Option<Rc<[ArtistId]>>,
-    /// What stands before each group of rows.
+    /// Draws the heading before each group of rows.
     pub headings: Option<(Headed, DrawHeading)>,
-    /// How the time of an entry is put.
+    /// Formats the time of an entry.
     pub time: Wording,
-    /// So many of the first songs stand somewhere else on the page, for as long
-    /// as the list is as it is by itself and nobody picks from it.
+    /// Number of leading songs that the page shows elsewhere. Applies only
+    /// while the list is not sorted, filtered or in selection mode.
     pub apart: usize,
-    /// What the rows say and offer besides, before what all rows offer.
+    /// Customizes a row before the controls common to all lists are added.
     pub dress: Option<Dress>,
-    /// One more thing in the menu of a row or of several.
+    /// An additional item in the menu for one or more rows.
     pub also: Option<Also>,
-    /// Takes over playing from a row, for a list that is only the beginning of
-    /// a longer one.
+    /// Replaces playback from a row, for a list that is only the beginning of a
+    /// longer one.
     pub play_from: Option<PlayFrom>,
-    /// How often the most played one was, for the bars of
-    /// [that column](TrackColumn::Times).
+    /// The highest play count in the list, used to scale the bars of the
+    /// [`Times`](TrackColumn::Times) column.
     pub most_plays: Option<u32>,
-    /// Called when the last rows are about to be seen, for a list that comes
-    /// in pieces.
+    /// Called when the user is about to reach the last rows, for a list that
+    /// loads in pages.
     pub near_end: Option<NearEnd>,
 }
 
 impl ListSpec {
-    /// The columns of a playlist, and nothing that changes it.
+    /// A list with the columns of a playlist and no way to edit it.
     pub fn new(source: Source) -> Self {
         Self {
             source,
@@ -184,7 +184,7 @@ impl ListSpec {
 #[derive(Clone)]
 pub struct TakingOut {
     pub icon: IconName,
-    /// What it is called in the menu of a row, and on the bar for several.
+    /// The label in the menu of a row, and the shorter one on the batch bar.
     pub label: &'static str,
     pub short: &'static str,
     pub run: TakingOutRun,
@@ -192,65 +192,65 @@ pub struct TakingOut {
 
 #[derive(Clone)]
 pub enum TakingOutRun {
-    /// Called once the rows are on their way out; it has to tell whoever keeps
-    /// the list, and to [put them back](SongList::put_back) if that fails.
+    /// Called when the rows start to fade out. It has to update the source of
+    /// the list, and to [restore the rows](SongList::put_back) if that fails.
     AtOnce(TakeOut),
-    /// Called with what is to go. The rows stay until the list is
+    /// Called with the songs to remove. The rows stay until the list is
     /// [renewed](SongList::renew) without them.
     Asks(Ask),
 }
 
-/// Rows that were taken out of a list.
+/// Rows that were removed from a list.
 pub struct Gone {
     entries: HashSet<u32>,
-    /// All rows, in the order they had.
+    /// All rows in their order before the removal.
     before: Arc<[u32]>,
-    /// The songs of those that went.
+    /// The removed songs.
     pub songs: Vec<SongId>,
-    /// All songs there were.
+    /// All songs before the removal.
     pub all: Vec<SongId>,
-    /// What the first one is called, if that is known.
+    /// The title of the first removed song, if it is loaded.
     pub title: Option<SharedString>,
 }
 
-/// Rows that were dragged to other places.
+/// Rows that were moved by dragging.
 pub struct Moved {
     before: Arc<[u32]>,
-    /// All songs in their new order, and in the one before.
+    /// All songs in their new order, and in the previous one.
     pub songs: Vec<SongId>,
     pub back: Vec<SongId>,
 }
 
-/// What is known of the songs in a list.
+/// Loading state and totals of the songs in a list.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Knowledge {
-    /// Neither there nor given up.
+    /// Songs that are not loaded yet and have not failed to load.
     pub missing: usize,
-    /// Could not be had.
+    /// Songs that failed to load.
     pub failed: usize,
-    /// How long those that are known take together.
+    /// Total duration of the loaded songs.
     pub length: Duration,
-    /// How many of them do not play.
+    /// Songs that cannot be played.
     pub blocked: usize,
 }
 
-/// Rows on their way to other places.
+/// Animation of rows moving to new positions.
 struct Slide {
     since: Instant,
-    /// How many rows away from its place each one starts.
+    /// The initial offset of each row from its new position, in rows.
     from: Vec<f32>,
 }
 
-/// The song of a row while another takes its place.
+/// Animation of a row whose song is being replaced.
 struct Exchange {
     entry: u32,
     since: Instant,
-    /// The old one is gone.
+    /// The old song has faded out, and the new one is fading in.
     is_new: bool,
     _then: Task<()>,
 }
 
-/// How long the old one takes to go, and the new one to come.
+/// How long the old song takes to fade out, and the new one to fade in.
 const GIVE_WAY: Duration = Duration::from_millis(120);
 const TAKE_PLACE: Duration = Duration::from_millis(360);
 
@@ -263,9 +263,9 @@ struct Leaving {
 pub struct SongList {
     entries: Arc<[Entry]>,
     at: HashMap<Track, u32>,
-    /// The list as it is by itself. Entries that are not in it are gone.
+    /// The original order of the list, without removed entries.
     order: Arc<[u32]>,
-    /// What is on screen, and in which row each entry is.
+    /// The entries after sorting and filtering, and the row of each entry.
     view: Rc<[u32]>,
     rows: Vec<u32>,
     places: Rc<[Place]>,
@@ -278,49 +278,49 @@ pub struct SongList {
     scroll: PageScroll,
 
     known: Knowledge,
-    /// How many there will be, while the list itself is still coming.
+    /// The expected number of songs, while the list itself is still loading.
     awaited: Option<usize>,
-    /// Asking for the songs that are not on screen.
+    /// Requests for the songs that are not on screen.
     filling: Vec<Task<()>>,
-    /// Songs came that may belong elsewhere.
+    /// Newly loaded songs may change the order or the search results.
     is_stale: bool,
     arranging: Option<Task<()>>,
     status: Option<(Status, Option<Instant>)>,
 
     picked: HashSet<u32>,
-    /// The rows have boxes to tick.
+    /// Selection mode: the rows have checkboxes.
     is_picking: bool,
-    /// How many the bar speaks of, also while it goes.
+    /// The count on the batch bar, kept while the bar animates out.
     batched: usize,
-    /// The bar for several rows is this one's.
+    /// The batch bar on screen belongs to this list.
     has_bar: bool,
-    /// Where a range starts, and the row the keyboard is at.
+    /// The start of a range selection, and the row with the keyboard cursor.
     anchor: Option<u32>,
     cursor: Option<u32>,
     leaving: Option<Leaving>,
-    /// What is in one row gives way to something else, or just has.
+    /// The row whose song is being replaced, or was replaced last.
     exchange: Option<Exchange>,
-    /// The rows there will be once those that go have faded.
+    /// The new entries, applied once the removed rows have faded out.
     coming: Option<(Arc<[Entry]>, Task<()>)>,
-    /// An entry that is to stay where it is on screen, and the row it was in.
+    /// An entry to keep at its position on screen, and the row it was in.
     held: Option<(u32, usize)>,
     slide: Option<Slide>,
     drag: Option<Drag>,
     focus: FocusHandle,
-    /// The page shows it now, and not another of its tabs.
+    /// The page currently shows this list, and not another tab.
     is_shown: bool,
     following: Option<Subscription>,
     _watching: [Subscription; 5],
 }
 
-/// What a line over the rows says about songs that are not there yet.
+/// The status line above the rows about songs that are not loaded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Status {
     Fetching { known: usize, all: usize },
     Failed(usize),
 }
 
-/// How rows come to their new places.
+/// How rows get to their new positions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moves {
     Jump,
@@ -409,8 +409,8 @@ impl SongList {
         this
     }
 
-    /// Other rows, for a list that was loaded again. How it is sorted, what is
-    /// looked for and what is picked stays.
+    /// Replaces the rows after the list was reloaded. Keeps the sorting, the
+    /// search and the selection.
     pub fn replace(&mut self, entries: Arc<[Entry]>, cx: &mut Context<Self>) {
         let at = index(&entries);
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
@@ -429,9 +429,9 @@ impl SongList {
         }
     }
 
-    /// Other rows, for a list that others add to and take from. If they slide,
-    /// those that go fade first. While the top of the list is out of sight, what
-    /// one looks at stays where it is.
+    /// Replaces the rows of a list that also changes from outside. With
+    /// [`Moves::Slide`], removed rows fade out first. While the top of the list
+    /// is scrolled out of view, the visible rows keep their position.
     pub fn renew(&mut self, entries: Arc<[Entry]>, moves: Moves, cx: &mut Context<Self>) {
         if let Some((coming, _)) = &mut self.coming {
             *coming = entries;
@@ -456,7 +456,7 @@ impl SongList {
             cx.background_executor().timer(FADE).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some((entries, task)) = this.coming.take() {
-                    // This one, which must not be dropped while it runs.
+                    // This is the running task. Dropping it would cancel it.
                     task.detach();
                     let at = index(&entries);
                     this.take_in(entries, at, Moves::Slide, cx);
@@ -476,7 +476,7 @@ impl SongList {
     ) {
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
         let picked: HashSet<u32> = self.picked.iter().filter_map(moved).collect();
-        // What the boxes were for was done.
+        // Leave selection mode if all selected rows are gone.
         self.is_picking &= self.picked.is_empty() || !picked.is_empty();
         let anchor = self.anchor.as_ref().and_then(moved);
         let cursor = self.cursor.as_ref().and_then(moved);
@@ -495,7 +495,7 @@ impl SongList {
                 rows[new as usize] = row;
             }
         }
-        // Until the new rows are in order the old ones show.
+        // Show the old rows until the new ones are sorted.
         self.view = self.view.iter().filter_map(moved).collect();
         (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
         (self.leaving, self.slide, self.drag) = (None, None, None);
@@ -509,38 +509,37 @@ impl SongList {
         self.arrange_soon(moves, cx);
     }
 
-    /// More of the list itself is to come, up to so many. `None` once it is all
-    /// there.
+    /// Sets the expected number of songs while the list itself is still
+    /// loading, or `None` once it is complete.
     pub fn await_more(&mut self, awaited: Option<usize>, cx: &mut Context<Self>) {
         self.awaited = awaited;
         self.refresh_status();
         cx.notify();
     }
 
-    // What is in it.
+    // Contents.
 
-    /// Whether its rows are in another order than its own, or only some of
-    /// them show.
+    /// Whether the rows are sorted or filtered by a search.
     pub fn is_arranged(&self) -> bool {
         self.sorting.is_some() || !self.words.trim().is_empty()
     }
 
-    /// How many songs there are, found or not.
+    /// The number of songs, including those hidden by a filter.
     pub fn len(&self) -> usize {
         self.order.len()
     }
 
-    /// Whether these are what it was given, in that order.
+    /// Whether the list was given exactly these tracks, in this order.
     pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
         self.entries.iter().map(|entry| entry.track).eq(tracks)
     }
 
-    /// Whether nothing is left to show, also no row on its way out.
+    /// Whether the list is empty and no removed row is still fading out.
     pub fn is_empty(&self) -> bool {
         self.order.is_empty() && self.leaving.is_none()
     }
 
-    /// How many are on screen or would be when one scrolls.
+    /// The number of rows after filtering, on screen or not.
     pub fn found(&self) -> usize {
         self.view.len()
     }
@@ -549,7 +548,7 @@ impl SongList {
         self.known
     }
 
-    /// The songs that are known, in the list's own order.
+    /// The loaded songs, in the list's original order.
     pub fn songs<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Arc<Song>> {
         self.order.iter().filter_map(|&entry| self.song(entry, cx))
     }
@@ -608,9 +607,9 @@ impl SongList {
         self.known = known;
     }
 
-    // Getting all of its songs.
+    // Loading songs.
 
-    /// Asks for every song that is not known yet, a few hundred at a time.
+    /// Requests every song that is not loaded yet, a few hundred at a time.
     pub fn fill(&mut self, cx: &mut Context<Self>) {
         self.filling.retain(|lane| !lane.is_ready());
         while self.known.missing > 0 && self.filling.len() < LANES {
@@ -642,7 +641,7 @@ impl SongList {
         Some(songs.update(cx, |songs, cx| songs.fetch(ids, cx)))
     }
 
-    /// Asks again for the songs that could not be had.
+    /// Tries again to load the songs that failed.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.retry(cx));
@@ -662,15 +661,15 @@ impl SongList {
         if self.known == before {
             return;
         }
-        // While one looks for something, more of it turns up as songs arrive.
-        // Rows that are in order would jump about, so those wait for the last.
+        // A search shows more results as songs load. Sorted rows would jump
+        // around, so sorting waits until all songs are loaded.
         if !self.words.is_empty() || (self.needs_songs() && self.known.missing == 0) {
             self.is_stale = true;
         }
         self.refresh_status();
     }
 
-    /// Whether what is on screen depends on songs that may not be known.
+    /// Whether sorting or searching depends on songs that may not be loaded.
     fn needs_songs(&self) -> bool {
         !self.words.is_empty() || self.sorting.is_some_and(Sorting::needs_songs)
     }
@@ -697,15 +696,15 @@ impl SongList {
         }
     }
 
-    // Which rows, in what order.
+    // Sorting and filtering.
 
-    /// A click on the name of a column.
+    /// Handles a click on a column header.
     pub fn sort_by(&mut self, column: TrackColumn, cx: &mut Context<Self>) {
         self.sorting = Sorting::next(self.sorting, column);
         self.look_again(cx);
     }
 
-    /// The rows in another order, for a page that has its own choice of them.
+    /// Sets the sorting, for a page that has its own sort control.
     pub fn put_in_order(&mut self, sorting: Option<Sorting>, cx: &mut Context<Self>) {
         if self.sorting != sorting {
             self.sorting = sorting;
@@ -713,7 +712,7 @@ impl SongList {
         }
     }
 
-    /// Only songs with this in their title, their album or an artist's name.
+    /// Shows only songs whose title, album or artists contain `words`.
     pub fn look_for(&mut self, words: SharedString, cx: &mut Context<Self>) {
         if words != self.words {
             self.words = words;
@@ -721,7 +720,7 @@ impl SongList {
         }
     }
 
-    /// The same for what stands in a field, now and whenever that changes.
+    /// Searches for the text of an input field, now and whenever it changes.
     pub fn follow(&mut self, find: &Entity<InputState>, cx: &mut Context<Self>) {
         cx.observe(find, |this, find, cx| {
             this.look_for(find.read(cx).value(), cx);
@@ -730,7 +729,7 @@ impl SongList {
         self.look_for(find.read(cx).value(), cx);
     }
 
-    /// Only songs that are in every one of these.
+    /// Shows only songs that are in all of these sets.
     pub fn keep_within(&mut self, within: Vec<Arc<HashSet<SongId>>>, cx: &mut Context<Self>) {
         self.within = within;
         self.look_again(cx);
@@ -745,19 +744,19 @@ impl SongList {
         cx.notify();
     }
 
-    /// Whether the rows are as the list is by itself, so that they can be put
-    /// into another order by hand.
+    /// Whether the list is not sorted or filtered, so that rows can be
+    /// reordered by dragging.
     fn is_plain(&self) -> bool {
         self.sorting.is_none() && self.words.trim().is_empty() && self.within.is_empty()
     }
 
-    /// Whether the first ones [stand somewhere else](ListSpec::apart).
+    /// Whether the first songs are [shown elsewhere](ListSpec::apart).
     pub fn is_apart(&self) -> bool {
         self.is_apart
     }
 
-    /// What plays when the list does: what is on screen, and what belongs to
-    /// it but stands somewhere else.
+    /// The entries to play when the list is played: the visible rows, plus the
+    /// songs the page shows elsewhere.
     fn playable(&self) -> &[u32] {
         if self.is_apart {
             &self.order
@@ -766,13 +765,14 @@ impl SongList {
         }
     }
 
-    /// Works out what is on screen, even if that holds up the interface.
+    /// Updates the rows immediately, even if that blocks the interface. Long
+    /// lists still use the background if sorting or searching needs the songs.
     fn arrange(&mut self, moves: Moves, cx: &mut Context<Self>) {
         let is_quick = !self.needs_songs();
         self.work_out(moves, is_quick, cx);
     }
 
-    /// The same, but a long list takes its time in the background.
+    /// Updates the rows, in the background if the list is long.
     fn arrange_soon(&mut self, moves: Moves, cx: &mut Context<Self>) {
         self.work_out(moves, false, cx);
     }
@@ -815,7 +815,7 @@ impl SongList {
         for (&entry, row) in answer.view.iter().zip(0..) {
             rows[entry as usize] = row;
         }
-        // What came in above the row that is held moves the page along.
+        // Rows inserted above the held row shift the page.
         let shift = (self.held.take())
             .filter(|(entry, _)| rows[*entry as usize] != NOWHERE)
             .map_or(0., |(entry, row)| rows[entry as usize] as f32 - row as f32);
@@ -847,12 +847,12 @@ impl SongList {
         (row != NOWHERE).then_some(row as usize)
     }
 
-    // Taking rows out, putting them back, and moving them.
+    // Removing, restoring and moving rows.
 
-    /// Has some of the rows leave. The page is told what went.
+    /// Runs the list's removal action on some of its rows.
     fn take_out(&mut self, entries: HashSet<u32>, cx: &mut Context<Self>) {
-        // Those that are gone stay on screen for a moment, and the cursor may
-        // still be at one.
+        // Removed rows stay on screen while they fade out, and the cursor may
+        // still be on one of them.
         let stay: HashSet<u32> = self.order.iter().copied().collect();
         let out: Vec<u32> = (self.view.iter().copied())
             .filter(|entry| entries.contains(entry) && stay.contains(entry))
@@ -903,11 +903,11 @@ impl SongList {
         });
         cx.notify();
         let this = cx.entity().downgrade();
-        // The page looks into the list, which is being changed here.
+        // Deferred because the callback reads this list.
         cx.defer(move |cx| run(this, gone, cx));
     }
 
-    /// Puts something else into the row of a track. The row stays where it is.
+    /// Replaces the entry of a track. The row keeps its position.
     pub fn exchange(&mut self, old: Track, new: Entry, cx: &mut Context<Self>) {
         let Some(&entry) = self.at.get(&old) else {
             return;
@@ -938,7 +938,7 @@ impl SongList {
         cx.notify();
     }
 
-    /// Rows that were taken out come back to where they were.
+    /// Restores removed rows to their previous positions.
     pub fn put_back(&mut self, gone: &Gone, cx: &mut Context<Self>) {
         self.leaving = None;
         self.order = order::restored(&self.order, &gone.before, &gone.entries).into();
@@ -947,7 +947,7 @@ impl SongList {
         cx.notify();
     }
 
-    /// They go again, because they could not be put back.
+    /// Removes restored rows again after undoing the removal failed.
     pub fn leave_out(&mut self, gone: &Gone, cx: &mut Context<Self>) {
         let stays = |entry: &u32| !gone.entries.contains(entry);
         self.order = self.order.iter().copied().filter(stays).collect();
@@ -955,7 +955,7 @@ impl SongList {
         self.arrange(Moves::Slide, cx);
     }
 
-    /// Undoes what a drag did.
+    /// Reverts a move by dragging.
     pub fn move_back(&mut self, moved: &Moved, cx: &mut Context<Self>) {
         let none = HashSet::new();
         self.order = order::restored(&self.order, &moved.before, &none).into();
@@ -980,14 +980,14 @@ impl SongList {
         cx.defer(move |cx| on_order(this, moved, cx));
     }
 
-    // Playing.
+    // Playback.
 
     fn playing_row(&self, cx: &App) -> Option<usize> {
         let track = services(cx).playback.read(cx).track()?;
         self.row_of(*self.at.get(&track)?)
     }
 
-    /// For the frame the list is in.
+    /// The scroll bar labels and the current row, for the page frame.
     pub fn guide(&self, cx: &App) -> ListGuide {
         ListGuide {
             places: self.places.clone(),
@@ -995,7 +995,7 @@ impl SongList {
         }
     }
 
-    /// Goes to the row that plays, if it is there.
+    /// Scrolls to the row of the current track, if there is one.
     pub fn show_playing(&self, cx: &App) {
         if let Some(row) = self.playing_row(cx) {
             self.scroll.reveal_row(row);
@@ -1024,7 +1024,7 @@ impl SongList {
         }
     }
 
-    /// Has the player play these rows, which says why if it cannot.
+    /// Plays these entries. The player tells the user if that is not possible.
     fn start(&self, entries: &[u32], at: Option<usize>, cx: &mut App) {
         let list: Vec<_> = (entries.iter())
             .map(|&entry| self.candidate(entry, cx))
@@ -1034,8 +1034,8 @@ impl SongList {
         playback.update(cx, |playback, cx| playback.play_list(list, at, source, cx));
     }
 
-    /// Plays what is on screen from a row on. The row that plays pauses and
-    /// goes on.
+    /// Plays the visible rows from this entry on. If it is the current track,
+    /// pauses or resumes playback instead.
     fn play(&self, entry: u32, cx: &mut App) {
         let candidate = self.candidate(entry, cx);
         let playback = services(cx).playback.read(cx);
@@ -1057,7 +1057,7 @@ impl SongList {
         }
     }
 
-    /// Plays what is on screen from a row on.
+    /// Plays the visible rows, starting at `row`.
     pub fn play_from(&self, row: usize, cx: &mut App) {
         match &self.spec.play_from {
             Some(play_from) => play_from(row, cx),
@@ -1068,13 +1068,13 @@ impl SongList {
         }
     }
 
-    /// Whether what plays is from it, and is not paused.
+    /// Whether this list is the current playback source and is not paused.
     pub fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
         playback.plays_list(&self.spec.source) == Some(true)
     }
 
-    /// Plays the list as a whole, or goes on with it.
+    /// Plays the whole list, or pauses or resumes it if it is already current.
     pub fn play_all(&self, cx: &mut App) {
         let playback = services(cx).playback.read(cx);
         if playback.plays_list(&self.spec.source).is_some() && playback.track().is_some() {
@@ -1084,7 +1084,7 @@ impl SongList {
         }
     }
 
-    /// Plays all of it from the start, whatever plays now.
+    /// Plays the whole list from the start, even if it is already playing.
     pub fn play_anew(&self, cx: &mut App) {
         self.start(self.playable(), None, cx);
     }
@@ -1097,15 +1097,15 @@ impl SongList {
         self.start(self.playable(), None, cx);
     }
 
-    /// The same as a click on its row, for one that [has none
-    /// now](ListSpec::apart).
+    /// Does the same as playing from the track's row, for a track that
+    /// [has no row now](ListSpec::apart).
     pub fn play_track(&self, track: Track, cx: &mut App) {
         if let Some(&entry) = self.at.get(&track) {
             self.play(entry, cx);
         }
     }
 
-    // Picking.
+    // Selection.
 
     fn is_batching(&self) -> bool {
         self.is_shown && (self.is_picking || self.picked.len() > 1)
@@ -1119,7 +1119,8 @@ impl SongList {
         if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
             self.arrange(Moves::Jump, cx);
         }
-        // Others change their picks while they are not on screen.
+        // Lists that are not on screen also get here. They must not hide the
+        // bar of the visible list.
         if self.has_bar != batch {
             self.has_bar = batch;
             cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
@@ -1131,7 +1132,7 @@ impl SongList {
         self.is_picking
     }
 
-    /// Gives every row a box to tick.
+    /// Shows a checkbox in every row.
     pub fn start_picking(&mut self, cx: &mut Context<Self>) {
         self.is_picking = true;
         self.picks_changed(cx);
@@ -1151,7 +1152,7 @@ impl SongList {
         self.picks_changed(cx);
     }
 
-    /// Whether the page has it on screen, or another of its tabs.
+    /// Sets whether the page shows this list, and not another tab.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.is_shown != shown {
             self.is_shown = shown;
@@ -1198,7 +1199,7 @@ impl SongList {
         self.picks_changed(cx);
     }
 
-    /// Picks everything from where the last range began to this row.
+    /// Selects all rows from the start of the last range to this one.
     fn pick_to(&mut self, entry: u32, cx: &mut Context<Self>) {
         let anchor = self.anchor.and_then(|anchor| self.row_of(anchor));
         let (Some(from), Some(to)) = (anchor, self.row_of(entry)) else {
@@ -1212,7 +1213,7 @@ impl SongList {
         self.picks_changed(cx);
     }
 
-    /// What is picked, from the top down, as far as it is known.
+    /// The selected songs from top to bottom, without those not loaded yet.
     fn picks(&self, cx: &App) -> Vec<Pick> {
         self.picks_of(&self.picked, cx).collect()
     }
@@ -1234,7 +1235,7 @@ impl SongList {
             })
     }
 
-    /// Plays only what is picked, from the first that can be.
+    /// Plays only the selected rows, starting with the first playable one.
     fn play_picks(&self, cx: &mut App) {
         let entries: Vec<u32> = (self.view.iter().copied())
             .filter(|entry| self.picked.contains(entry))
@@ -1249,17 +1250,17 @@ impl SongList {
         self.start(&entries, first, cx);
     }
 
-    // Drawing.
+    // Rendering.
 
-    /// What the page puts over itself for the list: the bar for several rows,
-    /// and what is being dragged.
+    /// The overlays the page draws for the list: the batch bar and the dragged
+    /// rows.
     pub fn above(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let bar = batch::bar(this, window, cx);
         let dragged = drag::layer(this, window, cx);
         bar.into_iter().chain(dragged).collect()
     }
 
-    /// Leaves the page's picks behind when the user goes elsewhere.
+    /// Clears the selection when the user goes to another page.
     fn follow_pages(&mut self, cx: &mut Context<Self>) {
         if self.following.is_none()
             && let Some(navigator) = navigator::installed(cx)
@@ -1273,7 +1274,7 @@ impl SongList {
         }
     }
 
-    /// Asks for what is on screen, and a little beyond.
+    /// Requests songs and covers for the visible rows and a few around them.
     fn drawn(&self, range: std::ops::Range<usize>, window: &mut Window, cx: &mut App) {
         let songs = services(cx).songs.clone();
         let count = self.view.len();
@@ -1360,7 +1361,8 @@ impl SongList {
 impl Render for SongList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_pages(cx);
-        // Rows that go elsewhere under a hand that drags along would be lost.
+        // Reordering rows while the user drags the scroll bar would be
+        // disorienting.
         if self.is_stale && !self.scroll.is_dragged() {
             self.arrange_soon(Moves::Jump, cx);
         }
@@ -1380,7 +1382,7 @@ impl Render for SongList {
         })
         .columns(move |width| {
             let mut columns = columns(width, all);
-            // The boxes are where the numbers are.
+            // The checkboxes are in the index column.
             if is_picking && !columns.contains(&TrackColumn::Index) {
                 columns.insert(0, TrackColumn::Index);
             }
@@ -1390,7 +1392,7 @@ impl Render for SongList {
         .sorted(self.sorting.map(|sorting| (sorting.by, sorting.from_end)))
         .on_range(move |range, window, cx| {
             let list = wanted.clone();
-            // Rows may be drawn while there are fewer already.
+            // The range may be older than the removal of some rows.
             let range = range.start..range.end.min(list.read(cx).view.len());
             list.update(cx, |list, cx| list.drawn(range, window, cx));
         })
@@ -1476,7 +1478,7 @@ mod tests {
             list.update(cx, |list, cx| list.take_out(entries, cx));
         };
         take_out(&[1]);
-        // The row has not faded yet, and a held key says it again.
+        // The row has not faded yet, and holding the key repeats the request.
         take_out(&[1]);
         cx.executor().advance_clock(FADE * 2);
         cx.run_until_parked();

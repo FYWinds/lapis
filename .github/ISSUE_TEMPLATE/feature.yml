@@ -1,12 +1,12 @@
 name: 功能建议
-description: 希望增加或改进的地方
+description: 建议新功能或改进现有功能
 labels: [enhancement]
 body:
   - type: textarea
     id: want
     attributes:
-      label: 想要什么
-      description: 说说在什么情况下需要它，现在是怎么解决的。
+      label: 功能描述
+      description: 请说明使用场景，以及目前的替代做法。
     validations:
       required: true
   - type: checkboxes
@@ -14,5 +14,5 @@ body:
     attributes:
       label: 确认
       options:
-        - label: 已经搜索过，没有相同的建议
+        - label: 我已搜索现有的 issue，没有找到相同的建议
           required: true

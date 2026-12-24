@@ -9,8 +9,8 @@ fn alg(song: u64) -> Option<Arc<str>> {
     Some(format!("alg {song}").into())
 }
 
-/// Every song is by an artist of the same number, but those from 100 on are by
-/// number 7.
+/// Every song has an artist with the same number, except that songs from 100 on
+/// are by artist 7.
 fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
     let (picks, songs) = songs
         .into_iter()
@@ -36,7 +36,7 @@ fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
 }
 
 fn failure(kind: ErrorKind) -> Result<Picks> {
-    Err(Error::new(kind, "as the test wants it"))
+    Err(Error::new(kind, "test error"))
 }
 
 fn reason(about: DislikeAbout) -> DislikeReason {
@@ -58,7 +58,7 @@ impl Rig {
         calls.filter(|call| matches!(call, Call::Roam(_))).count()
     }
 
-    /// With all these songs there to be bought, at the first of three.
+    /// Starts roaming with three songs, at the first one.
     fn roaming() -> Self {
         let rig = Self::with_songs((1..=9).chain(100..=101));
         rig.answer(picks(1..=3));
@@ -94,10 +94,10 @@ fn an_answer_that_comes_while_something_else_is_asked_counts_for_nothing() {
     let halt = Arc::new(Watched::new(Halt::Awaited));
     rig.backend.change(|shop| shop.halt = Some(halt.clone()));
     rig.answer(picks(4..=6));
-    halt.until("the answer", |halt| *halt == Halt::Reached);
+    halt.until("the response", |halt| *halt == Halt::Reached);
     rig.player.start_roam(vec![SongId(8)]);
     halt.change(|halt| *halt = Halt::Over);
-    rig.backend.0.until("the question", |shop| {
+    rig.backend.0.until("the request", |shop| {
         shop.calls.contains(&Call::Roam(vec![8]))
     });
     rig.answer(picks(7..=9));
@@ -134,7 +134,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     let second = Duration::from_secs(1);
     let told = |rig: &Rig, count: usize| {
         let about = |call: &Call| matches!(call, Call::Skipped(..) | Call::Disliked(..));
-        rig.backend.0.until("word of it", |shop| {
+        rig.backend.0.until("the feedback", |shop| {
             shop.calls.iter().filter(|call| about(call)).count() == count
         });
         let mut calls: Vec<_> = rig.calls().into_iter().filter(about).collect();
@@ -150,7 +150,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     rig.pass(3 * second);
     rig.player.next();
     assert_eq!(told(&rig, 1), Call::Skipped(roamed(1), 3 * second));
-    // Too soon after that.
+    // Too soon after the last press.
     rig.player.next();
     assert!(!rig.player.dislike(reason(DislikeAbout::Song)));
     assert_eq!(rig.song(), 2);
@@ -164,7 +164,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     rig.backend
         .change(|shop| shop.refuse_dislike = Some(ErrorKind::Refused));
     assert!(rig.player.dislike(reason(DislikeAbout::Artist)));
-    // The next one is by the same artist.
+    // Song 100 is by the same artist and is removed.
     assert_eq!(rig.song(), 4);
     assert_eq!(told(&rig, 4), Call::Skipped(roamed(7), 2 * second));
     let disliked = Call::Disliked(roamed(7), "a key".into());
@@ -172,9 +172,9 @@ fn the_service_learns_what_is_skipped_and_disliked() {
     rig.until_set_back(SetbackKind::Dislike, ErrorKind::Refused);
     rig.pass(second);
     rig.player.next();
-    assert_eq!(rig.song(), 5, "there was another by that artist");
+    assert_eq!(rig.song(), 5, "song 101 by the same artist is removed too");
 
-    // What the user put in is none of the service's business.
+    // Songs added by the user are not reported to the service.
     rig.player.play_next([SongId(9).into()], source());
     rig.answer(picks(31..=33));
     rig.until("more songs", |core| {
@@ -200,9 +200,9 @@ fn roaming_goes_on_without_a_gap_while_more_songs_are_asked_for() {
     rig.until_song(2);
     rig.until_next_is(3);
 
-    // The answer takes longer than the songs that are left.
+    // The response takes longer than the remaining songs.
     rig.desk.allow(Duration::from_secs(60));
-    rig.until("the end of them", |core| {
+    rig.until("the last song to end", |core| {
         now(&core.snapshot()) == 3 && !core.has_started() && core.engine_is_silent()
     });
     let heard = rig.desk.heard();
@@ -214,7 +214,7 @@ fn roaming_goes_on_without_a_gap_while_more_songs_are_asked_for() {
     rig.answer(picks(4..=6));
     rig.until_song(4);
     rig.until_playing();
-    // Ending is not skipping.
+    // A song that played to its end is not reported as skipped.
     let skipped = |call: &Call| matches!(call, Call::Skipped(..));
     assert!(!rig.calls().iter().any(skipped));
 }
@@ -253,7 +253,7 @@ fn a_dislike_is_taken_back_only_after_it_was_told() {
         assert_eq!(rig.song(), next);
         rig.pass(second);
     }
-    // The other one stays disliked, and does not come up again.
+    // Song 2 stays disliked and is not played again.
     assert!(rig.player.undo_dislike(SongId(1)));
     assert_eq!(rig.song(), 1);
     rig.player.next();
@@ -265,10 +265,10 @@ fn a_dislike_is_taken_back_only_after_it_was_told() {
     rig.backend.change(|shop| shop.hold_dislikes = false);
     let undone = Call::Undone(1, "a key".into());
     let is_told = |shop: &Shop| shop.calls.contains(&undone);
-    rig.backend.0.until("the last word", is_told);
-    assert!(!rig.player.undo_dislike(SongId(1)), "only once");
+    rig.backend.0.until("the undo request", is_told);
+    assert!(!rig.player.undo_dislike(SongId(1)), "already undone");
 
-    // Not every reason can be taken back.
+    // Not every reason can be undone.
     rig.pass(second);
     assert!(rig.player.dislike(reason(DislikeAbout::Artist)));
     assert!(rig.player.undo_dislike(SongId(3)));
@@ -282,7 +282,7 @@ fn the_heartbeat_mode_does_not_touch_the_current_song() {
     let heart = |answer| rig.backend.change(|shop| shop.hearts.push_back(answer));
     rig.play(1..=3);
     rig.until_next_is(2);
-    // The current song is not a liked one, so another stands in for it.
+    // The current song is not a liked one, so another one is used as the seed.
     assert!(rig.player.start_heartbeat([SongId(8).into()]));
     heart(picks([4, 5]));
     rig.until_next_is(4);

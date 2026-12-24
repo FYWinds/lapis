@@ -1,6 +1,5 @@
-//! A made-up world of music, small and always the same: what the pages of the
-//! application show on the first start, when there is nothing of the user's own
-//! to show yet.
+//! A small, fixed set of made-up music. The preview pages show it on the first
+//! start, when the user has no content of their own yet.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,23 +32,23 @@ use crate::playing::playback::{self, Playback};
 use crate::services::Example;
 use crate::text::onboarding_preview as text;
 
-/// How many pictures there are to be. Those of the songs come first.
+/// Number of sample pictures. The song covers come first.
 pub const PICTURES: usize = 31;
-/// The one of the user, and the first ones of the playlists and the podcasts.
+/// Index of the user's avatar, and of the first playlist and podcast pictures.
 const USER: usize = 27;
 const LISTS: usize = 12;
 const TALKS: usize = 28;
 
-/// Numbers that nothing of the service has.
+/// Sample IDs start here, beyond any ID the service uses.
 const FIRST: u64 = 1 << 60;
 
 const HOUR: i64 = 60 * 60 * 1000;
 const DAY: i64 = 24 * HOUR;
 
-/// Where the current song is when it is seen first: in the middle of its words.
+/// Initial playback position, in the middle of the lyrics.
 const BEGIN: Duration = Duration::from_secs(47);
-/// When its first line begins, how far the lines are apart, and how much of
-/// that each is sung.
+/// When the first line starts, the interval between lines, and the fraction of
+/// that interval that is sung.
 const SUNG_FROM: Duration = Duration::from_secs(8);
 const LINE: Duration = Duration::from_secs(9);
 const SINGS: f32 = 0.7;
@@ -58,7 +57,7 @@ fn number(at: usize) -> u64 {
     FIRST + at as u64
 }
 
-/// The lines of a list, each with its parts.
+/// Splits each line into its parts, which are separated by ` / `.
 pub fn list<const N: usize>(lines: &'static str) -> impl Iterator<Item = [&'static str; N]> {
     lines.lines().map(|line| {
         let mut parts = line.split(" / ");
@@ -140,7 +139,7 @@ fn user() -> UserRef {
     }
 }
 
-/// The playlists of the account. The first one has what it likes.
+/// The user's playlists. The first one is the liked songs.
 fn playlists() -> Vec<PlaylistSummary> {
     let of = |kind, lines: &'static str| lines.lines().map(move |title| (kind, title));
     let all = of(PlaylistKind::Liked, text::liked())
@@ -160,7 +159,7 @@ fn playlists() -> Vec<PlaylistSummary> {
     all.collect()
 }
 
-/// Playlists that are suggested.
+/// Recommended playlists.
 fn suggestions() -> Vec<PlaylistCard> {
     let cards = text::playlists().lines().enumerate();
     let cards = cards.map(|(at, title)| PlaylistCard {
@@ -172,7 +171,7 @@ fn suggestions() -> Vec<PlaylistCard> {
     cards.collect()
 }
 
-/// A list with ten of the songs, from another one on for each `turn`.
+/// A playlist with ten of the songs, starting with the one at index `turn`.
 fn with_songs(
     id: PlaylistId,
     title: Arc<str>,
@@ -225,7 +224,7 @@ fn charts(songs: &[Song]) -> Vec<Playlist> {
 fn albums(songs: &[Song]) -> Vec<Album> {
     let new = songs.iter().rev().take(4).enumerate();
     let albums = new.map(|(at, song)| {
-        let id = song.album.id.expect("each has one");
+        let id = song.album.id.expect("every sample song has an album ID");
         let others = songs.iter().skip(8 * at % 16).take(5 + at);
         Album {
             summary: AlbumSummary {
@@ -316,7 +315,7 @@ fn unfinished(episode: Episode) -> UnfinishedEpisode {
     }
 }
 
-/// What the home pages are made of. The services of the example have to be there.
+/// Data for the home pages. The example's services must be active.
 pub fn home(cx: &mut App) -> Entity<HomeData> {
     let songs = songs();
     let albums = albums(&songs);
@@ -342,7 +341,7 @@ pub fn home(cx: &mut App) -> Entity<HomeData> {
         albums: albums.iter().map(|album| album.summary.clone()).collect(),
     };
     let reasons = text::reasons().lines().map(|it| Some(it.into()));
-    // The one that plays was found by other ways.
+    // The current song was played from a playlist, so it isn't a daily song.
     let daily = songs.iter().skip(1);
     let daily = daily.zip(reasons.chain(std::iter::repeat(None)));
     let daily = daily.map(|(song, reason)| DailySong {
@@ -393,12 +392,12 @@ pub fn home(cx: &mut App) -> Entity<HomeData> {
     cx.new(|cx| HomeData::given(given, cx))
 }
 
-/// Everything else of it. `pictures` are the files of its pictures.
+/// Everything else in the example. `pictures` are its image files, by index.
 pub fn content(settings: Arc<Settings>, pictures: Vec<Bytes>) -> Example {
     let songs = songs();
     let playlists = playlists();
     let mut queue = Queue::new(0);
-    // Roaming begins with this one, and has not begun.
+    // Roaming would begin with this song, but hasn't been started.
     queue.prepare_roam(Vec::new());
     let _ = queue.restock(
         Some(vec![Pick {
@@ -413,12 +412,12 @@ pub fn content(settings: Arc<Settings>, pictures: Vec<Bytes>) -> Example {
         .iter()
         .map(|song| Candidate::from(Track::Song(song.id)));
     let begun = queue.play(list, Some(0), playback::source(&playlists[1]));
-    debug_assert!(begun.is_ok(), "all of it plays");
+    debug_assert!(begun.is_ok(), "every sample song is playable");
     let mut known = Charts::default();
     for chart in charts(&songs) {
         known.note(chart.summary.id);
     }
-    // What is further down is never seen.
+    // Shelves further down are never visible in the preview.
     let seen = [HomeShelf::Resume, HomeShelf::Playlists, HomeShelf::Charts];
     let layout = Layout {
         shelves: HomeShelf::ALL

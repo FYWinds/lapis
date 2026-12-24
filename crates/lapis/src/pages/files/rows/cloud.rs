@@ -1,4 +1,4 @@
-//! What is in the cloud drive.
+//! Rows for files in the cloud drive.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -16,13 +16,13 @@ use crate::song_list::{Drawn, Kind, Start};
 use crate::text::{common, files_rows as text};
 use crate::things::song_actions::{self, Pick};
 
-/// Finds the file of a song that is in the drive.
+/// Returns the cloud file of a song.
 pub type FindCloud = Rc<dyn Fn(SongId, &App) -> Option<Arc<CloudFile>>>;
 
 pub struct CloudKind {
     pub source: Source,
     pub find: FindCloud,
-    /// Only files that were not found in the catalogue are listed.
+    /// The list shows only files without a match in the catalog.
     pub unmatched: bool,
 }
 

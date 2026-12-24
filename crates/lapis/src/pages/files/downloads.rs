@@ -1,4 +1,4 @@
-//! What was downloaded, and what is on its way.
+//! Downloaded files and downloads in progress.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -37,7 +37,7 @@ use crate::song_list::{BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, 
 use crate::text::{common, files_downloads};
 use crate::things::song_actions::Pick;
 
-/// With less room than this one should look for another folder.
+/// Below this much free space, the meter warns the user.
 const LOW: u64 = 1024 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(500);
 
@@ -57,13 +57,13 @@ pub struct Downloads {
     turned: Option<Instant>,
     pub find: Entity<InputState>,
     pub elsewhere: Entity<Elsewhere>,
-    /// `Err`: the disk is not there.
-    /// Of a folder, which may not be the one it is by now.
+    /// The measured folder, which may no longer be the current one, and its disk
+    /// space. `Err` if the disk is not available.
     space: Option<(PathBuf, Result<Space, ()>)>,
-    /// The folder that was asked about last.
+    /// The folder of the latest measurement, finished or not.
     measured: PathBuf,
     measuring: Task<()>,
-    /// Files are being taken along.
+    /// Existing files are being moved to the current folder.
     is_moving: bool,
     ticking: Option<Task<()>>,
     is_shown: bool,
@@ -173,7 +173,7 @@ impl Downloads {
         this
     }
 
-    /// The jobs are other ones, or stand otherwise.
+    /// Handles changes to the downloads or the network state.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.transfers.update(cx, |it, cx| it.renew(cx));
         let state = self.shelf.read(cx).downloads().clone();
@@ -202,7 +202,7 @@ impl Downloads {
         self.measure(cx);
     }
 
-    /// Asks how much room there is.
+    /// Queries the disk space of the download folder.
     fn measure(&mut self, cx: &mut Context<Self>) {
         let folder = self.shelf.read(cx).downloads().folder.clone();
         self.measured = folder.clone();
@@ -218,7 +218,7 @@ impl Downloads {
 
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if shown && !self.is_shown {
-            // Somebody may have been in the folder since.
+            // The folder may have been changed outside the app since.
             services(cx).engine.downloads().check_files();
             self.measure(cx);
         }
@@ -258,7 +258,7 @@ impl Downloads {
         self.list().read(cx).show_playing(cx);
     }
 
-    /// The largest first, to see what one could do without.
+    /// Sorts by size, largest first, to help find files to delete.
     fn by_size(&mut self, cx: &mut Context<Self>) {
         let largest = Sorting {
             by: TrackColumn::Size,
@@ -296,7 +296,7 @@ impl Downloads {
             )
     }
 
-    // Drawing.
+    // Rendering.
 
     fn meter(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (disk, space) = self.space.as_ref()?;
@@ -401,14 +401,15 @@ impl Downloads {
         .tools(FindField::new("find", &self.find))
     }
 
-    /// Looks again how far the files are after a while. Called when that is drawn:
-    /// a page nobody sees does not have to know.
+    /// Schedules a redraw to refresh the move progress. Called from rendering,
+    /// so nothing runs while the page is hidden.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
         if self.is_moving && self.ticking.is_none() {
             self.ticking = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(TICK).await;
                 let _ = this.update(cx, |this, cx| {
-                    // The end of this very task.
+                    // This runs inside the task itself, so detach it instead of
+                    // dropping it.
                     this.ticking.take().into_iter().for_each(Task::detach);
                     cx.notify();
                 });
@@ -416,7 +417,7 @@ impl Downloads {
         }
     }
 
-    /// Files that are in a folder of before, and those on their way here.
+    /// A notice about files that are in a previous folder or are being moved.
     fn left_behind(&self, narrow: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.shelf.read(cx).downloads().clone();
         let small = |id: &'static str, label: &'static str| Button::new(id, label).small();

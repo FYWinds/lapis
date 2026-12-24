@@ -1,5 +1,5 @@
-//! How the identity is computed from what the machine reports. Nothing here
-//! touches the system.
+//! Computes the identity from the values that the machine reports. Nothing here
+//! accesses the system.
 
 use md5::Md5;
 use sha1::{Digest, Sha1};
@@ -7,8 +7,8 @@ use sha1::{Digest, Sha1};
 /// A 6-byte hardware address.
 pub type Mac = [u8; 6];
 
-/// A drive's serial number together with where it came from, because the source
-/// decides how it is written.
+/// The serial number of a drive and its source, because the encoding depends on
+/// the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiskSerial {
     /// From the storage property query.
@@ -20,8 +20,8 @@ pub enum DiskSerial {
 const UPPER: &[u8; 16] = b"0123456789ABCDEF";
 const LOWER: &[u8; 16] = b"0123456789abcdef";
 
-// The service expects these bytes whatever the code page of the system is, so
-// they are spelled out in GBK.
+// The service expects these GBK bytes regardless of the system code page, so they
+// are written out here.
 const HOST_PREFIX: &[u8] = b"\xD6\xF7\xBB\xFA:";
 const DESKTOP: &[u8] = b"\xCC\xA8\xCA\xBD\xB5\xE7\xC4\xD4";
 const LAPTOP: &[u8] = b"\xB1\xCA\xBC\xC7\xB1\xBE\xB5\xE7\xC4\xD4";
@@ -48,8 +48,8 @@ pub fn device_id_from(head: &[u8; 20], adapter: Option<Mac>) -> String {
     id
 }
 
-/// Joins the four segments. An empty segment still gets its separator, except
-/// that nothing separates an empty beginning from what follows.
+/// Joins the four segments. An empty segment still gets its separator, except for
+/// empty segments at the beginning.
 pub fn client_sign(segments: [&str; 4]) -> String {
     let mut sign = String::with_capacity(segments.iter().map(|s| s.len() + 3).sum());
     for segment in segments {
@@ -61,7 +61,7 @@ pub fn client_sign(segments: [&str; 4]) -> String {
     sign
 }
 
-/// Whether an address can stand for a network card.
+/// Whether an address can identify a network card.
 pub fn is_usable(mac: &Mac) -> bool {
     *mac != [0xFF; 6] && mac[..5] != [0; 5]
 }
@@ -91,8 +91,8 @@ fn is_plain(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-')
 }
 
-/// Older drivers report the serial as hex digits with each pair of bytes
-/// swapped. `None` when `raw` is not written that way.
+/// Older drivers report the serial number as hex digits with each pair of bytes
+/// swapped. Returns `None` if `raw` is not in this format.
 fn unswap_hex(raw: &[u8]) -> Option<Vec<u8>> {
     let half = raw.len() / 2;
     let digit = |at: usize| {
@@ -119,7 +119,7 @@ fn encode_serial(serial: &[u8]) -> String {
     hex
 }
 
-/// Trims an ASCII serial number and drops the ones that identify nothing.
+/// Trims an ASCII serial number and drops values that do not identify a disk.
 fn filter_serial(serial: &str) -> String {
     const PLACEHOLDERS: [&str; 5] = ["unknow", "oem", "o.e.m", "invalid", "diy"];
 
@@ -139,8 +139,8 @@ fn filter_serial(serial: &str) -> String {
     serial.to_owned()
 }
 
-/// The description of the machine that goes into the last segment. Names are in
-/// the code page of the system.
+/// Returns the description of the machine that goes into the last segment. The
+/// names are in the system code page.
 pub fn host(manufacturer: Option<&[u8]>, product: Option<&[u8]>, laptop: bool) -> Vec<u8> {
     let Some(product) = product else {
         return Vec::new();
@@ -176,11 +176,11 @@ pub fn device_uuid_from(digest: &[u8; 16]) -> String {
     uuid
 }
 
-/// `product` is what `GetProductInfo` answers. An edition without a word of its
-/// own leaves its place between the hyphens empty.
+/// Builds the `osver` value. `product` is the result of `GetProductInfo`. For an
+/// edition without a known name, the part between the hyphens stays empty.
 ///
-/// Versions before 10, service packs and 32-bit systems have forms too, but
-/// this client does not run there.
+/// There are also formats for versions before 10, service packs and 32-bit
+/// systems, but this client does not run there.
 pub fn osver(major: u32, build: u32, product: u32) -> String {
     let version = match (major, build) {
         (11.., _) => "Newest",
@@ -225,7 +225,7 @@ mod tests {
         disk_segment(&DiskSerial::Property(raw.into()))
     }
 
-    /// The whole way from what the machine says.
+    /// Computes the sign from the values that the machine reports.
     fn signed(mac: Option<Mac>, disk: &str, laptop: bool) -> String {
         let mac = mac_segment(mac);
         let host = host(Some(b"ACME Corp."), Some(b"Model X1"), laptop);
@@ -260,10 +260,10 @@ mod tests {
         );
         assert_eq!(property("     WD-WX11A123456"), "WD-WX11A123456");
         assert_eq!(property("4457572D31584131323134333635"), "WD-WX11A123456");
-        // One that is not from the property query stays as it is.
+        // Only serial numbers from the property query are decoded.
         let swapped = "4457572D31584131323134333635";
         assert_eq!(disk_segment(&DiskSerial::Media(swapped.into())), swapped);
-        // Not text at all: written as hex.
+        // Data that is not text is written as hex.
         assert_eq!(
             disk_segment(&DiskSerial::Property(vec![0xFF, 0x80, 0x01])),
             "FF8001"
@@ -276,7 +276,7 @@ mod tests {
             assert_eq!(filter_serial(serial), "", "{serial}");
         }
         assert_eq!(filter_serial("AB-123"), "AB-123");
-        // Cut first: what is left here is only digits.
+        // The serial number is truncated first, which leaves only digits here.
         assert_eq!(filter_serial(&format!("{}A", "1".repeat(79))), "");
 
         assert!(!is_usable(&[0xFF; 6]) && !is_usable(&[0, 0, 0, 0, 0, 1]));

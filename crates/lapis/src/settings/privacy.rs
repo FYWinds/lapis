@@ -1,4 +1,4 @@
-//! What the service is told, and what this machine remembers.
+//! What is sent to the service, and what is stored on this machine.
 
 use gpui::{App, Context, IntoElement, Window, div, prelude::*, px};
 use lapis_ui::{ActiveTheme, Icon, IconName, Toggle};
@@ -24,8 +24,8 @@ impl Content {
     }
 }
 
-/// Goes on as the other device. That ends the session, so whoever is signed in
-/// has a say first.
+/// Switches between the random device identity and the user's own. This ends the
+/// session, so a signed-in user has to confirm it first.
 fn switch_device(random: bool, cx: &mut App) {
     let switch = move |cx: &mut App| session::change(Change::RandomDevice(random), cx);
     if services(cx).engine.account().is_none() {
@@ -46,7 +46,7 @@ fn switch_device(random: bool, cx: &mut App) {
     ask(question, cx);
 }
 
-/// A switch that nobody can move.
+/// A switch that is always off and disabled.
 fn never(cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     div()

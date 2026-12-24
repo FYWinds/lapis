@@ -1,5 +1,4 @@
-//! Signing in: a code to scan with the phone, everything that can come of it,
-//! and the question before signing out.
+//! The sign-in dialog with its QR code, and the confirmation before signing out.
 
 mod code;
 mod qr_code;
@@ -24,12 +23,12 @@ static META: ComponentMeta = component_meta!("Login");
 
 const SIZE: (f32, f32) = (400., 470.);
 
-/// Opens the way to sign in. Nothing happens if it is open.
+/// Opens the sign-in dialog. Does nothing if it is already open.
 pub fn open(cx: &mut App) {
     installed::with(cx, |this: &mut LoginLayer, cx| this.open(None, cx));
 }
 
-/// Tells whoever was signed in that they no longer are, and how to come back.
+/// Tells the user that their session has ended and lets them sign in again.
 pub fn session_ended(end: SessionEnd, who: Option<Account>, cx: &mut App) {
     installed::with(cx, |this: &mut LoginLayer, cx| {
         this.leaving = false;
@@ -37,7 +36,7 @@ pub fn session_ended(end: SessionEnd, who: Option<Account>, cx: &mut App) {
     });
 }
 
-/// Asks whether to sign out, and does it.
+/// Signs out after confirmation.
 pub fn leave(cx: &mut App) {
     installed::with(cx, |this: &mut LoginLayer, cx| {
         this.leaving = true;
@@ -45,11 +44,11 @@ pub fn leave(cx: &mut App) {
     });
 }
 
-/// What is said instead of only "sign in" when the session has ended.
+/// The heading of the sign-in dialog after a session has ended.
 #[derive(Debug, PartialEq, Eq)]
 struct Ended {
     title: SharedString,
-    /// The name may be cut short, the rest may not.
+    /// Truncated if it is too long, unlike `text`.
     name: Option<SharedString>,
     text: SharedString,
 }
@@ -71,7 +70,7 @@ impl Ended {
     }
 }
 
-/// Lies over the shell, and shows nothing most of the time.
+/// The layer above the shell that holds the sign-in and sign-out dialogs.
 pub struct LoginLayer {
     open: bool,
     ended: Option<Ended>,
@@ -149,13 +148,13 @@ impl LoginLayer {
                         .flex()
                         .child(div().min_w_0().truncate().child(name.clone()))
                         .child(div().flex_none().child(ended.text.clone())),
-                    // What the service says may take more than a line.
+                    // Messages from the service may need two lines.
                     None => line.text_center().line_clamp(2).child(ended.text.clone()),
                 }
             }))
     }
 
-    /// What there is without an account, and the way to that.
+    /// Explains what works without an account, with a button to skip signing in.
     fn foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let line = |icon: IconName, size: f32, text: &'static str| {
@@ -198,7 +197,7 @@ impl LoginLayer {
                         line(IconName::Lock, 13., login::needed()).text_color(theme.text_tertiary),
                     ),
             );
-        // Its room stays, so that nothing else moves.
+        // Invisible but still laid out, so that nothing else moves.
         if self.code.read(cx).is_done() {
             return foot.invisible();
         }
@@ -231,7 +230,7 @@ impl LoginLayer {
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)));
         div()
             .size_full()
-            // The first one Tab comes to.
+            // First in the tab order.
             .child(div().absolute().right(px(11.)).top(px(11.)).child(close))
             .child(
                 div()

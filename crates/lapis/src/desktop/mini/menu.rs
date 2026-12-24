@@ -1,4 +1,4 @@
-//! What can be done with the mini player and with what plays on it.
+//! The menus of the mini player.
 
 use gpui::{App, WeakEntity, Window};
 use lapis_model::Track;
@@ -26,7 +26,7 @@ fn does(
     }
 }
 
-/// The sizes, with a tick at the one it has.
+/// The size menu, with the current size checked.
 pub fn sizes(this: &This, cx: &App) -> Menu {
     let seen = this
         .read_with(cx, |this, cx| Mini::seen(this.view, cx))
@@ -51,7 +51,7 @@ pub fn sizes(this: &This, cx: &App) -> Menu {
         })
 }
 
-/// Leads to a page in the main window.
+/// An item that opens a page in the main window.
 fn page(name: &'static str, icon: IconName, route: Option<Route>) -> MenuItem {
     let item = MenuItem::new(name).icon(icon).disabled(route.is_none());
     match route {
@@ -83,7 +83,7 @@ fn link(this: &This, kind: &'static str, id: u64) -> MenuItem {
         .on_select(copy)
 }
 
-/// Puts what plays into one of the user's playlists.
+/// A submenu for saving the song to one of the user's playlists.
 fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
     let library = services(cx).library.read(cx);
     let menu = library.own_playlists().fold(Menu::new(), |menu, playlist| {
@@ -115,7 +115,7 @@ fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
     }
 }
 
-/// About what plays.
+/// The items for the current track.
 fn about(this: &This, menu: Menu, cx: &App) -> Menu {
     let playback = services(cx).playback.read(cx);
     let view = MenuItem::new(text::view_in_main()).icon(IconName::AppWindow);
@@ -163,7 +163,7 @@ fn about(this: &This, menu: Menu, cx: &App) -> Menu {
     menu.separator()
 }
 
-/// All of it.
+/// The full menu of the card.
 pub fn all(this: &This, cx: &App) -> Menu {
     let settings = services(cx).settings.read(cx);
     let on_top = settings.mini_player.on_top;

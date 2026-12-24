@@ -1,6 +1,6 @@
-//! In which script the names of songs and what belongs to them are. The rule is
-//! [`Script`]'s; here is what the client knows for it, and what came of it: a
-//! list asks in every frame.
+//! The scripts that the names of songs, albums and artists are written in. The
+//! rules are in [`Script`]; this module supplies what the client knows and
+//! caches the results, because lists ask on every frame.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,44 +14,44 @@ use lapis_text::{Company, Script};
 use crate::lyrics::CurrentLyrics;
 use crate::services::services;
 
-/// So many are kept before all are decided anew.
+/// The cache is cleared when it reaches this many entries.
 const MOST: usize = 4096;
 
-/// The scripts of what is said about a song or an album.
+/// The scripts of the texts shown for a song or an album.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Names {
     pub title: Script,
     pub alias: Script,
-    /// Of the line with all of them.
+    /// Of the line that lists all artists.
     pub artists: Script,
     pub album: Script,
 }
 
-/// What a text is.
+/// What kind of text it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Role {
     Song,
-    /// With its artists in one text.
+    /// A title whose artists are a single text.
     Pair,
     Album,
     Name,
     Sentence,
 }
 
-/// What was looked at, and what came of it. As long as the texts are held here,
-/// nothing else can be where they are.
+/// The texts that were examined, and the result. Holding the texts here ensures
+/// that nothing else can be allocated at their addresses.
 struct Decided {
     texts: Box<[Arc<str>]>,
     names: Names,
 }
 
-/// The title and the first artist, which files have as well.
+/// The title and the first artist, which local files have as well.
 type Work = (Arc<str>, Arc<str>);
 
 #[derive(Default)]
 pub struct Scripts {
     decided: RefCell<HashMap<(usize, Role), Decided>>,
-    /// What songs are sung in whose names alone say something else.
+    /// The scripts of the lyrics, for songs whose names suggest another one.
     sung: HashMap<Work, Script>,
 }
 
@@ -71,7 +71,7 @@ fn of_song(song: &Song, sung: Option<Script>) -> Names {
     let alias = song.subtitle.as_deref();
     Names {
         title,
-        // It is a translation as often as not.
+        // The alias is often a translation.
         alias: alias.map_or(Script::Usual, Script::of_name),
         artists: title.of_beside(artists()),
         album: title.of_beside([&*song.album.name]),
@@ -79,7 +79,7 @@ fn of_song(song: &Song, sung: Option<Script>) -> Names {
 }
 
 impl Scripts {
-    /// Remembers from one frame to the next, by where the texts are: they are
+    /// Caches the result between frames by the addresses of the texts, which are
     /// shared and never change.
     fn remember<'a>(
         &self,
@@ -148,7 +148,7 @@ impl Scripts {
         names.title
     }
 
-    /// Takes note of what the current song is sung in.
+    /// Records the script of the current song's lyrics.
     fn listen(&mut self, lyrics: &Entity<CurrentLyrics>, cx: &mut Context<Self>) {
         let lyrics = lyrics.read(cx);
         let playback = services(cx).playback.read(cx);
@@ -186,7 +186,7 @@ impl Scripts {
         drop(profile.cache(CacheKey::sung_scripts(), sung.collect()));
     }
 
-    /// Follows what is sung, beginning with what was heard in other runs.
+    /// Observes the lyrics, and loads what was recorded in earlier runs.
     pub fn follow(&mut self, lyrics: &Entity<CurrentLyrics>, cx: &mut Context<Self>) {
         cx.observe(lyrics, |this, lyrics, cx| this.listen(&lyrics, cx))
             .detach();
@@ -209,7 +209,7 @@ impl Scripts {
                     this.sung.entry((title, artist)).or_insert(script);
                 }
                 if is_ahead {
-                    // Something was noted, and written down, without these.
+                    // Something was recorded and saved without these entries.
                     this.keep(cx);
                 }
                 this.changed(cx);
@@ -231,22 +231,22 @@ pub fn album(album: &AlbumSummary, cx: &App) -> Names {
     titled(&album.title, &album.artists, cx)
 }
 
-/// Of an album about which not more is known than these.
+/// For an album of which only the title and the artists are known.
 pub fn titled(title: &Arc<str>, artists: &[ArtistRef], cx: &App) -> Names {
     scripts(cx).of_album(title, artists)
 }
 
-/// Of a song or an album whose artists are one text, as in charts.
+/// For a song or an album whose artists are a single text, as in charts.
 pub fn pair(title: &Arc<str>, by: &Arc<str>, cx: &App) -> Names {
     scripts(cx).of_pair(title, by)
 }
 
-/// Of an artist.
+/// For the name of an artist.
 pub fn name(name: &Arc<str>, cx: &App) -> Script {
     scripts(cx).of_text(name, Role::Name, Script::of_name)
 }
 
-/// Of what a user has written.
+/// For text written by a user.
 pub fn sentence(text: &Arc<str>, cx: &App) -> Script {
     scripts(cx).of_text(text, Role::Sentence, Script::of_sentence)
 }

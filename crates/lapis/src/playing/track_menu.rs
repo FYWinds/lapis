@@ -1,4 +1,4 @@
-//! What can be done with a track of the queue.
+//! The menus for the current track and for the tracks in the queue.
 
 use std::sync::Arc;
 
@@ -22,8 +22,8 @@ fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
         Track::Song(id) => {
             let services = services(cx);
             let known = services.songs.read(cx).song(id);
-            // The catalogue is empty before its first answer, and once the
-            // account changed. What plays is known all the same.
+            // The catalog is empty until the first response and after an
+            // account change, but the current song is still known.
             let playing = services.playback.read(cx).song();
             known
                 .or_else(|| playing.filter(|song| song.id == id))
@@ -34,8 +34,8 @@ fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
     }
 }
 
-/// Adds what is the same for every track. `episode` is the one it is, if it is
-/// one and known.
+/// Adds the items that all tracks have. `episode` is set if the track is an
+/// episode and its details are known.
 fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> Menu {
     if let Some(episode) = episode {
         let (id, podcast) = (episode.id, episode.podcast.id);
@@ -72,8 +72,9 @@ fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> M
     }
 }
 
-/// Of the track that plays, also behind the three dots and at the player bar. For an episode it has
-/// the ways to the ones beside it, whose places the leaps took.
+/// The menu for the current track, also used by the three-dot button and the
+/// player bar. For episodes it includes the previous and next episode, because
+/// the buttons for those jump by a few seconds instead.
 pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     let playback = services(cx).playback.read(cx);
     let Some(track) = playback.track() else {
@@ -116,7 +117,7 @@ fn mini_player(cx: &App) -> MenuItem {
         .on_select(|_, cx| mini::toggle(cx))
 }
 
-/// Of a track that is to come.
+/// The menu for an upcoming track.
 pub fn queued(
     pane: WeakEntity<QueuePane>,
     key: (Section, Track),

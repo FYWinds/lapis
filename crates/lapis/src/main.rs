@@ -72,11 +72,11 @@ fn main() {
     }
     let (ring, rings) = async_channel::unbounded();
     let answering = instance::answer(ground.dir(), move || {
-        // Fails only when the program is about to end.
+        // Only fails while the program is shutting down.
         let _ = ring.try_send(());
     });
     if let Err(error) = answering {
-        log::error!("a second start will not find this window: {error}");
+        log::error!("a second instance cannot bring up this window: {error}");
     }
 
     let engine = Rc::new(Cell::new(None));
@@ -86,8 +86,8 @@ fn main() {
     gpui_platform::application()
         .with_assets(lapis_ui::Assets)
         .run(move |cx: &mut App| {
-            // Closing takes longer than anything may take in there, so it
-            // happens below, when the window is gone.
+            // Closing the engine can exceed the time limit for quit handlers, so
+            // it is done below, after the window has closed.
             cx.on_app_quit(move |cx| {
                 left.set(services::engine(cx));
                 leaves.set(updates::is_leaving(cx));
@@ -103,7 +103,7 @@ fn main() {
         && let Some(home) = home
         && let Err(error) = home.hand_over([""; 0])
     {
-        log::error!("the new version does not take over: {error}");
+        log::error!("cannot start the update: {error}");
         instance::complain(text::app::no_updater());
     }
     logs::finish();
@@ -156,11 +156,11 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     });
     // Dropping the task would cancel opening the window.
     cx.spawn(async move |cx| {
-        let window: WindowHandle<Root> = window.await.expect("the main window opens");
+        let window: WindowHandle<Root> = window.await.expect("cannot open the main window");
         cx.spawn(async move |cx| graphics::complain_if_missing(window.into(), cx).await)
             .detach();
         while rings.recv().await.is_ok() {
-            // It may be hidden.
+            // Another instance was started. The window may be hidden.
             cx.update(|cx| desktop::show_main(cx));
         }
     })

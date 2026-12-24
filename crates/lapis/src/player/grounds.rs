@@ -1,5 +1,5 @@
-//! What is behind each style of the full page. Every one is a view of its own:
-//! they move all the time, and nothing else has to be drawn for that.
+//! The backgrounds of the full-page styles. Each one is a separate view, so
+//! that its constant animation does not redraw anything else.
 
 use std::{
     f32::consts::TAU,
@@ -33,21 +33,23 @@ use crate::services::services;
 
 const CROSS: Duration = Duration::from_millis(1400);
 const PICTURE_CROSS: Duration = Duration::from_millis(760);
-/// What drifts is so blurred, and so slow, that more pictures would look the
-/// same.
+/// The drifting images are so blurred and slow that a higher frame rate would
+/// make no visible difference.
 const DRIFT_FRAME: Duration = Duration::from_millis(33);
 
 pub type Bakery = baking::Bakery<Backdrops>;
 
 impl Bakery {
-    /// Has them made for what plays. Nothing is done while no page shows them.
+    /// Creates the images for the current track. This is only called while a
+    /// page shows them.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         if let Some(now) = Now::get(cx) {
             self.bake(Some((now.artwork, now.seed)), cx);
         }
     }
 
-    /// The two with how much of the new one is seen, after `length` all of it.
+    /// Returns the current and previous images with the progress of the
+    /// cross-fade, which takes `length`.
     fn shown(&self, length: Duration, window: &mut Window, cx: &mut App) -> Shown {
         let done = self.leaving().map_or(1., |(_, changed)| {
             motion::since(changed, length, Easing::EaseOut, window, cx)
@@ -71,14 +73,14 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// One of the pictures, the old one under the new one.
+    /// Draws one of the images, with the new one above the previous one.
     pub fn draw(
         &self,
         pick: impl Fn(&Backdrops) -> Arc<RenderImage>,
         place: Rect,
     ) -> impl Iterator<Item = AnyElement> {
         let before = self.before.as_ref().map(|baked| (pick(baked), 1.));
-        // Over nothing it comes at its own strength.
+        // Without a previous image, `done` is 1 and the new one is opaque.
         let now = self.now.as_ref().map(|baked| (pick(baked), self.done));
         before
             .into_iter()
@@ -87,7 +89,7 @@ impl Shown {
     }
 }
 
-/// An image stretched over a place in the parent.
+/// An image stretched to fill a rectangle in the parent.
 fn picture(image: Arc<RenderImage>, place: Rect) -> gpui::Div {
     let bounds = place.bounds();
     let drawn = canvas(
@@ -112,7 +114,7 @@ fn is_playing(playback: &Playback) -> bool {
     playback.snapshot().state == PlayState::Playing
 }
 
-/// There and back again through three places, slower near each.
+/// Moves back and forth between three points, slowing down near each of them.
 fn sway(time: f32, period: f32, places: [(f32, f32); 3]) -> (f32, f32) {
     let way = (time / period).rem_euclid(2.);
     let way = if way > 1. { 2. - way } else { way } * 2.;
@@ -128,19 +130,19 @@ fn sway(time: f32, period: f32, places: [(f32, f32); 3]) -> (f32, f32) {
     )
 }
 
-/// The cover, blurred beyond recognition and drifting.
+/// The cover, blurred beyond recognition and slowly drifting.
 pub struct SplitGround {
     bakery: Entity<Bakery>,
     playback: Entity<Playback>,
     size: (f32, f32),
     clock: Coast,
-    /// The colours over it, on their way to those of the next cover.
+    /// The colors above the image, which fade to those of the next cover.
     palette: Fade<Palette>,
     ticking: Option<Task<()>>,
     _watching: [Subscription; 3],
 }
 
-/// Something that turns into something else.
+/// A cross-fade between two values.
 struct Fade<T> {
     from: T,
     to: T,
@@ -183,7 +185,7 @@ macro_rules! watching {
         [
             $cx.subscribe($playback, |_, _, _: &Turned, cx| cx.notify()),
             $cx.observe($bakery, |_, _, cx| cx.notify()),
-            // The colours come with the picture.
+            // The palette becomes available together with the cover.
             $cx.observe(&services($cx).artwork.clone(), |_, _, cx| cx.notify()),
         ]
     };
@@ -220,7 +222,7 @@ impl SplitGround {
     }
 }
 
-/// The colour of the window under the page, which the play button takes.
+/// Returns the base color of the page, which the play button also uses.
 pub fn split_tone(palette: &Palette, appearance: Appearance) -> Rgb {
     match appearance {
         Appearance::Dark => palette.deep().mix(Rgb([0.03, 0.03, 0.05]), 0.2),
@@ -280,7 +282,7 @@ impl Render for SplitGround {
     }
 }
 
-/// The colours of the cover, flowing.
+/// An animated background in the colors of the cover.
 pub struct VersesGround {
     playback: Entity<Playback>,
     palette: Palette,
@@ -322,30 +324,33 @@ impl Render for VersesGround {
     }
 }
 
-/// While the cover travels to or from its place behind the page.
+/// The state of the background while the cover moves to or from its place on
+/// the page.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Drive {
     pub place: Rect,
-    /// How much of the picture is seen, and of what lies over it.
+    /// The opacity of the picture, and of the scrim above it.
     pub picture: f32,
     pub over: f32,
-    /// How softly the blurred part ends above and below, as a share of it.
+    /// The height of the soft top and bottom edges of the blurred part, as a
+    /// share of its height.
     pub feather: f32,
 }
 
-/// The cover as high as the window, going on blurred at its sides.
+/// The cover at the height of the window, extended by a blurred strip at the
+/// sides.
 pub struct PictureGround {
     bakery: Entity<Bakery>,
     playback: Entity<Playback>,
     geometry: Geometry,
-    /// How much of the glass with the lyrics is there.
+    /// How far the panel with the lyrics is open, from 0 to 1.
     open: f32,
-    /// Where the title is, for the shade behind it.
+    /// The position of the title, for the shade behind it.
     title: Rect,
     drive: Option<Drive>,
     clock: Coast,
     palette: Fade<Palette>,
-    /// The sharp one, and the one before.
+    /// The current and the previous sharp cover.
     art: (CoverArt, CoverArt),
     turned: Option<Instant>,
     _watching: [Subscription; 3],
@@ -382,7 +387,8 @@ impl PictureGround {
         is_new
     }
 
-    /// Where the cover is at this moment, closer and farther by turns.
+    /// Returns the current position of the cover, which slowly moves and
+    /// zooms.
     pub fn place(&self) -> Rect {
         let time = self.clock.time();
         let wave = |period: f32, from: f32| (time * TAU / period + from).sin();
@@ -394,7 +400,7 @@ impl PictureGround {
     }
 }
 
-/// How much the colours of a cover are against text in the theme's colour.
+/// Returns how badly text in the theme's color contrasts with the cover.
 fn risk(palette: &Palette, appearance: Appearance) -> f32 {
     let against = |color: Rgb| match appearance {
         Appearance::Dark => smoothstep(0.42, 0.85, color.luminance()),
@@ -404,7 +410,7 @@ fn risk(palette: &Palette, appearance: Appearance) -> f32 {
     sum.map(|(color, share)| share * against(*color)).sum()
 }
 
-/// The glass on the page: its colour, and how much of that lies on it.
+/// Returns the tint of the glass on the page and its opacity.
 pub fn picture_glass(palette: &Palette, appearance: Appearance) -> (Rgb, f32) {
     let risk = risk(palette, appearance);
     let (least, most) = match appearance {
@@ -431,7 +437,7 @@ impl Render for PictureGround {
         if let Some(now) = Now::get(cx) {
             let art = artwork::cover(&now.artwork, now.seed, px(height * 1.06), window, cx);
             if self.art.0.is(&art) {
-                // Maybe in a better size, which is nothing new to see.
+                // This may be a higher resolution, which needs no cross-fade.
                 self.art.0 = art;
             } else if !matches!(art, CoverArt::Loading) {
                 self.art.1 = std::mem::replace(&mut self.art.0, art);
@@ -441,7 +447,7 @@ impl Render for PictureGround {
         let come = self.turned.map_or(1., |turned| {
             motion::since(turned, PICTURE_CROSS, motion::EMPHASIZED_OUT, window, cx)
         });
-        // The new one settles from a little closer.
+        // The new cover starts slightly enlarged.
         let close = self.turned.map_or(0., |turned| {
             let done = motion::since(turned, CROSS, Easing::Linear, window, cx);
             0.05 * (1. - done).powi(3)
@@ -484,8 +490,8 @@ impl Render for PictureGround {
             strips.into_any_element()
         };
 
-        // The layer is always as large, and the effect moves and scales it: a
-        // picture alone would jump from pixel to pixel.
+        // The layer keeps its size, and the effect moves and scales it. An
+        // image positioned directly would jump between whole pixels.
         let sharp = |art: CoverArt, opacity: f32| {
             let (x, y) = place.middle();
             let left = ((geometry.width - height) / 2.).round();
@@ -554,7 +560,7 @@ impl Render for PictureGround {
     }
 }
 
-/// The three of them.
+/// The backgrounds of all styles.
 pub struct Grounds {
     pub bakery: Entity<Bakery>,
     pub split: Entity<SplitGround>,

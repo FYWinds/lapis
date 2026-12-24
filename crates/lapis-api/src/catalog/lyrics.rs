@@ -1,4 +1,4 @@
-//! Lyrics: the song's lines in several tracks of text, put together by time.
+//! Lyrics: merges a song's text, translation and romanization by time.
 
 use std::{sync::Arc, time::Duration};
 
@@ -12,19 +12,21 @@ use crate::{
     transport::Request,
 };
 
-/// Lines of one track are sometimes this far from the words they belong to.
+/// The translation or romanization of a word-timed line can be off by this
+/// much.
 const TOLERANCE: Duration = Duration::from_millis(10);
 
 #[derive(Default, Deserialize)]
 struct LyricsReply {
-    /// Timed by line, with a translation and a romanization of the same times.
+    /// Timed by line. Its translation and romanization use the same times.
     #[serde(default, deserialize_with = "loose")]
     lrc: Track,
     #[serde(default, deserialize_with = "loose")]
     tlyric: Track,
     #[serde(default, deserialize_with = "loose")]
     romalrc: Track,
-    /// Timed by word. The times are its own, and so are the two that go with it.
+    /// Timed by word. Has its own times, and its own translation and
+    /// romanization.
     #[serde(default, deserialize_with = "loose")]
     yrc: Track,
     #[serde(default, deserialize_with = "loose")]
@@ -41,7 +43,7 @@ struct Track {
     lyric: String,
 }
 
-/// Stands among the lines as JSON. The first segment is the role.
+/// Credits are JSON objects among the lines. The first segment is the role.
 #[derive(Deserialize)]
 struct CreditRecord {
     #[serde(default)]
@@ -65,7 +67,7 @@ impl Client {
     }
 
     async fn lyric_tracks(self: &Arc<Self>, song: SongId) -> Result<LyricsReply> {
-        // The versions of what is known already: nothing.
+        // The versions that are already cached: none.
         let request = Request::new(
             "/api/song/lyric/v1",
             Params::default()
@@ -79,7 +81,8 @@ impl Client {
     }
 }
 
-/// The same text as [`LyricsReply::lrc`], for songs only a user has.
+/// Parses text in the format of [`LyricsReply::lrc`], for songs that only exist
+/// in a user's cloud drive.
 pub fn from_text(lyric: String) -> Lyrics {
     LyricsReply {
         lrc: Track { lyric },
@@ -113,7 +116,7 @@ impl LyricsReply {
         };
         let timed = !lines.is_empty();
         if !timed {
-            // Nobody has said when they are sung.
+            // The lyrics have no times.
             lines.extend(untimed_text(&self.lrc.lyric).map(|text| LyricLine {
                 start: Duration::ZERO,
                 end: None,
@@ -152,7 +155,7 @@ impl Track {
     }
 }
 
-/// Gives every text of a track to the line that starts nearest to it.
+/// Assigns each text of a track to the line with the nearest start time.
 fn attach(
     lines: &mut [LyricLine],
     track: &Track,
@@ -169,7 +172,7 @@ fn attach(
         let Some(start) = nearest.filter(|start| start.abs_diff(at) <= tolerance) else {
             continue;
         };
-        // Lines sung at the same time take their texts in turn.
+        // Lines with the same start time get their texts in order.
         let first = lines.partition_point(|line| line.start < start);
         if let Some(vacant) = lines[first..]
             .iter_mut()
@@ -206,7 +209,7 @@ fn credits(track: &str) -> Vec<LyricCredit> {
         .collect()
 }
 
-/// Lines that are text: neither credits, nor times or remarks without any.
+/// Returns the lines of text, without credits, times and tags.
 fn untimed_text(track: &str) -> impl Iterator<Item = &str> {
     track.lines().map(str::trim).filter(|line| {
         let is_remark = line.starts_with('[') && line.ends_with(']');
@@ -214,8 +217,8 @@ fn untimed_text(track: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// `[00:01.50][00:09.00]Text`: a text and when it is sung. Lines without a time
-/// or a text say nothing about the song.
+/// Parses `[00:01.50][00:09.00]Text`: a text and the times at which it is sung.
+/// Lines without a time or without text are skipped.
 fn timed_text(track: &str) -> impl Iterator<Item = (Duration, Arc<str>)> {
     track.lines().flat_map(|line| {
         let mut times = Vec::new();
@@ -238,14 +241,14 @@ fn time_tag(text: &str) -> Option<(Duration, &str)> {
     let (seconds, fraction) = seconds.split_once(['.', ':']).unwrap_or((seconds, "0"));
     let minutes: u32 = minutes.parse().ok()?;
     let seconds: u32 = seconds.parse().ok()?;
-    // Hundredths or thousandths.
+    // Hundredths or thousandths of a second.
     let millis: u32 = format!("{fraction:0<3.3}").parse().ok()?;
     let at = u64::from(minutes) * 60_000 + u64::from(seconds) * 1000 + u64::from(millis);
     Some((Duration::from_millis(at), after))
 }
 
-/// `[1000,900](1000,500,0)Hello (1500,400,0)world`: when the line starts and how
-/// long it takes, and the same for every word.
+/// Parses `[1000,900](1000,500,0)Hello (1500,400,0)world`: the start and
+/// duration of the line, then the start and duration of each word.
 fn word_line(line: &str) -> Option<LyricLine> {
     let (span, rest) = line.strip_prefix('[')?.split_once(']')?;
     let (start, length) = span.split_once(',')?;
@@ -296,13 +299,13 @@ struct Mark<'a> {
     after: &'a str,
 }
 
-/// The first mark of a word. Other parentheses are part of the text.
+/// Finds the first word mark. Other parentheses are part of the text.
 fn word_mark(text: &str) -> Option<Mark<'_>> {
     text.match_indices('(').find_map(|(at, _)| {
         let (inside, after) = text[at + 1..].split_once(')')?;
         let (start, rest) = inside.split_once(',')?;
         let (length, flag) = rest.split_once(',')?;
-        // Nobody knows what the third number says.
+        // The meaning of the third number is unknown.
         flag.parse::<i64>().ok()?;
         let start = Duration::from_millis(start.parse().ok()?);
         let length = Duration::from_millis(length.parse().ok()?);

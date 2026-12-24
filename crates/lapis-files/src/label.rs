@@ -1,8 +1,7 @@
-//! Writing tags into downloaded files, the same as the service's client does:
-//! that and other programs know the files again by them.
+//! Writes tags into downloaded files exactly like the official client, because
+//! that client and other programs recognize the files by them.
 //!
-//! What is already in a file stays there, unless there is something new in its
-//! place.
+//! Existing tags are kept unless there is a new value for them.
 
 use std::{
     borrow::Cow,
@@ -27,15 +26,15 @@ use crate::{
     tags::{Format, guarded},
 };
 
-/// What to write into a file. Empty texts and zeros leave what is there.
+/// The tags to write into a file. Empty strings and zeros keep the old values.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NewTags<'a> {
     pub title: &'a str,
-    /// All of them, in one text.
+    /// All artists, joined into one string.
     pub artist: &'a str,
     pub album: &'a str,
     pub number: u32,
-    /// Only MP3 files get it, the way the service words it.
+    /// Only written to MP3 files, in the format used by the service.
     pub disc: &'a str,
     /// See [`Note::text`](crate::Note::text).
     pub note: Option<&'a str>,
@@ -48,7 +47,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 pub struct LabelError(Error);
 
 impl LabelError {
-    /// What went wrong with the disk, if it was that.
+    /// The underlying disk error, if there is one.
     pub fn io(&self) -> Option<&io::Error> {
         self.0.downcast_ref()
     }
@@ -62,15 +61,15 @@ impl fmt::Display for LabelError {
 
 impl std::error::Error for LabelError {}
 
-/// Makes a copy of a file with these tags. False if it is of a kind that gets
-/// none; then there is no copy, and neither after a failure.
+/// Writes a copy of a file with these tags. Returns false if the format does not
+/// support tags. No copy is left in that case or after a failure.
 ///
-/// Uses the disk while the caller waits.
+/// Accesses the disk and blocks the caller.
 pub fn label(from: &Path, to: &Path, tags: &NewTags) -> Result<bool, LabelError> {
     let result = guarded(|| try_label(from, to, tags));
-    let result = result.unwrap_or_else(|| Err("the parser failed badly".into()));
+    let result = result.unwrap_or_else(|| Err("the parser panicked".into()));
     if result.is_err() {
-        // It is half of a file, if anything.
+        // The file is incomplete, if it exists at all.
         let _ = fs::remove_file(to);
     }
     result.map_err(LabelError)
@@ -95,7 +94,7 @@ fn try_label(from: &Path, to: &Path, tags: &NewTags) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// What a file is by its first bytes, for the kinds that are downloaded.
+/// Detects the format from the first bytes, for the formats that are downloaded.
 pub(crate) fn sniff(file: &File) -> io::Result<Option<Format>> {
     let mut head = [0; 12];
     read_full(file, 0, &mut head)?;
@@ -109,14 +108,14 @@ pub(crate) fn sniff(file: &File) -> io::Result<Option<Format>> {
         [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some(Format::M4a),
         [b'O', b'g', b'g', b'S', ..] => Some(Format::Ogg),
         [b'R', b'I', b'F', b'F', ..] => Some(Format::Wav),
-        // The two are told apart by the layer.
+        // The layer bits distinguish AAC from MP3.
         [0xFF, second, ..] if second & 0xF6 == 0xF0 => Some(Format::Aac),
         [0xFF, second, ..] if second & 0xE0 == 0xE0 => Some(Format::Mp3),
         _ => tag.map(|_| Format::Mp3),
     })
 }
 
-/// Copies what is left of a file from a place on.
+/// Copies `length` bytes of a file, starting at `at`.
 fn copy_from(mut from: &File, at: u64, length: u64, to: &mut impl Write) -> io::Result<()> {
     from.seek(SeekFrom::Start(at))?;
     let copied = io::copy(&mut from.take(length), to)?;
@@ -126,17 +125,17 @@ fn copy_from(mut from: &File, at: u64, length: u64, to: &mut impl Write) -> io::
     Ok(())
 }
 
-// MP3: an ID3v2 tag in front and an ID3v1 tag at the end.
+// MP3: an ID3v2 tag at the start and an ID3v1 tag at the end.
 
 const ID3_PADDING: usize = 1024;
-/// A tag this long is nonsense.
+/// No valid tag is longer than this.
 const ID3_LIMIT: u32 = 64 * 1024 * 1024;
 const OLD_TAG: usize = 128;
 
 pub(crate) struct Id3Header {
     version: u8,
     flags: u8,
-    /// Without the header.
+    /// The size without the header.
     size: u32,
 }
 
@@ -155,9 +154,9 @@ impl Id3Header {
         })
     }
 
-    /// Where what comes after the tag begins.
+    /// The offset of the first byte after the tag.
     pub fn end(&self) -> u64 {
-        // The newest version can have another one at its end.
+        // Version 2.4 can have a footer after the tag.
         let footer = if self.version == 4 && self.flags & 0x10 != 0 {
             10
         } else {
@@ -173,7 +172,7 @@ struct Id3Frame<'a> {
     data: Cow<'a, [u8]>,
 }
 
-/// The frames of a tag of version 2.3, without its header.
+/// Splits an ID3v2.3 tag without its header into frames.
 fn id3_frames(mut tag: &[u8]) -> Vec<Id3Frame<'_>> {
     let mut frames = Vec::new();
     while let Some((&[a, b, c, d, s0, s1, s2, s3, f0, f1], rest)) = tag.split_first_chunk() {
@@ -195,7 +194,7 @@ fn id3_frames(mut tag: &[u8]) -> Vec<Id3Frame<'_>> {
 }
 
 fn id3_text(id: &[u8; 4], text: &str) -> Id3Frame<'static> {
-    // UTF-16 with its mark, also for what would not need it.
+    // Always UTF-16 with a byte order mark, even for plain ASCII.
     let mut data = vec![1, 0xFF, 0xFE];
     data.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
     Id3Frame {
@@ -212,7 +211,7 @@ fn label_mp3(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     let header = Id3Header::parse(&head).filter(|tag| tag.end() <= length);
     let sound = header.as_ref().map_or(0, Id3Header::end);
     let old = match &header {
-        Some(tag) if tag.size > ID3_LIMIT => return Err("a tag without end".into()),
+        Some(tag) if tag.size > ID3_LIMIT => return Err("the tag is too long".into()),
         Some(tag) if tag.version == 3 && tag.flags == 0 => {
             let mut bytes = vec![0; tag.size as usize];
             read_full(from, 10, &mut bytes)?;
@@ -254,7 +253,7 @@ fn label_mp3(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
         frames.push(id3_text(id, text));
     }
     if let Some(cover) = tags.cover {
-        // A JPEG by name, whatever it is.
+        // The type is always JPEG, whatever the data is.
         let data = [b"\0image/jpeg\0\x06\0", cover].concat();
         let picture = Id3Frame {
             id: *b"APIC",
@@ -272,7 +271,7 @@ fn label_mp3(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     let size = u32::try_from(size + ID3_PADDING)
         .ok()
         .filter(|size| *size < 1 << 28)
-        .ok_or("too much for a tag")?;
+        .ok_or("the tags are too large")?;
     let mut out = BufWriter::new(to);
     out.write_all(b"ID3\x03\0\0")?;
     out.write_all(&[21, 14, 7, 0].map(|shift| (size >> shift) as u8 & 0x7F))?;
@@ -303,14 +302,14 @@ fn label_mp3(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     Ok(())
 }
 
-/// A tag of another version, as frames of version 2.3.
+/// Converts a tag of another version to ID3v2.3 frames.
 fn converted_tag(from: &File) -> Result<Vec<u8>, Error> {
     let options = ParseOptions::new().read_properties(false).to_owned();
     let mut from = BufReader::new(from);
     from.rewind()?;
     let mut file = MpegFile::read_from(&mut from, options)?;
     let mut tag: Id3v2Tag = file.remove_id3v2().unwrap_or_default();
-    // Its restrictions and the like are of the old version, too.
+    // Flags such as restrictions only apply to the old version.
     tag.set_flags(Default::default());
     let mut bytes = Vec::new();
     tag.dump_to(&mut bytes, WriteOptions::new().use_id3v23(true))?;
@@ -318,14 +317,14 @@ fn converted_tag(from: &File) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-/// The old tag has little room and only Latin letters. What it says already
-/// stays.
+/// Fills in the empty fields of the ID3v1 tag, which has little room and only
+/// supports Latin-1.
 fn fill_old_tag(tag: &mut [u8; OLD_TAG], tags: &NewTags) {
     let fields = [
         (3..33, tags.title),
         (33..63, tags.artist),
         (63..93, tags.album),
-        // The byte after it is zero, to say that the next is the number.
+        // The byte after it is zero, which marks the next byte as the track number.
         (97..125, tags.note.unwrap_or("")),
     ];
     for (place, text) in fields {
@@ -345,21 +344,21 @@ fn fill_old_tag(tag: &mut [u8; OLD_TAG], tags: &NewTags) {
     }
 }
 
-// FLAC: blocks in front of the sound.
+// FLAC: metadata blocks before the audio.
 
 const COMMENTS: u8 = 4;
 const PADDING: u8 = 1;
 const PICTURE: u8 = 6;
-/// What a block can hold.
+/// The maximum size of a block.
 const BLOCK_LIMIT: usize = (1 << 24) - 1;
-/// How much room is left when there was too little.
+/// The padding to add if there was not enough room.
 const NEW_PADDING: usize = 4096;
 
 fn label_flac(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     let length = from.metadata()?.len();
     let mut head = [0; 12];
     read_full(from, 0, &mut head)?;
-    // Other programs put a tag of another kind in front.
+    // Some programs write an ID3 tag before the FLAC data.
     let start = Id3Header::parse(&head).map_or(0, |tag| tag.end()) + 4;
 
     let mut blocks = Vec::new();
@@ -367,13 +366,13 @@ fn label_flac(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     loop {
         let mut head = [0; 4];
         if read_full(from, at, &mut head)? < 4 {
-            return Err("the blocks have no end".into());
+            return Err("the metadata blocks have no end".into());
         }
         let [kind, a, b, c] = head;
         let size = u32::from_be_bytes([0, a, b, c]);
         at += 4;
         if at + u64::from(size) > length {
-            return Err("a block goes beyond the end".into());
+            return Err("a metadata block exceeds the file".into());
         }
         match kind & 0x7F {
             PADDING => {}
@@ -398,11 +397,11 @@ fn label_flac(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     if let Some(cover) = tags.cover {
         let mime = b"image/jpeg";
         let mut data = Vec::with_capacity(42 + cover.len());
-        // The cover, not one of the other kinds of picture.
+        // Picture type 3 is the front cover.
         data.extend(3_u32.to_be_bytes());
         data.extend((mime.len() as u32).to_be_bytes());
         data.extend(mime);
-        // No description, and nothing about its size and colours.
+        // No description, dimensions or color information.
         data.extend([0; 20]);
         data.extend(u32::try_from(cover.len())?.to_be_bytes());
         data.extend(cover);
@@ -419,7 +418,7 @@ fn label_flac(from: &File, to: &File, tags: &NewTags) -> Result<(), Error> {
     copy_from(from, 0, start, &mut out)?;
     for (kind, data) in &blocks {
         if data.len() > BLOCK_LIMIT {
-            return Err("too much for a block".into());
+            return Err("a metadata block is too large".into());
         }
         out.write_all(&(u32::from(*kind) << 24 | data.len() as u32).to_be_bytes())?;
         out.write_all(data)?;
@@ -469,7 +468,7 @@ fn new_comments(old: &[u8], tags: &NewTags) -> Result<Vec<u8>, Error> {
         comments.retain(|(of, _)| of != key.as_bytes());
         comments.push((key.into(), value.into()));
     }
-    // Several of one kind stay in their order.
+    // The sort is stable, so repeated keys keep their order.
     comments.sort_by(|(a, _), (b, _)| a.cmp(b));
 
     let mut data = Vec::new();
@@ -486,7 +485,7 @@ fn new_comments(old: &[u8], tags: &NewTags) -> Result<Vec<u8>, Error> {
     Ok(data)
 }
 
-// MP4: the tags are somewhere inside, and what comes after them moves.
+// MP4: the tags are inside the file, and everything after them moves.
 
 fn label_mp4(from: &File, mut to: &File, tags: &NewTags) -> Result<(), Error> {
     copy_from(from, 0, from.metadata()?.len(), &mut to)?;

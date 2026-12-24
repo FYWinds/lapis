@@ -1,15 +1,15 @@
-//! What lapis keeps on this machine between two runs.
+//! Local data that lapis keeps between two runs.
 //!
-//! - [`Preferences`] holds the [`Settings`], in a text file made to be read and
-//!   edited by people.
-//! - [`Store`] holds everything else, in a [`Database`]. What belongs to an
-//!   account is behind a [`Profile`], which only sees its own.
+//! - [`Preferences`] holds the [`Settings`] in a text file that users can read
+//!   and edit.
+//! - [`Store`] holds everything else in a [`Database`]. Data that belongs to an
+//!   account is accessed through a [`Profile`], which only sees that account.
 //!
-//! Nothing here makes the caller wait for the disk, except for opening the
-//! settings: without them the first window would have the wrong looks. Whatever
-//! is damaged is put aside and started afresh.
+//! Nothing here blocks the caller on disk access, except for opening the
+//! settings: without them, the first window would have the wrong appearance.
+//! Damaged files are set aside and replaced with new ones.
 //!
-//! Points in time are milliseconds since the epoch.
+//! Timestamps are in milliseconds since the Unix epoch.
 
 mod database;
 mod preferences;
@@ -19,8 +19,8 @@ mod store;
 pub use database::{Database, Opened, Reply, Schema, Step};
 pub use lapis_disk::Watch;
 pub use preferences::Preferences;
-/// For the [`Schema`]s and the work of other crates: only one version of SQLite
-/// can be linked into a program.
+/// For the [`Schema`]s and jobs of other crates, because a program can only link
+/// one version of SQLite.
 pub use rusqlite;
 pub use settings::Settings;
 pub use store::{

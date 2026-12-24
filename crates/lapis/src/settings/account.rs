@@ -1,4 +1,4 @@
-//! Who is signed in, and where else they are.
+//! The signed-in account and the devices it is signed in on.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,9 +30,9 @@ use crate::shell::route::Route;
 use crate::text::{common, settings_account as text};
 use crate::{login, words};
 
-/// How long a device takes to go.
+/// Duration of the animation that removes a device from the list.
 const GOES: Duration = Duration::from_millis(300);
-/// How often it is looked whether "3 minutes ago" is still true.
+/// How often relative times such as "3 minutes ago" are refreshed.
 const TICK: Duration = Duration::from_secs(20);
 
 pub struct Content {
@@ -40,14 +40,14 @@ pub struct Content {
     is_refreshing: bool,
     is_stale: bool,
     devices: Load<Devices>,
-    /// When they were as they are shown.
+    /// When the displayed device list was last up to date.
     known_at: i64,
     asking: Task<()>,
-    /// The device that is being signed out.
+    /// The device being signed out.
     removing: Option<DeviceKey>,
-    /// It is signed out and leaves the list since then.
+    /// The signed-out device that is leaving the list, and since when.
     going: Option<(DeviceKey, Instant)>,
-    /// Why one could not be signed out.
+    /// The device that could not be signed out, and why.
     refused: Option<(DeviceKey, SharedString)>,
     row: Rc<Cell<Pixels>>,
     ticking: Task<()>,
@@ -81,7 +81,7 @@ impl Content {
         }
     }
 
-    /// Somebody else is signed in.
+    /// Resets the state when the signed-in user changes.
     fn forget(&mut self) {
         self.is_refreshing = false;
         self.is_stale = false;
@@ -119,7 +119,7 @@ impl Content {
             let _ = this.update(cx, |this, cx| {
                 match &answer {
                     Ok(_) => this.known_at = days::stamp(),
-                    Err(error) => log::warn!("the devices of the account cannot be had: {error}"),
+                    Err(error) => log::warn!("cannot load the devices of the account: {error}"),
                 }
                 this.devices.finish(answer);
                 cx.notify();
@@ -144,7 +144,7 @@ impl Content {
                 match &answer {
                     Ok(()) => this.going = Some((device.key.clone(), Instant::now())),
                     Err(error) => {
-                        log::warn!("a device is still signed in: {error}");
+                        log::warn!("cannot sign out a device: {error}");
                         this.refused = Some((device.key.clone(), refusal(error)));
                     }
                 }
@@ -373,7 +373,7 @@ fn refusal(error: &Error) -> SharedString {
     text::not_removed(words::trouble(error)).into()
 }
 
-/// Before anybody has asked.
+/// Shown until the devices are requested for the first time.
 fn offer(load: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -411,7 +411,7 @@ fn failure(error: &Error, load: impl Fn(&mut Window, &mut App) + 'static) -> Mes
     }
 }
 
-/// The line between two devices.
+/// The divider between two devices.
 fn line(cx: &App) -> gpui::Div {
     div()
         .absolute()
@@ -425,7 +425,7 @@ fn line(cx: &App) -> gpui::Div {
 fn waiting(cx: &App) -> AnyElement {
     let theme = cx.theme();
     let rows = (0..3).map(|index| {
-        // As high as the line of text it stands for.
+        // As tall as the line of text it replaces.
         let text = |width: f32, size: Pixels| {
             let bar = Skeleton::new().w(px(width)).h(px(10.)).rounded(px(4.));
             div()
@@ -460,7 +460,7 @@ fn waiting(cx: &App) -> AnyElement {
 struct Row {
     device: Device,
     is_removing: bool,
-    /// One after the other.
+    /// Devices are signed out one at a time.
     is_locked: bool,
     going: Option<Instant>,
     refused: Option<SharedString>,
@@ -553,7 +553,7 @@ impl Row {
                 .child(measure.absolute().size_full().left_0().top_0())
                 .into_any_element();
         };
-        // It fades first, then the ones below close the gap.
+        // The row fades out first, then the rows below close the gap.
         const FADES: f32 = 0.4;
         let gone = motion::since(since, GOES, motion::EMPHASIZED_OUT, window, cx);
         let shut = ((gone - FADES) / (1. - FADES)).max(0.);
@@ -583,7 +583,7 @@ fn confirm(device: &Device, this: &WeakEntity<Content>, cx: &mut App) {
 
 impl Shows for Content {
     fn entered(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        // What it says about times goes on being true.
+        // Keeps the relative times current while the settings are open.
         self.ticking = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;

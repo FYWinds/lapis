@@ -21,7 +21,7 @@ const LOGIN: &str = "/api/login/qrcode/client/login";
 const MEMBERSHIP: &str = "/api/music-vip-membership/client/vip/info";
 const CHECK: &str = "/api/middle/account/token/refresh";
 
-/// Signs in with cookies that carry `mark`.
+/// The cookies of a sign-in, with values that contain `mark`.
 fn cookies(mark: &str) -> Vec<(&'static str, String)> {
     let cookie = |name: &str, value: &str, path: &str| {
         let line = format!("{name}={value}; Max-Age=15552000; Path={path}; Domain=.music.163.com");
@@ -75,7 +75,8 @@ pub fn serve(service: &Service) {
 }
 
 impl Service {
-    /// What the next questions about a login code get. After them it is used up.
+    /// Sets the answers to the next status requests for a login code. After
+    /// these, the code has expired.
     pub fn login(&self, codes: impl IntoIterator<Item = i64>) {
         let codes: Mutex<VecDeque<i64>> = Mutex::new(codes.into_iter().collect());
         self.on("/api/login/qrcode/client/login", move |_| {
@@ -109,26 +110,27 @@ fn a_membership_can_begin() {
         let account = block_on(bench.api.refresh_account());
         account.map(|account| account.membership)
     };
-    // Signing in does not depend on it.
+    // Signing in does not depend on the membership.
     bench.service.say(MEMBERSHIP, Say::Status(502));
     bench.sign_in();
     paid(500);
-    assert_eq!(ask(), Ok(Membership::None), "the dates decide");
+    assert_eq!(ask(), Ok(Membership::None), "the expiry dates decide");
     paid(2000);
     assert_eq!(ask(), Ok(Membership::Svip));
 
-    // Not knowing the kind does not take it away; being none does.
+    // If the type is unknown, the old one is kept. A lost membership is not.
     bench.service.say(MEMBERSHIP, Say::Status(502));
     assert_eq!(ask(), Ok(Membership::Svip));
     who(7, 0);
     assert_eq!(ask(), Ok(Membership::None));
 
-    // A stranger's answer is not taken for the account's.
+    // An answer for another account is not accepted.
     who(8, 11);
-    assert_eq!(ask().expect_err("else").kind, ErrorKind::SignedOut);
+    let error = ask().expect_err("another account");
+    assert_eq!(error.kind, ErrorKind::SignedOut);
     bench.reopen(SignerConfig::default(), STILL);
     let account = block_on(bench.api.account()).expect("an answer");
-    assert_eq!(account.expect("somebody").user.id.0, 7);
+    assert_eq!(account.expect("an account").user.id.0, 7);
 }
 
 #[test]
@@ -139,7 +141,7 @@ fn the_service_is_asked_about_a_code_only_now_and_then() {
     let refused = Say::json(json!({"code": 500}));
     bench.service.say(ACCOUNT, refused);
     let code = block_on(bench.api.login_code()).expect("a code");
-    // First how it goes, then who has confirmed it.
+    // First the status of the code, then the account that confirmed it.
     for asked in [1, 2, 3, 4, 5] {
         let step = bench.api.login_step(&code);
         bench.clock.pass(pause);
@@ -157,7 +159,7 @@ fn an_interrupted_confirmation_is_not_lost_and_not_half_done() {
     bench.service.say(ACCOUNT, Say::Nothing);
     let code = block_on(bench.api.login_code()).expect("a code");
     let step = bench.api.login_step(&code);
-    eventually("the account is asked for", || {
+    eventually("the account is requested", || {
         bench.service.count(ACCOUNT) > 0
     });
     drop(step);
@@ -168,7 +170,8 @@ fn an_interrupted_confirmation_is_not_lost_and_not_half_done() {
     let last = seen.last().expect("a request").cookie().to_owned();
     assert!(last.contains("MUSIC_A") && !last.contains("MUSIC_U"));
 
-    // The code is used up; only what came with the confirmation can finish it.
+    // The code is used up, so the sign-in needs the cookies from the
+    // confirmation.
     bench.service.usual(ACCOUNT);
     let step = block_on(bench.api.login_step(&code)).expect("a step");
     assert!(matches!(step, LoginStep::Done(_)));
@@ -179,13 +182,15 @@ fn a_lost_answer_about_a_code_still_counts() {
     let bench = Bench::new();
     bench.service.login([803]);
     let code = block_on(bench.api.login_code()).expect("a code");
-    // It is answered after nobody waits for it any more.
+    // The answer arrives after the step has been dropped.
     let held = bench.service.hold(LOGIN);
     let step = bench.api.login_step(&code);
-    eventually("the question is asked", || bench.service.count(LOGIN) == 1);
+    eventually("the status is requested", || {
+        bench.service.count(LOGIN) == 1
+    });
     drop(step);
     drop(held);
-    // Another question would be told that the code is used up.
+    // Another request would be told that the code has been used.
     let step = block_on(bench.api.login_step(&code)).expect("a step");
     assert!(matches!(step, LoginStep::Done(_)));
     assert_eq!(bench.service.count(LOGIN), 1);
@@ -201,7 +206,7 @@ fn a_late_answer_does_not_sign_in_again() {
         .say(path, Say::json_with(cookies("late"), answer));
     let held = bench.service.hold(path);
     let songs = bench.api.songs(vec![SongId(1)]);
-    eventually("the question", || bench.service.count(path) == 1);
+    eventually("the request arrives", || bench.service.count(path) == 1);
     block_on(bench.api.sign_out()).expect("signed out");
     drop(held);
     block_on(songs).expect("an answer");
@@ -220,7 +225,7 @@ fn a_second_sign_in_is_a_visitors_until_it_succeeds() {
         assert!(!request.cookie().contains("MUSIC_U"), "{}", request.path);
     }
 
-    // Meanwhile the first account goes on.
+    // Meanwhile the first account stays signed in.
     block_on(bench.api.my_playlists()).expect("playlists");
     let step = block_on(bench.api.login_step(&code)).expect("a step");
     assert!(matches!(step, LoginStep::Done(_)));
@@ -244,14 +249,14 @@ fn a_session_stays_with_its_device() {
     // The setting was changed by hand.
     let api = open(true);
     assert_eq!(block_on(api.account()), Ok(None));
-    let end = block_on(api.session_ends().next()).expect("the news");
+    let end = block_on(api.session_ends().next()).expect("the end of the session");
     assert_eq!(end.cause, SessionEndCause::OtherDevice);
     block_on(api.songs(vec![SongId(1)])).expect("songs");
     let seen = service.seen();
     let cookie = seen.last().expect("a request").cookie();
     assert!(!cookie.contains("MUSIC_U") && !cookie.contains(&identity().device_id));
 
-    // It does not come back with the first device either.
+    // The session does not come back with the first device either.
     drop(api);
     let api = open(false);
     assert_eq!(block_on(api.account()), Ok(None));
@@ -264,14 +269,14 @@ fn another_device_starts_over_and_stays_the_same_one() {
         block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
         let last = bench.service.last("/api/v3/song/detail");
         let (_, rest) = last.cookie().split_once("; deviceId=").expect("a device");
-        let id = rest.split(';').next().expect("its number").to_owned();
+        let id = rest.split(';').next().expect("its ID").to_owned();
         let body = last.params["header"].as_str().expect("a header");
         assert!(body.contains(&id));
         (id, last.cookie().contains("MUSIC_U="))
     };
     let set = |bench: &Bench, random| block_on(bench.api.set_random_device(random));
     let real = identity().device_id;
-    // Nothing to do.
+    // This changes nothing.
     assert_eq!(set(&bench, false), Ok(()));
     assert_eq!(device(&bench), (real.clone(), true));
 
@@ -281,7 +286,8 @@ fn another_device_starts_over_and_stays_the_same_one() {
     assert!(made_up != real && !signed_in);
     bench.sign_in();
 
-    // Back, and there once more: neither session is left, both devices are.
+    // Switch back and forth again: both sessions are gone, but both devices are
+    // kept.
     assert_eq!(set(&bench, false), Ok(()));
     bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(device(&bench), (real, false));
@@ -303,7 +309,7 @@ fn a_refusal_during_a_refresh_does_not_end_the_new_session() {
     let held = bench.service.hold(refresh);
     bench.reopen(SignerConfig::default(), Upkeep::default());
     block_on(bench.api.account()).expect("an answer");
-    eventually("the refresh is asked for", || {
+    eventually("the refresh is requested", || {
         bench.service.count(refresh) > 0
     });
     let lists = bench.api.my_playlists();
@@ -325,7 +331,7 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
         let reply = json!({"code": 200, "data": data});
         bench.service.say(CHECK, Say::json(reply));
     };
-    // Still valid; and for a while there is no need to ask again.
+    // The session is still valid, and is not checked again for a while.
     verdict(json!({"action": 1}));
     for _ in 0..2 {
         let error = block_on(bench.api.my_playlists()).expect_err("refused");
@@ -342,7 +348,8 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
     assert!(glance(&mut early.next()).is_none());
     block_on(bench.api.my_playlists()).expect_err("refused");
     assert_eq!(block_on(bench.api.account()), Ok(None));
-    // Whoever listened when it happened gave up; the next one still hears it.
+    // The first listener stopped waiting, but the next one still gets the
+    // event.
     drop(early);
     let end = SessionEnd {
         cause: SessionEndCause::Removed,
@@ -352,11 +359,11 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
     };
     assert_eq!(block_on(bench.api.session_ends().next()), Some(end));
     let mut again = bench.api.session_ends();
-    assert!(glance(&mut again.next()).is_none(), "told once");
+    assert!(glance(&mut again.next()).is_none(), "reported once");
     drop(again);
 
     bench.reopen(SignerConfig::default(), STILL);
-    assert_eq!(block_on(bench.api.account()), Ok(None), "also on the disk");
+    assert_eq!(block_on(bench.api.account()), Ok(None), "also saved");
     block_on(bench.api.songs(vec![SongId(1)])).expect("songs for a visitor");
     let seen = bench.service.seen();
     assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
@@ -387,18 +394,18 @@ fn whoever_waits_hears_of_the_end() {
     block_on(bench.api.my_playlists()).expect_err("refused");
     assert!(waiting.join().expect("no panic").is_some());
 
-    // Nobody hears of the second end before somebody signs in again.
+    // The second end is not reported if the user signs in again first.
     bench.sign_in();
     block_on(bench.api.my_playlists()).expect_err("refused");
     bench.sign_in();
     let mut ends = bench.api.session_ends();
-    assert!(glance(&mut ends.next()).is_none(), "old news");
-    // One's own signing out is none either.
+    assert!(glance(&mut ends.next()).is_none(), "the event is outdated");
+    // The user's own sign-out is not reported either.
     block_on(bench.api.sign_out()).expect("signed out");
     assert!(glance(&mut ends.next()).is_none());
 
     drop(bench);
-    assert!(wait_for("the end of the news", ends.next()).is_none());
+    assert!(wait_for("the end of the stream", ends.next()).is_none());
 }
 
 #[test]
@@ -410,9 +417,9 @@ fn signing_out_does_not_wait_for_the_service() {
     assert_eq!(block_on(bench.api.account()), Ok(None));
     eventually("the service is told", || bench.service.count(path) == 1);
     let told = bench.service.last(path);
-    assert!(told.cookie().contains("MUSIC_U"), "whose session it is");
+    assert!(told.cookie().contains("MUSIC_U"), "the session to end");
 
-    // There is nothing to tell the second time.
+    // The second sign-out is not reported to the service.
     assert_eq!(block_on(bench.api.sign_out()), Ok(()));
     bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(block_on(bench.api.account()), Ok(None));
@@ -424,7 +431,7 @@ fn another_device_can_be_signed_out_but_not_this_one() {
     let bench = Bench::signed_in();
     let path = "/api/middle/user/security/device/kickoff";
     let remove = |key: &str| block_on(bench.api.remove_device(&DeviceKey(key.into())));
-    // It takes a code from the phone.
+    // The service requires a code from the phone.
     bench.service.say(path, Say::json(json!({"code": 401})));
     let error = remove("b").expect_err("not removed");
     assert_eq!(error.kind, ErrorKind::Verification);

@@ -1,7 +1,7 @@
-//! Pictures: asked for when something that shows them is drawn, made exactly
-//! as large as they are drawn, given up when that is scrolled away, and
-//! forgotten when many others came since. Until one is there it is shown in
-//! another size, if there is any.
+//! Pictures. Each is requested when a view that shows it is drawn, decoded at
+//! exactly the size it is drawn at, canceled when it is scrolled away, and
+//! evicted once many others have been used since. Until a picture is ready,
+//! another size of it is shown if there is one.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -19,49 +19,49 @@ use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 use crate::data::baking::{bgra, finished};
 use crate::services::services;
 
-/// Files that come over the network at the same time.
+/// Maximum number of parallel downloads.
 const AT_ONCE: usize = 16;
-/// The same while the service takes long to answer: its answers come over one
-/// connection, which would get as much of the line as one picture.
+/// The same while the service is slow to respond: its responses share one
+/// connection, which would get only as much bandwidth as a single picture.
 const FEW: usize = 4;
-/// And so many more that are larger than all of those: a cover that fills half
-/// of the page does not wait for a shelf of small ones.
+/// Additional downloads for pictures larger than all of the running ones, so
+/// that a cover filling half the page does not wait for a shelf of small ones.
 const LARGER: usize = 2;
-/// Files of this machine that are read at the same time.
+/// Maximum number of files on this machine that are read in parallel.
 const READ_AT_ONCE: usize = 32;
-/// More pixels than any size the service is asked for has. In the files of a
-/// music library there are covers that take a hundred times the memory of what
+/// More pixels than any size that is requested from the service. Files in a
+/// music library can have covers that need a hundred times the memory of what
 /// is shown of them.
 const LARGE: u64 = 1600 * 1600;
-/// So many of those are decoded at the same time.
+/// Limits how many of those are decoded at the same time.
 static LARGE_AT_ONCE: Semaphore = Semaphore::new(3);
-/// When a view was drawn again for so long without a picture, it no longer
-/// shows it.
+/// A view that has been redrawn for this long without drawing a picture no
+/// longer shows it.
 const GONE: Duration = Duration::from_millis(400);
-/// What could not be loaded is asked for again after these times, as most of it
-/// is a connection that broke or a service that is busy.
+/// Delays before a failed picture is requested again. Most failures are a
+/// broken connection or a busy service.
 const AGAIN: [Duration; 3] = [
     Duration::from_millis(300),
     Duration::from_secs(1),
     Duration::from_secs(3),
 ];
-/// And after that every so often, while it looks as if there were none.
+/// Interval of all later retries, while the picture is shown as missing.
 const LATER: Duration = Duration::from_secs(20);
-/// How much memory decoded pictures may take.
+/// Memory limit for decoded pictures, in bytes.
 const ROOM: usize = 96 << 20;
-/// The side of the copy the colours are taken from.
+/// Side of the scaled-down copy the colors are taken from, in pixels.
 const SAMPLE: u32 = 48;
 
 type Key = (Artwork, u32);
 
-/// The views that wait for a picture, and when each last drew it.
+/// The views waiting for a picture, and when each last drew it.
 type Waiting = Vec<(EntityId, Instant)>;
 
 enum Slot {
-    /// Somebody shows its place.
+    /// At least one view is waiting for it.
     Coming {
         by: Waiting,
-        /// By `clock`, when it was drawn last.
+        /// The value of `clock` when it was last drawn.
         order: u64,
         stage: Stage,
     },
@@ -71,9 +71,9 @@ enum Slot {
         of: u64,
         used: u64,
     },
-    /// It could not be had this time, and is asked for again soon.
+    /// It failed to load and will be requested again soon.
     Failed(Waiting),
-    /// There is no such picture.
+    /// The picture does not exist.
     Missing,
 }
 
@@ -89,58 +89,58 @@ impl Slot {
     }
 }
 
-/// Dropping a task gives up on the picture.
+/// Dropping a task cancels loading the picture.
 enum Stage {
     New,
-    /// In what this machine has.
+    /// Being looked up on this machine.
     Reading {
         _reading: Task<()>,
     },
-    /// It is only in the network.
+    /// Not on this machine, so it has to be downloaded.
     Far,
     Loading {
         _loading: Task<()>,
     },
 }
 
-/// How far one is from being shown.
+/// The state of a picture when a view draws it.
 enum Seen {
     Ready(CoverArt),
     Coming,
-    /// It is asked for, but could not be had several times.
+    /// Still being requested, but it has failed several times.
     Doubtful,
     Missing,
 }
 
-/// What stays known of a picture that was decoded in any size.
+/// What is remembered about a picture once it was decoded in any size.
 struct Known {
-    /// Tells it from others.
+    /// Identifies the picture.
     number: u64,
-    /// From the first size there was. The others are hardly different, and
-    /// what is tinted with it should not change for that.
+    /// Taken from the first size that was decoded. Other sizes hardly differ,
+    /// and the tint of a page should not change because of them.
     palette: Palette,
-    /// The sizes it is in memory in.
+    /// The sizes that are in memory.
     sizes: Vec<u32>,
 }
 
-/// The pictures in memory.
+/// The decoded pictures in memory.
 pub struct ArtworkCache {
     slots: HashMap<Key, Slot>,
-    /// How often in a row one could not be had.
+    /// Number of consecutive failures.
     failures: HashMap<Key, usize>,
     known: HashMap<Artwork, Known>,
-    /// When a view last drew any picture.
+    /// When each view last drew any picture.
     drawn: HashMap<EntityId, Instant>,
-    /// How many files may come over the network now.
+    /// How many downloads may run in parallel right now.
     at_once: usize,
-    /// Whether `start` runs once this frame is drawn.
+    /// Whether `start` is scheduled to run after this frame.
     will_start: bool,
-    /// When what was drawn since the last `start` was drawn: all of it at once.
+    /// The time shared by everything drawn since the last `start`.
     frame: Instant,
     bytes: usize,
-    /// Counts uses, to tell which picture was not used the longest.
+    /// Counts uses, to find the least recently used picture.
     clock: u64,
-    /// Files that are here from the start, by their address.
+    /// Files that are provided up front, by their address.
     given: HashMap<Arc<str>, Bytes>,
 }
 
@@ -165,7 +165,7 @@ async fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
         None
     };
     let picture = image::load_from_memory(file).ok()?.into_rgba8();
-    // Not every picture is square; the middle of it is shown.
+    // Pictures that are not square are cropped to the middle.
     let side = picture.width().min(picture.height());
     let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
     let middle = image::imageops::crop_imm(&picture, x, y, side, side);
@@ -180,11 +180,11 @@ async fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
 
 async fn decoded(file: &[u8], pixels: u32) -> Result<Decoded, Error> {
     let decoded = decode(file, pixels).await;
-    decoded.ok_or_else(|| Error::new(ErrorKind::Protocol, "not a picture"))
+    decoded.ok_or_else(|| Error::new(ErrorKind::Protocol, "invalid image data"))
 }
 
-/// A task must not be dropped by itself while it runs. One that is over does
-/// not mind.
+/// Detaches the task, since a task must not be dropped from inside itself.
+/// Detaching a finished one has no effect.
 fn leave_running(stage: Stage) {
     match stage {
         Stage::Reading { _reading: task } | Stage::Loading { _loading: task } => task.detach(),
@@ -192,8 +192,8 @@ fn leave_running(stage: Stage) {
     }
 }
 
-/// The picture if this machine has it, or a smaller one that is still larger
-/// than `above`, and how large it is.
+/// Returns the picture if this machine has it, or a smaller one that is still
+/// larger than `above`, together with its size.
 fn near(artwork: &Artwork, pixels: u32, above: u32, cx: &App) -> Answer<Option<(u32, Decoded)>> {
     match artwork {
         Artwork::Remote(address) => {
@@ -205,8 +205,8 @@ fn near(artwork: &Artwork, pixels: u32, above: u32, cx: &App) -> Answer<Option<(
                 let pixels = if kept.is_enough { pixels } else { kept.side };
                 let decoded = decode(&kept.file, pixels).await;
                 if decoded.is_none() {
-                    // It is damaged, which says nothing about the one in the
-                    // network.
+                    // The file on disk is damaged. The one on the server may
+                    // still be fine.
                     pictures.forget(&address, kept.side).await;
                 }
                 Ok(decoded.map(|decoded| (pixels, decoded)))
@@ -219,7 +219,7 @@ fn near(artwork: &Artwork, pixels: u32, above: u32, cx: &App) -> Answer<Option<(
     }
 }
 
-/// Gets the file of a picture that is drawn so many pixels wide.
+/// Gets the file of a picture that is drawn `pixels` wide.
 pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     let engine = &services(cx).engine;
     let none = |what| Error::new(ErrorKind::NotFound, what);
@@ -238,8 +238,8 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     }
 }
 
-/// The same in any size that is on the disk, for what is blurred so much that
-/// nobody can tell.
+/// Like [`file`], but accepts any size that is on disk. For pictures that are
+/// blurred so much that the difference is invisible.
 pub fn any_file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     if let Some(file) = services(cx).artwork.read(cx).given_file(artwork) {
         return Box::pin(async move { Ok(file) });
@@ -250,7 +250,7 @@ pub fn any_file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     }
 }
 
-/// Gets the file of a picture that is not to be cut to a square.
+/// Gets the file of a picture that should not be cropped to a square.
 pub fn whole(artwork: &Artwork, cx: &App) -> Answer<Bytes> {
     match artwork {
         Artwork::Remote(address) => services(cx).engine.pictures().whole(address),
@@ -258,12 +258,12 @@ pub fn whole(artwork: &Artwork, cx: &App) -> Answer<Bytes> {
     }
 }
 
-/// A picture for something that is not in the cache. It takes a while.
+/// Decodes a picture without adding it to the cache. This is slow.
 pub async fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
     Some(decode(file, pixels).await?.picture)
 }
 
-/// The middle of a picture as the service takes it for a cover.
+/// Crops a picture to its middle, in the format the service accepts as a cover.
 pub fn square_jpeg(file: &[u8]) -> Option<Bytes> {
     const SIDE: u32 = 800;
     let picture = image::load_from_memory(file).ok()?;
@@ -292,7 +292,7 @@ impl ArtworkCache {
         }
     }
 
-    /// For pictures that nobody has to be asked for.
+    /// A cache for pictures that do not have to be requested.
     pub fn given(files: HashMap<Arc<str>, Bytes>) -> Self {
         Self {
             given: files,
@@ -300,8 +300,9 @@ impl ArtworkCache {
         }
     }
 
-    /// They take room on the graphics card until they are given up. For a cache
-    /// that goes; the one of the application stays as long as that.
+    /// Releases all pictures, which otherwise stay in graphics memory. Call this
+    /// before dropping a cache; that of the application lives as long as the
+    /// application itself.
     pub fn drop_all(&mut self, cx: &mut Context<Self>) {
         for (_, slot) in self.slots.drain() {
             if let Slot::Ready { picture, .. } = slot {
@@ -330,7 +331,7 @@ impl ArtworkCache {
         let seen = self.look(&(artwork.clone(), pixels), view, self.frame);
         if matches!(seen, Seen::Coming | Seen::Doubtful) && !self.will_start {
             self.will_start = true;
-            // Once everything was drawn it is known what is the largest of it.
+            // Once the whole frame is drawn, the largest picture is known.
             let this = cx.entity();
             cx.defer(move |cx| {
                 this.update(cx, |this, cx| {
@@ -346,8 +347,8 @@ impl ArtworkCache {
         }
     }
 
-    /// The size in memory that is the best for this one: the closest larger
-    /// one, or else the largest.
+    /// The best size in memory for this picture: the closest larger one, or
+    /// otherwise the largest.
     fn closest(&self, artwork: &Artwork, pixels: u32) -> Option<Key> {
         let sizes = &self.known.get(artwork)?.sizes;
         let larger = sizes.iter().filter(|size| **size >= pixels).min();
@@ -355,7 +356,7 @@ impl ArtworkCache {
         Some((artwork.clone(), *size))
     }
 
-    /// The picture in another size, to be shown until the right one is there.
+    /// The picture in another size, shown until the right one is ready.
     fn stand_in(&mut self, artwork: &Artwork, pixels: u32) -> Option<CoverArt> {
         let key = self.closest(artwork, pixels)?;
         let slot = self.slots.get_mut(&key)?;
@@ -365,7 +366,7 @@ impl ArtworkCache {
         slot.art()
     }
 
-    /// A view shows this picture now, or would.
+    /// Records that a view draws this picture, and returns its state.
     fn look(&mut self, key: &Key, view: EntityId, now: Instant) -> Seen {
         self.clock += 1;
         self.drawn.insert(view, now);
@@ -400,8 +401,8 @@ impl ArtworkCache {
         }
     }
 
-    /// Keeps those that wait for a picture and are asked about here, and gives
-    /// up on what nobody waits for.
+    /// Keeps only the waiting views for which `waits` returns true, and cancels
+    /// the pictures that no view is waiting for.
     fn keep(&mut self, mut waits: impl FnMut(EntityId, Instant) -> bool) {
         self.slots.retain(|_, slot| match slot {
             Slot::Coming { by, .. } => {
@@ -412,7 +413,7 @@ impl ArtworkCache {
         });
     }
 
-    /// Gives up on what nobody shows any more.
+    /// Cancels the pictures that no view shows any more.
     fn give_up(&mut self) {
         let drawn = std::mem::take(&mut self.drawn);
         let mut waits = false;
@@ -426,7 +427,7 @@ impl ArtworkCache {
         }
     }
 
-    /// These files are back, and may have the picture they could not give.
+    /// These files are available again, so their covers may load now.
     pub fn retry(&mut self, files: &[FileId]) {
         self.slots
             .retain(|(artwork, _), slot| match (artwork, slot) {
@@ -435,14 +436,14 @@ impl ArtworkCache {
             });
     }
 
-    /// The network is back: nobody has to wait any longer.
+    /// The network is back, so failed pictures are requested again right away.
     pub fn reconnected(&mut self, cx: &mut Context<Self>) {
         for view in self.forgive() {
             App::notify(cx, view);
         }
     }
 
-    /// Forgets what could not be had. Gives the views that wait for it.
+    /// Clears all failures. Returns the views waiting for those pictures.
     fn forgive(&mut self) -> HashSet<EntityId> {
         let mut waiting = HashSet::new();
         self.failures.clear();
@@ -456,9 +457,10 @@ impl ArtworkCache {
         waiting
     }
 
-    /// Another page came up. What was wanted before and is not wanted again soon
-    /// went with the last one, and no longer keeps others waiting. A view that
-    /// stayed, and had no reason to be drawn since, is drawn to say so.
+    /// Called when another page opens. Pictures that were requested before and
+    /// are not requested again soon belonged to the previous page, and must not
+    /// hold up others. A view that stayed but had no reason to redraw is redrawn
+    /// so that it can request its pictures again.
     pub fn turn(&mut self, cx: &mut Context<Self>) {
         let turned = Instant::now();
         cx.spawn(async move |this, cx| {
@@ -473,8 +475,8 @@ impl ArtworkCache {
         .detach();
     }
 
-    /// Forgets who wanted something before that and not since. Gives those
-    /// views.
+    /// Removes the views that requested a picture before `turned` and not since,
+    /// and returns them.
     fn leave(&mut self, turned: Instant) -> HashSet<EntityId> {
         let mut left = HashSet::new();
         self.keep(|view, at| {
@@ -487,8 +489,8 @@ impl ArtworkCache {
         left
     }
 
-    /// Of all in some stage the largest, of those what was on screen last, and
-    /// of that the first on the page.
+    /// Of the pictures in some stage, returns the largest. Ties go to the most
+    /// recently drawn, then to the first on the page.
     fn first(&self, is_it: impl Fn(&Stage) -> bool) -> Option<Key> {
         let all = self.slots.iter().filter_map(|(key, slot)| match slot {
             Slot::Coming { by, order, stage } if is_it(stage) => {
@@ -501,14 +503,14 @@ impl ArtworkCache {
         first.map(|(_, key)| key.clone())
     }
 
-    /// How large those in some stage are.
+    /// The sizes of the pictures in some stage.
     fn sizes(&self, is_it: impl Fn(&Stage) -> bool) -> impl Iterator<Item = u32> {
         self.slots.iter().filter_map(move |((_, pixels), slot)| {
             matches!(slot, Slot::Coming { stage, .. } if is_it(stage)).then_some(*pixels)
         })
     }
 
-    /// What to look for on this machine now, if there is room.
+    /// The next picture to look up on this machine, if the limit allows it.
     fn next_near(&self) -> Option<Key> {
         let reading = self.sizes(|stage| matches!(stage, Stage::Reading { .. }));
         if reading.count() >= READ_AT_ONCE {
@@ -517,7 +519,7 @@ impl ArtworkCache {
         self.first(|stage| matches!(stage, Stage::New))
     }
 
-    /// What to ask the network for now, if there is room.
+    /// The next picture to download, if the limit allows it.
     fn next_far(&self) -> Option<Key> {
         let key = self.first(|stage| matches!(stage, Stage::Far))?;
         let (mut count, mut largest) = (0, 0);
@@ -542,7 +544,7 @@ impl ArtworkCache {
         };
         while let Some(key) = self.next_near() {
             let asked = key.clone();
-            // A smaller one is of use only if it is better than what is shown.
+            // A smaller one is only useful if it is better than what is shown.
             let above = self.closest(&key.0, u32::MAX).map_or(0, |(_, size)| size);
             let near = match self.given_file(&key.0) {
                 Some(file) => {
@@ -611,7 +613,7 @@ impl ArtworkCache {
                     App::notify(cx, *view);
                 }
                 let (artwork, pixels) = &key;
-                log::debug!("a picture that is {pixels} wide: {error}");
+                log::debug!("failed to load a picture {pixels} pixels wide: {error}");
                 if let (Artwork::Remote(address), ErrorKind::Protocol) = (artwork, error.kind) {
                     let pictures = services(cx).engine.pictures();
                     pictures.forget(address, *pixels).detach();
@@ -630,8 +632,8 @@ impl ArtworkCache {
         self.start(cx);
     }
 
-    /// Has a picture in memory from now on. Gives the views that wait for it in
-    /// this size or another: all of them may show it now.
+    /// Adds a picture to memory. Returns the views waiting for it in this size
+    /// or another, since all of them can show it now.
     fn hold(&mut self, key: Key, Decoded { picture, palette }: Decoded) -> HashSet<EntityId> {
         let of_it = self.slots.iter().filter(|((it, _), _)| *it == key.0);
         let waiting = of_it.filter_map(|(_, slot)| match slot {
@@ -639,8 +641,8 @@ impl ArtworkCache {
             Slot::Ready { .. } | Slot::Missing => None,
         });
         let waiting = waiting.flatten().map(|(view, _)| *view).collect();
-        // A smaller one from the disk may have been asked for by itself as
-        // well, and have come that way.
+        // A smaller size from disk may also have been requested on its own, and
+        // may already have arrived that way.
         if matches!(self.slots.get(&key), Some(Slot::Ready { .. })) {
             return waiting;
         }
@@ -663,8 +665,8 @@ impl ArtworkCache {
         waiting
     }
 
-    /// After a while those that wait for it are drawn again, and ask for it if
-    /// they still show its place.
+    /// Redraws the waiting views after a delay. They request the picture again
+    /// if they still show it.
     fn try_later(&mut self, key: Key, cx: &mut Context<Self>) {
         let after = self.failed(&key);
         cx.spawn(async move |this, cx| {
@@ -683,7 +685,7 @@ impl ArtworkCache {
         .detach();
     }
 
-    /// How long to wait before it is asked for again.
+    /// Counts the failure and returns how long to wait before the next request.
     fn failed(&mut self, key: &Key) -> Duration {
         let times = self.failures.entry(key.clone()).or_default();
         *times += 1;
@@ -696,7 +698,8 @@ impl ArtworkCache {
         }
     }
 
-    /// Gives what was not used the longest, if there is too much.
+    /// Removes and returns the least recently used pictures if there are too
+    /// many.
     fn let_go(&mut self) -> Vec<Arc<RenderImage>> {
         let mut gone = Vec::new();
         if self.bytes <= ROOM {
@@ -712,7 +715,7 @@ impl ArtworkCache {
             .collect();
         used.sort_unstable_by_key(|(used, _)| *used);
         for (_, key) in used {
-            // Some at a time, so this does not happen for every new picture.
+            // Free several at once, so this does not run for every new picture.
             if self.bytes <= ROOM * 3 / 4 {
                 break;
             }
@@ -732,14 +735,15 @@ fn size_of(pixels: u32) -> usize {
     (pixels * pixels * 4) as usize
 }
 
-/// What colours the stand-in for the cover of an album, for [`cover`].
+/// The placeholder seed for the cover of an album; see [`cover`].
 pub fn seed(album: &AlbumRef) -> u64 {
     album.id.map_or(0, |id| id.0)
 }
 
-/// The picture to draw `size` wide now. `seed` colours what stands in for one
-/// that does not exist; with zero nobody knows what it belongs to, and that has
-/// no colour. The view being drawn is drawn again when it arrives.
+/// The picture to draw `size` wide now. `seed` selects the colors of the
+/// placeholder for a missing picture. Zero means that it is unknown what the
+/// picture belongs to, and gives a placeholder without color. The current view
+/// is redrawn when the picture arrives.
 pub fn cover(
     artwork: &Artwork,
     seed: u64,
@@ -764,15 +768,15 @@ pub fn cover(
         .unwrap_or(without)
 }
 
-/// A picture that something else shows already, in the largest size there is of
-/// it. For small drawings that are not worth asking for anything.
+/// A picture that is already in memory, in the largest size available. For
+/// small drawings that are not worth a request.
 pub fn held(artwork: &Artwork, cx: &App) -> Option<CoverArt> {
     let cache = services(cx).artwork.read(cx);
     let largest = cache.closest(artwork, u32::MAX)?;
     cache.slots.get(&largest)?.art()
 }
 
-/// The colours of a picture, once it was drawn in any size.
+/// The colors of a picture, once it was decoded in any size.
 pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
     match artwork {
         Artwork::None => (seed != 0).then(|| Palette::from_seed(seed)),
@@ -783,7 +787,7 @@ pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
     }
 }
 
-/// What a page about it is tinted with.
+/// The color to tint a page with that shows this picture.
 pub fn tint(artwork: &Artwork, seed: u64, cx: &App) -> Option<Rgb> {
     palette(artwork, seed, cx).map(|palette| palette.vibrant)
 }
@@ -804,8 +808,8 @@ mod tests {
         EntityId::from(number)
     }
 
-    /// Everything there is room for is asked for, and none of it is on this
-    /// machine.
+    /// Starts as many downloads as the limit allows, with none of the pictures
+    /// on this machine.
     fn asked(cache: &mut ArtworkCache) -> Vec<Key> {
         cache.give_up();
         while let Some(key) = cache.next_near() {
@@ -831,12 +835,12 @@ mod tests {
         }
         assert_eq!(asked(&mut cache).len(), AT_ONCE);
         let turned = start + GONE;
-        // One of them is on the next page too.
+        // One of them is also on the next page.
         cache.look(&key(1, SMALL), next, turned);
         cache.look(&key(50, SMALL), next, turned);
         assert_eq!(asked(&mut cache), []);
 
-        // The bar is told, as it may just not have been drawn.
+        // The bar is notified, as it may simply not have been redrawn.
         assert_eq!(cache.leave(turned), HashSet::from([page, bar]));
         assert_eq!(asked(&mut cache), [key(50, SMALL)]);
     }
@@ -850,7 +854,7 @@ mod tests {
         assert_eq!(asked(&mut cache), [key(1, SMALL)]);
         cache.look(&key(2, SMALL), list, start + GONE * 2);
         assert_eq!(asked(&mut cache), [key(2, SMALL)]);
-        // It can come back.
+        // Scrolling back requests it again.
         cache.look(&key(1, SMALL), list, start + GONE * 2);
         assert_eq!(asked(&mut cache), [key(1, SMALL)]);
     }
@@ -865,11 +869,11 @@ mod tests {
             cache.hold(key(number, LARGE), made);
         };
         let mut cache = ArtworkCache::new();
-        // From the disk to stand in, and because it was asked for itself.
+        // Once from disk as a stand-in, and once because it was requested.
         hold(&mut cache, 0);
         hold(&mut cache, 0);
         for number in 1..60 {
-            // One that is shown stays, also in place of another size.
+            // A picture that is shown stays, even in place of another size.
             assert!(cache.stand_in(&key(0, 0).0, 1_200).is_some());
             hold(&mut cache, number);
             cache.let_go();
@@ -896,7 +900,7 @@ mod window_tests {
         let cache = cx.read(|cx| services(cx).artwork.clone());
         let keep = |file: &[u8], cx: &mut TestAppContext| {
             let kept = cx.read(|cx| services(cx).engine.pictures().keep(ADDRESS, 200, file));
-            kept.expect("there is a place for files");
+            kept.expect("the picture cache should be writable");
         };
         let artwork = Artwork::Remote(ADDRESS.into());
         let view = cx.new(|_| ());
@@ -908,7 +912,7 @@ mod window_tests {
 
         keep(b"half a pict", cx);
         draw(cx);
-        // The network was asked for it, and is again.
+        // It was then requested from the network, and will be again.
         let key = (artwork.clone(), 100);
         until(cx, "the failure", |cx| {
             cache.read(cx).failures.contains_key(&key)
@@ -916,7 +920,7 @@ mod window_tests {
         let mut png = Cursor::new(Vec::new());
         image::RgbImage::new(200, 200)
             .write_to(&mut png, image::ImageFormat::Png)
-            .expect("there is memory");
+            .expect("encoding to memory should succeed");
         keep(&png.into_inner(), cx);
         cx.executor().advance_clock(AGAIN[0]);
         draw(cx);

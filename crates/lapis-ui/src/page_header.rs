@@ -1,5 +1,4 @@
-//! The top of a page about one thing: its cover, what it is, its name, who
-//! made it, and what one can do with it.
+//! The header of a detail page: cover, kind, title, creators and actions.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,44 +18,44 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("PageHeader");
 
-/// The side of the cover, for loading a picture of that size.
+/// Side length of the cover, for loading a picture of that size.
 const COVER: f32 = 176.;
-/// The same in a page with little width.
+/// The same in a narrow page area.
 const SMALL_COVER: f32 = 140.;
-/// A page area narrower than this counts as that.
+/// Page areas narrower than this use the narrow layout.
 const NARROW: f32 = 620.;
 const INTRODUCTION: f32 = 640.;
-/// Of the lines beside the cover, and of an unfolded introduction.
+/// Line height beside the cover, and of an unfolded introduction.
 const LINE: f32 = 1.4;
 const OPEN_LINE: f32 = 1.6;
 
-/// The picture of a person, and in a page with little width.
+/// Size of a person's picture, and of the same in a narrow page area.
 const PORTRAIT: f32 = 116.;
 const SMALL_PORTRAIT: f32 = 96.;
-/// A page area narrower than this has no room beside what is told of a person.
+/// Page areas narrower than this have no room for the aside next to a header.
 const NO_ASIDE: f32 = 700.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// The introduction: folded to one line, unfolded by the user.
+/// The introduction: folded to one line until the user unfolds it.
 struct Introduction {
     open: bool,
-    /// Longer than the line it has.
+    /// Whether the text does not fit on one line.
     long: bool,
-    /// All of it, as last laid out.
+    /// Height of the whole text, as last laid out.
     height: Rc<Cell<Pixels>>,
 }
 
 struct Owner {
     name: Wording,
-    /// Whether a letter stands in for a missing picture.
+    /// Whether a letter replaces a missing picture.
     has_letter: bool,
     avatar: Option<gpui::ImageSource>,
     open: ClickHandler,
 }
 
-/// The header of a page. It scrolls away with the page; once its title has
-/// gone under the top bar the shell shows the title there.
+/// The header of a page. It scrolls with the page; once its title has scrolled
+/// under the top bar, the shell shows the title there.
 #[derive(IntoElement)]
 pub struct PageHeader {
     id: ElementId,
@@ -65,7 +64,7 @@ pub struct PageHeader {
     kind: LinkText,
     title: Wording,
     owner: Option<Owner>,
-    /// Who else made it.
+    /// The other creators, shown after the owner.
     others: Option<LinkText>,
     made: Option<SharedString>,
     introduction: Option<SharedString>,
@@ -119,8 +118,8 @@ impl PageHeader {
         })
     }
 
-    /// For what is only a part of another page, with the way back to that. Its
-    /// cover is [this large](Self::small_cover_size).
+    /// For a page that is part of another one, with a link back to it. The
+    /// cover has [this size](Self::small_cover_size).
     pub fn small(
         mut self,
         back: impl Into<SharedString>,
@@ -134,8 +133,8 @@ impl PageHeader {
         px(if is_narrow(window, cx) { 96. } else { 112. })
     }
 
-    /// For a person: their picture, [this large](Self::portrait_size), in place
-    /// of a cover.
+    /// For a person: shows their picture, in [this size](Self::portrait_size),
+    /// instead of a cover.
     pub fn portrait(mut self, picture: impl IntoElement) -> Self {
         self.portrait = Some(picture.into_any_element());
         self
@@ -149,20 +148,20 @@ impl PageHeader {
         }
     }
 
-    /// A mark behind the title, or before the numbers if that is so long that
-    /// it takes two lines.
+    /// Adds a mark after the title. If the title is so long that it is set on
+    /// two lines, the marks are shown before the facts instead.
     pub fn mark(mut self, mark: impl IntoElement) -> Self {
         self.marks.push(mark.into_any_element());
         self
     }
 
-    /// At the right end, or below all else where there is no room for that.
+    /// Shown at the right end, or below everything else if there is no room.
     pub fn aside(mut self, aside: impl IntoElement) -> Self {
         self.aside = Some(aside.into_any_element());
         self
     }
 
-    /// It has no cover.
+    /// Shows no cover.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -173,13 +172,13 @@ impl PageHeader {
         self
     }
 
-    /// What the page is about, in a word: `歌单`.
+    /// What kind of item the page shows, in one word: `歌单`.
     pub fn kind(mut self, kind: impl Into<SharedString>) -> Self {
         self.kind = LinkText::new("kind").text(kind);
         self
     }
 
-    /// The same for a part of something else, with the way there.
+    /// Adds a link to the item this one belongs to, after the kind.
     pub fn part_of(
         mut self,
         what: impl Into<SharedString>,
@@ -192,7 +191,7 @@ impl PageHeader {
         self
     }
 
-    /// Who made it, and what a click on them does.
+    /// The creator. `open` runs when the name is clicked.
     pub fn owner(
         mut self,
         name: impl Into<Wording>,
@@ -208,7 +207,7 @@ impl PageHeader {
         self
     }
 
-    /// Nothing stands in for a picture of the owner that is not there.
+    /// Shows no letter in place of a missing picture of the owner.
     pub fn without_letter(mut self) -> Self {
         if let Some(owner) = &mut self.owner {
             owner.has_letter = false;
@@ -216,13 +215,13 @@ impl PageHeader {
         self
     }
 
-    /// After the owner: whoever else made it, each with a link of their own.
+    /// The other creators, each with a link of their own. Shown after the owner.
     pub fn others(mut self, others: LinkText) -> Self {
         self.others = (!others.is_empty()).then_some(others);
         self
     }
 
-    /// Next to the owner: when it was made.
+    /// When it was created or updated, shown next to the owner.
     pub fn made(mut self, made: impl Into<SharedString>) -> Self {
         self.made = Some(made.into());
         self
@@ -233,13 +232,13 @@ impl PageHeader {
         self
     }
 
-    /// A number worth knowing, already in words.
+    /// Adds a number, already formatted as text.
     pub fn fact(mut self, fact: impl Into<SharedString>) -> Self {
         self.facts.push(fact.into());
         self
     }
 
-    /// A short mark under the numbers, such as what it costs.
+    /// Adds a badge below the facts, for example for the price.
     pub fn badge(mut self, badge: Badge) -> Self {
         self.badges.push(badge);
         self
@@ -250,8 +249,8 @@ impl PageHeader {
         self
     }
 
-    /// The same header while nothing is known yet, with a bar where each line
-    /// will be.
+    /// Placeholder for the header while its data is loading, with a bar for
+    /// each line.
     pub fn loading(window: &Window, cx: &App) -> impl IntoElement + use<> {
         let size = Self::cover_size(window, cx);
         let line = |height: f32, bar: Skeleton| {
@@ -278,7 +277,7 @@ impl PageHeader {
 }
 
 impl PageHeader {
-    /// The header of a person while nothing is known yet.
+    /// Placeholder for the header of a person while its data is loading.
     pub fn loading_portrait(
         aside: AnyElement,
         window: &Window,
@@ -307,7 +306,8 @@ impl PageHeader {
     }
 }
 
-/// Puts something at the right end of a header, or below it.
+/// Places `aside` at the right end of a header, or below it if there is no
+/// room.
 fn beside(header: gpui::Div, aside: Option<AnyElement>, window: &Window, cx: &App) -> gpui::Div {
     let page = page_width(window, cx);
     match aside {
@@ -334,7 +334,7 @@ fn frame(window: &Window, cx: &App) -> gpui::Div {
         .pb(px(22.))
 }
 
-/// What stands beside the cover.
+/// The text and buttons beside the cover.
 fn column() -> gpui::Div {
     div()
         .flex_1()
@@ -354,7 +354,7 @@ fn actions(window: &Window, cx: &App) -> gpui::Div {
     }
 }
 
-/// The way back to what this is a part of.
+/// The link back to the page this one is part of.
 fn back(
     (title, open): (SharedString, ClickHandler),
     window: &mut Window,
@@ -381,7 +381,7 @@ fn back(
     div().flex().child(button).into_any_element()
 }
 
-/// Who made it.
+/// The owner: picture and name in a button.
 fn by(owner: Owner, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
     let (text, radius) = (theme.text, px(10.));
@@ -406,12 +406,13 @@ fn by(owner: Owner, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// Roughly how wide a title is, in Latin letters.
+/// Approximate width of a title, counted in Latin letters.
 fn letters(text: &str) -> usize {
     text.chars().map(|c| if c > '\u{ff}' { 2 } else { 1 }).sum()
 }
 
-/// One line of the introduction with the button that unfolds it, or all of it.
+/// Returns whether the introduction is unfolded, and its element: one line with
+/// a button to unfold it, or the whole text.
 fn introduction(
     id: &ElementId,
     text: SharedString,
@@ -449,7 +450,7 @@ fn introduction(
                     underline: None,
                     strikethrough: None,
                 };
-                // Several paragraphs never fit one line.
+                // Text with several paragraphs never fits on one line.
                 let long = text.contains('\n') || {
                     let line = window
                         .text_system()
@@ -554,7 +555,7 @@ impl RenderOnce for PageHeader {
             div.text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
         };
-        // A long name takes two smaller lines before it is cut.
+        // A long title gets two lines of smaller text before it is truncated.
         let title = div()
             .relative()
             .line_height(relative(1.3))
@@ -590,7 +591,7 @@ impl RenderOnce for PageHeader {
             )
         };
         let title = match marks.take_if(|_| !is_long) {
-            // Long marks give way to the name.
+            // Long marks shrink before the title does.
             Some(mut marks) => {
                 marks.style().flex_shrink = Some(1000.);
                 div()
@@ -637,7 +638,7 @@ impl RenderOnce for PageHeader {
         });
         let badges = (!self.badges.is_empty())
             .then(|| div().flex().flex_wrap().gap(px(6.)).children(self.badges));
-        // That it is a person goes without saying.
+        // The page of a person does not need to state its kind.
         let kind = self.portrait.is_none().then(|| {
             div()
                 .text_size(theme.text_small)

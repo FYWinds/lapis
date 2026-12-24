@@ -3,7 +3,7 @@
 use gpui::CursorStyle;
 use windows::Win32::Foundation::{POINT, RECT};
 
-/// So many physical pixels are as long as this.
+/// Converts a logical length to physical pixels.
 pub fn physical(length: f32, scale: f32) -> i32 {
     (length * scale).round() as i32
 }
@@ -19,7 +19,7 @@ pub fn size_of_rect(rect: RECT) -> POINT {
     }
 }
 
-/// The same rectangle, moved into the work area as far as it fits.
+/// Moves a rectangle into the work area as far as it fits.
 pub fn kept_within(rect: RECT, work: RECT) -> RECT {
     let size = size_of_rect(rect);
     let left = (rect.left).clamp(work.left, (work.right - size.x).max(work.left));
@@ -39,7 +39,7 @@ pub fn overlap(one: RECT, other: RECT) -> bool {
         && other.top < one.bottom
 }
 
-/// So far around a rectangle.
+/// Expands a rectangle by `by` on all sides.
 pub fn around(it: RECT, by: i32) -> RECT {
     RECT {
         left: it.left - by,
@@ -49,7 +49,7 @@ pub fn around(it: RECT, by: i32) -> RECT {
     }
 }
 
-/// What holds both of them.
+/// The smallest rectangle that contains both.
 pub fn union(one: RECT, other: RECT) -> RECT {
     RECT {
         left: one.left.min(other.left),
@@ -59,7 +59,7 @@ pub fn union(one: RECT, other: RECT) -> RECT {
     }
 }
 
-/// The edges that a hand has hold of.
+/// The edges being dragged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Edges {
     pub left: bool,
@@ -80,8 +80,8 @@ impl Edges {
     }
 }
 
-/// `start` with those edges moved by `way`, between two sizes. The opposite
-/// ones stay where they are.
+/// Moves the given edges of `start` by `way`, keeping the size between `least`
+/// and `most`. The opposite edges stay in place.
 pub fn stretched(edges: Edges, start: RECT, way: POINT, least: POINT, most: POINT) -> RECT {
     let size = size_of_rect(start);
     let mut rect = start;

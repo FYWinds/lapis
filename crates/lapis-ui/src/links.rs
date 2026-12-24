@@ -12,9 +12,9 @@ use crate::{Scripted as _, Wording};
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A line of text with links in it, such as the artists of a song. Cut at its
-/// end where it is too long, like any other line. A click on a link is not one
-/// on what the line is in.
+/// A line of text with links in it, such as the artists of a song. It is
+/// truncated if it is too long. Clicks on a link do not reach the elements
+/// around the line.
 #[derive(IntoElement, Clone)]
 pub struct LinkText {
     id: ElementId,
@@ -31,7 +31,7 @@ impl LinkText {
         }
     }
 
-    /// Of all of it: a line is in one font.
+    /// Sets the script of the whole line, which uses a single font.
     pub fn script(mut self, script: Script) -> Self {
         self.script = script;
         self
@@ -55,7 +55,7 @@ impl LinkText {
         self.parts.is_empty()
     }
 
-    /// Of all of it on one line.
+    /// Width of the text on one line, without truncation.
     pub fn width(&self, size: Pixels, window: &Window, cx: &App) -> Pixels {
         let text: String = self.parts.iter().map(|(text, _)| &**text).collect();
         let text = Wording::new(text, self.script);

@@ -1,4 +1,4 @@
-//! What the library knows, on a thread of its own.
+//! The state of the library, on its own thread.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
@@ -34,16 +34,16 @@ use crate::{
     walk::{self, Change, PATIENCE, Stamp},
 };
 
-/// Songs written in one go.
+/// Number of songs saved in one transaction.
 const PORTION: usize = 500;
-/// Two lengths that differ by less are of the same song.
+/// The largest difference in duration between two versions of the same song.
 const SAME_LENGTH: Duration = Duration::from_secs(2);
 
 pub(super) type Inbox = Sender<Message>;
 
 pub(super) enum Message {
     Do(Box<dyn FnOnce(&mut Core) + Send>),
-    /// How many files the scan is going to read.
+    /// The number of files that the scan will read.
     ToRead(usize),
     Found(FolderId, Found),
     Scanned(FolderId, Listing),
@@ -51,32 +51,31 @@ pub(super) enum Message {
     Here(Vec<(FolderId, bool)>),
 }
 
-/// What a file is, or a part of it.
-#[expect(clippy::large_enum_variant, reason = "nearly all of them are songs")]
+/// The contents of a file, or of a part of it.
+#[expect(clippy::large_enum_variant, reason = "nearly all values are songs")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) enum Content {
     Song {
         info: FileInfo,
-        /// The audio file, which part of it, and the bytes of that.
+        /// The audio file, the part of it, and the size of that part in bytes.
         cue: Option<(Arc<Path>, CuePart, u64)>,
     },
-    /// The songs in it are written down beside it.
+    /// A cue sheet. Its songs have rows of their own.
     Sheet,
 }
 
-/// What is written down about a file or a song in a sheet. Records of older
-/// versions have to stay readable: whatever is added here, or to what is in
-/// here, needs a default.
+/// The saved record of a file or of a song in a sheet. Records of older versions
+/// must stay readable: any field added here or in a nested type needs a default.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Row {
     folder: FolderId,
     path: Arc<Path>,
-    /// Zero for a file, otherwise which song of the sheet.
+    /// Zero for a file, otherwise the position of the song in the sheet.
     part: usize,
     size: u64,
     modified: i64,
     added_at: i64,
-    /// Taken off the list by the user.
+    /// Removed from the lists by the user.
     hidden: bool,
     missing: bool,
     content: Content,
@@ -96,9 +95,9 @@ impl Row {
 struct Entry {
     row: Row,
     key: String,
-    /// The key of the audio file of a song in a sheet.
+    /// The key of the audio file, for a song in a sheet.
     audio: Option<String>,
-    /// How it is shown; made when needed.
+    /// The published form of the entry, created on demand.
     song: Option<Arc<LocalSong>>,
 }
 
@@ -124,10 +123,10 @@ impl Entry {
 struct FolderRow {
     path: Arc<Path>,
     scanned_at: Option<i64>,
-    /// No longer used. It stays until the next start, for the user to change
-    /// their mind.
+    /// Removed by the user. Kept until the next start, so that the user can undo
+    /// this.
     removed: bool,
-    /// It is not the user's choice but there for [`LibraryOptions::loose`].
+    /// Not chosen by the user, but added for [`LibraryOptions::loose`].
     #[serde(default, skip_serializing_if = "is_false")]
     loose: bool,
 }
@@ -166,7 +165,7 @@ struct Scanning {
     found: usize,
 }
 
-/// What belongs to somebody else, by keys.
+/// Folders and files that are managed elsewhere, as keys.
 #[derive(Default)]
 struct Others {
     places: Vec<String>,
@@ -204,26 +203,27 @@ pub(super) struct Core {
     opened: Opened,
     folders: BTreeMap<FolderId, FolderEntry>,
     entries: BTreeMap<FileId, Entry>,
-    /// All that is known of a file, by its key.
+    /// All entries of a file, by its key.
     by_path: HashMap<String, Vec<FileId>>,
     last_id: u64,
-    // To be written.
+    // Changes to save.
     dirty: HashSet<FileId>,
     dead: Vec<FileId>,
     // Scanning.
     scanning: Option<Scanning>,
     to_scan: VecDeque<FolderId>,
-    /// Songs that were not there before the scans that are going on.
+    /// Songs that were first found by the current scans.
     fresh: Vec<FileId>,
-    /// Of the database, when everything was in it.
+    /// The generation of the database that contains all records.
     generation: u64,
     watcher: Option<RecommendedWatcher>,
     changed: HashMap<PathBuf, bool>,
-    /// When to read them, and when at the latest.
+    /// When to read the changed files if nothing else changes, and the latest time
+    /// to do so.
     due: Option<(Instant, Instant)>,
     look_at: Instant,
     looking: bool,
-    /// The state that is shown is an old one, and since when.
+    /// Since when the published state has been outdated.
     stale: Option<Instant>,
     songs: Arc<Songs>,
     songs_stale: bool,
@@ -290,7 +290,7 @@ impl Core {
         while !self.closed {
             let now = Instant::now();
             let shows = self.stale.map(|since| since + self.pace.show);
-            // It has to wait for the end of the scan, which is a message.
+            // Changed files are read after the scan, whose end is a message.
             let due = self.due.filter(|_| self.scanning.is_none());
             let due = due.map(|(quiet, latest)| quiet.min(latest));
             let next = [shows, due, Some(self.look_at)].into_iter().flatten().min();
@@ -375,7 +375,7 @@ impl Core {
         }
     }
 
-    /// The lists are no longer right.
+    /// Marks the lists as outdated.
     pub fn touch(&mut self) {
         self.songs_stale = true;
         self.touch_scan();
@@ -385,14 +385,14 @@ impl Core {
         self.stale.get_or_insert_with(Instant::now);
     }
 
-    /// The user did something and wants to see it.
+    /// Publishes the result of a user action immediately.
     pub fn show_now(&mut self) {
         self.touch();
         self.save();
         self.show();
     }
 
-    // What is written down.
+    // Saved records.
 
     fn load(&mut self) {
         let (loaded, opened) = block_on(records::load(&self.database, load));
@@ -408,9 +408,9 @@ impl Core {
                 continue;
             };
             let id = FileId(id);
-            // What the user put away and is gone will not come back.
+            // A song that the user removed and whose file is gone is not needed.
             let is_over = !self.folders.contains_key(&row.folder) || row.hidden && row.missing;
-            // It was read anew while the first record was not understood.
+            // The file was read again while the first record could not be parsed.
             let others = self.by_path.get(&paths::key(&row.path));
             let mut others = others.into_iter().flatten();
             if is_over || others.any(|other| self.entries[other].row.part == row.part) {
@@ -423,10 +423,10 @@ impl Core {
         self.save_folders();
     }
 
-    /// Which folders there are is a setting; here is what else is known.
-    /// Returns the ones whose record is not understood.
+    /// The settings define which folders there are, and the records contain the
+    /// rest. Returns the folders whose record could not be parsed.
     fn load_folders(&mut self, folders: Records) -> HashSet<FolderId> {
-        // Some of them may not have been readable any more, or not yet.
+        // If the settings are damaged or unreadable, folders may be missing there.
         let damaged = self.preferences.backup().is_some() || self.preferences.unread().is_some();
         let (mut unread, mut gone) = (HashSet::new(), Vec::new());
         let mut known = HashSet::new();
@@ -457,8 +457,8 @@ impl Core {
             if !is_listed && damaged {
                 self.list_folder(&row.path, true);
             }
-            // If the settings are only wrong today, everything is still there
-            // for the next start.
+            // If the settings are only wrong this time, everything is still
+            // available at the next start.
             row.removed = !is_listed && !damaged;
             self.folders.insert(FolderId(id), FolderEntry::new(row));
         }
@@ -471,7 +471,7 @@ impl Core {
         unread
     }
 
-    /// Puts a folder into the settings, or takes it out.
+    /// Adds a folder to the settings or removes it.
     fn list_folder(&self, path: &Path, used: bool) {
         let key = paths::key(path);
         self.preferences.update(|settings| {
@@ -484,7 +484,7 @@ impl Core {
         });
     }
 
-    /// Never the same twice, whatever happens to the records.
+    /// Never returns the same id twice, even if the records are lost.
     fn next_id(&mut self) -> u64 {
         paths::next_id(&mut self.last_id)
     }
@@ -512,7 +512,7 @@ impl Core {
         Some(entry)
     }
 
-    /// Changes what is written down about a song.
+    /// Changes the record of a song.
     fn edit(&mut self, id: FileId, change: impl FnOnce(&mut Row)) {
         if let Some(entry) = self.entries.get_mut(&id) {
             change(&mut entry.row);
@@ -524,16 +524,16 @@ impl Core {
     fn save_folders(&self) {
         let rows = self.folders.iter().map(|(id, it)| (id.0, &it.row));
         let rows = records::texts(rows);
-        // They are few.
+        // All are saved, because there are only a few.
         drop(records::save(&self.database, "library_folders", rows));
     }
 
     fn save(&mut self) {
-        // A second time if it turned out to be damaged only now.
+        // Tries again if the database turned out to be damaged and was replaced.
         for _ in 0..2 {
             let generation = self.database.generation();
             if generation != self.generation {
-                // There is another file, without what was written before.
+                // This is a new file without the records saved before.
                 self.generation = generation;
                 self.dirty = self.entries.keys().copied().collect();
                 self.save_folders();
@@ -544,8 +544,8 @@ impl Core {
             let Err(error) = self.try_save(&dead, &dirty) else {
                 return;
             };
-            log::error!("the library is not written down: {error}");
-            // The next time, then.
+            log::error!("the library could not be saved: {error}");
+            // Included in the next attempt.
             self.dead.extend(dead);
             self.dirty.extend(dirty);
         }
@@ -563,7 +563,7 @@ impl Core {
         let dead = dead.to_vec();
         block_on(self.database.run(move |file| {
             let change = file.transaction()?;
-            // Ids of songs that are gone may still be known to others.
+            // Ids of deleted songs may still be used elsewhere.
             change.execute("DELETE FROM library_ids", [])?;
             change.execute("INSERT INTO library_ids VALUES (?)", [last])?;
             for id in dead {
@@ -573,7 +573,7 @@ impl Core {
         }))?;
         let mut rows = rows.into_iter();
         loop {
-            // Others wait for the database, too.
+            // Small transactions, because others wait for the database too.
             let portion: Vec<_> = rows.by_ref().take(PORTION).collect();
             if portion.is_empty() {
                 return Ok(());
@@ -582,14 +582,14 @@ impl Core {
         }
     }
 
-    // What is shown.
+    // Published state.
 
     fn show(&mut self) {
         self.stale = None;
         if mem::take(&mut self.songs_stale) {
             self.songs = Arc::new(self.list());
         }
-        // One in an excluded place has nothing, until that is elsewhere.
+        // Folders in an excluded place are hidden until the exclusion changes.
         let mut folders: Vec<_> = self
             .folders
             .iter()
@@ -639,7 +639,7 @@ impl Core {
     }
 
     fn list(&mut self) -> Songs {
-        // A file that a sheet cuts into songs is not a song itself.
+        // A file that a sheet splits into songs is not listed as a song itself.
         let in_sheets = self.entries.values().filter(|entry| !entry.row.missing);
         let cut: HashSet<String> = in_sheets.filter_map(|entry| entry.audio.clone()).collect();
         let gone: HashSet<FileId> = {
@@ -667,7 +667,7 @@ impl Core {
                 continue;
             }
             let is_gone = gone.contains(id);
-            // Nobody misses what could not be played.
+            // Files that could not be played are not reported as missing.
             if info.problem.is_some() && (!folder.here || is_gone) {
                 entry.song = None;
                 continue;
@@ -721,7 +721,7 @@ impl Core {
             self.others = Others::new(&self.options);
         }
         if old.excluded != self.options.excluded {
-            // What is no longer left out was never read.
+            // Places that are no longer excluded have not been read yet.
             self.scan_folders(self.used_folders());
         }
         if old.loose != self.options.loose {
@@ -736,7 +736,7 @@ impl Core {
         loose.map(|(id, _)| *id)
     }
 
-    /// Has the loose files read that are told of now.
+    /// Reads the current list of loose files.
     fn take_loose(&mut self) {
         let Some(loose) = &self.options.loose else {
             return;
@@ -758,8 +758,8 @@ impl Core {
         self.scan_folders([id]);
     }
 
-    /// The ones that are gone, or are somebody else's now. One that was taken
-    /// off the list may still be put back.
+    /// Drops loose files that are gone or now managed elsewhere. Files that the
+    /// user removed are kept, because they can still be restored.
     fn drop_loose(&mut self) {
         let Some(folder) = self.loose_folder() else {
             return;
@@ -776,13 +776,16 @@ impl Core {
     pub fn add_folder(&mut self, path: &Path) -> Result<FolderId> {
         let path = paths::tidy(path).map_err(paths::storage)?;
         if path.to_str().is_none() {
-            return Err(Error::new(ErrorKind::Refused, "not a name in Unicode"));
+            return Err(Error::new(
+                ErrorKind::Refused,
+                "the path is not valid Unicode",
+            ));
         }
         let key = paths::key(&path);
         if self.others.has_place(&key) {
             return Err(Error::new(
                 ErrorKind::Refused,
-                "songs are kept there by somebody else",
+                "the folder is excluded from the library",
             ));
         }
         let old = self.folders.iter().find(|(_, folder)| folder.key == key);
@@ -790,7 +793,7 @@ impl Core {
             Some((_, false)) => {
                 return Err(Error::new(
                     ErrorKind::Duplicate,
-                    "the folder is there already",
+                    "the folder was already added",
                 ));
             }
             Some((id, true)) => id,
@@ -829,7 +832,7 @@ impl Core {
             scanning.stop.store(true, Ordering::Relaxed);
         }
         self.save_folders();
-        // Its songs may be in another folder that is around it.
+        // Its songs may also be in another folder that contains it.
         if let Some(around) = self.innermost(&key) {
             self.scan_folders([around]);
         }
@@ -844,7 +847,7 @@ impl Core {
         Ok(())
     }
 
-    /// The folder that a file belongs to.
+    /// Returns the innermost folder that contains a file.
     fn innermost(&self, key: &str) -> Option<FolderId> {
         let folders = self.folders.iter();
         let around = folders.filter(|(_, f)| f.row.is_used() && paths::is_within(key, &f.key));
@@ -874,12 +877,13 @@ impl Core {
             }
             match watcher.watch(&folder.row.path, RecursiveMode::Recursive) {
                 Ok(()) => folder.watched = true,
-                Err(error) => log::warn!("a folder is not watched: {error}"),
+                Err(error) => log::warn!("a folder could not be watched: {error}"),
             }
         }
     }
 
-    /// Asking for a folder on another computer can take long.
+    /// Checks which folders exist. Runs on its own thread, because this can take
+    /// long for network folders.
     fn look_for_folders(&mut self) {
         if self.looking || !self.options.watch {
             return;
@@ -950,7 +954,7 @@ impl Core {
         };
         let known = |(id, entry): (&FileId, &Entry)| {
             let is_first = self.by_path.get(&entry.key)?.first() == Some(id);
-            // The audio of a sheet may have come after it.
+            // The audio of a sheet may have been added after the sheet.
             let is_known = is_first && !self.is_bare_sheet(entry) && !again.contains(&entry.key);
             is_known.then(|| (entry.key.clone(), entry.row.stamp()))
         };
@@ -983,7 +987,7 @@ impl Core {
         }
     }
 
-    /// No songs were found in it.
+    /// Whether no songs were found in a sheet.
     fn is_bare_sheet(&self, entry: &Entry) -> bool {
         entry.row.content == Content::Sheet
             && self
@@ -992,9 +996,9 @@ impl Core {
                 .is_some_and(|all| all.len() == 1)
     }
 
-    /// Adds the sheets to some changed files that may say something else now:
-    /// those that cut one of them, and those whose audio may have come. Returns
-    /// the keys of the sheets.
+    /// Adds sheets that may be affected by changed files: those that split one of
+    /// the files, and those whose audio may have been added. Returns the keys of
+    /// the sheets.
     fn add_sheets(&self, folder: FolderId, paths: &mut Vec<(PathBuf, bool)>) -> HashSet<String> {
         let changed: HashSet<String> = paths.iter().map(|(path, _)| paths::key(path)).collect();
         let is_near = |sheet: &Path| {
@@ -1017,7 +1021,7 @@ impl Core {
         sheets
     }
 
-    /// Something in the folders changed and has been quiet since.
+    /// Reads the changed files after no more changes have arrived for a while.
     fn read_changed(&mut self) {
         self.due = None;
         let mut by_folder: HashMap<FolderId, Vec<_>> = HashMap::new();
@@ -1033,20 +1037,19 @@ impl Core {
         if let Some((folder, paths)) = folders.next() {
             self.start_scan(folder, What::Paths(paths));
         }
-        // One after the other.
+        // The other folders follow one at a time.
         for (path, whole) in folders.flat_map(|(_, paths)| paths) {
             self.changed.insert(path, whole);
             self.due = Some((Instant::now(), Instant::now()));
         }
     }
 
-    /// Puts what a file says in the place of what it said before.
+    /// Replaces the entries of a file with its new contents.
     fn take_in(&mut self, folder: FolderId, found: Found) {
         let key = paths::key(&found.path);
         let contents = match found.contents {
             Some(contents) => contents,
-            // It is read again along with its audio, once somebody is done with
-            // that.
+            // The sheet is read again with its audio, once that can be opened.
             None if scan::is_sheet(&found.path) && !self.by_path.contains_key(&key) => {
                 vec![Content::Sheet]
             }
@@ -1142,13 +1145,13 @@ impl Core {
         }
     }
 
-    /// Finds out which files are gone and which came back.
+    /// Finds the files that are gone or came back.
     fn compare(&mut self, folder: FolderId, listing: &Listing) {
         let within = |key: &str, roots: &[String]| {
-            // Often there are many, and nearly all of them files.
+            // There are often many roots, and nearly all of them are files.
             roots.iter().any(|root| paths::is_within(key, root))
         };
-        // Of the loose ones, these are all there are.
+        // The listing contains all of the loose files.
         let is_loose = self.loose_folder() == Some(folder);
         let changes: Vec<_> = self
             .entries
@@ -1176,8 +1179,8 @@ impl Core {
         }
     }
 
-    /// A file that is gone and one just like it that is new are the same, moved
-    /// or renamed. It keeps what is known about it.
+    /// If a file is gone and an identical one is new, it was moved or renamed. The
+    /// song keeps its id and everything that is known about it.
     fn follow_moved(&mut self) {
         let fresh = mem::take(&mut self.fresh);
         if fresh.is_empty() {
@@ -1195,7 +1198,7 @@ impl Core {
                 continue;
             };
             let same = (entry.row.stamp(), entry.row.part);
-            // With more than one, nobody can tell which it was.
+            // With several candidates, there is no way to tell which one it was.
             let Some([old]) = gone.get(&same).map(Vec::as_slice) else {
                 continue;
             };
@@ -1208,7 +1211,7 @@ impl Core {
             else {
                 continue;
             };
-            // It lives on.
+            // The old id remains in use.
             self.dead.retain(|id| *id != old);
             let row = Row {
                 added_at: old_entry.row.added_at,
@@ -1223,8 +1226,8 @@ impl Core {
 
     // Songs.
 
-    /// Files of songs that can go into the recycle bin. A part of a file
-    /// cannot go without the rest.
+    /// Hides songs and returns the files to recycle. Songs in a sheet are left
+    /// out, because the rest of their file is still needed.
     pub fn hide(&mut self, ids: &[FileId]) -> Vec<(FileId, PathBuf)> {
         let mut files = Vec::new();
         for id in ids {
@@ -1247,7 +1250,7 @@ impl Core {
                 paths.push((row.path.to_path_buf(), false));
             });
         }
-        // The files may have been away meanwhile.
+        // Read again, because the files may have been gone in the meantime.
         self.changed.extend(paths);
         self.due = Some((Instant::now(), Instant::now()));
         self.take_loose();
@@ -1269,7 +1272,7 @@ impl Core {
         self.show_now();
     }
 
-    /// What the service said. The user may have decided meanwhile.
+    /// Applies the answers of the service, unless the user has decided since.
     pub fn set_identified(&mut self, answers: Vec<(FileId, Option<OnlineSong>)>) {
         for (id, answer) in answers {
             self.edit(id, |row| {
@@ -1284,7 +1287,7 @@ impl Core {
         self.show_now();
     }
 
-    /// The file of a song is another one now. It has been read already.
+    /// Changes the file of a song. The new file has already been read.
     pub fn relocate(
         &mut self,
         id: FileId,
@@ -1297,7 +1300,7 @@ impl Core {
             return Err(Error::new(ErrorKind::NotFound, "no such song"));
         };
         let row = Row {
-            // It can be anywhere, though then nobody watches it.
+            // The file may be outside all folders, but then it is not watched.
             folder: self.innermost(&key).unwrap_or(old.row.folder),
             path: path.into(),
             size: stamp.size,
@@ -1307,7 +1310,7 @@ impl Core {
             content: Content::Song { info, cue: None },
             ..old.row.clone()
         };
-        // It may have been found there as another song.
+        // The file may already be listed as another song.
         for other in self.by_path.get(&key).cloned().unwrap_or_default() {
             self.drop_entry(other);
         }
@@ -1324,7 +1327,7 @@ impl FolderEntry {
         Self {
             key: paths::key(&row.path),
             row,
-            // Until somebody has looked.
+            // Assumed until the first check.
             here: true,
             watched: false,
         }
@@ -1335,7 +1338,7 @@ fn listed(song: &LocalSong) -> bool {
     !matches!(song.state, FileState::Unplayable(_))
 }
 
-/// Whether a changed file still has the song that it had.
+/// Whether a changed file still contains the same song.
 fn same_song(a: &Content, b: &Content) -> bool {
     match (a, b) {
         (Content::Song { info: a, .. }, Content::Song { info: b, .. }) => {

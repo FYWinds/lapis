@@ -2,19 +2,19 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-/// A piece of a list that comes in pieces.
+/// One page of a paginated list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page<T> {
     pub items: Vec<T>,
-    /// The length of the whole list, where the service tells.
+    /// The length of the whole list, if the service provides it.
     pub total: Option<u32>,
-    /// Asks for the piece after this one; `None` at the end. A piece can be
-    /// empty and still not be the last.
+    /// The cursor for the next page; `None` on the last one. A page can be empty
+    /// without being the last.
     pub next: Option<Cursor>,
 }
 
-/// A place in a list. Means something only to the backend it came from, and
-/// only for the same question.
+/// A position in a list. Only valid for the backend and the request it was
+/// returned by.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Cursor(Arc<str>);

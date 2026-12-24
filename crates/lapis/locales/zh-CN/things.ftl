@@ -1,12 +1,12 @@
-### Playlists, albums, artists, podcasts and other users, wherever one is seen:
-### their cards, their menus, and what is said when something went wrong.
+### Playlists, albums, artists, podcasts and users in any list: their cards, menus
+### and error messages.
 
 # On a card.
 things-albums = { $count } 张专辑
 things-new-episodes = { $count } 期新节目
 things-fans = { $count } 粉丝
 
-# What the menu offers.
+# Menu items.
 things-download-all = 下载全部
 things-delete-playlist = 删除歌单
 things-unsave = 取消收藏
@@ -14,10 +14,10 @@ things-unfollow = 取消关注
 things-subscribe = 订阅
 things-unsubscribe = 取消订阅
 
-# On the button that follows somebody, once one does.
+# The follow button after following someone.
 things-following = 已关注
 things-following-each-other = 互相关注
 
-# The title of a message; the reason stands below it.
+# Titles of error messages. The reason is shown below.
 things-play-failed = 播放失败
 things-queue-failed = 添加到队列失败

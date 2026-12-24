@@ -1,8 +1,9 @@
-//! Putting a file into the cloud drive.
+//! Uploads a file to the cloud drive.
 //!
-//! The service is asked whether it has the file already; if not, the file goes
-//! to a storage. Then the service is told what it is, looks at it for a while,
-//! and in the end the song is published into the drive.
+//! The service first checks whether it already has the file. If not, the file
+//! is uploaded to a storage. Then the metadata is sent to the service, which
+//! processes the file for a while, and finally the song is published to the
+//! drive.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -42,12 +43,12 @@ use crate::{
     transport::{Reply, Request, receive},
 };
 
-/// The service's own client goes through a second host for most of this, and
-/// without encryption: that shows the sign-in to everybody on the way. The
-/// second host has no certificate of its own; this one answers the same.
+/// The official client uses a second host for most of this, without encryption,
+/// which exposes the session to everyone on the way. The second host has no
+/// certificate of its own. This one returns the same answers.
 const HOST: &str = "https://music.163.com";
 
-/// They know which hosts of the service's own storage are up.
+/// These know which hosts of the service's own storage are available.
 const BALANCERS: [&str; 4] = [
     "http://wanproxy.127.net/lbs",
     "http://wanproxy-hz.127.net/lbs",
@@ -57,33 +58,34 @@ const BALANCERS: [&str; 4] = [
 
 const SOUND_ENDINGS: [&str; 8] = ["mp3", "aac", "wma", "wav", "ogg", "m4a", "ape", "flac"];
 
-/// When the service does not say how large a file may be.
+/// Used if the service does not say how large a file may be.
 const USUAL_SIZE_LIMIT: u64 = 100 * 1024 * 1024;
 
-/// Before asking for the first time whether the service is done with a file.
+/// Longest wait before first checking whether the service has processed a file.
 const FIRST_WAIT_MOST: Duration = Duration::from_secs(60);
 const WAIT_LEAST: Duration = Duration::from_millis(500);
 const WAIT_MOST: Duration = Duration::from_secs(30);
-/// Questions in a row without an answer that end the waiting.
+/// Number of consecutive status requests without an answer that end the
+/// waiting.
 const SILENCE_LIMIT: u32 = 10;
 
 const NO_SPACE: i64 = 506;
-/// Why stands deeper in the answer than usual.
+/// The reason is nested deeper in the answer than usual.
 const NOT_ENTERED: i64 = 409;
-/// Wants proof of a human.
+/// The service requires proof that the user is human.
 const RISKY: i64 = -462;
 
-/// What the hosts for uploads are told, sorted by name.
+/// Parameters for the upload hosts, sorted by name.
 type Fields = BTreeMap<&'static str, Value>;
 
-/// Uploads that broke off and may go on where they were.
+/// Interrupted uploads that may be resumed.
 #[derive(Default)]
 pub struct Unfinished(Mutex<HashMap<Whose, Place>>);
 
-/// Whose file it is, and its digest.
+/// The user and the digest of the file.
 type Whose = (UserId, String);
 
-/// How far a file got. Good only as long as it goes to the same place again.
+/// The progress of a file. Only valid if the file goes to the same place again.
 struct Place {
     bucket: String,
     key: String,
@@ -92,7 +94,7 @@ struct Place {
 
 #[derive(Clone)]
 enum SoFar {
-    /// The storage's name for it.
+    /// The context returned by the storage.
     Pieces(String),
     Parts(Parts),
 }
@@ -105,7 +107,7 @@ impl Unfinished {
 
 struct Steps {
     steps: UnboundedReceiver<UploadStep>,
-    /// Gone after its result. Dropping it stops the upload.
+    /// `None` once the result was returned. Dropping it stops the upload.
     work: Option<Answer<CloudFile>>,
 }
 
@@ -120,7 +122,7 @@ impl Stream for Steps {
         match this.steps.poll_recv(cx) {
             Poll::Ready(Some(step)) => Poll::Ready(Some(Ok(step))),
             Poll::Pending => Poll::Pending,
-            // The work is over, and every step was handed on.
+            // The work is finished and all steps have been delivered.
             Poll::Ready(None) => work.as_mut().poll(cx).map(|result| {
                 this.work = None;
                 Some(result.map(|file| UploadStep::Done(Box::new(file))))
@@ -143,7 +145,7 @@ impl Api {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LimitReply {
-    /// Bytes, as text.
+    /// In bytes, as text.
     #[serde(default)]
     max_private_cloud_upload_size: Value,
 }
@@ -163,10 +165,10 @@ fn yes() -> bool {
 
 /// The service's own storage.
 const OWN_STORAGE: i64 = 1;
-/// Rented from somebody else.
+/// Storage rented from Alibaba Cloud.
 const RENTED_STORAGE: i64 = 3;
 
-/// Leave to put one file into a storage, and which one.
+/// Permission to upload one file to a storage, and which storage to use.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SlotRecord {
@@ -175,7 +177,7 @@ struct SlotRecord {
     token: String,
     #[serde(default)]
     resource_id: Value,
-    /// Which storage.
+    /// Identifies the storage.
     channel: i64,
     access_key_id: Option<String>,
     secret_access_key: Option<String>,
@@ -192,7 +194,7 @@ struct SmallSlotReply {
     result: SmallSlot,
 }
 
-/// The same for a picture or lyrics.
+/// The same for a cover image or lyrics.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SmallSlot {
@@ -255,9 +257,9 @@ struct Status {
     error_message: Option<String>,
 }
 
-/// The service is done with a file.
+/// The service has processed the file.
 const READY: i64 = 9;
-/// It has not begun, or is not done.
+/// Processing has not started or has not finished.
 const UNDER_WAY: [i64; 2] = [0, 1];
 const UNUSABLE: i64 = -1;
 
@@ -268,7 +270,7 @@ struct PublishedReply {
     private_cloud: FileRecord,
 }
 
-/// A file that is where it belongs, for the service to be told.
+/// An uploaded file, as the service needs to know it.
 struct Stored {
     resource: String,
     object: String,
@@ -316,7 +318,7 @@ impl Client {
         let checked: CheckReply = checked.read()?;
         let song = plain(&checked.song_id);
         if song.is_empty() {
-            return Err(refused(ErrorKind::Server, "the file got no number"));
+            return Err(refused(ErrorKind::Server, "the file has no ID"));
         }
 
         let stored = if checked.need_upload {
@@ -377,25 +379,25 @@ impl Client {
         record.artist.get_or_insert(tags.artist);
         record.album.get_or_insert(tags.album);
         self.cloud_file(record)
-            .ok_or_else(|| refused(ErrorKind::Server, "the file got no song"))
+            .ok_or_else(|| refused(ErrorKind::Server, "the file has no song"))
     }
 
-    /// Opens the file, unless the drive would not take it.
+    /// Opens the file if the drive accepts it.
     async fn acceptable(self: &Arc<Self>, path: &Path, ending: &str) -> Result<Content> {
         if !SOUND_ENDINGS.contains(&ending) {
-            return Err(refused(ErrorKind::Unsupported, "not a file it takes"));
+            return Err(refused(ErrorKind::Unsupported, "unsupported file type"));
         }
         let content = Content::open(path)?;
         let size = content.size();
         if size == 0 {
-            return Err(refused(ErrorKind::Unsupported, "an empty file"));
+            return Err(refused(ErrorKind::Unsupported, "the file is empty"));
         }
         if size > self.size_limit().await {
-            return Err(refused(ErrorKind::TooLarge, "too large a file"));
+            return Err(refused(ErrorKind::TooLarge, "the file is too large"));
         }
         let space = self.cloud_files(None).await?.space;
         if space.capacity > 0 && space.used.saturating_add(size) > space.capacity {
-            return Err(refused(ErrorKind::Limit, "the drive has no room for it"));
+            return Err(refused(ErrorKind::Limit, "not enough space in the drive"));
         }
         Ok(content)
     }
@@ -416,14 +418,14 @@ impl Client {
                 .parse()
                 .unwrap_or(USUAL_SIZE_LIMIT),
             Err(error) => {
-                log::warn!("the usual limit for uploads is assumed: {error}");
+                log::warn!("assuming the usual size limit for uploads: {error}");
                 USUAL_SIZE_LIMIT
             }
         }
     }
 
-    /// Sends the file to the storage the service names, from where an earlier
-    /// attempt got to.
+    /// Uploads the file to the storage specified by the service, resuming an
+    /// earlier attempt if there is one.
     async fn store(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -447,7 +449,7 @@ impl Client {
             result = self.fill(&slot, content, None, &whose, steps).await;
         }
         result.map_err(|error| match error.kind {
-            // It is the storage that was not found, not what the user sees.
+            // The storage was not found, which means nothing to the user.
             ErrorKind::NotFound => Error {
                 kind: ErrorKind::Server,
                 ..error
@@ -504,7 +506,10 @@ impl Client {
                 let (Some(endpoint), Some(id), Some(secret)) =
                     (&slot.endpoint, &slot.access_key_id, &slot.secret_access_key)
                 else {
-                    return Err(refused(ErrorKind::Protocol, "a storage without a key"));
+                    return Err(refused(
+                        ErrorKind::Protocol,
+                        "the storage has no access key",
+                    ));
                 };
                 let rented = Slot {
                     endpoint,
@@ -539,7 +544,7 @@ impl Client {
                 self.put_parts(&rented, content, parts, &mut heard).await
             }
             channel => {
-                let detail = format!("a storage of kind {channel}");
+                let detail = format!("unknown storage type {channel}");
                 Err(refused(ErrorKind::Protocol, &detail))
             }
         }
@@ -600,10 +605,10 @@ impl Client {
                     .collect());
             }
         }
-        Err(refused(ErrorKind::Offline, "no storage host is known"))
+        Err(refused(ErrorKind::Offline, "no storage host is available"))
     }
 
-    /// A picture and lyrics, where people keep them.
+    /// Adds a cover image and lyrics from the usual places next to the song.
     async fn add_what_lies_beside(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -623,8 +628,8 @@ impl Client {
         }
     }
 
-    /// Stores a picture or lyrics that lie beside a song, and returns the
-    /// service's name for them. A song is worth uploading without them.
+    /// Uploads a cover image or lyrics found next to a song, and returns the
+    /// service's ID for them. The song can be uploaded without them.
     async fn store_beside(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -635,7 +640,7 @@ impl Client {
         match self.store_small(epoch, &path, kind).await {
             Ok(name) => Some(name),
             Err(error) => {
-                log::warn!("a song goes without its {kind}: {error}");
+                log::warn!("uploading a song without its {kind}: {error}");
                 None
             }
         }
@@ -681,11 +686,11 @@ impl Client {
             .await?;
         Some(plain(&slot.doc_id))
             .filter(|name| !name.is_empty())
-            .ok_or_else(|| refused(ErrorKind::Protocol, "a file without a name"))
+            .ok_or_else(|| refused(ErrorKind::Protocol, "the file has no ID"))
     }
 
-    /// Tells the service what the file is. Returns its song, and how long to
-    /// wait before asking about it; `None` when it is ready.
+    /// Sends the file's metadata to the service. Returns the song, and how long
+    /// to wait before checking its status, or `None` if it is ready.
     async fn enter(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -707,20 +712,20 @@ impl Client {
         let entered = entered?;
         let file = entered
             .private_cloud
-            .ok_or_else(|| refused(ErrorKind::Server, "the file was not entered"))?;
+            .ok_or_else(|| refused(ErrorKind::Server, "the metadata was not accepted"))?;
         let song = match file.simple_song.id {
             0 => plain(&entered.song_id).parse().unwrap_or(0),
             id => id,
         };
         if song == 0 {
-            return Err(refused(ErrorKind::Server, "the file got no song"));
+            return Err(refused(ErrorKind::Server, "the file has no song"));
         }
         let ready = entered.exists || file.simple_song.mst == READY;
         let wait = Duration::from_secs(entered.wait_time).min(FIRST_WAIT_MOST);
         Ok((SongId(song), (!ready).then_some(wait)))
     }
 
-    /// Waits for the service to have looked at the file.
+    /// Waits until the service has processed the file.
     async fn until_ready(self: &Arc<Self>, song: SongId, first: Duration) -> Result<()> {
         let mut wait = first;
         let mut silent = 0;
@@ -744,7 +749,8 @@ impl Client {
             };
             silent = 0;
             let status = reply.statuses.get(&song.to_string());
-            let status = status.ok_or_else(|| refused(ErrorKind::Server, "no word of the file"))?;
+            let status =
+                status.ok_or_else(|| refused(ErrorKind::Server, "the file has no status"))?;
             match status.status {
                 READY => return Ok(()),
                 under_way if UNDER_WAY.contains(&under_way) => {
@@ -758,7 +764,7 @@ impl Client {
                     });
                 }
                 other => {
-                    let detail = format!("the file came to status {other}");
+                    let detail = format!("unexpected file status {other}");
                     return Err(refused(ErrorKind::Server, &detail));
                 }
             }
@@ -774,15 +780,16 @@ impl Client {
         let reply = self
             .change(request, &[(NO_SPACE, ErrorKind::Limit)])
             .await?;
-        // It is there, whatever else the answer says.
+        // The song is in the drive, whatever else the answer says.
         Ok(reply
             .read::<PublishedReply>()
             .map(|reply| reply.private_cloud)
             .unwrap_or_default())
     }
 
-    /// Asks one of the hosts for uploads. They want the device described in
-    /// another form than the usual host does, and answer without encryption.
+    /// Sends a request to one of the upload hosts. They expect a different
+    /// format for the device description than the usual host, and do not
+    /// encrypt their answers.
     async fn ask_uploads(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -793,7 +800,7 @@ impl Client {
         let number = u32::from_le_bytes(crypto::random());
         let engine = self.start().await;
         let identity = &engine.device.identity;
-        // Sorted like the rest, whether or not `json!` sorts in this build.
+        // Sorted by hand, because whether `json!` sorts depends on the build.
         let header = json!({
             "appver": engine.version.appver,
             "clientSign": identity.client_sign,
@@ -808,7 +815,7 @@ impl Client {
             .await
     }
 
-    /// `form` takes the place of `/api/` in the address.
+    /// `form` replaces `/api/` in the URL.
     async fn send_uploads(
         self: &Arc<Self>,
         epoch: Epoch,
@@ -832,14 +839,14 @@ impl Client {
     }
 }
 
-/// Asking for leave to store something does nothing yet, so it can be asked for
-/// twice.
+/// Requesting an upload slot does not change anything yet, so the request can
+/// be repeated.
 fn is_worth_repeating(reply: &Result<Reply>) -> bool {
     matches!(reply, Err(error) if error.kind == ErrorKind::Offline)
 }
 
 fn tell(steps: &UnboundedSender<UploadStep>, step: UploadStep) {
-    // Nobody listens any more once the upload is given up; that is no failure.
+    // Nothing receives the steps after the upload was canceled, which is fine.
     let _ = steps.send(step);
 }
 
@@ -852,7 +859,7 @@ fn refused(kind: ErrorKind, detail: &str) -> Error {
     Error::new(kind, format!("upload: {detail}"))
 }
 
-/// The picture of a song, where people keep them.
+/// Finds the cover image of a song in the usual places.
 fn cover_beside(song: &Path, stem: &str, album: &str) -> Option<PathBuf> {
     let dir = song.parent()?;
     let candidates = [stem, album]
@@ -876,7 +883,7 @@ fn lyrics_beside(song: &Path, stem: &str) -> Option<PathBuf> {
     first_file(candidates)
 }
 
-/// The name of an album comes out of a file and must not lead anywhere else.
+/// The album name comes from a file and must not lead to another directory.
 fn is_file_name(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!(
@@ -910,7 +917,7 @@ mod tests {
         fs::write(dir.path().join("b.jpg"), "x")?;
         fs::write(dir.path().join("cover/a.png"), "x")?;
         fs::write(dir.path().join("a.jpg"), "")?;
-        // The song's own name goes first, wherever the file lies.
+        // The song's own name takes precedence, regardless of the directory.
         let found = cover_beside(&song, "a", "b");
         assert_eq!(found, Some(dir.path().join("cover").join("a.png")));
         assert_eq!(
@@ -923,7 +930,7 @@ mod tests {
         let found = lyrics_beside(&song, "a");
         assert_eq!(found, Some(dir.path().join("lyric").join("a.krc")));
 
-        // An album cannot name a file somewhere else.
+        // An album name cannot refer to a file in another directory.
         let song = dir.path().join("music").join("a.mp3");
         for album in ["../b", "..", "/b", "C:b", ""] {
             assert_eq!(cover_beside(&song, "c", album), None, "{album}");

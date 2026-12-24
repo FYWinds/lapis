@@ -1,4 +1,4 @@
-//! What the service suggests.
+//! Recommendations, charts and similar content.
 
 mod home;
 
@@ -134,7 +134,7 @@ struct RankRecord {
 }
 
 impl ChartRecord {
-    /// The others are web pages.
+    /// Other charts are web pages.
     fn is_playlist(&self) -> bool {
         self.target_type
             .as_deref()
@@ -143,8 +143,8 @@ impl ChartRecord {
 
     fn into_chart(self) -> Chart {
         let top = self.track_rank_list.items;
-        // Zero is for songs that were not on it, and for charts without places
-        // of last time.
+        // Zero means that the song was not on the chart before, or that the
+        // chart does not provide previous positions.
         let tells = top.iter().any(|entry| entry.last_rank > 0);
         Chart {
             id: PlaylistId(self.id),
@@ -229,7 +229,7 @@ impl Client {
         let reply = self
             .dislike(MetIn::Daily, song, alg.as_deref(), &reason)
             .await?;
-        // It is done, whatever else the answer says.
+        // The dislike was saved, whatever else the answer says.
         let replacement = reply
             .read::<DislikeReply>()
             .unwrap_or_default()

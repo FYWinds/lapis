@@ -1,4 +1,4 @@
-//! The list of songs on a page, and what every page with one puts around it.
+//! The song list of a page, with its search field, buttons and overlays.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -13,13 +13,13 @@ use crate::shell::navigator::{Action, Headline};
 use crate::song_list::{Entry, ListSpec, SongList};
 use crate::text;
 
-/// There is no list before there are songs for it.
+/// A song list that is created when its first songs are available.
 pub struct Listing {
     songs: Option<Entity<SongList>>,
     find: Option<Entity<InputState>>,
-    /// The row that plays is to be shown once the songs are there.
+    /// Scroll to the current track once the songs are available.
     shows_playing: bool,
-    /// The page has it on screen, and not another of its tabs.
+    /// Whether the tab with the list is selected.
     is_shown: bool,
     scroll: PageScroll,
 }
@@ -35,7 +35,7 @@ impl Listing {
         }
     }
 
-    /// With a field to look for songs in it.
+    /// Adds a field to search the list.
     pub fn searched(self, hint: &'static str, window: &mut Window, cx: &mut App) -> Self {
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         Self {
@@ -52,7 +52,7 @@ impl Listing {
         self.songs.as_ref().map_or(0, |songs| songs.read(cx).len())
     }
 
-    /// Puts other songs into the list, which is made with the first of them.
+    /// Replaces the songs. The first call creates the list from `spec`.
     pub fn show<P: 'static>(
         &mut self,
         entries: Arc<[Entry]>,
@@ -71,7 +71,7 @@ impl Listing {
                     }
                     songs
                 });
-                // The page says how many there are, and whether they play.
+                // The page shows the song count and the playback state.
                 cx.observe(&songs, |_, _, cx| cx.notify()).detach();
                 self.songs = Some(songs);
             }
@@ -81,12 +81,12 @@ impl Listing {
         }
     }
 
-    /// The next songs get a list of their own.
+    /// Removes the list. The next call to [`Self::show`] creates a new one.
     pub fn clear(&mut self) {
         self.songs = None;
     }
 
-    /// Goes to the row that plays, which may have to come first.
+    /// Scrolls to the current track, or does so once the songs are available.
     pub fn show_playing(&mut self, cx: &App) {
         match &self.songs {
             Some(songs) => songs.read(cx).show_playing(cx),
@@ -107,20 +107,20 @@ impl Listing {
         }
     }
 
-    /// The field to look for songs in, while the list is on screen.
+    /// The search field, if the list is on screen.
     pub fn find_field(&self) -> Option<FindField> {
         let find = self.find.as_ref().filter(|_| self.is_shown)?;
         Some(FindField::new("find", find))
     }
 
-    /// What is looked for.
+    /// The current search text.
     pub fn words(&self, cx: &App) -> SharedString {
         let find = self.find.as_ref();
         find.map_or_else(SharedString::default, |find| find.read(cx).value())
     }
 
-    /// Puts what belongs to the list over the page, and helps with getting about
-    /// in it.
+    /// Adds the overlays of the list to the page, and the data for navigating
+    /// it.
     pub fn frame(&self, frame: PageFrame, window: &mut Window, cx: &mut App) -> PageFrame {
         let frame = match self.songs.as_ref().filter(|_| self.is_shown) {
             Some(songs) => frame.guide(songs.read(cx).guide(cx)),
@@ -129,14 +129,15 @@ impl Listing {
         self.over(frame, window, cx)
     }
 
-    /// The first of that alone, for a list that is not what the page is about.
+    /// Adds only the overlays, for a list that is not the main content of the
+    /// page.
     pub fn over(&self, frame: PageFrame, window: &mut Window, cx: &mut App) -> PageFrame {
         let songs = self.songs.iter();
         let above = songs.flat_map(|songs| SongList::above(songs, window, cx));
         above.fold(frame, PageFrame::above)
     }
 
-    // What the header of the page offers.
+    // Header buttons.
 
     pub fn play_button(&self, cx: &App) -> Button {
         play_button(self.songs.as_ref(), cx)
@@ -158,7 +159,7 @@ fn acting(songs: Option<&Entity<SongList>>, act: fn(&SongList, &mut App)) -> OnC
     })
 }
 
-/// Plays a list, which there may not be yet, or pauses it.
+/// Plays or pauses a list. `songs` is `None` until the list exists.
 pub fn play_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
     let list = songs.map(|songs| songs.read(cx));
     let (label, icon) = if list.is_some_and(|list| list.is_playing(cx)) {
@@ -169,7 +170,7 @@ pub fn play_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
     Button::new("play-all", label)
         .icon(icon)
         .variant(ButtonVariant::Primary)
-        // As wide as with the other label.
+        // Fits both labels, so that the width does not change.
         .min_width(px(102.))
         .disabled(list.is_none_or(SongList::is_empty))
         .on_click(acting(songs, SongList::play_all))
@@ -182,14 +183,14 @@ pub fn shuffle_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
         .on_click(acting(songs, SongList::play_shuffled))
 }
 
-/// `pick` turns to the list first, if the page has other tabs.
+/// If the page has tabs, `pick` has to switch to the one with the list.
 pub fn pick_button(pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> IconButton {
     IconButton::new("pick", IconName::ListChecks)
         .tooltip(text::common::select_many())
         .on_click(pick)
 }
 
-/// For the top bar, once the header with the buttons is out of sight.
+/// The top bar content for when the page header is scrolled out of view.
 pub fn headline(
     title: impl Into<Wording>,
     cover: CoverArt,

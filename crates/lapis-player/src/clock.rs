@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Time as the player sees it, so that tests can make it pass.
+/// The player's time source. Tests replace it to control time.
 pub(crate) trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 

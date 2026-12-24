@@ -1,4 +1,4 @@
-//! What the account collected and what it played.
+//! The account's library and play history.
 
 mod changes;
 mod covers;
@@ -125,7 +125,7 @@ impl Library for Api {
 
 const LISTS_PER_PAGE: usize = 1000;
 
-/// A playlist with the numbers of its songs.
+/// Returns a playlist with the IDs of its songs.
 const ENTRIES: &str = "/api/v6/playlist/detail";
 
 #[derive(Deserialize)]
@@ -147,8 +147,8 @@ impl Client {
         self.ask_for_lists().await.map(|(playlists, _)| playlists)
     }
 
-    /// What the account's playlists are to it. Asked for once, however many want
-    /// to know.
+    /// Returns the kinds of the account's playlists. They are loaded only once,
+    /// even with concurrent callers.
     async fn lists(self: &Arc<Self>) -> Result<Arc<Lists>> {
         self.signed_in()?;
         let known = || self.state().known().lists.clone();
@@ -162,7 +162,7 @@ impl Client {
         }
     }
 
-    /// The caller holds `listing`.
+    /// The caller must hold `listing`.
     async fn ask_for_lists(self: &Arc<Self>) -> Result<(Vec<PlaylistSummary>, Arc<Lists>)> {
         let (account, epoch) = self.signed_in()?;
         let user = account.user.id;
@@ -175,7 +175,7 @@ impl Client {
                 list.into_summary(kind)
             })
             .collect();
-        // Stable: within a kind the order stays the one the user gave them.
+        // Stable, so that playlists of the same kind keep the user's order.
         lists.sort_by_key(|list| match list.kind {
             PlaylistKind::Liked => 0,
             PlaylistKind::Own => 1,
@@ -189,7 +189,8 @@ impl Client {
         Ok((lists, kinds))
     }
 
-    /// Those somebody made and those they subscribed to, in their order.
+    /// Returns the playlists a user created or subscribed to, in the user's
+    /// order.
     pub async fn playlists_of(self: &Arc<Self>, user: UserId) -> Result<Vec<PlaylistRecord>> {
         let mut lists = Vec::new();
         let mut seen = HashSet::new();
@@ -204,7 +205,7 @@ impl Client {
             let reply: PlaylistsReply = self.ask(&request).await?;
             let mut records = reply.playlist.usable(request.label())?;
             records.retain(|list| seen.insert(list.id));
-            // A page of nothing new would be followed by more of them.
+            // If a page contains nothing new, the next ones would not either.
             let done = !reply.more || records.is_empty();
             lists.append(&mut records);
             if done {
@@ -214,8 +215,9 @@ impl Client {
         Ok(lists)
     }
 
-    /// What a playlist is to the account. The two kinds have endpoints of their
-    /// own, so the account's lists have to be known before asking for one.
+    /// Returns the kind of a playlist for the account. The account's own
+    /// playlists have a separate endpoint, so the kind must be known before
+    /// requesting one.
     pub async fn kind_of(self: &Arc<Self>, id: PlaylistId) -> Result<PlaylistKind> {
         if self.state().account().is_none() {
             return Ok(PlaylistKind::Other);
@@ -224,7 +226,7 @@ impl Client {
         Ok(lists.kind(id).unwrap_or(PlaylistKind::Other))
     }
 
-    /// The playlist the liked songs are in; an account without one likes none.
+    /// Returns the playlist of liked songs. Without one, no songs are liked.
     pub async fn liked_list(self: &Arc<Self>) -> Result<Option<PlaylistId>> {
         Ok(self.lists().await?.liked())
     }
@@ -237,7 +239,7 @@ impl Client {
         Ok(entries.iter().map(|entry| SongId(entry.id)).collect())
     }
 
-    /// Which songs are in a playlist of the account now.
+    /// Returns the songs that are currently in a playlist of the account.
     async fn entries(self: &Arc<Self>, id: PlaylistId) -> Result<List<TrackId>> {
         let request = Request::new(
             ENTRIES,

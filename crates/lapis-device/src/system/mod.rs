@@ -1,5 +1,5 @@
-//! Reads the machine. Every function answers with what it could get; nothing
-//! here fails loudly, because each value has a defined way to be missing.
+//! Reads values from the machine. No function returns an error, because the format
+//! defines how to handle every missing value.
 
 mod disk;
 mod network;
@@ -39,12 +39,12 @@ use windows_sys::{
 pub use disk::disk_serial;
 pub use network::{first_mac, permanent_mac};
 
-/// What the firmware calls this machine.
+/// The names of this machine from its firmware.
 pub struct Bios {
-    /// In the code page of the system, like `product`.
+    /// In the system code page, like `product`.
     pub manufacturer: Option<Vec<u8>>,
     pub product: Option<Vec<u8>>,
-    /// The product name as text; empty when there is none.
+    /// The product name as text. Empty if there is none.
     pub model: String,
 }
 
@@ -64,8 +64,8 @@ pub fn bios() -> Bios {
     }
 }
 
-/// The code page Windows was set up with. `CP_ACP` can be something else: a
-/// program may choose UTF-8 for itself in its manifest.
+/// The code page that Windows is configured with. `CP_ACP` can differ, because a
+/// program can choose UTF-8 for itself in its manifest.
 fn system_code_page() -> u32 {
     LOCAL_MACHINE
         .open(r"SYSTEM\CurrentControlSet\Control\Nls\CodePage")
@@ -75,10 +75,10 @@ fn system_code_page() -> u32 {
         .unwrap_or(CP_ACP)
 }
 
-/// `None` for empty text.
+/// Returns `None` for an empty string.
 fn to_code_page(text: &str, code_page: u32) -> Option<Vec<u8>> {
     let wide: Vec<u16> = text.encode_utf16().collect();
-    // No code page Windows can be set up with takes more than four bytes.
+    // No system code page uses more than four bytes per character.
     let mut bytes = vec![0; wide.len() * 4];
     // SAFETY: both buffers are passed with their own lengths.
     let written = unsafe {
@@ -97,7 +97,7 @@ fn to_code_page(text: &str, code_page: u32) -> Option<Vec<u8>> {
     (!bytes.is_empty()).then_some(bytes)
 }
 
-/// The Windows user this process runs as, as `S-1-…`.
+/// The SID of the Windows user that runs this process, as `S-1-…`.
 pub fn user_sid() -> Option<String> {
     let mut token = null_mut();
     // SAFETY: on success `token` is an open handle that nothing else owns.
@@ -107,8 +107,8 @@ pub fn user_sid() -> Option<String> {
         }
         OwnedHandle::from_raw_handle(token)
     };
-    // A TOKEN_USER and the SID it points to, which takes at most 68 bytes. Made
-    // of u64 for the alignment.
+    // Holds a TOKEN_USER and the SID it points to, which has at most 68 bytes.
+    // Uses u64 for the alignment.
     let mut user = [0u64; 16];
     let mut length = 0;
     // SAFETY: the buffer is passed with its size.
@@ -125,8 +125,8 @@ pub fn user_sid() -> Option<String> {
         return None;
     }
     let mut text = null_mut();
-    // SAFETY: the call above put a TOKEN_USER at the start of the buffer, and
-    // its SID lies in the same buffer.
+    // SAFETY: the call above wrote a TOKEN_USER to the start of the buffer, and
+    // its SID is in the same buffer.
     let ok = unsafe {
         let user = &*user.as_ptr().cast::<TOKEN_USER>();
         ConvertSidToStringSidW(user.User.Sid, &mut text)
@@ -134,8 +134,8 @@ pub fn user_sid() -> Option<String> {
     if ok == 0 {
         return None;
     }
-    // SAFETY: on success `text` is a NUL-terminated string to be freed with
-    // LocalFree, and it is not used afterwards.
+    // SAFETY: on success, `text` is a NUL-terminated string that must be freed
+    // with LocalFree, and it is not used afterwards.
     unsafe {
         let length = (0..).take_while(|at| *text.add(*at) != 0).count();
         let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
@@ -144,11 +144,11 @@ pub fn user_sid() -> Option<String> {
     }
 }
 
-/// Whether there is a battery slot, which is what tells a laptop here.
+/// Whether the machine has a battery slot, which identifies a laptop here.
 pub fn is_laptop() -> bool {
     const BATTERY: &str = r"ACPI\ACPI0003";
 
-    // SAFETY: no class and no enumerator means all present devices.
+    // SAFETY: without a class and an enumerator, all present devices are listed.
     let devices = unsafe {
         SetupDiGetClassDevsW(null(), null(), null_mut(), DIGCF_PRESENT | DIGCF_ALLCLASSES)
     };
@@ -162,10 +162,10 @@ pub fn is_laptop() -> bool {
     let mut ids = vec![0u16; 1024];
     let mut found = false;
     let mut index = 0;
-    // SAFETY: `devices` is open, and `device` says its own size.
+    // SAFETY: `devices` is open, and `device` contains its own size.
     while !found && unsafe { SetupDiEnumDeviceInfo(devices, index, &mut device) } != 0 {
         index += 1;
-        // A list of strings; the first one is the most specific.
+        // This is a list of strings, with the most specific one first.
         if let Some(length) = hardware_ids(devices, &device, &mut ids) {
             let first = ids[..length].split(|unit| *unit == 0).next();
             found =
@@ -177,8 +177,8 @@ pub fn is_laptop() -> bool {
     found
 }
 
-/// Fills `ids` with the hardware ids of a device, growing it when they do not
-/// fit, and answers how much of it they take.
+/// Reads the hardware ids of a device into `ids`, which grows if necessary. Returns
+/// the number of units used.
 fn hardware_ids(devices: isize, device: &SP_DEVINFO_DATA, ids: &mut Vec<u16>) -> Option<usize> {
     loop {
         let mut needed = 0;
@@ -198,7 +198,7 @@ fn hardware_ids(devices: isize, device: &SP_DEVINFO_DATA, ids: &mut Vec<u16>) ->
         if ok != 0 {
             return Some(needed.min(ids.len()));
         }
-        // SAFETY: only reads the thread's last error.
+        // SAFETY: the function only reads the last error of this thread.
         if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER || needed <= ids.len() {
             return None;
         }
@@ -206,19 +206,20 @@ fn hardware_ids(devices: isize, device: &SP_DEVINFO_DATA, ids: &mut Vec<u16>) ->
     }
 }
 
-/// The Windows version, edition and build, as the `osver` field wants them;
-/// empty when Windows does not say.
+/// Returns the Windows version, edition and build in the format of the `osver`
+/// field, or an empty string if they are unavailable.
 ///
-/// Ask at every start and do not save it: Windows gets upgraded. It goes with
-/// a derived [`Identity`](crate::Identity) and with a random one.
+/// Call this at every start and do not save the result, because Windows may be
+/// upgraded. Use it with both derived and random [`Identity`](crate::Identity)
+/// values.
 pub fn os_version() -> String {
     let mut version = OSVERSIONINFOW {
         dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
         ..Default::default()
     };
     let mut product = 0;
-    // SAFETY: both only write to what they are given. Unlike GetVersionEx,
-    // RtlGetVersion does not depend on the manifest.
+    // SAFETY: both functions only write to the passed variables. Unlike
+    // GetVersionEx, RtlGetVersion does not depend on the manifest.
     unsafe {
         if RtlGetVersion(&mut version) != STATUS_SUCCESS {
             return String::new();
@@ -234,7 +235,7 @@ pub fn os_version() -> String {
     crate::derive::osver(version.dwMajorVersion, version.dwBuildNumber, product)
 }
 
-/// Sends a control code to a device and answers how many bytes came back.
+/// Sends a control code to a device and returns the number of bytes received.
 /// `input` must be a plain structure without padding.
 fn control<T>(device: &File, code: u32, input: Option<&T>, output: &mut [u8]) -> Option<usize> {
     let mut returned = 0;

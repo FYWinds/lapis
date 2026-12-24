@@ -1,5 +1,5 @@
-//! The colours of the lyrics on the desktop. They follow the user's choice and
-//! not the theme: what is behind them does not follow that either.
+//! The colors of the desktop lyrics. They follow the user's setting instead of
+//! the theme, because the desktop behind them does not follow the theme either.
 
 use gpui::{Glow, Hsla, Pixels, black, point, px, rgb, white};
 use lapis_store::settings::LyricColor;
@@ -22,20 +22,20 @@ pub fn name(color: LyricColor) -> &'static str {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ink {
-    /// What was sung.
+    /// The part of the current line that has been sung.
     pub lit: Hsla,
-    /// What of the same line is still to come.
+    /// The rest of the current line.
     pub unlit: Hsla,
-    /// A line that nobody sings now.
+    /// A line that is not being sung.
     pub plain: Hsla,
-    /// Carries the text over any picture: dark round light colours, and the
-    /// other way round.
+    /// Outline and shadow color that keeps the text readable on any
+    /// background: dark for light text, light for dark text.
     edge: Hsla,
     pub is_dark: bool,
 }
 
 impl Ink {
-    /// `cover` has the colours of what plays, as soon as they are known.
+    /// `cover` is the palette of the current cover, once it is known.
     pub fn new(color: LyricColor, cover: Option<&Palette>) -> Self {
         let lit: Hsla = match color {
             LyricColor::White => white(),
@@ -61,13 +61,15 @@ impl Ink {
         }
     }
 
-    /// What was sung, while it rests that much, from 0 to 1.
+    /// The color of sung text while playback is paused. `rest` is the progress
+    /// of the fade, from 0 to 1.
     pub fn resting(&self, rest: f32) -> Hsla {
         let faded = Rgb::from(self.lit).blend(Rgb::from(self.unlit), 0.38 * rest);
         faded.into()
     }
 
-    /// Keeps text of this size readable. The second line needs less of it.
+    /// Outline and shadows that keep text of this size readable. They are
+    /// weaker for the second line.
     pub fn halo(&self, em: Pixels, is_second: bool, outline: bool) -> LyricHalo {
         let shadow = |blur: f32, down: f32, strength: f32| Glow {
             color: self.edge.opacity(strength),
@@ -91,8 +93,8 @@ impl Ink {
         }
     }
 
-    /// The colour of what is still to come, as far as a line that nobody sang
-    /// has become the one that is sung, from 0 to 1.
+    /// The color of unsung text while the upcoming line turns into the current
+    /// one. `part` is the progress, from 0 to 1.
     pub fn towards_unlit(&self, part: f32) -> Hsla {
         let mixed = Rgb::from(self.plain).blend(Rgb::from(self.unlit), part);
         mixed.into()
@@ -107,8 +109,8 @@ pub fn outline_of(em: Pixels) -> Pixels {
     (em * 0.034).max(px(1.))
 }
 
-/// The ground under the lyrics and the strip beside them. A window of its own
-/// cannot have glass, so it is nearly solid.
+/// The background of the lyrics and the control strip. The glass effect is not
+/// available in a separate window, so it is nearly opaque.
 #[derive(Clone, Copy)]
 pub struct Ground {
     ink: Hsla,

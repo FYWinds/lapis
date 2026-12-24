@@ -1,4 +1,4 @@
-//! What day it is for things that are new every day, and what part of it.
+//! The current day and time, for content that changes daily.
 
 use gpui::Context;
 use jiff::{
@@ -14,10 +14,10 @@ use lapis_ui::clock;
 use crate::data::asked::{Asked, HOUR};
 use crate::text::{common, data as text};
 
-/// The songs of a day come at this hour.
+/// The hour at which the daily songs are updated.
 const MORNING: i8 = 6;
 
-/// From Monday on, where there is little room.
+/// Short names of the weekdays, starting with Monday.
 pub const WEEKDAYS: [fn() -> &'static str; 7] = [
     text::monday_short,
     text::tuesday_short,
@@ -28,7 +28,7 @@ pub const WEEKDAYS: [fn() -> &'static str; 7] = [
     text::sunday_short,
 ];
 
-/// This moment as it is written down, in milliseconds since the epoch.
+/// The current time as it is stored, in milliseconds since the epoch.
 pub fn stamp() -> i64 {
     Timestamp::now().as_millisecond()
 }
@@ -37,7 +37,7 @@ pub fn now() -> ZonedDateTime {
     clock::now().to_zoned_datetime(TimeZone::system())
 }
 
-/// The day whose songs these are: before the morning still the last one.
+/// The day of the current daily songs. Before `MORNING` it is the previous day.
 pub fn day() -> Date {
     let hours = i64::from(MORNING).hours();
     now()
@@ -45,7 +45,7 @@ pub fn day() -> Date {
         .map_or_else(|_| now().date(), |then| then.date())
 }
 
-/// When that began, in milliseconds since the epoch.
+/// When [`day`] began, in milliseconds since the epoch.
 fn began() -> i64 {
     let morning = day()
         .at(MORNING, 0, 0, 0)
@@ -53,7 +53,7 @@ fn began() -> i64 {
     morning.map_or(i64::MIN, |then| then.timestamp().as_millisecond())
 }
 
-/// When each of the last days began, today last, and when tomorrow does.
+/// When each of the last `count` days began, today last, and when tomorrow does.
 pub fn midnights(count: usize) -> Vec<i64> {
     let now = now();
     let (today, zone) = (now.date(), now.time_zone().clone());
@@ -67,7 +67,7 @@ pub fn midnights(count: usize) -> Vec<i64> {
         .collect()
 }
 
-/// The day something was at, given in milliseconds since the epoch.
+/// The date of a timestamp in milliseconds since the epoch.
 pub fn of(at: i64) -> Date {
     let zone = now().time_zone().clone();
     jiff::Timestamp::from_millisecond(at)
@@ -93,7 +93,7 @@ pub fn weekday(day: Date) -> String {
     .to_owned()
 }
 
-/// Today's songs. Those of another day are not shown while they load.
+/// Today's songs. Songs cached on another day are not shown while they load.
 pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
     Asked::since(
         began(),
@@ -104,7 +104,7 @@ pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
     )
 }
 
-/// What the player is told they are from.
+/// The queue source of the daily songs.
 pub fn source() -> Source {
     Source {
         origin: Origin::Daily,

@@ -1,5 +1,5 @@
-//! The music of this machine: the songs in the folders the user has chosen, by
-//! song, album, artist and folder.
+//! Local music: the songs in the folders the user has chosen, listed by song,
+//! album, artist and folder.
 
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -46,10 +46,10 @@ pub enum Tab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GroupOrder {
-    /// The latest first.
+    /// Newest first.
     Added,
     Name,
-    /// The one with the most songs first.
+    /// Most songs first.
     Songs,
 }
 
@@ -65,7 +65,7 @@ impl GroupOrder {
     }
 }
 
-/// Groups in the order that is asked for, kept until something is different.
+/// The sorted groups, cached until one of the inputs changes.
 struct Sorted {
     songs: Arc<Songs>,
     kind: GroupKind,
@@ -158,13 +158,13 @@ impl Local {
         self.trouble = Trouble::new(&state.songs);
         self.covers = folders::covers(&state);
         if self.tab == Tab::Trouble && self.trouble.count() == 0 && state.scan.is_none() {
-            // What is said then stays until one goes elsewhere.
+            // The tab stays open and shows that there are no problems left.
             self.open.clear();
         }
         cx.notify();
     }
 
-    /// Whether this is the half one sees.
+    /// Sets whether this half of the page is visible.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         self.is_shown = shown;
         let is_listed = shown && self.tab == Tab::Songs;
@@ -192,7 +192,7 @@ impl Local {
         self.list.update(cx, SongList::toggle_picking);
     }
 
-    // Drawing.
+    // Rendering.
 
     fn scanning(&self, folder: SharedString, count: usize, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -361,7 +361,7 @@ impl Local {
                 GroupOrder::Name => 0,
                 GroupOrder::Songs => group.songs.len() as i64,
             };
-            // What has no name comes last.
+            // Groups without a name come last.
             (group.name.is_empty(), Reverse(most))
         });
         let groups: Rc<[Group]> = groups.into();
@@ -509,11 +509,11 @@ fn shelf_scan(cx: &mut App) {
     shelf(cx).update(cx, |shelf, cx| shelf.scan(None, cx));
 }
 
-/// What was known is lost, or nothing is written down from now on.
+/// A notice that the saved library was lost, or that changes are not saved.
 fn forgetful(state: &lapis_files::LibraryState, cx: &App) -> Option<AnyElement> {
     let said = match state.opened {
         Opened::AsLeft => return None,
-        // Which folders there are is written down elsewhere.
+        // The folders are stored separately, so they are scanned again.
         Opened::Replaced(_) if state.scan.is_some() => files_local::lost_scanning(),
         Opened::Replaced(_) => files_local::lost_scanned(),
         Opened::InMemory(_) => files_local::lost_for_now(),

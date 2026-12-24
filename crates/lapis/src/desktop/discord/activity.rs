@@ -1,4 +1,4 @@
-//! What Discord is told about what plays.
+//! The activity sent to Discord for the current track.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,30 +7,30 @@ use serde_json::{Value, json};
 
 use crate::text::desktop as text;
 
-/// "Listening to".
+/// Activity type "Listening to".
 const LISTENING: u8 = 2;
-/// In the list of members, the title stands after that.
+/// Shows the title after "Listening to" in the member list.
 const SHOWS_TITLE: u8 = 2;
-/// Of a text, in the units of UTF-16. Discord refuses everything if one of them
-/// is shorter or longer.
+/// Limits for the length of a text, in UTF-16 code units. Discord rejects the
+/// whole activity if one text is shorter or longer.
 const SHORTEST: usize = 2;
 const LONGEST: usize = 128;
-/// Of the address of a picture.
+/// Maximum length of a cover URL.
 const LONGEST_COVER: usize = 300;
-/// Looks like nothing. Spaces are cut off by Discord.
+/// An invisible character. Discord trims spaces.
 const FILLER: char = '\u{3164}';
-/// By how many milliseconds a track may be elsewhere than Discord believes.
+/// How far the position may differ from the one Discord shows, in milliseconds.
 const SLACK: i64 = 2_000;
 
-/// What does not change while a track plays.
+/// The details that stay the same while a track is playing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
     pub title: Arc<str>,
-    /// The artists, or the podcast.
+    /// The artists or the podcast.
     pub by: Arc<str>,
     /// The album; empty without one.
     pub from: Arc<str>,
-    /// Addresses that everybody can open.
+    /// Public URLs.
     pub cover: Option<String>,
     pub page: Option<String>,
 }
@@ -38,13 +38,14 @@ pub struct About {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activity {
     about: About,
-    /// In milliseconds of Unix time, as if it had played without a pause.
+    /// Start time as if the track had played without a pause, in Unix
+    /// milliseconds.
     began: i64,
     ends: Option<i64>,
 }
 
 impl Activity {
-    /// `at` and `length` are what they are at the usual speed.
+    /// `at` and `length` are measured at normal speed.
     pub fn new(
         about: About,
         at: Duration,
@@ -61,7 +62,7 @@ impl Activity {
         }
     }
 
-    /// Whether Discord shows the right thing with the other one.
+    /// Whether Discord needs no update if it already shows `other`.
     pub fn is_still(&self, other: &Self) -> bool {
         let is_near = |one: i64, other: i64| (one - other).abs() <= SLACK;
         let ends = match (self.ends, other.ends) {
@@ -108,7 +109,7 @@ impl Activity {
     }
 }
 
-/// A text as Discord takes it. `None` if there is nothing in it.
+/// Fits a text to Discord's length limits. Returns `None` for blank texts.
 fn fitting(text: &str) -> Option<String> {
     let text = text.trim();
     let length = text.encode_utf16().count();
@@ -142,7 +143,7 @@ mod tests {
         let length = |text: &str| fitting(text).unwrap().encode_utf16().count();
         assert_eq!(length("我"), 2);
         assert_eq!(fitting(&"我".repeat(129)).unwrap(), "我".repeat(127) + "…");
-        // Half of one of these would be none.
+        // An emoji is two units long and must not be cut in half.
         assert_eq!(length(&"🎵".repeat(80)), 127);
     }
 }

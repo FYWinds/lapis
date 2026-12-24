@@ -6,7 +6,7 @@ fn read(text: &str) -> Settings {
     Settings::read(text.parse::<DocumentMut>().unwrap().as_table())
 }
 
-/// One of every kind of value.
+/// Covers every kind of value.
 #[test]
 fn settings_get_into_the_file_and_out_of_it() {
     let mut settings = Settings::default();
@@ -44,7 +44,7 @@ fn settings_get_into_the_file_and_out_of_it() {
     let mut file = DocumentMut::new();
     settings.write(&Settings::default(), file.as_table_mut());
     assert_eq!(read(&file.to_string()), settings, "{file}");
-    // The defaults may be other ones some day.
+    // Defaults are not written, because they may change in a later version.
     Settings::default().write(&settings, file.as_table_mut());
     assert!(!file.to_string().contains('='), "{file}");
 }
@@ -67,7 +67,7 @@ fn a_chosen_shortcut_goes_before_the_default_of_another_action() {
     assert_eq!(keys(Action::Like, Reach::App), "");
     assert_eq!(keys(Action::Queue, Reach::App), "");
     assert_eq!(keys(Action::Next, Reach::App), "Ctrl+Right");
-    // Nobody could type that letter any more.
+    // As a global shortcut, this letter could no longer be typed anywhere.
     assert_eq!(keys(Action::PlayPause, Reach::Global), "Ctrl+Alt+P");
 }
 

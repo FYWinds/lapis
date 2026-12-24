@@ -1,5 +1,5 @@
-//! Private roaming: not a list but the one song that plays. There is no way
-//! back to the ones before, and no telling what comes.
+//! Private roaming: shows only the current song instead of a list. The user
+//! cannot go back to earlier songs or see the next ones.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,13 +33,13 @@ use crate::things::song_marks;
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
-/// How long one card gives way to the next.
+/// Duration of the transition from one card to the next.
 const DEAL: Duration = Duration::from_millis(460);
 const FADE: Duration = Duration::from_millis(240);
 const COME: Duration = Duration::from_millis(360);
 
-/// Where a card lies: moved aside by a part of its side and some pixels,
-/// turned about its upper left corner, and how large it is.
+/// The position of a card: the offset as a fraction of its side and in pixels,
+/// the rotation in degrees, and the scale.
 #[derive(Clone, Copy)]
 struct Lie {
     aside: (f32, f32),
@@ -55,7 +55,7 @@ impl Lie {
         turned: 0.,
         scale: 1.,
     };
-    /// Of the blank ones behind.
+    /// The blank cards behind the top one.
     const SECOND: Self = Self {
         pixels: 18.,
         scale: 0.93,
@@ -100,7 +100,7 @@ impl Lie {
         }
     }
 
-    /// `pivot` is the point it turns and shrinks about, in parts of its side.
+    /// `pivot` is the origin of rotation and scale, as fractions of the side.
     fn effect(self, side: f32, pivot: (f32, f32), opacity: f32) -> Effect {
         Effect::new()
             .opacity(opacity)
@@ -114,7 +114,7 @@ impl Lie {
     }
 }
 
-/// A card on its way out.
+/// A card that is animating out.
 struct Leaving {
     artwork: Artwork,
     seed: u64,
@@ -125,7 +125,7 @@ struct Leaving {
 pub struct RoamPage {
     song: Option<Arc<Song>>,
     leaving: Vec<Leaving>,
-    /// When the song on screen came, and how.
+    /// When the current song appeared, and how.
     came: Option<(Instant, Way)>,
     popped: Option<Instant>,
     reasons: Option<(SongId, roaming::Reasons)>,
@@ -162,7 +162,7 @@ impl RoamPage {
             scroll: PageScroll::new(),
         };
         this.look(cx);
-        // What was there before one came is not news.
+        // Do not animate the song that is there when the page opens.
         this.came = None;
         this
     }
@@ -240,7 +240,7 @@ impl RoamPage {
             .relative()
             .size(px(side))
             .rounded(theme.radius_lg)
-            // Nothing shows through a picture that is missing or on its way.
+            // Opaque background for a missing or loading cover.
             .bg(theme.over_window(0.06))
             .shadow(vec![shadow(26., 50., -20., 0.55), shadow(2., 8., 0., 0.18)])
             .child(Cover::new(art, px(side)).radius(theme.radius_lg))
@@ -313,7 +313,7 @@ impl RoamPage {
                 1.,
             )
         };
-        // The blank card shows its picture on the way.
+        // The blank card fades to its cover while it moves to the top.
         let shown = match self.came {
             Some((since, Way::On | Way::Disliked)) => motion::faded(since, FADE, window),
             _ => 1.,
@@ -369,7 +369,8 @@ impl RoamPage {
             }))
             .on_click(|_, _, cx| roaming::toggle(cx))
             .child(card);
-        // One that comes back lies down on the others, all else goes off the top.
+        // When going back, the returning card covers the previous one.
+        // Otherwise the previous card leaves above the new one.
         let (under, leaving) = if way == Way::Back {
             (leaving, Vec::new())
         } else {
@@ -447,8 +448,8 @@ impl RoamPage {
             )
     }
 
-    /// They keep their place from song to song: whoever skips again and again
-    /// does not have to look for them.
+    /// The buttons stay in the same place for every song, so that the user can
+    /// skip several songs in a row without looking for them.
     fn actions(
         &self,
         song: &Arc<Song>,
@@ -539,7 +540,7 @@ impl RoamPage {
             .into_any_element()
     }
 
-    /// In place of a song, if there is a reason why there is none.
+    /// The message to show in place of a song, if there is one.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
             return Some(common::signed_out(text::roam::signed_out()));
@@ -549,7 +550,7 @@ impl RoamPage {
         }
         let again = |_: &mut Window, cx: &mut App| roaming::prepare(cx);
         let offline = services(cx).network.read(cx).is_offline().then(|| {
-            lapis_model::Error::new(lapis_model::ErrorKind::Offline, "there is no network")
+            lapis_model::Error::new(lapis_model::ErrorKind::Offline, "no network connection")
         });
         let error = roaming::failure(cx).or(offline)?;
         if error.kind == lapis_model::ErrorKind::NotFound {
@@ -595,7 +596,7 @@ impl Render for RoamPage {
         let side = side.max(120.).round();
         let stage = div()
             .w_full()
-            // As high as the page, so that it never scrolls.
+            // Fill the height of the page without making it scroll.
             .h(px((room - 76.).max(side + 40.)))
             .px(px(metrics::GUTTER))
             .pb(px(40.))

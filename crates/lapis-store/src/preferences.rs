@@ -1,4 +1,4 @@
-//! The settings while the program runs, and the file they are kept in.
+//! The settings at runtime, and the file that stores them.
 
 use std::{
     fs, io,
@@ -20,22 +20,22 @@ use crate::{
 };
 
 const FILE: &str = "settings.toml";
-const HEADER: &str = "# The settings of lapis. What is not in here has its default.\n\n";
+const HEADER: &str = "# Settings of lapis. Settings that are not listed have their default.\n\n";
 
-/// How long changes are gathered before they are written together.
+/// How long changes are collected before they are written together.
 const GATHER: Duration = Duration::from_millis(500);
 /// How long to wait after the file could not be read or written. Virus scanners
-/// hold on to files that are new.
+/// keep new files open for a while.
 const RETRY: Duration = Duration::from_secs(5);
-/// How often, and with which pauses, it is read at the start before going on
-/// without it.
+/// Number of attempts to read the file at startup, and the pause between them,
+/// before continuing without it.
 const TRIES: u32 = 10;
 const PAUSE: Duration = Duration::from_millis(50);
-/// Lines that are taken out of a damaged file before giving up on it.
+/// Maximum number of errors to remove from a damaged file before giving up.
 const REPAIRS: usize = 50;
 
-/// Holds the settings. A change counts at once; it gets into the file a little
-/// later, together with others, at the latest when this is dropped.
+/// Holds the settings. A change takes effect immediately. It is written to the
+/// file a little later, together with others, at the latest when this is dropped.
 pub struct Preferences {
     shared: Arc<Shared>,
     writer: Option<JoinHandle<()>>,
@@ -43,21 +43,21 @@ pub struct Preferences {
 
 struct Shared {
     state: Mutex<State>,
-    /// For the thread that writes.
+    /// Wakes the thread that writes the file.
     wake: Condvar,
     changed: Signal,
-    /// An attempt to read or write is over.
+    /// Notified when an attempt to read or write has finished.
     attempted: Event,
 }
 
 struct State {
     settings: Arc<Settings>,
-    /// Counts the changes.
+    /// Incremented with every change.
     version: u64,
     /// The version that is in the file.
     written: u64,
-    /// The version of the last attempt to write, how many there were, and what
-    /// was wrong.
+    /// The version of the last attempt to write, the number of attempts so far,
+    /// and the error of the last one.
     attempted: u64,
     attempts: u64,
     problem: Option<Error>,
@@ -69,15 +69,15 @@ struct State {
 }
 
 impl Preferences {
-    /// Reads `settings.toml` in `dir`, which need not exist. Always gives
-    /// something to work with; see [`Self::unread`] and [`Self::backup`] for
-    /// what it is. The only call here that waits for the disk.
+    /// Reads `settings.toml` in `dir`, which does not have to exist. Always
+    /// returns usable settings. See [`Self::unread`] and [`Self::backup`] for
+    /// possible problems. This is the only call that blocks on disk access.
     pub fn open(dir: impl AsRef<Path>) -> Self {
         Self::open_with(dir, PAUSE)
     }
 
-    /// The same with another pause before a file that somebody holds is tried
-    /// again.
+    /// Same as [`Self::open`], with a custom pause between attempts to read a
+    /// file that another program has locked.
     pub fn open_with(dir: impl AsRef<Path>, pause: Duration) -> Self {
         let mut file = SettingsFile {
             path: dir.as_ref().join(FILE),
@@ -121,26 +121,27 @@ impl Preferences {
                 let shared = shared.clone();
                 move || shared.work(file)
             })
-            .expect("a thread");
+            .expect("cannot start the settings thread");
         Self {
             shared,
             writer: Some(writer),
         }
     }
 
-    /// Why the file could not be read yet, if there is one. The settings are
-    /// the defaults then and say nothing about what the user has chosen, so
-    /// nothing that they would not like should be done by them. It is tried
-    /// again and again; once it works, the file and what was changed here since
-    /// are put together, and [`Self::watch`] tells.
+    /// Returns the error if the file could not be read yet. The settings are then
+    /// the defaults and not what the user has chosen, so they must not cause
+    /// anything the user may not want. Reading is retried regularly. Once it
+    /// succeeds, the changes made here are merged with the file, and
+    /// [`Self::watch`] notifies.
     pub fn unread(&self) -> Option<Error> {
         self.shared.state().unread.clone()
     }
 
-    /// Where the file was put the last time it was found damaged: at the start,
-    /// or later, after somebody has edited it. Then [`Self::watch`] tells, too.
-    /// As much of it as could be understood is in use, or was already. The
-    /// secrets in it that were not encrypted are taken out.
+    /// Returns the path of the backup from the last time the file was found
+    /// damaged: at startup, or later, after someone edited it. In the second case
+    /// [`Self::watch`] notifies as well. At startup, all settings that can still
+    /// be read are used. Later, the loaded settings stay in use. Secrets that
+    /// were not encrypted are removed from the backup.
     pub fn backup(&self) -> Option<PathBuf> {
         self.shared.state().backup.clone()
     }
@@ -149,9 +150,8 @@ impl Preferences {
         self.shared.state().settings.clone()
     }
 
-    /// Changes some of the settings. Values outside their limits are brought
-    /// back within. `change` must not use the `Preferences` itself: they are
-    /// locked meanwhile.
+    /// Changes some of the settings. Values outside their limits are clamped.
+    /// `change` must not use this `Preferences`, which is locked during the call.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) {
         let state = self.shared.state();
         let mut settings = Settings::clone(&state.settings);
@@ -159,12 +159,12 @@ impl Preferences {
         self.shared.replace(state, settings);
     }
 
-    /// Tells when the settings are other ones, or how the file is.
+    /// Notifies when the settings or the state of the file have changed.
     pub fn watch(&self) -> Watch {
         self.shared.changed.watch()
     }
 
-    /// Writes what is not in the file yet and tells how that went.
+    /// Writes all pending changes and returns the result.
     pub fn flush(&self) -> impl Future<Output = Result<()>> + Send + 'static {
         let shared = self.shared.clone();
         let (version, attempts) = {
@@ -211,7 +211,7 @@ fn failure(error: &io::Error) -> Error {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
-        // Every change of it is done in one step.
+        // Ignores poisoning, because every change is made in a single step.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -227,7 +227,7 @@ impl Shared {
         self.wake.notify_one();
     }
 
-    /// Reads the file if that did not work at the start, and writes to it.
+    /// Reads the file if that failed at startup, and writes changes to it.
     fn work(&self, mut file: SettingsFile) {
         let mut state = self.state();
         loop {
@@ -257,7 +257,7 @@ impl Shared {
                 state = self.state();
                 match opened {
                     Ok(backup) => {
-                        // Nothing was changed but defaults so far.
+                        // So far, all changes were made to the defaults.
                         let settings = state.settings.rebase(&Settings::default(), &file.known);
                         state.settings = Arc::new(settings);
                         state.version += 1;
@@ -328,7 +328,7 @@ impl Shared {
 
 struct SettingsFile {
     path: PathBuf,
-    /// What it says, as far as we know.
+    /// The contents of the file, as far as they are known.
     known: Settings,
 }
 
@@ -339,9 +339,9 @@ enum Found {
 }
 
 impl SettingsFile {
-    /// Returns where the file was put if it was damaged.
+    /// Returns the path of the backup if the file was damaged.
     fn open(&mut self) -> io::Result<Option<PathBuf>> {
-        // It is tried again with the next change.
+        // Writing is tried again with the next change.
         let warn = |error| log::warn!("cannot write the settings: {error}");
         match self.load()? {
             Found::Nothing => Ok(None),
@@ -356,7 +356,7 @@ impl SettingsFile {
             }
             Found::Damaged { mut rest, backup } => {
                 self.known = Settings::read(rest.as_table());
-                // Or there would be another backup at every start.
+                // Otherwise there would be another backup at every start.
                 seal(rest.as_table_mut())
                     .and_then(|_| self.write(&rest))
                     .unwrap_or_else(warn);
@@ -365,9 +365,9 @@ impl SettingsFile {
         }
     }
 
-    /// Somebody may have edited the file since it was read, so it is read again
-    /// and only gets what changed here. Returns where it was put if they
-    /// damaged it.
+    /// The file may have been edited since it was last read, so it is read again
+    /// and only receives the changes made here. Returns the path of the backup if
+    /// the file is damaged.
     fn save(&mut self, settings: &Settings) -> io::Result<Option<PathBuf>> {
         let mut damaged = None;
         let mut document = match self.load()? {
@@ -409,14 +409,14 @@ impl SettingsFile {
         let text = String::from_utf8_lossy(&bytes);
         let backup = backup_path(&self.path);
         let masked = mask(&text);
-        // Exactly as it was, unless there is something to hide.
+        // An exact copy, unless there are secrets to remove.
         let kept = if masked == text {
             &bytes
         } else {
             masked.as_bytes()
         };
         replace(&backup, kept)?;
-        log::warn!("the settings are damaged; the file is kept beside the new one");
+        log::warn!("the settings file is damaged; a backup of it was saved");
         Ok(Found::Damaged {
             rest: repair(&text),
             backup,
@@ -424,8 +424,8 @@ impl SettingsFile {
     }
 }
 
-/// What is left without the lines that cannot be understood. A slip in one of
-/// them should not cost all the others.
+/// Removes the lines that cannot be parsed, so that a mistake in one of them does
+/// not affect all other settings.
 fn repair(text: &str) -> DocumentMut {
     let mut lines: Vec<&str> = text.lines().collect();
     for _ in 0..REPAIRS {
@@ -442,7 +442,7 @@ fn repair(text: &str) -> DocumentMut {
         let Some(bad) = bad.or(lines.len().checked_sub(1)) else {
             break;
         };
-        // Without its name a table would run into the one before it.
+        // Without its header, a table would become part of the previous one.
         let count = if lines[bad].trim_start().starts_with('[') {
             let rest = &lines[bad + 1..];
             let next = rest
@@ -477,12 +477,12 @@ mod tests {
         fs::read_to_string(dir.path().join(FILE)).unwrap()
     }
 
-    /// As virus scanners do: others may read it, but not replace it.
+    /// Opens the file like a virus scanner: others can read but not replace it.
     fn hold(dir: &TempDir) -> fs::File {
         open_shared(dir, 1)
     }
 
-    /// Nobody else gets at it.
+    /// Opens the file so that nobody else can access it.
     fn seize(dir: &TempDir) -> fs::File {
         open_shared(dir, 0)
     }
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn a_change_counts_at_once_and_is_there_next_time() {
         let dir = tempfile::tempdir().unwrap();
-        // It does not have to exist.
+        // The directory does not have to exist.
         let inner = dir.path().join("not there yet");
         let preferences = Preferences::open(&inner);
         assert_eq!(*preferences.get(), Settings::default());
@@ -546,8 +546,8 @@ mod tests {
         assert_eq!(settings.equalizer.presets.len(), 1);
         assert_eq!(preferences.backup(), None);
 
-        // Nothing but what changes gets another value, not even the bad ones: a
-        // newer version may have written them.
+        // Only the changed setting gets another value. Invalid ones stay as well,
+        // because a newer version may have written them.
         preferences.update(|settings| settings.appearance.accent = Accent::Pink);
         block_on(preferences.flush()).unwrap();
         assert_eq!(text(&dir), before.replace("blue", "pink"));
@@ -619,7 +619,7 @@ mod tests {
         let dir =
             dir_with("[signing]\ntoken = \"typed-in\" # mine\n[proxy]\npassword = \"typed-in\"\n");
         let preferences = Preferences::open(dir.path());
-        assert!(!text(&dir).contains("typed-in"), "at once");
+        assert!(!text(&dir).contains("typed-in"), "not encrypted at startup");
         assert!(text(&dir).contains("# mine"));
         let settings = preferences.get();
         assert_eq!(settings.signing.token.text(), Some("typed-in"));
@@ -642,7 +642,7 @@ mod tests {
         let before = preferences.get();
         assert!(before.signing.token.is_unreadable());
         assert_eq!(before.signing.token.text(), None);
-        // It stays, in case the file goes back.
+        // The secret stays, in case the file is moved back.
         preferences.update(|settings| settings.remembered.muted = true);
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains(foreign));
@@ -716,8 +716,8 @@ mod tests {
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains("loud") && text(&dir).contains("99"));
 
-        // One that is added by hand meanwhile stays, one that is taken out does
-        // not come back.
+        // An entry that was added by hand in the meantime stays, and one that was
+        // removed does not come back.
         let edited = text(&dir)
             .replace("\"loud\"", "\"louder\"")
             .replace("\"flat\"", "\"by hand\"");

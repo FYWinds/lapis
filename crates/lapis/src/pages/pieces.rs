@@ -1,4 +1,4 @@
-//! Lists that come in pieces, and what stands at their end meanwhile.
+//! Paginated lists, and the status row below them.
 
 use std::rc::Rc;
 
@@ -26,28 +26,28 @@ enum Next {
 type Read<T> = Box<dyn Fn(&Profile) -> Reply<Option<Cached<Page<T>>>>>;
 type Write<T> = Box<dyn Fn(&Profile, &Page<T>)>;
 
-/// Where the first piece is kept between runs.
+/// Persistent cache for the first page of results.
 struct Shelf<T> {
     read: Read<T>,
-    /// It is written whether or not anybody waits.
+    /// Starts writing without waiting for the result.
     write: Write<T>,
     is_same: fn(&[T], &[T]) -> bool,
 }
 
-/// A list as far as it was asked for. It notifies whenever there is more.
+/// The part of a list that has been loaded so far. Notifies when it changes.
 pub struct Pieces<T> {
     pub items: Vec<T>,
-    /// Of the whole list, where the service tells.
+    /// The size of the whole list, if the service returns it.
     pub total: Option<u32>,
     ask: Ask<T>,
-    /// What sets one apart: the service may give the same one twice.
+    /// Identifies an item, because the service may return it more than once.
     key: fn(&T) -> u64,
     shelf: Option<Shelf<T>>,
-    /// Counts how often there were other items.
+    /// Incremented whenever `items` changes.
     revision: usize,
     next: Next,
     error: Option<Error>,
-    /// Goes on until everything is there.
+    /// Keep requesting pages until the list is complete.
     wants_all: bool,
     asking: Option<Task<()>>,
 }
@@ -75,18 +75,18 @@ impl<T: 'static> Pieces<T> {
         matches!(self.next, Next::End)
     }
 
-    /// Nothing is known of it yet, and nothing went wrong.
+    /// Whether there are no items yet and no error.
     pub fn is_pending(&self) -> bool {
         matches!(self.next, Next::First) && self.error.is_none() && self.items.is_empty()
     }
 
-    /// What is there is the first piece from last time.
+    /// Whether the items are the cached first page.
     fn is_old(&self) -> bool {
         matches!(self.next, Next::First) && !self.items.is_empty()
     }
 
-    /// Another one whenever the items are others. An answer can bring as many
-    /// as were kept.
+    /// Changes whenever the items change. The number of items is not enough to
+    /// detect that, because a response can have as many as the cache.
     pub fn revision(&self) -> usize {
         self.revision
     }
@@ -99,7 +99,7 @@ impl<T: 'static> Pieces<T> {
         self.error.as_ref()
     }
 
-    /// How long it is, once that is known.
+    /// The size of the whole list, if known.
     pub fn count(&self) -> Option<usize> {
         if self.is_whole() {
             return Some(self.items.len());
@@ -107,7 +107,7 @@ impl<T: 'static> Pieces<T> {
         self.total.map(|total| total as usize)
     }
 
-    /// Asks for the next piece, unless that is on its way or failed.
+    /// Requests the next page, unless a request is running or has failed.
     pub fn more(&mut self, cx: &mut Context<Self>) {
         if self.asking.is_some() || self.error.is_some() {
             return;
@@ -119,7 +119,7 @@ impl<T: 'static> Pieces<T> {
         };
         let is_first = from.is_none();
         let answer = (self.ask)(from, cx);
-        // Somebody else may be signed in when the answer is there.
+        // Another user may be signed in when the response arrives.
         let profile = services(cx).engine.profile();
         let shelf = (self.shelf.as_ref()).filter(|_| is_first && self.items.is_empty());
         let kept = shelf.map(|shelf| (shelf.read)(&profile));
@@ -149,7 +149,7 @@ impl<T: 'static> Pieces<T> {
         profile: &Profile,
         cx: &mut Context<Self>,
     ) {
-        // This is the end of that task, which must not be dropped while it runs.
+        // This is the running task. Dropping it would cancel it.
         self.asking.take().into_iter().for_each(Task::detach);
         match answer {
             Ok(page) if is_first => {
@@ -175,7 +175,7 @@ impl<T: 'static> Pieces<T> {
             }
             Err(error) => {
                 if is_first && error.is_gone() {
-                    // What was kept of it is of no use either.
+                    // The cached items are no longer valid either.
                     self.total = None;
                     self.replace(Vec::new());
                 }
@@ -188,13 +188,13 @@ impl<T: 'static> Pieces<T> {
         cx.notify();
     }
 
-    /// Asks again for the piece that could not be had.
+    /// Repeats the request that failed.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         self.error = None;
         self.more(cx);
     }
 
-    /// Gets all that is left, for what needs the whole list.
+    /// Loads the rest of the list, for features that need all of it.
     pub fn all(&mut self, cx: &mut Context<Self>) {
         self.wants_all = true;
         self.more(cx);
@@ -202,8 +202,8 @@ impl<T: 'static> Pieces<T> {
 }
 
 impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Pieces<T> {
-    /// Shows the first piece from last time until there is an answer. `key` is
-    /// what it is kept as.
+    /// Shows the cached first page until there is a response. `key` is its
+    /// cache key.
     pub fn kept(
         mut self,
         key: impl Fn() -> CacheKey<Page<T>> + 'static,
@@ -228,17 +228,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Piece
     }
 }
 
-/// A list in pieces, whatever is in it.
+/// [`Pieces`] with any type of item.
 pub trait AnyPieces {
     fn is_pending(&self, cx: &App) -> bool;
-    /// All of it is there, and that is nothing.
+    /// Whether the list is completely loaded and empty.
     fn is_none(&self, cx: &App) -> bool;
-    /// Why there is nothing of it.
+    /// The error, if there are no items to show.
     fn failure<'a>(&self, cx: &'a App) -> Option<&'a Error>;
     fn more(&self, cx: &mut App);
-    /// Asks again if that failed.
+    /// Repeats the last request if it failed.
     fn retry(&self, cx: &mut App);
-    /// What goes under the list; the next piece comes this close to it.
+    /// The element below the list. It requests the next page when it is within
+    /// `distance` of the visible area.
     fn end(&self, distance: Pixels, cx: &App) -> Div;
 }
 
@@ -274,8 +275,8 @@ impl<T: 'static> AnyPieces for Entity<Pieces<T>> {
     }
 }
 
-/// Gets the next piece once the page is scrolled so close to its end. Goes
-/// under the list.
+/// An element for the end of the list that requests the next page when it is
+/// within `distance` of the visible area.
 pub fn at_end<T: 'static>(
     pieces: &Entity<Pieces<T>>,
     distance: Pixels,
@@ -300,12 +301,12 @@ pub fn at_end<T: 'static>(
     )
 }
 
-/// What stands under a list whose next piece could not be had.
+/// The row below a list whose next page failed to load.
 pub fn rest_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
     end_failed(text::pages::rest_not_loaded(), again)
 }
 
-/// The same under one that is from last time.
+/// The row below a cached list that could not be refreshed.
 pub fn renewal_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
     end_failed(text::pages::not_renewed(), again)
 }
@@ -322,13 +323,12 @@ fn end() -> Div {
     div().px(px(metrics::GUTTER)).py(px(10.))
 }
 
-/// What stands under a list: that more is on its way, or could not be had, or
-/// that this is all.
+/// The row below a list: loading, failed, or the end of the list.
 pub fn end_row<T: 'static>(
     pieces: &Entity<Pieces<T>>,
     cx: &App,
 ) -> Option<impl IntoElement + use<T>> {
-    /// Fewer than this one sees to be all.
+    /// Lists up to this length do not need a row that marks the end.
     const FEW: usize = 12;
     let state = pieces.read(cx);
     let theme = cx.theme();
@@ -410,7 +410,7 @@ mod tests {
             pieces.revision()
         });
 
-        // As many, but others: they are not added to the old ones.
+        // The same number of different songs has to replace the old ones.
         *answer.borrow_mut() = Ok(songs(50));
         second.update(cx, Pieces::retry);
         made_up::until(cx, "an answer", |cx| second.read(cx).is_whole());

@@ -1,5 +1,5 @@
-//! What everything has in common that keeps the user inside of it until it is
-//! closed: dialogs, and what lies over the whole application.
+//! Shared behavior of modal elements: dialogs, and overlays that cover the
+//! whole application.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ pub(crate) fn child_id(id: &ElementId, name: &'static str) -> ElementId {
     ElementId::NamedChild(Arc::new(id.clone()), name.into())
 }
 
-/// Where focus goes while a modal is open and where it returns afterwards.
+/// The focus of a modal, and where it returns when the modal closes.
 struct Held {
     handle: FocusHandle,
     restore: Option<FocusHandle>,
@@ -27,10 +27,10 @@ struct Held {
     _lost: Subscription,
 }
 
-/// The focus of the modal `id`. When it opens, focus goes to `first`, or else
-/// to the modal itself, where the next Tab begins with its first control; when
-/// it closes, focus goes back to where it was. What had the focus inside may go
-/// away with a change of what it shows: then the modal has it again.
+/// Manages the focus of the modal `id`. When it opens, focus moves to `first`,
+/// or to the modal itself, from where the next Tab reaches its first control.
+/// When it closes, focus returns to where it was. If the focused element inside
+/// disappears while it is open, the modal takes the focus back.
 pub(crate) fn hold_focus(
     id: &ElementId,
     open: bool,
@@ -40,7 +40,7 @@ pub(crate) fn hold_focus(
 ) -> FocusHandle {
     let state = window.use_keyed_state(child_id(id, "focus"), cx, |window, cx| {
         let lost = cx.on_focus_lost(window, |held: &mut Held, window, cx| {
-            // Not if it was with something over this one, a dialog perhaps.
+            // Not if the focus was in something above this one, like a dialog.
             let around = window.focus_lost_restore_target(cx);
             if let Some(around) = around.filter(|around| held.handle.contains(around, window)) {
                 around.focus(window, cx);
@@ -64,7 +64,7 @@ pub(crate) fn hold_focus(
         window.defer(cx, move |window, cx| target.focus(window, cx));
     } else if !open && was_open {
         let restore = state.update(cx, |state, _| state.restore.take());
-        // Not from somebody who has taken it meanwhile.
+        // Not if something else has taken the focus in the meantime.
         if handle.contains_focused(window, cx) {
             window.defer(cx, move |window, cx| match restore {
                 Some(restore) => restore.focus(window, cx),
@@ -75,9 +75,9 @@ pub(crate) fn hold_focus(
     handle
 }
 
-/// What a closed modal goes away in: `children` lie in it as they do in the
-/// `gpui_base::Dialog` of an open one, under the same names, so that they are
-/// the same ones. But it takes neither the pointer nor the keys.
+/// Container for a modal that is closing. `children` are laid out as in the
+/// `gpui_base::Dialog` of an open modal and under the same ids, so they keep
+/// their state. It takes neither pointer nor keyboard input.
 pub(crate) fn parting(
     children: impl IntoIterator<Item = AnyElement>,
     window: &Window,
@@ -100,15 +100,15 @@ pub(crate) fn parting(
         .into_any_element()
 }
 
-/// How far a modal is there.
+/// Animation progress of a modal that opens or closes.
 #[derive(Clone, Copy)]
 pub(crate) struct Shown {
     pub opacity: f32,
-    /// From 0 to 1 while it grows or comes up to its place.
+    /// From 0 to 1 while it scales up or moves into place.
     pub grown: f32,
 }
 
-/// `None` once a closed modal is gone.
+/// Returns `None` once a closed modal has disappeared.
 pub(crate) fn shown(
     id: &ElementId,
     open: bool,
@@ -187,9 +187,9 @@ mod tests {
                 is_open: true,
                 pressed: Rc::default(),
             });
-            // The first press closes the modal, and is for nothing else.
+            // The first press only closes the modal.
             for expected in [0, 1, 2] {
-                // Until it has come, it has nowhere to go from.
+                // The modal has to appear before it can animate out.
                 cx.executor()
                     .advance_clock(Duration::from_secs(u64::from(expected == 0)));
                 cx.run_until_parked();

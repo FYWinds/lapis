@@ -1,5 +1,6 @@
-//! A line of lyrics that is lit word by word. The glyphs are live text: only the
-//! word being sung is drawn through a layer, whose mask is the soft edge.
+//! A line of lyrics that is highlighted word by word. The glyphs are normal
+//! text. Only the word being sung is drawn through a layer, whose mask creates
+//! the soft edge.
 
 use std::{iter, ops::Range};
 
@@ -9,13 +10,13 @@ use gpui::{
     radians, size,
 };
 
-/// From the middle of an ideograph down to the baseline, in ems.
+/// Distance from the center of an ideograph down to the baseline, in ems.
 const MIDDLE_TO_BASELINE: f32 = 0.38;
 const OPENING: &str = "「『（《〈【〔([“‘";
 const CLOSING: &str =
     "」』）》〉】〕)]”’、。，．！？：；…ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ,.!?:;";
 
-/// A word and when it is sung, in seconds.
+/// A word and the time it is sung, in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimedWord {
     pub text: Range<usize>,
@@ -27,38 +28,38 @@ pub struct TimedWord {
 pub struct LyricStyle {
     pub font: Font,
     pub size: Pixels,
-    /// Of the font size.
+    /// As a multiple of the font size.
     pub line_height: f32,
-    /// How long a row may be; `None` keeps the line in one.
+    /// Maximum length of a row; `None` disables wrapping.
     pub wrap: Option<Pixels>,
-    /// Top to bottom, rows from right to left.
+    /// Text runs from top to bottom, and rows from right to left.
     pub vertical: bool,
 }
 
-/// How a line that is being sung looks.
+/// The style of a line while it is being sung.
 #[derive(Clone, Copy)]
 pub struct LyricFill {
     pub lit: Hsla,
     pub unlit: Hsla,
     /// Width of the soft edge.
     pub soft: Pixels,
-    /// How much lower words are before they are sung, and the seconds they
+    /// How far words are lowered before they are sung, and how many seconds they
     /// take to rise.
     pub sink: Pixels,
     pub rise: f32,
 }
 
-/// What keeps lyrics readable on any background: an outline with soft shadows.
+/// An outline with soft shadows that keeps lyrics readable on any background.
 #[derive(Clone, Copy)]
 pub struct LyricHalo {
-    /// None at all leaves the shadows alone.
+    /// Thickness of the outline. If it is zero, only the shadows are drawn.
     pub outline: Pixels,
     pub color: Hsla,
     pub shadows: [Glow; 2],
 }
 
 impl LyricHalo {
-    /// As thick as text of this size needs it.
+    /// A halo scaled for this font size.
     pub fn for_size(em: Pixels) -> Self {
         let shadow = |blur: f32, down: f32, alpha: f32| Glow {
             color: black().opacity(alpha),
@@ -76,18 +77,18 @@ impl LyricHalo {
 struct Glyph {
     font: FontId,
     id: GlyphId,
-    /// Of its origin, on the baseline, from the line's top left corner.
+    /// Its origin on the baseline, relative to the line's top left corner.
     at: Point<Pixels>,
     emoji: bool,
 }
 
-/// Glyphs of one word that stand the same way.
+/// Consecutive glyphs of a word with the same orientation.
 struct Piece {
     glyphs: Vec<Glyph>,
-    /// Before turning, for a piece that is turned.
+    /// For a rotated piece, the bounds before the rotation.
     bounds: Bounds<Pixels>,
     em: Pixels,
-    /// How far into the word it begins.
+    /// Distance from the start of the word.
     lead: Pixels,
     turned: bool,
 }
@@ -102,14 +103,14 @@ struct Placed {
 
 pub struct LyricText {
     words: Vec<Placed>,
-    /// How long each row is.
+    /// Length of each row.
     rows: Vec<Pixels>,
     size: Size<Pixels>,
     vertical: bool,
 }
 
-/// Where a line goes: the corner of its room, and how the rows share out what
-/// is left of that along them, from 0 at their beginning to 1 at their end.
+/// Where a line is drawn: its top left corner, the length available for its
+/// rows, and their alignment in it, from 0 for the start to 1 for the end.
 #[derive(Clone, Copy)]
 pub struct LyricPlace {
     pub origin: Point<Pixels>,
@@ -246,12 +247,11 @@ impl LyricText {
         self.rows.len()
     }
 
-    /// How long a row is.
     pub fn length(&self, row: usize) -> Pixels {
         self.rows.get(row).copied().unwrap_or_default()
     }
 
-    /// How far into its room a row begins.
+    /// Offset of a row from the start of the available space.
     pub fn inset(&self, row: usize, place: &LyricPlace) -> Pixels {
         (place.room - self.length(row)).max(px(0.)) * place.align
     }
@@ -266,7 +266,7 @@ impl LyricText {
             }
     }
 
-    /// How far along the first row what is sung at `time` is.
+    /// How far along the first row the singing is at `time`.
     pub fn sung_length(&self, time: f32) -> Pixels {
         let mut sung = px(0.);
         for word in &self.words {
@@ -287,20 +287,20 @@ impl LyricText {
         sung
     }
 
-    /// Whether anything about it changes at `time`, `rise` seconds being what
-    /// words take to rise.
+    /// Whether the line is animating at `time`. `rise` is the number of seconds
+    /// that words take to rise.
     pub fn is_moving(&self, time: f32, rise: f32) -> bool {
         let moves = |word: &Placed| time >= word.start && time < word.end.max(word.start + rise);
         self.words.iter().any(moves)
     }
 
-    /// When the next word begins.
+    /// Start time of the first word that begins after `time`.
     pub fn next_start(&self, time: f32) -> Option<f32> {
         let starts = self.words.iter().map(|word| word.start);
         starts.filter(|start| *start > time).reduce(f32::min)
     }
 
-    /// Paints the whole line in one colour.
+    /// Paints the whole line in one color.
     pub fn paint(&self, place: impl Into<LyricPlace>, color: Hsla, window: &mut Window) {
         let place = place.into();
         for word in &self.words {
@@ -313,7 +313,7 @@ impl LyricText {
         }
     }
 
-    /// Paints the outline and its shadows, which go under the line.
+    /// Paints the outline and its shadows. Call it before painting the line.
     pub fn paint_halo(&self, place: impl Into<LyricPlace>, halo: &LyricHalo, window: &mut Window) {
         let place = place.into();
         let room = if self.vertical {
@@ -322,7 +322,7 @@ impl LyricText {
             size(self.size.width.max(place.room), self.size.height)
         };
         let bounds = Bounds::new(place.origin, room);
-        // Without an outline one copy, under the line, casts the shadows.
+        // Without an outline, a single copy under the line casts the shadows.
         let copies = if halo.outline > px(0.) { 8 } else { 1 };
         let [near, far] = halo.shadows.map(|shadow| Effect::new().glow(shadow));
         window.paint_effect(bounds, &far, |window| {
@@ -343,7 +343,7 @@ impl LyricText {
         });
     }
 
-    /// Paints the line as it is at `time`.
+    /// Paints the line in its state at `time`.
     pub fn paint_at(
         &self,
         place: impl Into<LyricPlace>,
@@ -365,7 +365,8 @@ impl LyricText {
                     });
                 };
                 if risen > 0.0 && risen < 1.0 && fill.sink > px(0.) {
-                    // Text snaps to whole pixels, which would show as steps.
+                    // Text snaps to whole pixels, so moving it directly would
+                    // look jerky.
                     let effect = Effect::new().translate(point(px(0.), sink));
                     let bounds = piece.bounds + origin;
                     window.paint_effect(bounds, &effect, |window| paint(origin, window));
@@ -391,7 +392,7 @@ impl LyricText {
             return piece.paint(origin, color, window);
         }
         piece.paint(origin, fill.unlit, window);
-        // Glyphs reach out of their boxes, italics and flourishes above all.
+        // Glyphs can extend beyond their boxes, especially italics and swashes.
         let room = piece.em * 0.3;
         let bounds = (piece.bounds + origin).dilate(room);
         let dark = (word.length + fill.soft) * sung - piece.lead + room;
@@ -433,7 +434,7 @@ impl Piece {
         for glyph in &self.glyphs {
             let at = origin + glyph.at;
             let size = self.em;
-            // A glyph that cannot be rasterized is left out, as in gpui's own lines.
+            // Skip glyphs that cannot be rasterized, as gpui's own lines do.
             _ = if glyph.emoji {
                 window.paint_emoji(at, glyph.font, glyph.id, size)
             } else {
@@ -443,8 +444,8 @@ impl Piece {
     }
 }
 
-/// Where a line without word timing can be broken: before every ideograph and
-/// every word written with spaces.
+/// Splits a line without word timing where it can be wrapped: before every
+/// ideograph and every space-separated word.
 fn split(text: &str) -> Vec<TimedWord> {
     let mut words: Vec<TimedWord> = Vec::new();
     let mut last = None;
@@ -465,8 +466,8 @@ fn split(text: &str) -> Vec<TimedWord> {
     words
 }
 
-/// Whether a character stands upright in vertical text, as ideographs and kana
-/// do and Latin letters do not.
+/// Whether a character stays upright in vertical text. Ideographs and kana do,
+/// Latin letters do not.
 fn is_upright(c: char) -> bool {
     matches!(c, '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{a4cf}' | '\u{ac00}'..='\u{d7ff}'
         | '\u{f900}'..='\u{faff}' | '\u{fe30}'..='\u{fe4f}' | '\u{ff00}'..='\u{ffef}'
@@ -497,8 +498,8 @@ fn glyphs<'a>(
         .filter(|(_, glyph)| text.contains(&glyph.index))
 }
 
-/// Sets a word top to bottom: ideographs upright one below the other, with the
-/// font's vertical punctuation, and Latin runs on their side.
+/// Lays out a word from top to bottom. Ideographs stay upright and use the
+/// font's vertical punctuation; runs of Latin text are rotated.
 fn stand(text: &str, style: &LyricStyle, window: &Window) -> (Vec<Piece>, Pixels) {
     let em = style.size;
     let row = em * style.line_height;
@@ -530,7 +531,7 @@ fn stand(text: &str, style: &LyricStyle, window: &Window) -> (Vec<Piece>, Pixels
                 let middle = along + left + advance / 2.0;
                 point((row - advance) / 2.0, middle + em * MIDDLE_TO_BASELINE)
             } else {
-                // Around the middle of where the turned run ends up.
+                // Centered on where the run is after the rotation.
                 point(
                     (row - length) / 2.0 + left,
                     along + length / 2.0 + em * MIDDLE_TO_BASELINE,
@@ -562,8 +563,8 @@ fn stand(text: &str, style: &LyricStyle, window: &Window) -> (Vec<Piece>, Pixels
     (pieces, along)
 }
 
-/// Fills rows with words, keeping closing punctuation off their beginning and
-/// opening punctuation off their end.
+/// Breaks the words into rows. Closing punctuation never starts a row, and
+/// opening punctuation never ends one, unless there is no other place to break.
 fn break_rows(
     text: &str,
     words: &[TimedWord],
@@ -610,7 +611,7 @@ mod tests {
 
     #[test]
     fn rows_break_between_words_and_ideographs_but_not_before_punctuation() {
-        // Every character is one wide.
+        // Every character has a width of one.
         let rows = |text: &str, wrap: f32| -> Vec<String> {
             let words = split(text);
             let length = |text: &str| px(text.chars().count() as f32);
@@ -624,9 +625,9 @@ mod tests {
                 .map(|row| text[words[row.start].text.start..words[row.end - 1].text.end].into())
                 .collect()
         };
-        // The space at the end of a row does not count.
+        // A space at the end of a row does not count towards its length.
         assert_eq!(rows("over the hills 我们", 8.), ["over the ", "hills 我们"]);
-        // Too long for any row.
+        // A word longer than a row gets its own row.
         assert_eq!(
             rows("a supercalifragilistic b", 5.),
             ["a ", "supercalifragilistic ", "b"]

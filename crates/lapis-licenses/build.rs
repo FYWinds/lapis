@@ -1,4 +1,4 @@
-//! Collects the licences of everything that is compiled into the client.
+//! Collects the licenses of all third-party code compiled into the client.
 
 #[path = "src/projects.rs"]
 mod projects;
@@ -50,15 +50,15 @@ struct Dependency {
 
 #[derive(Deserialize)]
 struct Kind {
-    /// `None` for what is compiled in, and not only used for tests or by build
+    /// `None` for normal dependencies, as opposed to those of tests and build
     /// scripts.
     kind: Option<String>,
 }
 
 fn main() {
     let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let crates = here.parent().expect("it is in a workspace");
-    let workspace = crates.parent().expect("it is in a workspace");
+    let crates = here.parent().expect("the crate is in a workspace");
+    let workspace = crates.parent().expect("the crate is in a workspace");
     let icons = crates.join("lapis-ui/assets/LICENSE-lucide");
     for path in [
         workspace.join("Cargo.toml"),
@@ -69,7 +69,10 @@ fn main() {
     }
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-changed=src/projects.rs");
-    for entry in fs::read_dir(crates).expect("the crates").flatten() {
+    for entry in fs::read_dir(crates)
+        .expect("the crates directory is readable")
+        .flatten()
+    {
         let manifest = entry.path().join("Cargo.toml");
         if manifest.is_file() {
             println!("cargo::rerun-if-changed={}", manifest.display());
@@ -77,7 +80,7 @@ fn main() {
     }
 
     let mut shelf = Shelf::default();
-    let icons = fs::read_to_string(icons).expect("the licence of the icons");
+    let icons = fs::read_to_string(icons).expect("the license of the icons is readable");
     shelf.put(
         Project {
             name: "Lucide".into(),
@@ -94,11 +97,11 @@ fn main() {
     let licenses = shelf.licenses();
 
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("set by cargo"));
-    let text = serde_json::to_vec(&licenses).expect("plain values");
+    let text = serde_json::to_vec(&licenses).expect("the licenses serialize");
     let packed = miniz_oxide::deflate::compress_to_vec_zlib(&text, 9);
-    fs::write(out.join("licenses.bin"), packed).expect("the output directory");
+    fs::write(out.join("licenses.bin"), packed).expect("the output directory is writable");
     let count = licenses.projects.len().to_string();
-    fs::write(out.join("count.rs"), count).expect("the output directory");
+    fs::write(out.join("count.rs"), count).expect("the output directory is writable");
 }
 
 fn metadata(workspace: &Path) -> Metadata {
@@ -111,22 +114,22 @@ fn metadata(workspace: &Path) -> Metadata {
         if offline {
             cargo.arg("--offline");
         }
-        cargo.output().expect("cargo runs")
+        cargo.output().expect("cargo can be started")
     };
-    // What only tests need may not have been loaded yet.
+    // Fails offline if packages that only tests need were not downloaded yet.
     let mut answer = ask(true);
     if !answer.status.success() {
         answer = ask(false);
     }
     assert!(
         answer.status.success(),
-        "cargo cannot tell what the client is made of: {}",
+        "`cargo metadata` failed: {}",
         String::from_utf8_lossy(&answer.stderr)
     );
-    serde_json::from_slice(&answer.stdout).expect("the format that was asked for")
+    serde_json::from_slice(&answer.stdout).expect("`cargo metadata` prints the requested format")
 }
 
-/// The packages of others that the client has in it.
+/// Returns the third-party packages that are compiled into the client.
 fn compiled_in(metadata: Metadata) -> Vec<Package> {
     let nodes: HashMap<&str, &Node> = metadata
         .resolve
@@ -153,7 +156,8 @@ fn compiled_in(metadata: Metadata) -> Vec<Package> {
 
 #[derive(Default)]
 struct Shelf {
-    /// By name. Several versions of one with the same terms are one.
+    /// Keyed by lowercase name and license, so that several versions of a
+    /// project with the same license are listed once.
     projects: BTreeMap<(String, String), Project>,
     texts: Vec<String>,
     places: HashMap<String, usize>,
@@ -162,7 +166,7 @@ struct Shelf {
 impl Shelf {
     fn put(&mut self, mut project: Project, texts: Vec<String>) {
         for text in texts {
-            // Without the line ends of whoever has packed it.
+            // Line endings depend on the system on which it was packaged.
             let text = text.replace("\r\n", "\n");
             let text = text.trim_start_matches('\u{feff}').trim_matches('\n');
             let text = text.trim_end().to_owned();
@@ -188,9 +192,13 @@ impl Shelf {
     }
 
     fn put_package(&mut self, package: Package) {
-        /// `LICENSE-MIT-something` is about code that was taken from there.
+        /// `LICENSE-MIT-something` covers code copied from the project
+        /// `something`.
         const TAKEN: &str = "LICENSE-MIT-";
-        let dir = package.manifest_path.parent().expect("a file is somewhere");
+        let dir = package
+            .manifest_path
+            .parent()
+            .expect("a manifest is in a directory");
         let is_from_git = package
             .source
             .as_deref()
@@ -198,7 +206,7 @@ impl Shelf {
         let mut files = license_files(dir);
         files.extend(package.license_file.map(|file| dir.join(file)));
         if files.is_empty() && is_from_git {
-            // One for all of its workspace.
+            // The workspace may have one license file for all of its crates.
             let above = dir.ancestors().skip(1).take(2);
             files = above
                 .map(license_files)
@@ -227,7 +235,7 @@ impl Shelf {
                 None => texts.push(text),
             }
         }
-        // An older way to write it.
+        // `MIT/Apache-2.0` is an older syntax for `MIT OR Apache-2.0`.
         let license = package.license.unwrap_or_default();
         let license = license.split('/').map(str::trim).collect::<Vec<_>>();
         self.put(
@@ -271,7 +279,7 @@ fn license_files(dir: &Path) -> Vec<PathBuf> {
 
 fn read(file: &Path) -> Option<String> {
     let text = String::from_utf8_lossy(&fs::read(file).ok()?).into_owned();
-    // On Windows a link in a git repository is a file that says where to.
+    // On Windows, git checks out a symbolic link as a file with the target path.
     let is_link = text.len() < 200 && text.trim_start().starts_with("..");
     if is_link {
         let target = file.parent()?.join(text.trim());

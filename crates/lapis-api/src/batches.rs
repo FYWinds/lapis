@@ -1,4 +1,4 @@
-//! Lookups of more things than fit into one request.
+//! Lookups of more items than fit into one request.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -10,19 +10,19 @@ use lapis_model::Result;
 
 use crate::records::json::some_of;
 
-/// What to ask for: nothing twice.
+/// Returns the IDs without duplicates.
 pub fn distinct<Id: Copy + Eq + Hash>(ids: &[Id]) -> Vec<Id> {
     let mut seen = HashSet::with_capacity(ids.len());
     ids.iter().copied().filter(|id| seen.insert(*id)).collect()
 }
 
-/// Sends the requests, `at_once` of them side by side, and gives back what they
-/// brought in the order of `ids`, without what is not there. Each brings its
-/// things and the number of those that could not be read. A batch of nothing but
-/// these does not spoil the others.
+/// Runs the requests, `at_once` of them concurrently, and returns the items in
+/// the order of `ids`, without those that were not found. Each request returns
+/// its items and the number of items that could not be read. A batch in which
+/// nothing can be read does not affect the others.
 ///
-/// The requests are made ahead: a closure in the stream that borrows its input
-/// keeps the compiler from seeing that the whole can change threads.
+/// The requests are created up front: with a closure in the stream that borrows
+/// its input, the compiler cannot tell that the future is `Send`.
 pub async fn collect<Id: Copy + Eq + Hash, T: Clone>(
     ids: &[Id],
     requests: Vec<impl Future<Output = Result<(Vec<T>, usize)>>>,

@@ -7,20 +7,20 @@ use windows_sys::Win32::{
     },
 };
 
-/// What became of reading a file made by [`write_protected`].
+/// The result of reading a file written by [`write_protected`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum Protected {
-    /// There is no file.
+    /// The file does not exist.
     Missing,
     Open(Vec<u8>),
-    /// There is one, but it is damaged, or was encrypted by another user or on
-    /// another machine. It may be good again there, so
-    /// [`put_aside`](crate::put_aside) goes before writing another one.
+    /// The file is damaged, or was encrypted by another user or on another
+    /// machine. It may still be readable there, so call
+    /// [`put_aside`](crate::put_aside) before writing a new one.
     Unreadable,
 }
 
-/// An error means that the file could not be read, which can be different the
-/// next time. It must not be taken for [`Protected::Missing`].
+/// Reads and decrypts a file. An error means that the file could not be read this
+/// time, and must not be treated like [`Protected::Missing`].
 pub fn read_protected(path: impl AsRef<Path>) -> io::Result<Protected> {
     match fs::read(path) {
         Ok(sealed) => Ok(unprotect(&sealed).map_or(Protected::Unreadable, Protected::Open)),
@@ -29,18 +29,16 @@ pub fn read_protected(path: impl AsRef<Path>) -> io::Result<Protected> {
     }
 }
 
-/// Encrypts something and gives it to a file as [`replace`](crate::replace)
-/// does.
+/// Encrypts data and writes it to a file with [`replace`](crate::replace).
 pub fn write_protected(path: impl AsRef<Path>, plain: &[u8]) -> io::Result<()> {
     crate::replace(path, &protect(plain)?)
 }
 
-/// Encrypts something so that only this Windows user on this machine can read
-/// it.
+/// Encrypts data so that only this Windows user on this machine can decrypt it.
 pub fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
     let input = blob(plain)?;
     let mut output = EMPTY;
-    // SAFETY: `input` points at `plain` for the whole call and is only read;
+    // SAFETY: `input` points to `plain` for the whole call and is only read;
     // the optional pointers may be null; `output` receives an allocation that
     // `take` copies and frees.
     unsafe {
@@ -98,8 +96,8 @@ unsafe fn take(ok: i32, output: CRYPT_INTEGER_BLOB) -> io::Result<Vec<u8>> {
     if output.pbData.is_null() {
         return Ok(Vec::new());
     }
-    // SAFETY: on success the system allocated `cbData` bytes at `pbData`, and
-    // they are ours to free.
+    // SAFETY: on success, the system allocated `cbData` bytes at `pbData`, and
+    // the caller has to free them.
     unsafe {
         let data = slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         LocalFree(output.pbData.cast());
@@ -129,7 +127,7 @@ mod tests {
             fs::write(&path, broken).unwrap();
             assert!(read_protected(&path).unwrap() == Protected::Unreadable);
         }
-        // A directory is none of the three.
+        // Reading a directory is an error, not one of the three states.
         assert!(read_protected(dir.path()).is_err());
     }
 }

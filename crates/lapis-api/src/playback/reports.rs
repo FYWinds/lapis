@@ -1,7 +1,7 @@
-//! Telling the service what was played, for the account's history.
+//! Reports playback to the service, for the account's history.
 //!
-//! A report is written down here first. Every few seconds what is new goes out
-//! as one file, together with the files that did not arrive before.
+//! A report is first saved locally. Every few seconds, new reports are sent as
+//! one file, together with earlier files that did not arrive.
 
 use std::{
     collections::BTreeMap,
@@ -45,25 +45,26 @@ use crate::{
 const JOURNAL: &str = "reports.dat";
 const PATH: &str = "/api/clientlog/encrypt/upload";
 const BOUNDARY: &str = "0xKhTmLbOuNdArY-0EACC579-4631-4F5D-AC62-21DF87C1674B";
-/// Goes with business requests only.
+/// Only sent with API requests.
 const NOT_FOR_LOGS: &str = "ntes_kaola_ad";
 
-/// Weeks of listening without a connection. The oldest go first.
+/// Enough for weeks of listening offline. The oldest are dropped first.
 const REPORTS_KEPT: usize = 5000;
 const REPORTS_PER_FILE: usize = 100;
-/// Longer than any report should be, and less than the format can hold.
+/// More than any report should need, and less than the format can hold.
 const REPORT_LENGTH: usize = 60_000;
-/// Files sent at once, until the service says otherwise.
+/// Number of files sent at once, until the service specifies another one.
 const FILES_AT_ONCE: usize = 5;
-/// The service answered this often without taking the file; it never will.
+/// If the service has answered this often without accepting a file, it never
+/// will.
 const REFUSALS: u32 = 10;
-/// The service asks for no shorter pause than this, in milliseconds.
+/// The service does not request shorter pauses than this, in milliseconds.
 const SHORTEST_PAUSE: u64 = 5000;
-/// Rounds that may fail before the pauses get longer, and how often those
-/// double.
+/// Number of failed rounds before the pause starts to double. [`DOUBLINGS`]
+/// limits how often it does.
 const PATIENCE: u32 = 3;
-/// Rounds in a row the service may turn down before nothing is sent any more in
-/// this run. The next run gets one round to see whether that has changed.
+/// Number of consecutive rounds the service may refuse before sending stops for
+/// this run. The next run tries a single round to see whether that has changed.
 const REFUSED_ROUNDS: u32 = 3;
 const DOUBLINGS: u32 = 6;
 
@@ -73,57 +74,57 @@ pub struct Reports {
     news: Notify,
 }
 
-/// How the reports of what was played are doing, in numbers of reports. Apart
-/// from those that wait, everything counts from the start of this run.
+/// Statistics about playback reports, in numbers of reports. Everything except
+/// `waiting` is counted from the start of this run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReportsStatus {
-    /// Of the account that is signed in now, and not taken yet. Zero while
-    /// reporting is off.
+    /// Reports of the current account that have not been accepted yet. Zero
+    /// while reporting is off.
     pub waiting: usize,
-    /// The service has confirmed them.
+    /// Reports that the service has confirmed.
     pub taken: usize,
-    /// The service answered without taking them. Counts again each time.
+    /// Reports that the service answered without accepting, counted each time.
     pub refused: usize,
-    /// Attempts to send some that got no answer, or did not get that far.
+    /// Attempts to send reports that got no answer or failed before sending.
     pub failures: usize,
 }
 
 #[derive(Default)]
 struct Desk {
-    /// Only there while reporting is on.
+    /// `None` while reporting is off.
     sender: Option<AbortHandle>,
     journal: Journal,
-    /// Files made by this process.
+    /// Number of files created by this process.
     files: u32,
-    /// Without those that wait.
+    /// `waiting` is not set here.
     status: ReportsStatus,
 }
 
-/// What is not sent yet. Kept on the disk.
+/// Reports that have not been accepted yet. Saved to disk.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Journal {
-    /// The number of the next report to go into a file. Goes on forever.
+    /// The number of the next report to be put into a file. Never reset.
     next: u32,
     fresh: Vec<Report>,
     files: Vec<File>,
-    /// The service has turned down everything lately.
+    /// The service refused everything in the last round.
     unwelcome: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Report {
-    /// Who listened, if anybody was signed in. It goes out as theirs or not at
-    /// all.
+    /// The user who listened, or `None` if nobody was signed in. The report is
+    /// only sent with the session of the same user.
     owner: Option<UserId>,
     play: PlayReport,
     context: Context,
-    /// Missing for a song of which they are not known yet.
+    /// Missing for a song whose terms were not known yet.
     terms: Option<Terms>,
 }
 
 impl Report {
-    /// The song whose terms are missing.
+    /// Returns the song if its terms are missing.
     fn unpriced(&self) -> Option<SongId> {
         match (self.terms, self.play.track) {
             (None, Track::Song(song)) => Some(song),
@@ -131,7 +132,7 @@ impl Report {
         }
     }
 
-    /// The latest word on the terms counts when there was none at the time.
+    /// If the terms were missing at the time, the latest known ones are used.
     fn line(&self, catalogue: &Catalogue) -> Result<String> {
         let later = || catalogue.songs.get(&self.unpriced()?)?.terms;
         let terms = self.terms.or_else(later).unwrap_or_default();
@@ -139,11 +140,11 @@ impl Report {
     }
 }
 
-/// Reports that go out together, the same ones each time.
+/// Reports that are sent together. The same ones are sent together each time.
 #[derive(Clone, Serialize, Deserialize)]
 struct File {
     name: String,
-    /// The number of its first report. The others follow without a gap.
+    /// The number of its first report. The others follow consecutively.
     first: u32,
     refusals: u32,
     owner: Option<UserId>,
@@ -165,7 +166,7 @@ impl Journal {
     fn drop_oldest(&mut self) {
         let in_files: usize = self.files.iter().map(|file| file.reports.len()).sum();
         if in_files + self.fresh.len() > REPORTS_KEPT {
-            log::warn!("too many reports wait to be sent; the oldest are dropped");
+            log::warn!("too many unsent reports; dropping the oldest");
             if self.files.is_empty() {
                 self.fresh.remove(0);
             } else {
@@ -174,7 +175,7 @@ impl Journal {
         }
     }
 
-    /// Puts what is new into files.
+    /// Packs the new reports into files.
     fn pack(&mut self, owner: Option<UserId>, mut name: impl FnMut() -> String) {
         let (own, others) = mem::take(&mut self.fresh)
             .into_iter()
@@ -203,10 +204,10 @@ impl Journal {
             }
             kept.refusals += 1;
             if kept.refusals < REFUSALS {
-                // Behind the others, so that it does not keep them waiting.
+                // Moved to the end so that it does not delay the others.
                 self.files.push(kept);
             } else {
-                log::warn!("the service does not take {} reports", kept.reports.len());
+                log::warn!("the service does not accept {} reports", kept.reports.len());
             }
         }
     }
@@ -221,7 +222,7 @@ impl Reports {
         }
     }
 
-    /// Somebody else is signed in, who may have left some.
+    /// To be called after a sign-in: that account may have unsent reports.
     pub fn look_again(&self) {
         self.news.notify_one();
     }
@@ -263,10 +264,10 @@ struct UploadReply {
 
 #[derive(Default, Deserialize)]
 struct UploadRecord {
-    /// The names of the files that were taken.
+    /// The names of the files that were accepted.
     #[serde(default, deserialize_with = "loose")]
     successfiles: List<String>,
-    /// Milliseconds to the next round.
+    /// Milliseconds until the next round.
     #[serde(default, deserialize_with = "loose")]
     rate: u64,
     #[serde(default, deserialize_with = "loose", rename = "maxUploadCount")]
@@ -276,9 +277,9 @@ struct UploadRecord {
 enum Round {
     /// There was nothing to send.
     Idle,
-    /// Some of it was taken.
+    /// Some files were accepted.
     Done(UploadRecord),
-    /// There was an answer, and nothing was taken.
+    /// The service answered but did not accept anything.
     Refused,
 }
 
@@ -296,7 +297,7 @@ impl Client {
         }
         match desk.sender.take() {
             Some(sender) => sender.abort(),
-            // Something can be left from when it was on.
+            // Some reports may be left from when it was on.
             None => desk.journal = reports.load()?,
         }
         let journal = &mut desk.journal;
@@ -320,7 +321,7 @@ impl Client {
         }
     }
 
-    /// Writes a report down. It goes out by itself.
+    /// Saves a report. It is sent automatically.
     pub fn report(self: &Arc<Self>, play: PlayReport) -> Result<()> {
         let reports = &self.reports;
         if !reports.is_on() {
@@ -347,7 +348,7 @@ impl Client {
                 },
                 terms: match song {
                     Some(_) => known.and_then(|song| song.terms),
-                    // Paying for the others works in another way.
+                    // Other tracks are paid for differently.
                     None => Some(Terms::default()),
                 },
                 play,
@@ -399,7 +400,7 @@ impl Client {
                     failures = failures.saturating_add(1);
                     refused += 1;
                     if refused == REFUSED_ROUNDS {
-                        log::warn!("the service takes no reports; no more are sent in this run");
+                        log::warn!("the service refuses reports; none are sent for this run");
                         return;
                     }
                 }
@@ -416,7 +417,7 @@ impl Client {
                 Err(error) => {
                     failures = failures.saturating_add(1);
                     self.reports.desk().status.failures += 1;
-                    log::debug!("reports have to wait: {error}");
+                    log::debug!("could not send reports, retrying later: {error}");
                 }
             }
         }
@@ -445,7 +446,7 @@ impl Client {
                 *files += 1;
                 file_name(*files)
             });
-            // The numbers must not be given out again.
+            // Saved, because the numbers must not be used again.
             reports.save(journal)?;
             let own = journal.files.iter().filter(|file| file.owner == owner);
             own.take(at_once).cloned().collect()
@@ -460,7 +461,7 @@ impl Client {
         let body = self.report_body(&files, &jar)?;
         let headers = self.report_headers(&engine, &jar, body.len())?;
         if whose() != (owner, epoch) {
-            return Err(unsent(ErrorKind::SignedOut, "somebody else is signed in"));
+            return Err(unsent(ErrorKind::SignedOut, "the session has changed"));
         }
         let answer = self.send_files(headers, body).await?;
         let taken = &answer.successfiles.items;
@@ -487,7 +488,7 @@ impl Client {
         })
     }
 
-    /// Asks for what the lines lack. They can go without.
+    /// Loads the missing terms of songs. Reports can also be sent without them.
     async fn learn_fees(self: &Arc<Self>, files: &[File]) {
         let wanted: Vec<SongId> = {
             let state = self.state();
@@ -501,7 +502,7 @@ impl Client {
         if !wanted.is_empty()
             && let Err(error) = self.clone().songs(wanted).await
         {
-            log::debug!("reports go without the fees of their songs: {error}");
+            log::debug!("sending reports without the fees of their songs: {error}");
         }
     }
 
@@ -532,7 +533,7 @@ impl Client {
         Ok(body)
     }
 
-    /// An answer that is no success is one that takes nothing.
+    /// If the answer is not a success, no files count as accepted.
     async fn send_files(&self, headers: HeaderMap, body: Vec<u8>) -> Result<UploadRecord> {
         let url = format!("{}{PATH}?multiupload=true", self.tuning.logs);
         let lines = self.lines();
@@ -551,14 +552,14 @@ impl Client {
     }
 }
 
-/// The same every time only for one device and one process; the random number
-/// tells the others apart.
+/// The process ID and the counter are not unique across devices and runs, so
+/// the name also contains a random number.
 fn file_name(count: u32) -> String {
     let random = u32::from_le_bytes(crypto::random());
     format!("op_{}_{count}_{random}", process::id())
 }
 
-/// The cookies of a request, sorted. Files repeat those they are sent with.
+/// The cookies of a request, sorted. Each file repeats those it is sent with.
 struct LogCookies<'a>(BTreeMap<&'a str, &'a str>);
 
 impl<'a> LogCookies<'a> {
@@ -590,7 +591,8 @@ fn read_answer(body: &Bytes) -> Option<UploadReply> {
 }
 
 impl Client {
-    /// In the order the service's own client sends them.
+    /// Returns the headers in the order in which the official client sends
+    /// them.
     fn report_headers(
         &self,
         engine: &Engine,

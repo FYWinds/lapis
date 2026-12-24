@@ -1,4 +1,4 @@
-//! What is in each of the rows.
+//! The content of each row.
 
 use std::sync::Arc;
 
@@ -27,15 +27,14 @@ use crate::things::Thing;
 use crate::things::cards;
 use crate::things::song_rows::Group;
 
-/// The side of the cover a row of songs begins with.
+/// Side length of the cover at the start of a row of songs.
 pub(super) const SEED: f32 = 176.;
 
-/// The height of one of three songs beside an album.
+/// Height of a song in a column of three beside an album.
 const THIRD: f32 = SongRow::HEIGHT + 3.;
 
 type Loading = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
-/// What a row needs to be drawn.
 pub(super) struct Row {
     pub title: Option<SharedString>,
     pub before: Option<AnyElement>,
@@ -76,7 +75,7 @@ impl Row {
     }
 }
 
-/// Three songs one above the other, and three more beside them.
+/// Songs in columns of three.
 fn in_threes(group: Group) -> Shelf {
     let count = group.picks.len().div_ceil(3);
     Shelf::new("songs", count, move |at, _, window, cx| {
@@ -85,7 +84,7 @@ fn in_threes(group: Group) -> Shelf {
     })
 }
 
-/// Places for albums and for three songs each in turn.
+/// Slots that alternate between an album and a column of three songs.
 fn mixed(
     id: &'static str,
     albums: usize,
@@ -139,7 +138,7 @@ impl Shelves {
         Row::new(stand, |_, _| cards_loading(CardShape::Square, 1))
     }
 
-    /// One song, and beside it what is like it.
+    /// A song with similar songs beside it.
     pub(super) fn similar_songs(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
         let page = page_width(window, cx).as_f32();
         let columns = match page {
@@ -172,7 +171,7 @@ impl Shelves {
             if self.data.read(cx).past.is_none() {
                 return Row::new(Stand::Coming, loading);
             }
-            // Nothing was played here yet: the service has a song in mind.
+            // Without listening history, the service chooses the song.
             let mut title = None;
             let stand = section(&self.data, HomeKind::SimilarSongs, cx).map(|section| {
                 let section = section?;
@@ -229,7 +228,7 @@ impl Shelves {
         Row::new(stand, loading).more(Route::Charts)
     }
 
-    /// An album, then three songs one above the other, and so on.
+    /// Alternates between an album and a column of three songs.
     pub(super) fn releases(&self, cx: &mut Context<Self>) -> Row {
         let stand = section(&self.data, HomeKind::NewReleases, cx).map(|section| {
             let HomeContent::Releases { songs, albums } = section?.content else {
@@ -317,7 +316,7 @@ impl Shelves {
             (count > 0).then(|| shelf.into_any_element())
         });
         let row = Row::new(stand, loading).title(text::fans_hear(spaced(name)));
-        // The picture of the one it begins with is not known, its songs' is.
+        // The artist's picture is not known, so use the cover of a song.
         let songs = self.seeds(cx);
         let song = songs
             .iter()
@@ -417,7 +416,7 @@ fn cards_loading(shape: CardShape, rows: usize) -> AnyElement {
     .into_any_element()
 }
 
-/// Latin letters stand off from the Chinese around them.
+/// Adds spaces between Latin letters and the Chinese text around the name.
 fn spaced(name: &str) -> String {
     let latin = |letter: Option<char>| letter.is_some_and(|it| it.is_ascii_graphic());
     let before = if latin(name.chars().next()) { " " } else { "" };

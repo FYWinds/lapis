@@ -1,5 +1,5 @@
-//! What the made-up service suggests: the sections of the home page, today's
-//! songs and the charts.
+//! Recommendations of the made-up service: the sections of the home page, the
+//! daily songs and the charts.
 
 use std::sync::Arc;
 
@@ -13,9 +13,9 @@ use super::backend::now;
 use super::catalogue::{self, mix, pick, picture};
 use super::podcasts;
 
-/// Charts are playlists with these numbers.
+/// Id of the first chart. Charts are playlists.
 const CHARTS: u64 = 500;
-/// And these are suggested.
+/// Id of the first suggested playlist.
 pub(super) const SUGGESTED: u64 = 600;
 pub(super) const DAY: i64 = 86_400_000;
 
@@ -72,7 +72,7 @@ const PEOPLE: [&str; 6] = [
     "雨天不出门",
 ];
 
-/// Songs that can be played, the same ones for the same number.
+/// Playable songs. The same ones for the same seed.
 pub(super) fn songs(seed: u64, count: usize) -> Vec<Song> {
     catalogue::picks(SongId(seed * 131 + 9), count as u64).songs
 }
@@ -84,7 +84,7 @@ pub fn daily() -> Vec<DailySong> {
             (100_000..)
                 .filter_map(|id| catalogue::song(SongId(id)))
                 .filter(
-                    // One that is gone again since this morning.
+                    // Songs that became unavailable since this morning.
                     |song| matches!(song.access.play, Playability::Blocked(_)),
                 ),
         )
@@ -121,11 +121,11 @@ pub fn instead_of(song: SongId) -> Option<DailySong> {
 }
 
 fn last_rank(chart: u64, rank: u32) -> LastRank {
-    // One of them does not tell.
+    // This chart does not report the previous rank.
     if chart == 7 {
         return LastRank::Unknown;
     }
-    // And on another nothing moved.
+    // In this chart, no song changed its rank.
     if chart == 8 {
         return LastRank::At(rank);
     }
@@ -138,7 +138,7 @@ fn last_rank(chart: u64, rank: u32) -> LastRank {
     }
 }
 
-/// The songs of a chart, the first place first.
+/// The songs of a chart in order of their rank.
 fn places(chart: u64) -> impl Iterator<Item = Song> {
     (0..).filter_map(move |place| {
         catalogue::song(SongId(100_000 + (chart * 977 + place * 13) % 12_000))
@@ -149,8 +149,8 @@ pub fn charts() -> Vec<ChartGroup> {
     let mut groups: Vec<ChartGroup> = Vec::new();
     for (number, (title, schedule, group)) in NAMES.iter().enumerate() {
         let number = number as u64;
-        // Of most the service does not tell the first places, whatever group they
-        // are in.
+        // The service only includes the top songs for a few charts, regardless
+        // of their group.
         let top = places(number).take(if matches!(number, 1 | 3) { 3 } else { 0 });
         let top = top.enumerate().map(|(index, song)| {
             let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
@@ -223,7 +223,7 @@ pub fn playlist(id: PlaylistId, now: i64) -> Option<Playlist> {
         description,
         tags: Arc::new([]),
         created_at: now - 900 * DAY,
-        // Those that change once a week did so some days ago.
+        // Weekly charts were last updated a few days ago.
         updated_at: match ranked {
             Some(chart) if NAMES[chart as usize].1.contains("周") => now - 3 * DAY,
             _ => now - DAY / 6,
@@ -237,7 +237,7 @@ pub fn playlist(id: PlaylistId, now: i64) -> Option<Playlist> {
     })
 }
 
-/// One of them, for whoever needs a playlist that can be opened.
+/// The id of a suggested playlist, for data that needs one that can be opened.
 pub fn some_playlist(number: u64) -> PlaylistId {
     PlaylistId(SUGGESTED + number % 400)
 }
@@ -276,11 +276,11 @@ pub fn tagged(tag: &str, batch: u64) -> Vec<PlaylistSummary> {
 
 fn album(song: &Song) -> AlbumSummary {
     AlbumSummary {
-        id: song.album.id.expect("all of them have one"),
+        id: song.album.id.expect("the album has an id"),
         title: song.album.name.clone(),
         artwork: song.album.artwork.clone(),
         artists: song.artists.clone(),
-        // Lists of new ones tell neither.
+        // Lists of new releases contain neither.
         kind: None,
         released_at: None,
     }
@@ -288,7 +288,7 @@ fn album(song: &Song) -> AlbumSummary {
 
 fn features() -> Vec<Feature> {
     let playlist = |number: u64, title: &str, reason: &str| {
-        let summary = suggestion(PlaylistId(SUGGESTED + number)).expect("it is one of them");
+        let summary = suggestion(PlaylistId(SUGGESTED + number)).expect("the playlist exists");
         Feature {
             target: FeatureTarget::Playlist(summary.id),
             title: title.into(),
@@ -330,7 +330,7 @@ fn features() -> Vec<Feature> {
     ]
 }
 
-/// One section. Each batch has something else, as far as there is something else.
+/// Returns one section. Its content differs between batches where possible.
 pub fn section(kind: HomeKind, batch: u64) -> HomeSection {
     let (title, content) = match kind {
         HomeKind::Today => ("今天".into(), HomeContent::Features(features())),

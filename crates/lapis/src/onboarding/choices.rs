@@ -1,4 +1,5 @@
-//! What one chooses with: cards with a small drawing, and lines with a mark.
+//! The controls for making a choice: cards with a small drawing, and radio
+//! lines.
 
 use gpui::{
     App, ClickEvent, Div, Effect, ElementId, FontWeight, IntoElement, LinearMask, Pixels, Stateful,
@@ -8,11 +9,11 @@ use gpui_base::spring;
 use lapis_store::settings::{Home, PageStyle, Theme};
 use lapis_ui::{ActiveTheme, focus, focus_ring, motion};
 
-/// The pictures are 16 by 10.
+/// Aspect ratio of the drawings, 16:10.
 const SHAPE: f32 = 1.6;
 const RADIUS: f32 = 10.;
 
-/// A drawing with its name under it.
+/// A drawing with its name below.
 pub struct Card {
     pub id: (&'static str, usize),
     pub name: &'static str,
@@ -35,7 +36,7 @@ pub fn picture(
     } = card;
     let id = ElementId::from(id);
     let handle = focus::focus_of(&id, window, cx).tab_stop(true);
-    // Around the frame of the chosen one, which is wider.
+    // Goes around the frame of a chosen card, which is wider.
     let ring = focus_ring(&handle, px(RADIUS + 4.), window, cx);
     let theme = cx.theme();
     let (lit, pointed) = (theme.text, theme.text_tertiary);
@@ -92,7 +93,7 @@ pub fn picture(
         .child(name)
 }
 
-/// One of two with what it means.
+/// A radio option with a title and an explanation.
 pub fn line(
     id: impl Into<ElementId>,
     title: &'static str,
@@ -169,7 +170,7 @@ pub fn line(
         .children(ring)
 }
 
-// What is on the cards. Places are in hundredths of the card.
+// The drawings on the cards. Positions are percentages of the card.
 
 fn at(left: f32, top: f32, width: f32, height: f32) -> Div {
     div()
@@ -180,7 +181,7 @@ fn at(left: f32, top: f32, width: f32, height: f32) -> Div {
         .h(relative(height / 100.))
 }
 
-/// The application in one appearance, whatever the appearance is now.
+/// The app window in light or dark, regardless of the current theme.
 fn window_in(dark: bool, cx: &App) -> Div {
     let (back, ink) = if dark {
         (rgb(0x101014), white())
@@ -204,7 +205,7 @@ pub fn theme(theme: Theme, width: f32, cx: &App) -> Div {
         Theme::Light => window_in(false, cx),
         Theme::Dark => window_in(true, cx),
         Theme::System => {
-            // Dark below the line from one corner to the other.
+            // Dark below the diagonal.
             let height = width / SHAPE;
             let length = width.hypot(height);
             let across = point(height / length, width / length);
@@ -224,8 +225,8 @@ pub fn theme(theme: Theme, width: f32, cx: &App) -> Div {
     }
 }
 
-/// A block on a card: a line of words, something that stands out, or a
-/// surface.
+/// What a block on a card stands for: a line of text, something prominent, or
+/// a surface.
 #[derive(Clone, Copy)]
 enum Tone {
     Line,
@@ -285,7 +286,7 @@ pub fn home(home: Home, cx: &App) -> Div {
             let shelves = [48., 80.].into_iter().flat_map(|top| {
                 [8., 25.5, 43., 60.5, 78.].map(|left| (left, top, 14., 22.4, Line))
             });
-            // Records on edge.
+            // Records seen edge-on.
             let records = at(28., 12., 64., 27.2)
                 .overflow_hidden()
                 .flex()

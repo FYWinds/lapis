@@ -1,4 +1,4 @@
-//! What was downloaded.
+//! Rows for downloaded files.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use crate::things::episodes;
 use crate::things::song_actions::Pick;
 use crate::words;
 
-/// What a new download of a file may come in.
+/// The qualities offered for downloading a file again.
 const QUALITIES: [Quality; 3] = [Quality::ExHigh, Quality::Lossless, Quality::HiRes];
 
 pub struct DownloadKind {
@@ -35,7 +35,7 @@ pub struct DownloadKind {
 impl DownloadKind {
     fn file(track: Track, cx: &mut App) -> Option<Arc<Downloaded>> {
         let state = shelf(cx).read(cx).downloads();
-        // Those that are gone are not found by what they play.
+        // `file_of` does not return missing files.
         let gone = || (state.files().iter()).find(|it| it.missing && it.item.track() == track);
         state.file_of(track).or_else(gone).cloned()
     }
@@ -67,7 +67,7 @@ fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App)
     .detach();
 }
 
-/// Asks before downloads are deleted.
+/// Asks before deleting downloads.
 pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
     let is_episode = |file: &Arc<Downloaded>| matches!(*file.item, Item::Episode(_));
     let are_episodes = files.iter().all(is_episode);
@@ -162,7 +162,7 @@ fn download_facts(file: &Downloaded, cx: &mut App) {
     dialogs::tell(Facts { rows, path }, cx);
 }
 
-/// Another quality to have a downloaded song in.
+/// A menu for downloading a song again in another quality.
 fn quality_menu(file: &Arc<Downloaded>, cx: &App) -> Menu {
     QUALITIES.into_iter().fold(Menu::new(), |menu, quality| {
         let files = vec![file.clone()];

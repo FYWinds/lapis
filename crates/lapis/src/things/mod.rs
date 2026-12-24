@@ -1,5 +1,5 @@
-//! What pages show by its picture: a playlist, a chart, an album, an artist, a
-//! podcast. Wherever one is seen, it is opened, played and pinned the same way.
+//! Items that pages show with a cover: playlists, charts, albums, artists and
+//! podcasts. They are opened, played and pinned the same way everywhere.
 
 pub mod cards;
 pub mod episodes;
@@ -42,7 +42,7 @@ pub enum Kind {
     Daily,
 }
 
-/// One of them, and what it is called.
+/// An item with its title and artwork.
 #[derive(Debug, Clone)]
 pub struct Thing {
     pub kind: Kind,
@@ -51,10 +51,10 @@ pub struct Thing {
     pub summary: Summary,
 }
 
-/// What there is to know about it for taking it into the collection.
+/// The details that are known about an item, used to save it to the collection.
 #[derive(Debug, Clone)]
 pub enum Summary {
-    /// Its number and name have to do.
+    /// Only the ID and the title are known.
     Unknown,
     Playlist(Arc<PlaylistSummary>),
     Album(Arc<AlbumSummary>),
@@ -62,10 +62,10 @@ pub enum Summary {
     Podcast(Arc<PodcastSummary>),
 }
 
-/// Everything in one of them, to be played.
+/// All tracks of an item, ready to be played.
 struct Contents {
     list: Vec<Candidate>,
-    /// The songs among them that are known.
+    /// The songs in `list` whose details are known.
     songs: Vec<Arc<Song>>,
     source: Source,
 }
@@ -90,7 +90,7 @@ impl Kind {
             Self::Artist(id) => Origin::Artist(id),
             Self::Podcast(id) => Origin::Podcast(id),
             Self::Daily => Origin::Daily,
-            // Nobody is a list of songs.
+            // A person has no list of songs.
             Self::Person(_) => Origin::Other,
         }
     }
@@ -107,7 +107,7 @@ impl Kind {
         })
     }
 
-    /// Its name and number in addresses on the web.
+    /// The path and ID in its web address.
     fn address(self) -> Option<(&'static str, u64)> {
         Some(match self {
             Self::Playlist(id) | Self::Chart(id) => ("playlist", id.0),
@@ -119,7 +119,8 @@ impl Kind {
         })
     }
 
-    /// Whether what plays is from it, and `true` while that is not paused.
+    /// `Some` if the current track is played from this item: `true` while it
+    /// plays, `false` while it is paused.
     pub fn playing(self, cx: &App) -> Option<bool> {
         let origin = Some(self.origin()).filter(|origin| *origin != Origin::Other)?;
         services(cx).playback.read(cx).plays_from(origin)
@@ -127,7 +128,7 @@ impl Kind {
 }
 
 impl Thing {
-    /// What it is called, for showing it.
+    /// The title for display.
     pub fn name(&self, cx: &App) -> Wording {
         let script = match (&self.summary, self.kind) {
             (Summary::Album(album), _) => scripts::album(album, cx).title,
@@ -138,7 +139,7 @@ impl Thing {
         Wording::new(self.title.clone(), script)
     }
 
-    /// Where what is played from it comes from.
+    /// The queue source for tracks played from this item.
     pub fn source(&self) -> Source {
         Source {
             origin: self.kind.origin(),
@@ -148,7 +149,7 @@ impl Thing {
     }
 }
 
-/// What was kept will do when nothing better can be had.
+/// Falls back to the cached value if the request failed, unless the item is gone.
 async fn or_kept<T>(answer: Result<T>, kept: Reply<Option<Cached<T>>>) -> Result<T> {
     match answer {
         Err(error) if !error.is_gone() => match kept.await {
@@ -159,7 +160,7 @@ async fn or_kept<T>(answer: Result<T>, kept: Reply<Option<Cached<T>>>) -> Result
     }
 }
 
-/// Asks for everything that is in it.
+/// Requests all tracks of an item.
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     let of_songs = |songs: Vec<Song>| Contents {
         list: songs.iter().map(Candidate::from).collect(),
@@ -172,14 +173,15 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
             let answer = answer.await;
             let profile = cx.update(|cx| services(cx).engine.profile());
             if let Ok(playlist) = &answer {
-                // What it is called is known later, too, when one goes on with it.
+                // Cached so that its title is known when it is resumed later.
                 drop(profile.cache_playlist(playlist.clone()));
             }
             let playlist = or_kept(answer, profile.cached_playlist(id)).await?;
             let source = playback::source(&playlist.summary);
             let known = playlist.entries.iter().map(|entry| entry.song).collect();
             let known = profile.cached_songs(known).await.unwrap_or_default();
-            // Whether an old one that is grey plays by now, the player finds out.
+            // Ignore outdated entries: a song cached as unplayable may be
+            // playable by now, which the player finds out.
             let known = known
                 .into_iter()
                 .filter(|song| song.is_within(song.value.lasts()));
@@ -234,8 +236,8 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     }
 }
 
-/// Asks for what is in it and does something with that, or says that it could
-/// not be had.
+/// Requests the contents of an item and passes them to `then`, or shows `failure`
+/// in a toast.
 fn with_contents(
     thing: &Thing,
     failure: &'static str,
@@ -261,8 +263,8 @@ fn with_contents(
     .detach();
 }
 
-/// Plays it without opening it. What plays from it already is paused, or goes
-/// on.
+/// Plays an item without opening it, or pauses or resumes it if the current track
+/// is played from it.
 pub fn play(thing: &Thing, cx: &mut App) {
     if thing.kind.playing(cx).is_some() {
         services(cx).playback.read(cx).toggle(cx);
@@ -271,7 +273,7 @@ pub fn play(thing: &Thing, cx: &mut App) {
     }
 }
 
-/// Plays it from its beginning, or shuffled.
+/// Plays an item from the beginning, or shuffled.
 pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
     with_contents(
         thing,
@@ -289,7 +291,8 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
     );
 }
 
-/// What a press on a song in it does: that one plays, or is paused.
+/// Handles a click on a song of the item: plays it, or pauses or resumes it if it
+/// is the current track.
 pub fn press(thing: &Thing, song: SongId, cx: &mut App) {
     let playback = services(cx).playback.read(cx);
     if playback.track() == Some(Track::Song(song)) {
@@ -299,12 +302,12 @@ pub fn press(thing: &Thing, song: SongId, cx: &mut App) {
     }
 }
 
-/// Plays it from one of its songs on.
+/// Plays the item starting at `song`.
 pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
     play_at(thing, Track::Song(song), None, cx);
 }
 
-/// Goes on with it where it was left: at a moment of one of its tracks.
+/// Resumes the item at `moment` in `track`.
 pub fn go_on(thing: &Thing, track: Track, moment: Duration, cx: &mut App) {
     play_at(thing, track, Some(moment), cx);
 }
@@ -315,7 +318,7 @@ fn play_at(thing: &Thing, track: Track, moment: Option<Duration>, cx: &mut App) 
         text::play_failed(),
         move |contents, cx| {
             let at = (contents.list.iter()).position(|candidate| candidate.track == track);
-            // It may have been taken out meanwhile.
+            // The track may have been removed from the item since.
             if let Some(moment) = moment.filter(|_| at.is_some()) {
                 services(cx).engine.player().set_start(track, Some(moment));
             }
@@ -340,7 +343,7 @@ fn play_next(thing: &Thing, cx: &mut App) {
     );
 }
 
-/// Has all of its songs downloaded, whichever of them were known before.
+/// Downloads all songs of the item, requesting their details if some are missing.
 pub fn download(thing: &Thing, cx: &mut App) {
     let failure = crate::text::song_actions::download_failed();
     with_contents(
@@ -378,7 +381,7 @@ fn download_songs(songs: impl IntoIterator<Item = Arc<Song>>, cx: &mut App) {
     song_actions::download(songs.collect(), cx);
 }
 
-/// How an account stands to a playlist, as far as is known.
+/// The account's relation to a playlist, as far as it is known.
 fn kind_of(id: PlaylistId, cx: &App) -> PlaylistKind {
     let library = services(cx).library.read(cx);
     let playlists = library.playlists().value().map_or(&[][..], Vec::as_slice);
@@ -386,8 +389,8 @@ fn kind_of(id: PlaylistId, cx: &App) -> PlaylistKind {
         .map_or(PlaylistKind::Other, |playlist| playlist.kind)
 }
 
-/// Whether the account has it in its collection. `None` for what cannot be
-/// there, or is the account's own.
+/// Whether the item is in the account's collection. `None` if it cannot be saved
+/// or is the account's own.
 pub fn is_kept(thing: &Thing, cx: &App) -> Option<bool> {
     let collection = services(cx).collection.read(cx);
     Some(match (&thing.summary, thing.kind) {
@@ -412,7 +415,7 @@ pub fn is_kept(thing: &Thing, cx: &App) -> Option<bool> {
     })
 }
 
-/// Takes it into the collection of the account or out of it, and says so.
+/// Saves the item to the account's collection or removes it, and tells the user.
 pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
     match (&thing.summary, thing.kind) {
         (Summary::Album(it), _) => collection::keep((**it).clone(), on, cx),
@@ -421,7 +424,7 @@ pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
         (_, Kind::Playlist(id) | Kind::Chart(id)) if !on => dialogs::unsubscribe(id, cx),
         (Summary::Playlist(it), _) => dialogs::subscribe((**it).clone(), true, cx),
         (Summary::Unknown, Kind::Playlist(id) | Kind::Chart(id)) => {
-            // As much of it as a list of playlists shows.
+            // Enough to show it in a list of playlists.
             let playlist = PlaylistSummary {
                 id,
                 title: thing.title.clone(),
@@ -439,8 +442,8 @@ pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
     }
 }
 
-/// What taking it into the collection is called, and the reason why that
-/// cannot be done now.
+/// The label of the action that saves or removes the item, and the [`Act`] that
+/// determines why it is unavailable.
 pub fn keep_words(thing: &Thing, kept: bool) -> (Act, &'static str) {
     match (thing.kind, kept) {
         (Kind::Artist(_), false) => (Act::Follow, common::follow()),
@@ -465,7 +468,7 @@ fn keep_item(thing: &Thing, cx: &App) -> Option<MenuItem> {
     Some(item.on_select(move |_, cx| keep(&thing, !kept, cx)))
 }
 
-/// The menu of a song in it.
+/// The menu of a song in the item.
 pub fn song_menu(thing: &Thing, song: SongId, cx: &App) -> Menu {
     let known = services(cx).songs.read(cx).song(song).cloned();
     let pick = known.map(|known| song_actions::Pick {
@@ -478,13 +481,13 @@ pub fn song_menu(thing: &Thing, song: SongId, cx: &App) -> Menu {
     song_actions::menu(pick.into_iter().collect(), thing.source(), play, cx)
 }
 
-/// What can be done with it, the same wherever it is seen.
+/// The item's context menu, the same everywhere.
 pub fn menu(thing: &Thing, cx: &App) -> Menu {
     menu_of(thing, false, cx)
 }
 
-/// The same among what the account collected, where one comes to clear up:
-/// giving it up stands by itself.
+/// The item's menu on the collection page, which users visit to tidy up: the
+/// action that removes it gets its own section.
 pub fn menu_on_shelf(thing: &Thing, cx: &App) -> Menu {
     menu_of(thing, true, cx)
 }

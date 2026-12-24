@@ -1,4 +1,4 @@
-//! Everything that is known about one search.
+//! The results and state of one search.
 
 use std::sync::Arc;
 
@@ -15,10 +15,9 @@ use super::{SearchPage, Tab, source};
 use crate::search::Term;
 use crate::services::services;
 
-/// Asks for the next of one kind.
+/// Requests the next results of one kind.
 type Question<T> = fn(&dyn Backend, SearchQuery, Option<Cursor>) -> Answer<Items<T>>;
 
-/// Everything that is known about one search.
 pub(super) struct Found {
     pub overview: Load<Arc<SearchOverview>>,
     pub first_songs: Listing,
@@ -34,16 +33,16 @@ pub(super) struct Found {
     pub artists: Entity<Pieces<ArtistSummary>>,
     pub podcasts: Entity<Pieces<PodcastSummary>>,
     pub users: Entity<Pieces<Person>>,
-    /// Where one was when one left it.
+    /// The tab and scroll position when the user left this search.
     pub left_at: Option<(Tab, Pixels)>,
-    /// Which of the first songs is to be played as soon as there are more to
-    /// go on with.
+    /// The song in the overview to play as soon as the full list of songs has
+    /// its first results.
     pub starts: Option<usize>,
     pub asking: Task<()>,
 }
 
 impl Found {
-    /// What is in a tab, if that is of one kind.
+    /// The results of a tab. `None` for the overview, which mixes several kinds.
     pub fn pieces(&self, tab: Tab) -> Option<&dyn AnyPieces> {
         Some(match tab {
             Tab::All => return None,
@@ -58,7 +57,7 @@ impl Found {
         })
     }
 
-    /// The rows of a tab that has some.
+    /// The rows of a tab, if it shows any.
     pub fn listing(&self, tab: Tab) -> Option<&Listing> {
         match tab {
             Tab::All => Some(&self.first_songs),

@@ -27,12 +27,13 @@ static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
 
 const RADIUS: f32 = 18.;
-/// The end of the list that fades out.
+/// Height of the fade at the end of the list.
 const FADE: f32 = 20.;
 
 const SECTIONS: [SidebarSection; 2] = [SidebarSection::Own, SidebarSection::Subscribed];
 
-/// What can be pinned besides what is there from the start, and playlists.
+/// Pages offered for pinning while the sidebar is edited, unless they are already
+/// pinned.
 const OFFERS: [Pin; 10] = [
     Pin::Home,
     Pin::Podcasts,
@@ -46,21 +47,21 @@ const OFFERS: [Pin; 10] = [
     Pin::Charts,
 ];
 
-/// The parts of the sidebar whose rows can be moved, each within itself.
+/// The reorderable lists of the sidebar. Rows only move within their own list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum List {
     Pins,
     Section(SidebarSection),
 }
 
-/// A row: where it leads, and what it is called.
+/// A row with its destination and its label.
 #[derive(Clone)]
 struct Entry {
     pin: Pin,
     route: Route,
     icon: IconName,
     name: Wording,
-    /// The playlist it is, if it is one.
+    /// Set if the row is one of the account's playlists.
     playlist: Option<PlaylistSummary>,
 }
 
@@ -78,7 +79,7 @@ impl Entry {
         }
     }
 
-    /// Something that is only known by its name.
+    /// An entry for something of which only the name is known.
     fn named(pin: Pin, route: Route, icon: IconName, cx: &App) -> Option<Self> {
         let name = services(cx).arrangement.read(cx).name(pin)?.clone();
         Some(Self {
@@ -135,7 +136,7 @@ fn playlists(cx: &App) -> &[PlaylistSummary] {
     library.playlists().value().map_or(&[], Vec::as_slice)
 }
 
-/// What a pin stands for. `None` for something there is no name for here.
+/// The entry for a pin. `None` if its name is not known.
 fn entry(pin: Pin, cx: &App) -> Option<Entry> {
     let route = match pin {
         Pin::Home => Route::Home,
@@ -180,8 +181,8 @@ fn entry(pin: Pin, cx: &App) -> Option<Entry> {
     })
 }
 
-/// The glass column at the left: the brand, what the user pinned there, the
-/// account's playlists, and in development builds the tools.
+/// The glass column on the left: the logo, the user's pins, the account's
+/// playlists and, in development builds, the devtools.
 pub struct Sidebar {
     navigator: Entity<Navigator>,
     arrangement: Entity<Arrangement>,
@@ -189,13 +190,13 @@ pub struct Sidebar {
     slides: Slides,
     scroll: ScrollHandle,
     carry: Carry<(List, Pin)>,
-    /// Counts what was carried, so that rows that stepped aside for one do not
-    /// remember it at the next.
+    /// Counts drags, so that rows that made room in one drag do not carry their
+    /// animation state over to the next.
     carried: usize,
     _watching: [Subscription; 3],
 }
 
-/// Lets the user choose what is in the sidebar, and in which order.
+/// Opens the sidebar editor, where the user chooses and orders the entries.
 pub fn edit(cx: &mut App) {
     installed::with(cx, |this: &mut Sidebar, cx| this.edit(true, cx));
 }
@@ -210,7 +211,8 @@ impl Sidebar {
             _watching: [
                 cx.observe(&navigator, |_, _, cx| cx.notify()),
                 cx.observe(&library, |_, _, cx| cx.notify()),
-                // Whoever changes it, the rows glide.
+                // Rows slide to their new place, whatever changed the
+                // arrangement.
                 cx.observe(&arrangement, |this, _, cx| {
                     this.slides.begin();
                     cx.notify();
@@ -231,7 +233,7 @@ impl Sidebar {
         pins.iter().filter_map(|&pin| entry(pin, cx)).collect()
     }
 
-    /// The playlists of a section in the order they are shown.
+    /// The playlists of a section in display order.
     fn list(&self, section: SidebarSection, cx: &App) -> Vec<Entry> {
         let layout = self.arrangement.read(cx).layout();
         let mut list: Vec<_> = playlists(cx)
@@ -239,7 +241,8 @@ impl Sidebar {
             .filter(|playlist| holds(section, playlist.kind))
             .filter(|playlist| !layout.pins.contains(&Pin::Playlist(playlist.id)))
             .collect();
-        // What came since they were put in order has no place yet: it is first.
+        // Playlists added since the last reordering have no position yet and
+        // sort first.
         list.sort_by_key(|playlist| layout.playlists.iter().position(|&id| id == playlist.id));
         list.into_iter().map(|it| Entry::playlist(it, cx)).collect()
     }
@@ -251,7 +254,7 @@ impl Sidebar {
         }
     }
 
-    /// Moves a row of a list by some places.
+    /// Moves a row of `list` by `by` places.
     fn move_by(&mut self, list: List, pin: Pin, by: isize, cx: &mut Context<Self>) {
         let mut order: Vec<Pin> = (self.entries(list, cx).iter())
             .map(|entry| entry.pin)
@@ -260,7 +263,7 @@ impl Sidebar {
             return;
         };
         let to = from.saturating_add_signed(by).min(order.len() - 1);
-        // Rows that stepped aside go on from where they are.
+        // Rows that made room continue from their current position.
         self.slides.begin();
         cx.notify();
         if to == from {
@@ -271,7 +274,7 @@ impl Sidebar {
         self.arrangement.update(cx, |arrangement, cx| match list {
             List::Pins => arrangement.change(
                 |layout| {
-                    // What has no row here stays, behind the others.
+                    // Keep pins that have no row here, after the others.
                     let mut rest = std::mem::take(&mut layout.pins);
                     rest.retain(|pin| !order.contains(pin));
                     layout.pins = order;
@@ -296,8 +299,7 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The row that stands for the page on screen: its own, or that of the page
-    /// it belongs to.
+    /// The row of the current page, or of its closest parent page that has one.
     fn selected(&self, rows: &[Entry], cx: &App) -> Option<Pin> {
         let mut route = Some(self.navigator.read(cx).current().route);
         while let Some(at) = route {
@@ -309,7 +311,7 @@ impl Sidebar {
         None
     }
 
-    /// The rows of a list, one of which may be in the user's hand.
+    /// The rows of a list. One of them may be dragged.
     fn rows(
         &self,
         list: List,
@@ -337,7 +339,7 @@ impl Sidebar {
             .map(|(at, entry)| {
                 let aside = match hand {
                     Some((from, _, away)) if from == at => away,
-                    // The others make room for it.
+                    // The other rows make room for it.
                     Some((from, to, _)) if (from + 1..=to).contains(&at) => -height,
                     Some((from, to, _)) if (to..from).contains(&at) => height,
                     _ => 0.,
@@ -399,7 +401,8 @@ impl Sidebar {
             });
         let name = entry.name.text().clone();
         let item = match (self.editing, is_pin) {
-            // Without the way home one could get lost.
+            // Home cannot be unpinned, so that the user can always get back to
+            // it.
             (true, true) if pin != Pin::Home => {
                 item.tool(IconName::Minus, common::unpin(), move |_, cx| {
                     arrangement::pin(pin, false, name.clone(), cx);
@@ -428,7 +431,7 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// Something that could be pinned.
+    /// The row of a page that can be pinned.
     fn offer(&self, pin: Pin, low: bool, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let entry = entry(pin, cx)?;
         let (route, name) = (entry.route, entry.name.text().clone());
@@ -469,7 +472,8 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let entries = self.list(section, cx);
-        // One's own can be empty and still get a first one.
+        // The section for own playlists stays visible when empty, so that the
+        // user can create the first one.
         if entries.is_empty() && section == SidebarSection::Subscribed {
             return None;
         }
@@ -505,8 +509,8 @@ impl Sidebar {
                 });
             }))
             .child(title(section))
-            // Points down when open and right when folded; out only where it
-            // says something.
+            // Points down when open and right when folded. While open, it is
+            // only visible on hover.
             .child(
                 div()
                     .when(!folded, |arrow| {
@@ -540,8 +544,8 @@ impl Sidebar {
             .group(title(section))
             .child(toggle)
             .children(new);
-        // The reveal lays its child out on its own: without a width the column
-        // would shrink to its longest title.
+        // `MotionReveal` lays out its child separately: without a width the
+        // column would shrink to its longest title.
         let items = div()
             .w_full()
             .flex()
@@ -553,8 +557,8 @@ impl Sidebar {
         Some(ComponentUse::new(&SECTION).tag(block).into_any_element())
     }
 
-    /// What is there only while the sidebar is being edited: above the pins and
-    /// below them.
+    /// The elements that are only shown while editing: the header above the pins
+    /// and the rows below them.
     fn editor(
         &self,
         low: bool,
@@ -616,7 +620,8 @@ impl Sidebar {
         (head.into_any_element(), below)
     }
 
-    /// What stands in the place of the playlists while there are none.
+    /// Shown in place of the playlists when signed out, while loading and after
+    /// an error.
     fn without_playlists(&self, cx: &App) -> Option<AnyElement> {
         let library = services(cx).library.read(cx);
         let theme = cx.theme();
@@ -681,7 +686,7 @@ impl Sidebar {
         Some(block.into_any_element())
     }
 
-    /// The part that scrolls.
+    /// The scrollable content.
     fn lists(&self, low: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let pins = self.pins(cx);
         let mut all = pins.clone();
@@ -717,8 +722,8 @@ impl Sidebar {
     }
 }
 
-/// The way to pin something to the sidebar or take it off, for a menu. `None`
-/// for what has no name here.
+/// The menu item that pins something to the sidebar or unpins it. `None` if its
+/// name is not known.
 pub fn pin_item(pin: Pin, cx: &App) -> Option<MenuItem> {
     Some(arrangement::pin_item(
         pin,
@@ -727,7 +732,7 @@ pub fn pin_item(pin: Pin, cx: &App) -> Option<MenuItem> {
     ))
 }
 
-/// What can be done with a row.
+/// The context menu of a row.
 fn menu(
     this: &Entity<Sidebar>,
     list: List,
@@ -802,7 +807,7 @@ impl Render for Sidebar {
             let by = (away / height).round() as isize;
             let (list, pin) = carried.what;
             let _ = this.update(cx, |this, cx| {
-                // Beyond the ends is at the end.
+                // Dropping beyond either end moves the row to that end.
                 let count = this.entries(list, cx).len() as isize;
                 this.move_by(list, pin, by.clamp(-count, count), cx);
             });
@@ -889,7 +894,7 @@ impl Render for Sidebar {
                     .px(px(10.))
                     .border_t_1()
                     .border_color(theme.divider)
-                    // A low window has room for the icons only.
+                    // A low window only has space for the icons.
                     .map(|tools| {
                         if low {
                             tools.py(px(4.)).flex().items_center().child(title.flex_1())
@@ -933,8 +938,8 @@ mod tests {
         };
         until(cx, "the playlists", |cx| own(cx).len() > 1);
 
-        // Nothing moves until the order of the last time was read.
-        until(cx, "that order", |cx| {
+        // Rows cannot be moved until the saved order has been read.
+        until(cx, "the saved order", |cx| {
             services(cx).arrangement.read(cx).has_read()
         });
 
@@ -946,7 +951,7 @@ mod tests {
 
         let library = cx.read(|cx| services(cx).library.clone());
         let made = library.update(cx, |it, cx| it.create_playlist("New".into(), false, cx));
-        until(cx, "the new one", |cx| own(cx).len() > ordered.len());
+        until(cx, "the new playlist", |cx| own(cx).len() > ordered.len());
         assert_eq!(cx.read(own)[1..], ordered);
         drop(made);
     }

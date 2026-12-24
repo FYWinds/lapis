@@ -1,6 +1,6 @@
-//! The files on this machine as the pages list them. It outlives the pages: they
-//! open with everything in place, and what was begun on one of them goes on when
-//! it is left.
+//! The local files as the pages list them. This state outlives the pages, so
+//! they open with their lists ready, and work started on a page continues after
+//! the page is closed.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,24 +19,24 @@ use crate::song_list::{Entry, File, Moves};
 use crate::text::{common, files, files_local, files_matching};
 use crate::words;
 
-/// A song that is still the same need not be made again.
+/// Songs already converted for display, reused while the file is unchanged.
 type Made = HashMap<FileId, (Arc<LocalSong>, Arc<Song>)>;
 
-/// The user asked for a scan and waits to hear what came of it.
+/// A scan started by the user, who is shown the result when it finishes.
 struct Asked {
-    /// The newest song there was.
+    /// The newest song before the scan.
     last: FileId,
-    /// How many there were. Those of a folder that was here before are known,
-    /// and none of them is new.
+    /// The number of songs before the scan. Songs of a folder that is added
+    /// again keep their old IDs, so they are not newer than `last`.
     count: usize,
-    /// There was no folder before.
+    /// The library had no folders before the scan.
     first: bool,
     since: i64,
-    /// It was seen going on.
+    /// The scan has been seen running.
     began: bool,
 }
 
-/// Songs without a name, on their way through the service.
+/// Unnamed songs that the service is being asked to identify.
 struct Naming {
     songs: Vec<FileId>,
     asking: Task<()>,
@@ -46,7 +46,7 @@ pub struct Shelf {
     local: Arc<LibraryState>,
     songs: Arc<[Entry]>,
     made: Arc<Made>,
-    /// The list was made at least once.
+    /// The list has been built at least once.
     is_ready: bool,
     making: Option<Task<()>>,
     is_stale: bool,
@@ -58,9 +58,9 @@ pub struct Shelf {
     episodes: Arc<[Entry]>,
 }
 
-/// Which of the lists is another one now.
+/// Which list has changed.
 pub enum Renewed {
-    /// They jump to their places while a scan adds to them.
+    /// Rows jump to their new positions while a scan is adding songs.
     Songs(Moves),
     Downloads,
 }
@@ -97,7 +97,7 @@ pub fn format_name(format: Format) -> &'static str {
     }
 }
 
-/// What is not there now must not get into the queue.
+/// Blocks a song whose file is unavailable, so it cannot be added to the queue.
 fn blocked(mut song: Song) -> Song {
     song.access.play = Playability::Blocked(Block::Unknown);
     song
@@ -134,8 +134,8 @@ fn local_entry(song: &Arc<LocalSong>, made: &Made) -> (Entry, Arc<Song>) {
     (entry, shown)
 }
 
-/// The songs, the one added last first. Those on a disk that is not connected
-/// are among them. The files that are back since `made` come last.
+/// Lists the songs, newest first, including those on a disconnected disk. Also
+/// returns the files that have become available again since `made`.
 fn local_entries(state: &LibraryState, made: &Made) -> (Arc<[Entry]>, Made, Vec<FileId>) {
     let (mut here, mut away) = (
         state.songs.all().iter().rev().peekable(),
@@ -219,7 +219,7 @@ impl Shelf {
         this
     }
 
-    // The music library.
+    // The library.
 
     fn local_changed(&mut self, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.local, services(cx).engine.local().state());
@@ -230,7 +230,7 @@ impl Shelf {
         cx.notify();
     }
 
-    /// Makes the list anew, away from the interface.
+    /// Rebuilds the list on a background thread.
     fn make(&mut self, cx: &mut Context<Self>) {
         if self.making.is_some() {
             self.is_stale = true;
@@ -243,8 +243,8 @@ impl Shelf {
         self.making = Some(cx.spawn(async move |this, cx| {
             let (songs, made, back) = work.await;
             let _ = this.update(cx, |this, cx| {
-                // This is the end of that task, which must not be dropped while
-                // it runs.
+                // This runs inside the task itself, which must not be dropped
+                // while it runs.
                 this.making.take().into_iter().for_each(Task::detach);
                 let old = std::mem::replace(&mut this.made, Arc::new(made));
                 cx.background_spawn(async move { drop(old) }).detach();
@@ -268,7 +268,8 @@ impl Shelf {
         }));
     }
 
-    /// Files of the queue may have gone, or be back.
+    /// Updates queued files in the player, because they may have disappeared or
+    /// come back.
     fn tell_player(&self, cx: &App) {
         let player = services(cx).engine.player();
         let queued: HashSet<Track> = {
@@ -287,7 +288,7 @@ impl Shelf {
         &self.local
     }
 
-    /// Whether the list is there, and not only on its way.
+    /// Whether the list has been built from the loaded library.
     pub fn is_ready(&self) -> bool {
         self.is_ready && self.local.loaded
     }
@@ -296,7 +297,7 @@ impl Shelf {
         &self.songs
     }
 
-    /// The entries of some of the songs, in the order of these.
+    /// Returns the entries of these songs, in the same order.
     pub fn entries_of(&self, songs: &[Arc<LocalSong>]) -> Arc<[Entry]> {
         songs
             .iter()
@@ -322,7 +323,7 @@ impl Shelf {
         });
     }
 
-    /// Looks through a folder, or all of them, and says what came of it.
+    /// Scans one folder, or all of them if `None`, and shows the result.
     pub fn scan(&mut self, folder: Option<FolderId>, cx: &mut Context<Self>) {
         self.ask(false);
         services(cx).engine.local().scan(folder);
@@ -342,7 +343,7 @@ impl Shelf {
             asked.began = true;
             return;
         }
-        // A short one may be over before anybody looks.
+        // A short scan may finish before it was seen running.
         let scanned = self.local.folders.iter().filter_map(|it| it.scanned_at);
         if !asked.began && scanned.max().is_none_or(|at| at < asked.since) {
             return;
@@ -359,7 +360,7 @@ impl Shelf {
         toast(cx, Toast::new(said).icon(IconName::Check));
     }
 
-    /// Takes a folder into the library, or says why not.
+    /// Adds a folder to the library, or shows why it cannot be added.
     pub fn add_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let key = |path: &std::path::Path| {
             PathBuf::from(path.to_string_lossy().replace('/', "\\").to_lowercase())
@@ -402,9 +403,9 @@ impl Shelf {
         .detach();
     }
 
-    // Asking the service what files without a name are.
+    // Identifying unnamed files.
 
-    /// How many of them were asked about, and how many there are.
+    /// The number of songs processed so far, and the total.
     pub fn naming(&self) -> Option<(usize, usize)> {
         let naming = self.naming.as_ref()?;
         let is_done = |id: &&FileId| {
@@ -446,7 +447,7 @@ impl Shelf {
         cx.notify();
     }
 
-    // The downloads.
+    // Downloads.
 
     fn downloads_changed(&mut self, cx: &mut Context<Self>) {
         let now = services(cx).engine.downloads().state();
@@ -483,13 +484,13 @@ impl Shelf {
         &self.episodes
     }
 
-    /// How many are not here yet.
+    /// The number of unfinished downloads.
     pub fn pending(&self) -> usize {
         self.downloads.jobs.len()
     }
 }
 
-/// What a download is probably going to weigh, until the service says.
+/// Estimates the size of a download until the service reports it.
 pub fn guess_size(quality: Quality, length: Duration) -> u64 {
     let per_second = match quality {
         Quality::Standard => 16_000,

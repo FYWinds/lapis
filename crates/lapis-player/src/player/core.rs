@@ -1,9 +1,11 @@
-//! What the player does. Everything here runs under one lock and returns at
-//! once; what has to wait is a task, which comes back with its result.
+//! The implementation of the player. All methods run under one lock and return
+//! immediately; anything that has to wait runs as a task that comes back with its
+//! result.
 //!
-//! A task may finish just when it is no longer wanted. So may an event of the
-//! engine be about a track that was replaced in the meantime. That is why both
-//! carry a number, which has to be that of something that is still there.
+//! A task can finish just after its result is no longer needed, and an engine
+//! event can refer to a track that has been replaced in the meantime. Both
+//! therefore carry a number, and are ignored if nothing with that number exists
+//! any more.
 
 use std::{
     collections::HashMap,
@@ -39,12 +41,12 @@ use crate::{
     queue::{Adding, Candidate, Queue, Refused, Source, Step},
 };
 
-/// What all songs are brought to, in LUFS.
+/// The target of loudness normalization, in LUFS.
 const LOUDNESS: f32 = -16.0;
-/// How much louder the loudest song of an album is, in LU, when the album plays
-/// in its order. All others keep their distance to it.
+/// When an album is played in order, its loudest song is played this many LU
+/// above the target. The other songs keep their relative loudness.
 const LOUDEST: f32 = 2.0;
-/// How often it is considered to load what comes next.
+/// How often to check whether the next track should be loaded.
 const TICK: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
@@ -69,48 +71,49 @@ pub(super) struct Core {
     settings: Settings,
     listener: Option<Listener>,
     knowledge: Knowledge,
-    /// Where tracks start that do not start at the beginning.
+    /// The start positions of tracks that do not start at the beginning.
     starts: HashMap<Track, Duration>,
 
     now: Now,
-    /// What plays after the current track, once it makes sense to load it.
+    /// The track after the current one. Loading starts only when it is likely to
+    /// be played.
     next: Option<Load>,
-    /// Where the current track starts, and later where it was last seen.
+    /// The start position of the current track, later its last known position.
     from: Duration,
     paused: bool,
     jobs: HashMap<Errand, Job>,
 
     timer: Option<Timer>,
 
-    /// What the songs that are asked for are to be like.
+    /// The seed songs of the pending request for more roaming songs.
     asked_like: Vec<SongId>,
-    /// Songs that came with an answer of the service, not with a list.
+    /// Details of songs the service recommended, as opposed to songs from a list.
     picked: HashMap<SongId, Song>,
     setback: Option<Setback>,
-    /// What can be taken back, and telling the service of it.
+    /// Dislikes that can be undone, with the tasks that report them.
     disliked: Vec<Disliked>,
 
     pub reporter: Reporter,
-    /// Not told yet.
+    /// Not yet passed to the callback.
     better: Vec<Better>,
 
     last_number: u64,
-    /// What everybody was told last.
+    /// The last snapshot that watchers were notified about.
     told: Option<Snapshot>,
 }
 
-/// What is under way at most once.
+/// Background jobs. Only one of each kind runs at a time.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Errand {
-    /// Seeing now and then what is worth loading.
+    /// Checks periodically whether something should be loaded.
     Tick,
-    /// Going on after a failure.
+    /// Skips to the next track after a failure.
     Skip,
-    /// Stopping when the time of the timer has come.
+    /// Pauses when the timer expires.
     Alarm,
-    /// Asking for more songs to roam.
+    /// Requests more songs for roaming.
     Songs,
-    /// Asking for the songs of the heartbeat mode.
+    /// Requests the songs for heartbeat mode.
     Heartbeat,
 }
 
@@ -120,7 +123,7 @@ struct Job {
 }
 
 impl Core {
-    #[expect(clippy::too_many_arguments, reason = "called once")]
+    #[expect(clippy::too_many_arguments, reason = "only called in one place")]
     pub fn new(
         me: Weak<Shared>,
         executor: Arc<Executor<'static>>,
@@ -170,14 +173,14 @@ impl Core {
         }
     }
 
-    /// Stops, and takes no more reports than there are. The service is not told
-    /// that the current track is over: it does not expect that.
+    /// Stops playback and accepts no further reports. The end of the current
+    /// track is not reported, because the service does not expect that on exit.
     pub fn quit(&mut self) {
         self.reporter.close();
         self.close();
     }
 
-    /// Drops everything that has to do with playing.
+    /// Stops playback and drops everything that belongs to it.
     pub fn close(&mut self) {
         self.engine.stop();
         self.next = None;
@@ -185,12 +188,13 @@ impl Core {
         self.jobs.remove(&Errand::Tick);
     }
 
-    /// To be called after every change. True if there is something to tell.
+    /// Must be called after every change. Returns true if watchers need to be
+    /// notified.
     pub fn settle(&mut self) -> bool {
         let sounds = self.engine_state == State::Playing && !self.paused;
         self.reporter.follow(sounds, self.queue.mode());
-        // Everybody goes by whether it is another one: they draw it anew, and
-        // write all of it to the disk.
+        // Watchers compare queues by pointer, and redraw and save the whole queue
+        // when it changes. Keep the old one if the content is the same.
         if let Some(told) = &self.told
             && !Arc::ptr_eq(&told.queue, &self.queue)
             && told.queue == self.queue
@@ -225,7 +229,7 @@ impl Core {
                 } => PlayState::Failed(error.clone()),
                 _ if self.paused => PlayState::Paused,
                 _ if self.engine_state == State::NoOutput => {
-                    PlayState::Failed(Error::new(ErrorKind::NoOutput, "no device to play on"))
+                    PlayState::Failed(Error::new(ErrorKind::NoOutput, "no audio output device"))
                 }
                 Now::Track { load, .. }
                     if load.has_started() && self.engine_state == State::Playing =>
@@ -295,7 +299,7 @@ impl Core {
         self.last_number
     }
 
-    /// Does something that takes time and comes back with the result.
+    /// Runs `work` in the background and passes its result to `done`.
     fn spawn<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
@@ -310,9 +314,9 @@ impl Core {
         })
     }
 
-    /// Like [`spawn`](Self::spawn), in place of the errand of this kind there
-    /// is. `done` is only for one that is still wanted: a task that waits for
-    /// its turn here already goes on although it was dropped.
+    /// Like [`spawn`](Self::spawn), but replaces the running job of the same
+    /// kind. `done` runs only if the job is still the current one: a task that is
+    /// already waiting for the lock continues even after it was dropped.
     fn later<T: Send + 'static>(
         &mut self,
         errand: Errand,
@@ -393,7 +397,7 @@ impl Core {
     pub fn files_changed(&mut self) {
         let knowledge = &self.knowledge;
         let queue = Arc::make_mut(&mut self.queue);
-        // Those there are no details of can only have become playable.
+        // Blocked tracks without details can only have become playable.
         let blocked: Vec<_> = queue.blocked().collect();
         let blocked = blocked.into_iter();
         let blocked = blocked.map(|track| knowledge.judge(track.into()));
@@ -443,7 +447,7 @@ impl Core {
             return;
         }
         self.listener = listener;
-        // The answers that are still to come would be those to somebody else.
+        // Pending responses were requested for the previous listener.
         if let Now::Track { load, switch } = &self.now
             && (load.sound().is_none() || switch.is_some())
         {
@@ -460,7 +464,7 @@ impl Core {
 
     pub fn stop_in(&mut self, time: Duration) {
         let Some(at) = self.clock.now().checked_add(time) else {
-            // That is never.
+            // Too far in the future to ever expire.
             return self.cancel_timer();
         };
         self.set_timer(Timer::At(at));
@@ -476,7 +480,8 @@ impl Core {
         self.plan();
     }
 
-    /// The current track is over. Whether the timer waited for that.
+    /// Called when the current track ends. Returns whether the timer was set to
+    /// that, and clears it.
     fn take_track_end(&mut self) -> bool {
         self.timer
             .take_if(|timer| *timer == Timer::TrackEnd)
@@ -495,20 +500,20 @@ impl Core {
             return;
         };
         if self.engine_state == State::NoOutput {
-            // The engine looks for a device again only when it starts to play.
+            // The engine only looks for a device again when playback starts.
             self.engine.pause();
         }
         self.paused = false;
         match &mut self.now {
             Now::Track { load, .. } => {
-                // Otherwise it plays as soon as it is there.
+                // If it is still loading, it starts playing when it is ready.
                 if load.id().is_some() {
                     self.engine.resume();
                 }
             }
             Now::Idle | Now::Failed { .. } => self.start(track, self.from, By::Itself),
             Now::OutOfSongs { failed } => {
-                // Unless they are still on their way.
+                // Unless a request is still pending.
                 if failed.take().is_some() {
                     let step = self.queue().finished();
                     self.obey(step, By::Itself);
@@ -583,7 +588,8 @@ impl Core {
 
     fn is_same_album(&self, one: Track, other: Track) -> bool {
         self.compare_albums(one, other).unwrap_or_else(|| {
-            // Then the list tells, for what is of the list.
+            // Without details, assume the same album if the list is an album and
+            // both tracks come from it.
             let source = self.queue.source();
             let current = self.queue.current().and_then(|current| current.source);
             source.is_some_and(|source| matches!(source.origin, Origin::Album(_)))
@@ -592,18 +598,18 @@ impl Core {
         })
     }
 
-    /// Whether two tracks are of one album; `None` without details of both.
+    /// Whether two tracks are on the same album; `None` if details are missing.
     fn compare_albums(&self, one: Track, other: Track) -> Option<bool> {
         let one = &self.knowledge.detail(one)?.album;
         let other = &self.knowledge.detail(other)?.album;
-        // Without an album of the catalogue only the name tells.
+        // Compare the names if the albums are not in the catalog.
         let is_same = one.id == other.id
             && (one.id.is_some() || one.name == other.name && !one.name.is_empty());
         Some(is_same)
     }
 
-    /// What is played of an album one after the other, around a track of the
-    /// list. Empty if the list does not play in its order.
+    /// The consecutive tracks of the list that belong to the same album as
+    /// `track`. Empty if the list is not played in order.
     fn album_around(&self, track: Track) -> &[Track] {
         let list = self.queue.in_order();
         let Some(at) = list.iter().position(|other| *other == track) else {
@@ -617,9 +623,9 @@ impl Core {
         &list[at - before..=at + after]
     }
 
-    /// What a track of the list is taken for so that its album keeps its loud and
-    /// its quiet songs. `None` if it plays on its own, or not all of the others
-    /// are known.
+    /// The loudness to assume for a track of the list so that the songs of its
+    /// album keep their relative loudness. `None` if no other song of the album
+    /// is played around it, or if the loudness of one of them is unknown.
     fn album_loudness(&self, track: Track) -> Option<Loudness> {
         let songs = self.album_around(track).iter();
         let mut songs = songs.filter(|song| !self.queue.is_blocked(**song));
@@ -638,8 +644,8 @@ impl Core {
         })
     }
 
-    /// Of a track that need not have been played: as its file was measured, or
-    /// else as the catalogue says it.
+    /// The loudness of a track that may not have been played yet, measured from
+    /// its local file or else taken from the catalog.
     fn known_loudness(&self, track: Track) -> Option<Loudness> {
         let files = self.fetcher.files.as_ref();
         files.and_then(|files| files.loudness(track)).or_else(|| {
@@ -658,7 +664,7 @@ fn speed_within_limits(speed: f32) -> f32 {
     }
 }
 
-/// The part of a track that is there, going by the average bitrate.
+/// The buffered part of a track, estimated from the average bit rate.
 fn buffered(sound: &Sound, at: Duration, length: Duration) -> Range<Duration> {
     let Kind::Download(download) = &sound.kind else {
         return Duration::ZERO..length;

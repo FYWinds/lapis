@@ -11,7 +11,7 @@ use super::{
     lineup::{Blocked, Note},
 };
 
-/// A track the user lined up.
+/// A track the user added to the line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Added {
     pub track: Track,
@@ -50,18 +50,18 @@ impl Added {
     }
 }
 
-/// The tracks the user lined up. They play before anything else goes on, and
-/// each of them once.
+/// The tracks the user added individually. Each plays once, before the list or
+/// roaming continues.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Line {
-    /// Plays now, instead of what the list or the roaming stands at.
+    /// The current track, if it came from the line.
     pub current: Option<Added>,
-    /// No track is in here twice.
+    /// Contains no duplicates.
     pub waiting: VecDeque<Added>,
 }
 
 impl Line {
-    /// What will play, without what cannot.
+    /// The waiting tracks, without the blocked ones.
     pub fn upcoming<'a>(&'a self, blocked: &'a Blocked) -> impl Iterator<Item = &'a Added> {
         let waiting = self.waiting.iter();
         waiting.filter(|added| !blocked.contains_key(&added.track))
@@ -76,7 +76,7 @@ impl Line {
         self.waiting.remove(at)
     }
 
-    /// Makes a track that waits the first one: those before it are gone.
+    /// Removes the tracks before a waiting track, so that it becomes the first.
     pub fn skip_to(&mut self, track: Track) {
         let at = self.waiting.iter().position(|added| added.track == track);
         self.waiting.drain(..at.unwrap_or(0));
@@ -86,8 +86,8 @@ impl Line {
         self.waiting.retain(|added| !tracks.contains(&added.track));
     }
 
-    /// Puts a track in so that it is number `to` of those that will play. One
-    /// that waits already moves there.
+    /// Inserts a track at index `to` of the playable tracks. If it is already
+    /// waiting, it is moved.
     pub fn insert(&mut self, new: Added, to: usize, blocked: &Blocked) {
         self.take(new.track);
         let front = self.upcoming(blocked).take(to).last();
@@ -99,13 +99,13 @@ impl Line {
         self.waiting.insert(at.map_or(0, |at| at + 1), new);
     }
 
-    /// Whatever happened to the file it was saved in.
+    /// Removes duplicates, in case the saved file was damaged.
     pub fn repair(&mut self) {
         let mut seen = HashSet::new();
         self.waiting.retain(|added| seen.insert(added.track));
     }
 
-    /// Puts another track in the place of one, as in a list.
+    /// Replaces a track, like [`Lineup::replace`](super::Lineup::replace).
     pub fn replace(&mut self, old: Track, new: Track) {
         let waits = self.find(old).is_some();
         if waits && old != new {

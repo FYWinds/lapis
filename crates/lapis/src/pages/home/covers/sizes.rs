@@ -1,11 +1,11 @@
-//! How large the covers and the words beside them are.
+//! Sizes of the covers and the text beside them.
 
 use lapis_ui::metrics;
 
-/// Between two covers.
+/// Gap between two covers.
 pub const GAP: f32 = 16.;
 
-/// How large everything is at this width of the page.
+/// Layout sizes for a page width and window height.
 #[derive(Clone, Copy)]
 pub struct Sizes {
     pub side: f32,
@@ -15,7 +15,8 @@ pub struct Sizes {
     pub row: f32,
     pub above_acts: f32,
     pub above_list: f32,
-    /// Beside a panel the names get a line of their own over both halves.
+    /// On a narrow page, for example with a panel open, the slot names get a
+    /// separate line above the text and the covers.
     pub narrow: bool,
     pub text: f32,
     pub index_gap: f32,
@@ -84,7 +85,7 @@ impl Sizes {
         if self.narrow { 46. } else { 32. }
     }
 
-    /// Of all of it.
+    /// Total height of the stage.
     pub fn height(&self) -> f32 {
         if self.narrow {
             self.side + 46.
@@ -93,7 +94,7 @@ impl Sizes {
         }
     }
 
-    /// Of what stands under the names.
+    /// Height of the text area below the slot names.
     pub fn words(&self) -> f32 {
         self.height() - self.head()
     }
@@ -102,7 +103,7 @@ impl Sizes {
         width - self.peek - 16. - self.side
     }
 
-    /// The covers begin here, seen from the top.
+    /// Top edge of the covers, relative to the stage.
     pub fn deck_top(&self) -> f32 {
         if self.narrow { 46. } else { 0. }
     }

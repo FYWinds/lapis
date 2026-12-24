@@ -1,5 +1,5 @@
-//! What the main window is made of: the page, the bars and the panel over it,
-//! and the full page of what plays over those.
+//! The parts of the main window: the page, the bars and side panel above it, and
+//! the full player page on top.
 
 use std::time::{Duration, Instant};
 
@@ -24,13 +24,13 @@ use crate::shell::side_panel::{self, SidePanel};
 use crate::shell::sidebar::Sidebar;
 use crate::shell::top_bar::TopBar;
 
-/// How long the page before takes to be gone.
+/// Fade-out duration of the previous page.
 const PAGE_OUT: Duration = Duration::from_millis(80);
-/// And how long the next one takes to be there.
+/// Fade-in duration of the next page.
 const PAGE_IN: Duration = Duration::from_millis(300);
 
-/// The page fills all of the window; the sidebar, the capsules of the top bar
-/// and the player bar are glass floating over it.
+/// The page fills the whole window. The sidebar, the top bar capsules and the
+/// player bar are glass floating above it.
 pub struct Parts {
     pub navigator: Entity<Navigator>,
     pub sidebar: Entity<Sidebar>,
@@ -38,21 +38,22 @@ pub struct Parts {
     pub now_bar: Entity<NowBar>,
     pub panel: Entity<SidePanel>,
     pub player: Entity<PlayerPage>,
-    /// The page on screen, by the count of page changes, and what was there
-    /// before it until that has faded.
+    /// The current page with the navigator's `turns` count, and the previous
+    /// page while it fades out.
     page: (usize, AnyView),
     leaving: Option<(AnyView, Instant)>,
-    /// When the page began to come.
+    /// When the current page started to fade in.
     arrived: Option<Instant>,
-    /// The room the panel left for the page in the last frame.
+    /// The space the side panel left for the page in the last frame.
     room: PageRoom,
-    /// The colours of what plays, or of what played before until those arrive.
+    /// Colors of the current track, or of the previous one until they have
+    /// loaded.
     palette: Palette,
     _watching: [Subscription; 4],
 }
 
 impl Parts {
-    /// Whoever draws them is drawn again with them.
+    /// The view that creates the parts is redrawn whenever they change.
     pub fn new<T: 'static>(
         navigator: Entity<Navigator>,
         window: &mut Window,
@@ -82,7 +83,8 @@ impl Parts {
                 cx.observe(&navigator, |_, _, cx| cx.notify()),
                 cx.observe(&panel, |_, _, cx| cx.notify()),
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
-                // The colours of the playing cover arrive with the cover.
+                // The current track's colors are available once its cover has
+                // loaded.
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
             ],
             panel,
@@ -90,10 +92,10 @@ impl Parts {
         }
     }
 
-    /// All of them, from below to above.
+    /// Draws all parts, from bottom to top.
     pub fn draw(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-        // Nothing of the rest is seen while the full page rests, so nothing of
-        // it is drawn.
+        // Once the full player page is completely open it hides everything
+        // else, so the rest is not drawn.
         let player = self.player.read(cx);
         let (uncovered, is_open) = (player.uncovered(), player.is_open());
         let behind = uncovered.map(|back| self.behind(back, window, cx));
@@ -104,20 +106,21 @@ impl Parts {
             .child(inert(self.player.clone(), !is_open))
     }
 
-    /// The colours of what plays; `None` until the cover is there.
+    /// Colors of the current track. `None` until its cover has loaded.
     fn palette(cx: &App) -> Option<Palette> {
         if services(cx).playback.read(cx).track().is_none() {
             return Some(Palette::NEUTRAL);
         }
         let now = Now::get(cx)?;
-        // Nothing of the song before, and nothing made up either.
+        // A track without a cover gets neutral colors, not those of the
+        // previous track or of a generated cover.
         if now.artwork == lapis_model::Artwork::None {
             return Some(Palette::NEUTRAL);
         }
         now.palette(cx)
     }
 
-    /// The page, or for a moment what is left of the one before.
+    /// The current page, or the previous one while it fades out.
     fn page(&mut self, still: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let (view, turns, backwards) = {
             let navigator = self.navigator.read(cx);
@@ -129,9 +132,10 @@ impl Parts {
         };
         if self.page.0 != turns {
             let (_, before) = std::mem::replace(&mut self.page, (turns, view.clone()));
-            // A page can stay for something else to be on it.
+            // The view can stay the same across a page change.
             if before != view {
-                // Through several pages at once only the last one is seen to come.
+                // If pages change again during the fade-out, only the last one
+                // fades in.
                 if self.leaving.is_none() {
                     self.leaving = Some((before, Instant::now()));
                 }
@@ -163,12 +167,13 @@ impl Parts {
         }
         let arrived = *self.arrived.get_or_insert_with(Instant::now);
         let entered = motion::since(arrived, PAGE_IN, motion::EMPHASIZED_OUT, window, cx);
-        // It settles by a few pixels, from above on the way back.
+        // Slides in by a few pixels, from above when going back.
         let away = if backwards { -6. } else { 10. } * (1. - entered);
         shown(view, entered, away, cx)
     }
 
-    /// The panel beside the page, on its way in or out, and the room it leaves.
+    /// The side panel with its open and close animation. Also updates the space
+    /// left for the page.
     fn side_panel(&mut self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let all = window_size(window, cx).width;
         let (open, width) = {
@@ -200,8 +205,8 @@ impl Parts {
         })
     }
 
-    /// Everything but the full page, which has come `covered` of its way over
-    /// it.
+    /// Everything behind the full player page. `covered` is how far that page
+    /// has opened, from 0 to 1.
     fn behind(&mut self, covered: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         let panel = self.side_panel(window, cx);
         let room = PageRoom::get(cx);
@@ -219,7 +224,8 @@ impl Parts {
             .child(PageTint::new(&self.navigator.read(cx).current().scroll))
             .child(part(1).absolute().inset_0().child(page))
             .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
-            // After the page, so that it knows how far that is scrolled now.
+            // After the page, so that the top bar sees the current scroll
+            // position.
             .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
             .child(
                 part(0)
@@ -250,7 +256,7 @@ impl Parts {
     }
 }
 
-/// What the window is as a whole, below everything in it.
+/// The root element of the window, with its background and text defaults.
 pub fn ground(cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -263,7 +269,7 @@ pub fn ground(cx: &App) -> Div {
         .font(theme.font())
 }
 
-/// The buttons of the window, in their corner.
+/// The window buttons in the top right corner.
 pub fn window_controls() -> Div {
     div()
         .absolute()
@@ -272,8 +278,8 @@ pub fn window_controls() -> Div {
         .child(WindowControls::new(px(TOP_BAR)))
 }
 
-/// A view that keeps its last picture until it is told of a change. The tools
-/// that look at components need every view drawn every time.
+/// Caches a view until it is notified. The devtools that inspect components need
+/// every view drawn in every frame.
 fn kept<V: Render>(view: Entity<V>, cx: &App) -> AnyElement {
     if seams::draws_all(cx) {
         view.into_any_element()
@@ -283,8 +289,8 @@ fn kept<V: Render>(view: Entity<V>, cx: &App) -> AnyElement {
     }
 }
 
-/// A part of the window that Tab walks through as a whole. They are drawn in
-/// another order than the one they are read in.
+/// A part of the window that forms one Tab group. The parts are drawn in a
+/// different order than Tab visits them.
 fn part(place: isize) -> Div {
     div().tab_group().tab_index(place)
 }

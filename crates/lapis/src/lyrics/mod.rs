@@ -1,5 +1,5 @@
-//! The words of what plays: getting them once for everything that shows them,
-//! and the view that sings along.
+//! Lyrics of the current track. They are loaded once for all views that show
+//! them. Also contains the view that follows playback.
 
 mod island;
 mod sheet;
@@ -25,27 +25,29 @@ use crate::data::days;
 use crate::playing::playback::Playback;
 use crate::services::{services, trusts_recent};
 
-/// Going back to a song just heard must not ask again.
+/// Number of lyrics kept in memory, so that going back to a recent song does
+/// not send another request.
 const KEPT: usize = 24;
 
-/// The service is not asked about what it said so lately, in milliseconds.
-/// Words that are written hardly change; missing ones may be written any day.
+/// How long a cached answer is used without asking the service again, in
+/// milliseconds. Existing lyrics rarely change; missing ones may be added any
+/// day.
 const SETTLED: i64 = 30 * DAY;
 const MISSING: i64 = DAY;
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
-/// Where the words of a track are.
+/// Where the lyrics of a track come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Song(SongId),
-    /// Only the user's own drive knows the song.
+    /// The song exists only in the user's cloud drive.
     Cloud(SongId),
-    /// Beside the file, or else with the song it is, if that is known.
+    /// Next to the file, otherwise from the matching song, if it is known.
     File(FileId, Option<SongId>),
 }
 
 impl Place {
-    /// `None` for what has no words to have.
+    /// Returns `None` for tracks that cannot have lyrics.
     fn of(track: Track, song: &Song) -> Option<Self> {
         match track {
             Track::Song(id) if song.is_only_in_cloud() => Some(Self::Cloud(id)),
@@ -55,7 +57,7 @@ impl Place {
         }
     }
 
-    /// What the service can be asked about.
+    /// Returns the song to request from the service, if there is one.
     fn online(self) -> Option<Online> {
         let (song, in_cloud) = match self {
             Self::Song(id) | Self::File(_, Some(id)) => (id, false),
@@ -66,7 +68,7 @@ impl Place {
     }
 }
 
-/// A song whose words the service may have. What it says is kept.
+/// A song whose lyrics the service may have. Its answers are cached.
 #[derive(Clone, Copy)]
 struct Online {
     song: SongId,
@@ -82,7 +84,7 @@ impl Online {
         }
     }
 
-    /// What it said before, and whether that will do at `now`.
+    /// Returns the cached lyrics and whether they are still fresh at `now`.
     async fn kept(self, now: i64, profile: &Profile) -> Option<(Words, bool)> {
         let kept = profile.cached(self.key()).await.ok()??;
         let words = Words::from(kept.value);
@@ -101,23 +103,23 @@ impl Online {
             })
         });
         let lyrics = answer.await?;
-        // It is written whether or not anybody waits.
+        // The write completes even though its result is dropped.
         drop(profile.cache(self.key(), lyrics.clone()));
         Ok(lyrics.into())
     }
 }
 
-/// Whether words that were kept so long ago need not be asked for again.
+/// Returns whether cached lyrics of this age can be used without a request.
 fn will_do(words: &Words, age: i64) -> bool {
     let stays = match words {
         Words::Missing => MISSING,
         Words::Instrumental | Words::Written(_) => SETTLED,
     };
-    // Not when the clock was set back.
+    // The age is negative if the clock was set back.
     (0..stays).contains(&age)
 }
 
-/// The words that lie beside a file.
+/// Loads the lyrics stored next to a local file.
 async fn beside(place: Place, cx: &mut AsyncApp) -> Option<Words> {
     let Place::File(file, _) = place else {
         return None;
@@ -127,8 +129,8 @@ async fn beside(place: Place, cx: &mut AsyncApp) -> Option<Words> {
     Some(Lyrics::Written(sheet).into())
 }
 
-/// Where the words of what plays next are, unless nobody knows, or they are
-/// nowhere to be asked for.
+/// Returns where the lyrics of the next track come from, or `None` if the next
+/// song is unknown or its lyrics cannot be requested from the service.
 fn next_place(cx: &mut App) -> Option<Place> {
     let services = services(cx);
     let track = (services.playback.read(cx).snapshot().queue).following()?;
@@ -148,18 +150,18 @@ fn next_place(cx: &mut App) -> Option<Place> {
     Place::of(track, &song).filter(|place| place.online().is_some())
 }
 
-/// The words of the current track.
+/// The lyrics of the current track.
 pub struct CurrentLyrics {
-    /// The track they are of, and where they come from once that is known.
+    /// The track the lyrics belong to, and their source once it is known.
     track: Option<Track>,
     place: Option<Place>,
     words: Load<Words>,
-    /// They were kept for long, and the service has not said since that they
-    /// are still the same. They count as there: nobody has to wait for it.
+    /// The lyrics come from the cache and the service has not confirmed them
+    /// yet. They still count as loaded, so nothing waits for the answer.
     is_old: bool,
     kept: VecDeque<(Place, Words)>,
     asking: Option<Task<()>>,
-    /// Those of what plays next, once they were looked for.
+    /// The request for the lyrics of the next track, also once it is finished.
     ahead: Option<(Place, Task<()>)>,
     clock: fn() -> i64,
 }
@@ -178,12 +180,12 @@ impl CurrentLyrics {
         }
     }
 
-    /// Whether the words are those of this track, and not of one before.
+    /// Returns whether the lyrics belong to this track and not a previous one.
     pub fn is_of(&self, track: Option<Track>) -> bool {
         self.track == track
     }
 
-    /// The words of a song that nobody has to be asked for.
+    /// Creates the state for lyrics that are already known.
     pub fn given(song: SongId, words: Lyrics) -> Self {
         Self {
             track: Some(Track::Song(song)),
@@ -193,7 +195,8 @@ impl CurrentLyrics {
         }
     }
 
-    /// `None` as long as nobody knows, and for what has no words to have.
+    /// Returns `None` until the lyrics are known, and for tracks that cannot
+    /// have any.
     pub fn words(&self) -> Option<&Words> {
         self.words.value()
     }
@@ -209,7 +212,8 @@ impl CurrentLyrics {
         }
     }
 
-    /// Whether it is certain that there is nothing to sing along with, and why.
+    /// Returns why there are no lyrics to follow. `None` if there are some or
+    /// if this is not known yet.
     pub fn lack(&self) -> Option<Lack> {
         match self.words()? {
             Words::Missing => Some(Lack::Missing),
@@ -241,12 +245,12 @@ impl CurrentLyrics {
         self.look_ahead(cx);
     }
 
-    /// Goes over to another track, or to where the words of this one are. Says
-    /// whether they have to be asked for.
+    /// Switches to another track, or to another source for the same track.
+    /// Returns whether the lyrics have to be requested.
     fn turn(&mut self, track: Option<Track>, place: Option<Place>) -> bool {
-        // What was asked for is from another place now.
+        // Pending requests are for the previous source.
         (self.asking, self.ahead) = (None, None);
-        // The other place may have what this one lacks.
+        // The new source may have lyrics that the previous one did not.
         if self.track != track || self.lack().is_some() {
             self.words.clear();
             self.is_old = false;
@@ -277,13 +281,13 @@ impl CurrentLyrics {
                 let words = self.show(words, false);
                 self.remember(from, words);
             }
-            Err(error) if self.is_old => log::info!("the words may be old: {error}"),
+            Err(error) if self.is_old => log::info!("showing possibly outdated lyrics: {error}"),
             Err(error) => self.words.finish(Err(error)),
         }
     }
 
-    /// Whoever shows a sheet lays out another one anew, also if it says the
-    /// same: then the one that is there stays.
+    /// Views lay out every new sheet from scratch, even if its contents are the
+    /// same. The existing sheet is therefore kept if it is equal.
     fn show(&mut self, words: Words, is_old: bool) -> Words {
         let there = self.words.value().filter(|there| **there == words);
         let words = there.cloned().unwrap_or(words);
@@ -292,7 +296,6 @@ impl CurrentLyrics {
         words
     }
 
-    /// The network is back.
     fn reconnected(&mut self, cx: &mut Context<Self>) {
         self.ahead = None;
         let error = self.words.error();
@@ -304,7 +307,7 @@ impl CurrentLyrics {
         }
     }
 
-    /// Asks again after a failure.
+    /// Requests the lyrics again after a failure.
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         if matches!(self.words.phase(), Phase::Failed(_)) {
             self.ask(cx);
@@ -316,11 +319,11 @@ impl CurrentLyrics {
             self.words.begin();
         }
         cx.notify();
-        // It is asked once the song is known.
+        // The request starts once the song is known.
         let Some(place) = self.place else {
             return;
         };
-        // Somebody else may be signed in when the answer is there.
+        // The user may have switched accounts by the time the answer arrives.
         let profile = services(cx).engine.profile();
         let now = (self.clock)();
         let trusts = trusts_recent(cx);
@@ -341,8 +344,8 @@ impl CurrentLyrics {
                 },
             };
             let _ = this.update(cx, |this, cx| {
-                // This is the end of that task, which must not be dropped while
-                // it runs.
+                // `asking` is this task, which must not be dropped while it is
+                // still running.
                 this.asking.take().into_iter().for_each(Task::detach);
                 this.heard(place, answer);
                 this.look_ahead(cx);
@@ -351,8 +354,8 @@ impl CurrentLyrics {
         }));
     }
 
-    /// Gets the words of what plays next, once those of what plays now are
-    /// there: then they are there at once, however slow the network is.
+    /// Loads the lyrics of the next track once those of the current one are
+    /// there, so that they show up immediately even on a slow network.
     fn look_ahead(&mut self, cx: &mut Context<Self>) {
         let is_offline = services(cx).network.read(cx).is_offline();
         if self.asking.is_some() || self.words.value().is_none() || is_offline {
@@ -372,7 +375,7 @@ impl CurrentLyrics {
                 (Some(words), _) => Some(words),
                 (None, None) => None,
                 (None, Some(online)) => match online.kept(now, &profile).await {
-                    // Old ones are asked for when they are shown.
+                    // Outdated lyrics are requested when they are shown.
                     Some((words, will_do)) => will_do.then_some(words),
                     None => online.ask(&profile, cx).await.ok(),
                 },
@@ -384,7 +387,8 @@ impl CurrentLyrics {
         self.ahead = Some((place, looking));
     }
 
-    /// Another account sees other songs.
+    /// Resets everything after an account switch, because another account has
+    /// access to different songs.
     pub fn forget(&mut self, cx: &mut Context<Self>) {
         *self = Self {
             clock: self.clock,
@@ -394,7 +398,7 @@ impl CurrentLyrics {
     }
 }
 
-/// The settings about how words are shown.
+/// Returns the display settings for lyrics.
 fn choices(cx: &App) -> lapis_store::settings::Lyrics {
     services(cx).settings.read(cx).lyrics.clone()
 }
@@ -450,22 +454,22 @@ mod window_tests {
             let lyrics = lyrics.read(cx);
             lyrics.asking.is_none() && lyrics.sheet().is_some()
         };
-        until(cx, "the words", is_there);
-        // Like the next start: only what is on the disk is still there.
+        until(cx, "the lyrics", is_there);
+        // Simulates a restart: only the cache on disk remains.
         let start_anew = |clock: fn() -> i64, cx: &mut TestAppContext| {
             lyrics.update(cx, |lyrics, cx| {
                 lyrics.clock = clock;
                 lyrics.forget(cx);
                 assert!(lyrics.words().is_none());
             });
-            until(cx, "the words again", is_there);
+            until(cx, "the lyrics after a restart", is_there);
         };
         world.backend.set_scene(Scene::Offline);
 
         start_anew(days::stamp, cx);
         assert_eq!(world.backend.sung().len(), 1);
 
-        // They are old by then, but better than none.
+        // They are outdated by then, but better than none.
         start_anew(|| days::stamp() + 31 * DAY, cx);
         assert_eq!(world.backend.sung().len(), 2);
         lyrics.read_with(cx, |lyrics, _| {

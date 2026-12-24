@@ -1,14 +1,14 @@
-//! What has changed in a version, from the text of its release. `cliff.toml` says
-//! how that is written.
+//! Parses the changes in a version from its release notes. The format is
+//! defined in `cliff.toml`.
 
-/// The changes of one kind, under the title that the text has for them.
+/// The changes of one kind, with the heading from the release notes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub title: String,
     pub changes: Vec<String>,
 }
 
-/// Without those that are folded up on the page, and without who made them.
+/// Leaves out the sections folded into `<details>` and the authors.
 pub fn sections(text: &str) -> Vec<Section> {
     let mut sections: Vec<Section> = Vec::new();
     let mut is_change = false;

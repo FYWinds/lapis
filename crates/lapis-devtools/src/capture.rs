@@ -1,5 +1,5 @@
 //! Turns a rendered window into the picture attached to a feedback item: the
-//! picked region with some surroundings and a frame drawn around it.
+//! picked region with some of its surroundings and a frame around it.
 
 use std::io::Cursor;
 
@@ -26,9 +26,9 @@ const FRAME_COLOR: [u8; 4] = [0xff, 0x2e, 0x93, 0xff];
 /// Crops `focus` and its surroundings out of a tightly packed BGRA image and
 /// draws a frame just outside `focus`.
 ///
-/// The crop keeps `margin` pixels on every side of `focus` and is at least
-/// `min` (width, height) large where the image allows, so that a small region
-/// still shows what is around it.
+/// The crop keeps `margin` pixels on every side of `focus`. Where the image
+/// allows, it is at least `min` (width, height) large, so that a small region
+/// is still shown in its context.
 ///
 /// `None` when the buffer does not match the stated size or `focus` lies
 /// outside the image.
@@ -60,8 +60,8 @@ pub fn crop_png(
         }
     }
 
-    // The frame occupies the ring of `FRAME` pixels around `focus`, so it
-    // covers none of the picked region itself.
+    // The frame is drawn in the `FRAME` pixels around `focus`, so it does not
+    // cover the picked region.
     let ring_left = focus.x.saturating_sub(FRAME).max(left);
     let ring_top = focus.y.saturating_sub(FRAME).max(top);
     let ring_right = focus_right.saturating_add(FRAME).min(right);
@@ -87,12 +87,12 @@ pub fn crop_png(
 }
 
 /// One axis of the crop: `[start, end)` around the focus, at least `min` long
-/// where `limit` allows.
+/// if `limit` allows it.
 fn span(focus_start: u32, focus_end: u32, margin: u32, min: u32, limit: u32) -> (u32, u32) {
     let mut start = focus_start.saturating_sub(margin);
     let mut end = focus_end.saturating_add(margin).min(limit);
     let missing = min.min(limit).saturating_sub(end - start);
-    // Grow evenly; what one side cannot take at the edge goes to the other.
+    // Grow evenly. If one side reaches the edge, the other side gets the rest.
     let before = (missing / 2).min(start);
     start -= before;
     let after = (missing - before).min(limit - end);

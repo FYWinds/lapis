@@ -10,15 +10,15 @@ use crate::press::{ClickHandler, Manner};
 use crate::text::parts as text;
 use crate::{Cover, CoverArt, Icon, IconName, Levels};
 
-/// The picture of something that can be played. Under the pointer it plays it;
-/// the bars that say that it plays lie on it otherwise.
+/// The cover of a playable item. Shows a play button on hover, and otherwise
+/// the level bars if the item is the current one.
 #[derive(IntoElement)]
 pub(crate) struct PlayCover {
     art: CoverArt,
     side: Pixels,
     radius: Pixels,
     group: &'static str,
-    /// How large the sign of the button and the bars are.
+    /// Size of the play icon and of the level bars.
     signs: (f32, f32),
     is_greyed: bool,
     look: (IconName, SharedString),
@@ -27,7 +27,7 @@ pub(crate) struct PlayCover {
     on_play: Option<ClickHandler>,
 }
 
-/// What the button that plays something looks like, and what it says.
+/// Icon and tooltip of a play button.
 pub(crate) fn play_look(
     blocked: Option<&SharedString>,
     playing: Option<bool>,
@@ -40,9 +40,9 @@ pub(crate) fn play_look(
 }
 
 impl PlayCover {
-    /// The button is there while the pointer is over `group`. `blocked` is why
-    /// it does not play; `playing` whether the current one, which this is,
-    /// moves.
+    /// The button is visible while the pointer is over `group`. `blocked` is
+    /// the reason the item cannot be played. `playing` is only set for the
+    /// current item, and is `false` while playback is paused.
     pub fn new(
         art: CoverArt,
         side: Pixels,
@@ -70,14 +70,14 @@ impl PlayCover {
         self
     }
 
-    /// As faint as if it could not be played.
+    /// Fades the cover as if it could not be played.
     pub fn greyed(mut self, greyed: bool) -> Self {
         self.is_greyed |= greyed;
         self
     }
 
-    /// The rows around it are pressed, dragged and gone through with the keys
-    /// as a whole.
+    /// For a cover in a table, where the rows handle presses, dragging and
+    /// keyboard navigation.
     pub fn in_table(mut self) -> Self {
         self.in_table = true;
         self
@@ -133,7 +133,7 @@ impl RenderOnce for PlayCover {
             over()
                 .map(|over| match (is_reached, in_table) {
                     (true, _) => over,
-                    // What is not drawn cannot be reached with the keys.
+                    // The keyboard skips invisible elements.
                     (_, true) => over.invisible().group_hover(group, |style| style.visible()),
                     (_, false) => over
                         .opacity(0.)

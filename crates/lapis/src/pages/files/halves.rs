@@ -1,5 +1,4 @@
-//! The music of this machine and the downloads: one page whose title leads
-//! from one to the other.
+//! Local music and downloads: one page whose title switches between the two.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -50,7 +49,7 @@ pub struct HalvesPage {
     scroll: PageScroll,
 }
 
-/// One half as it is drawn, to be put together with what is around it.
+/// The rendered parts of one half, to be placed in the page frame.
 pub struct View {
     pub header: ListHeader,
     pub body: AnyElement,
@@ -58,13 +57,12 @@ pub struct View {
     pub above: Vec<AnyElement>,
 }
 
-/// The words are to be looked for in the other half.
+/// Emitted to search for the same text in the other half.
 struct Cross(SharedString);
 
-/// Says how many songs of the other half have the words that are looked for,
-/// and leads to them.
+/// Shows how many songs in the other half match the search, and links to them.
 pub struct Elsewhere {
-    /// What the other half is called.
+    /// The name of the other half.
     name: &'static str,
     words: SharedString,
     count: usize,
@@ -268,7 +266,7 @@ impl Page for HalvesPage {
         this.update(cx, |this, cx| {
             this.half = half;
             this.moved = Some(Instant::now());
-            // The titles are what one clicked on, so they are in sight.
+            // The user clicked a title, so the top of the page is in view.
             this.show_half(cx);
             this.scroll.to_top();
             cx.notify();

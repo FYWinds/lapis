@@ -1,5 +1,5 @@
-//! What was left in the middle: playlists, albums and episodes of podcasts to
-//! go on with, from the records of this machine.
+//! Unfinished playlists, albums and podcast episodes that can be resumed, from
+//! the local listening history.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,20 +22,20 @@ pub enum What {
     List {
         thing: Thing,
         track: Track,
-        /// Counted from one.
+        /// Position of the track in the list, starting at one.
         number: u32,
     },
     Episode(Arc<Episode>),
 }
 
-/// One of them.
+/// An unfinished item.
 #[derive(Clone)]
 pub struct Left {
     pub what: What,
     moment: Duration,
-    /// How much of all of it was heard.
+    /// Fraction of the whole item that was played.
     pub part: f32,
-    /// When, in milliseconds since the epoch.
+    /// When it was last played, in milliseconds since the epoch.
     pub at: i64,
 }
 
@@ -47,7 +47,7 @@ fn list(list: &ListProgress, cx: &App) -> Option<Left> {
             _ => Kind::Playlist(id),
         },
         Origin::Album(id) => Kind::Album(id),
-        // Its episodes are gone on with, each by itself.
+        // Podcast episodes are resumed individually.
         _ => return None,
     };
     let spot = list.spot;
@@ -86,7 +86,7 @@ fn episode(it: &UnfinishedEpisode) -> Option<Left> {
     })
 }
 
-/// All of them, the latest first. `None` until that is known.
+/// All unfinished items, latest first. `None` until the history is loaded.
 pub fn all(data: &HomeData, cx: &App) -> Option<Vec<Left>> {
     let (past, unfinished) = (data.past.as_ref()?, data.unfinished.as_ref()?);
     let lists = past.lists.iter().filter_map(|it| list(it, cx));
@@ -114,7 +114,7 @@ impl Left {
         }
     }
 
-    /// Where it was left, in few words.
+    /// Short text for the position where playback stopped.
     pub fn short(&self) -> String {
         match &self.what {
             What::List { number, .. } => text::left_at(number),
@@ -125,7 +125,7 @@ impl Left {
         }
     }
 
-    /// The same in a line of its own.
+    /// Longer version of [`Self::short`], for a separate line.
     pub fn note(&self, cx: &App) -> String {
         match &self.what {
             What::List { track, number, .. } => {
@@ -149,7 +149,7 @@ impl Left {
         }
     }
 
-    /// Whether the network is not needed for it.
+    /// Whether it can be played without a network connection.
     pub fn is_here(&self, cx: &App) -> bool {
         let track = match &self.what {
             What::List { track, .. } => *track,
@@ -158,7 +158,8 @@ impl Left {
         services(cx).engine.file_of(track).is_some()
     }
 
-    /// Goes on where it was left, or pauses.
+    /// Resumes at the saved position, or toggles playback if this is already
+    /// the current source.
     pub fn toggle(&self, cx: &mut App) {
         if self.playing(cx).is_some() {
             return services(cx).playback.read(cx).toggle(cx);

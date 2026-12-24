@@ -1,4 +1,4 @@
-//! What answers have taught, kept to spare questions.
+//! Data from earlier answers, cached to avoid requests.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -7,15 +7,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::records::access::Privilege;
 
-/// About whoever is signed in. Goes with them.
+/// Data about the signed-in user. Cleared when they sign out.
 #[derive(Default)]
 pub struct Known {
     pub lists: Option<Arc<Lists>>,
-    /// The account was already given songs to roam through.
+    /// Whether the account has already received songs for roaming.
     pub roamed: bool,
 }
 
-/// The account's own lists and what they are to it.
+/// The account's playlists and their kinds.
 #[derive(Clone)]
 pub struct Lists(HashMap<PlaylistId, PlaylistKind>);
 
@@ -30,7 +30,7 @@ impl Lists {
         self.0.get(&id).copied()
     }
 
-    /// The playlist the liked songs are in, which not every account has.
+    /// Returns the playlist of liked songs, which not every account has.
     pub fn liked(&self) -> Option<PlaylistId> {
         let mut lists = self.0.iter();
         lists
@@ -38,7 +38,7 @@ impl Lists {
             .map(|(id, _)| *id)
     }
 
-    /// `None` when the account no longer has it.
+    /// `kind` is `None` if the account no longer has the playlist.
     pub fn note(&mut self, id: PlaylistId, kind: Option<PlaylistKind>) {
         match kind {
             Some(kind) => self.0.insert(id, kind),
@@ -47,24 +47,25 @@ impl Lists {
     }
 }
 
-/// About what the service has. The same whoever is signed in.
+/// Data about the service's catalog, which does not depend on the account.
 #[derive(Default)]
 pub struct Catalogue {
     pub songs: HashMap<SongId, KnownSong>,
-    /// The number the sound of an episode has among the songs.
+    /// The song ID of an episode's audio.
     pub sounds: HashMap<EpisodeId, SongId>,
 }
 
 #[derive(Clone, Copy, Default)]
 pub struct KnownSong {
-    /// What the catalogue has of it, as the service's bit set.
+    /// The service's bit set for the song, which includes the available
+    /// qualities.
     pub flags: Option<i64>,
     pub terms: Option<Terms>,
-    /// What it was asked for in, when that is more than what came.
+    /// The requested quality, if it was higher than the one received.
     pub asked: Option<Quality>,
 }
 
-/// What reports repeat about a song, as the service sent it.
+/// Values that playback reports repeat for a song, as sent by the service.
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Terms {
     pub fee: i64,

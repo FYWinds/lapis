@@ -13,46 +13,46 @@ use crate::{
 /// A song in one of the folders.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalSong {
-    /// Stays with it for good, also when its file is moved.
+    /// Never changes, even if the file is moved.
     pub id: FileId,
     pub folder: FolderId,
     /// The audio file.
     pub path: Arc<Path>,
-    /// It is only a part of the file, cut out by a sheet.
+    /// Set if the song is a part of the file, as defined by a cue sheet.
     pub cue: Option<CuePart>,
-    /// The title is the name of the file if there is no other.
+    /// The title is the file name if the file has none.
     pub tags: Tags,
-    /// The file says neither its title nor who made it.
+    /// Whether the file has neither a title nor artists.
     pub unnamed: bool,
     pub duration: Option<Duration>,
-    /// Bits per second; zero when unknown.
+    /// Bits per second. Zero if unknown.
     pub bitrate: u32,
-    /// What the service would call it.
+    /// The matching quality level of the service.
     pub quality: Quality,
-    /// Loudness correction in dB, and the loudest sample; as in
+    /// Loudness correction in dB, and the peak sample value, as in
     /// [`Media`](lapis_model::Media).
     pub gain: Option<f32>,
     pub peak: Option<f32>,
-    /// Bytes. Of a part, its share.
+    /// In bytes. For a part of a file, this is its share.
     pub size: u64,
     pub format: Format,
-    /// It is an `.ncm` file.
+    /// Whether it is an `.ncm` file.
     pub sealed: bool,
     pub added_at: i64,
     pub state: FileState,
     pub online: Online,
-    /// The service was asked which song it is.
+    /// Whether the service was asked to identify the song.
     pub asked: bool,
 }
 
 impl LocalSong {
-    /// All who made it, in one text.
+    /// All artists, joined into one string.
     pub fn artist(&self) -> String {
         joined(&self.tags.artists)
     }
 
-    /// The same for everybody who shows songs. One that is not matched has zeros
-    /// for ids.
+    /// Converts to the type used for all songs. The id is zero if the song is not
+    /// matched.
     pub fn song(&self) -> Song {
         let tags = &self.tags;
         let cover = Artwork::File(self.id);
@@ -98,7 +98,7 @@ impl LocalSong {
         }
     }
 
-    /// What [`identify`](lapis_model::Catalog::identify) wants to know.
+    /// The tags to send to [`identify`](lapis_model::Catalog::identify).
     pub fn file_tags(&self) -> FileTags {
         let tags = &self.tags;
         FileTags {
@@ -121,21 +121,21 @@ pub struct CuePart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FileState {
     Here,
-    /// The folder is not there, like one on a disk that is not connected.
+    /// The folder does not exist, for example because its disk is not connected.
     Away,
-    /// The folder is there and the file is not.
+    /// The folder exists, but the file does not.
     Missing,
-    /// It does not play.
+    /// The file cannot be played.
     Unplayable(Problem),
 }
 
-/// What is known about the song in the service's catalogue.
+/// The matching song in the catalog of the service.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Online {
     #[default]
     Unknown,
     Song(OnlineSong),
-    /// The user says that it is none of them.
+    /// The user said that the catalog does not have the song.
     Nothing,
 }
 
@@ -148,7 +148,7 @@ impl Online {
     }
 }
 
-/// Enough to like the song and to go to its pages without asking first.
+/// Contains enough to like the song and open its pages without a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlineSong {
     pub id: SongId,
@@ -159,10 +159,10 @@ pub struct OnlineSong {
     pub by: MatchedBy,
 }
 
-/// Who said which song it is.
+/// The source of a match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MatchedBy {
-    /// The file itself: it was downloaded.
+    /// The file itself, because it was downloaded from the service.
     File,
     Service,
     User,
@@ -192,7 +192,8 @@ impl OnlineSong {
     }
 }
 
-/// The place on an album; what has no number comes after what has one.
+/// Orders songs by disc and number. Songs without a number come last on their
+/// disc.
 pub(super) fn in_album(a: &LocalSong, b: &LocalSong) -> Ordering {
     let place = |song: &LocalSong| {
         let tags = &song.tags;

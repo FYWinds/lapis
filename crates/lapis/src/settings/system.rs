@@ -1,5 +1,4 @@
-//! How lapis starts and closes, when it says something, and how it gets to the
-//! network.
+//! Starting and closing the app, notifications and the network connection.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -22,7 +21,7 @@ use crate::onboarding;
 use crate::services::services;
 use crate::text::{Say, common, settings_system as text};
 
-/// Without a key for so long, what was typed counts.
+/// Text is applied after this long without typing.
 const TYPED: Duration = Duration::from_millis(700);
 
 const MODES: [(ProxyMode, Say); 3] = [
@@ -39,8 +38,8 @@ pub struct Content {
     proxy: Form,
 }
 
-/// A proxy as it is typed. It becomes the setting only when it is one: with
-/// half of it nothing would get to the network.
+/// The proxy form. Its values are only applied once they are a valid proxy: an
+/// incomplete one would block all network access.
 struct Form {
     is_open: bool,
     protocol: ProxyProtocol,
@@ -48,7 +47,7 @@ struct Form {
     port: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
-    /// The setting this is about, as far as it is known here.
+    /// The proxy setting as last seen by the form.
     known: Proxy,
     bad_host: Option<&'static str>,
     bad_port: Option<&'static str>,
@@ -86,7 +85,7 @@ impl Content {
         .detach();
         cx.observe_global::<Autostart>(|_, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |_, window, cx| {
-            // It may have been to the task manager.
+            // The user may have changed autostart in the Task Manager.
             if window.is_window_active() && super::is_open(cx) {
                 autostart::look(cx);
             }
@@ -111,7 +110,7 @@ impl Content {
         this
     }
 
-    /// Shows the setting, if it was changed by somebody else.
+    /// Updates the form if the setting was changed elsewhere.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = parts::now(cx).proxy.clone();
         let form = &mut self.proxy;
@@ -139,7 +138,7 @@ impl Content {
         for (field, text) in texts {
             field.update(cx, |field, cx| field.set_value(text, window, cx));
         }
-        // It is of another machine, or of somebody else on this one.
+        // The password was saved on another machine or by another user.
         let lost = if now.password.is_unreadable() {
             text::proxy_password_unreadable()
         } else {
@@ -172,7 +171,7 @@ impl Content {
         cx.notify();
     }
 
-    /// Goes by what is in the form, if that is a proxy.
+    /// Applies the values in the form if they are a valid proxy.
     fn write(&mut self, cx: &mut Context<Self>) {
         let proxy = self.proxy.typed(cx);
         if self.proxy.is_open && is_proxy(&proxy) {
@@ -252,7 +251,7 @@ impl Content {
 }
 
 impl Form {
-    /// What is in the fields now.
+    /// The proxy as currently entered in the fields.
     fn typed(&self, cx: &App) -> Proxy {
         let text = |field: &Entity<InputState>| {
             let text = field.read(cx).value();
@@ -275,7 +274,7 @@ impl Form {
         }
     }
 
-    /// What is used as long as this is not a proxy yet.
+    /// Describes what is used until the form contains a valid proxy.
     fn meanwhile(&self, cx: &App) -> Option<String> {
         if is_proxy(&self.typed(cx)) {
             return None;
@@ -317,7 +316,7 @@ impl Form {
     }
 }
 
-/// A field with its name above.
+/// A text field with its label above it.
 fn named(name: &'static str, field: TextField, cx: &App) -> Div {
     let theme = cx.theme();
     div()
@@ -379,7 +378,7 @@ fn form(this: &Entity<Content>, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// What is in the form.
+/// The settings that the form changes.
 fn details() -> [Rc<dyn Setting>; 5] {
     [
         Rc::new(setting!(proxy.protocol)),
@@ -423,7 +422,7 @@ impl Content {
     }
 }
 
-/// What is done in another way than by the client of the service.
+/// Behavior that differs from the official client.
 fn differences() -> Group {
     let compress = Item::switch("compress", text::compress(), setting!(service.compress))
         .hint(text::compress_hint())
@@ -538,8 +537,8 @@ impl Shows for Content {
         ]
     }
 
-    /// What was filled in stays while another way is chosen, and is put back
-    /// with it.
+    /// The proxy form keeps its values while another mode is selected, so they
+    /// are reset together with the mode.
     fn all_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let is_open = self.proxy.is_open;
         let mut groups = self.groups(window, cx);

@@ -1,34 +1,34 @@
-### The page with what the account collected: albums, artists one follows,
-### playlists of others, and podcasts one subscribed to.
+### The collection page: saved albums, followed artists, saved playlists and
+### subscribed podcasts.
 
-# The name of the page, not what one does.
+# The page title. A noun, not the action.
 collection-title = 收藏
 
-# In the field to look for something, in each tab.
+# Placeholder of the search field in each tab.
 collection-find-albums = 搜索专辑或歌手
 collection-find-artists = 搜索歌手
 collection-find-playlists = 搜索歌单
 collection-find-podcasts = 搜索播客
 
-# In what order things are, beside by name and by artist.
+# Sort orders, in addition to name and artist.
 collection-lately-saved = 最近收藏
 collection-lately-followed = 最近关注
 collection-lately-subscribed = 最近订阅
 collection-lately-updated = 最近更新
 collection-by-release = 发行时间
 
-# On the cover of a playlist that others changed.
+# Badges on the cover of a playlist that its creator has changed.
 collection-changed = 有更新
 collection-added-songs = 新增 { $count } 首
 
-# Of a podcast. $ago is how long ago, such as 3 天前.
+# A podcast. $ago is a relative time, e.g. 3 天前.
 collection-updated-ago = { $ago }更新
 
-# Over what is new.
-collection-new-releases = 新发行
+# Headings above new releases and new episodes.
+collection-new-releases = 最新发行
 collection-new-episodes = 新节目
 
-# When there is nothing in a tab. `.action` is a button that leads elsewhere.
+# Empty states of the tabs. `.action` is a button that opens another page.
 collection-no-albums = 暂无收藏的专辑
     .hint = 在专辑页点击「{ common-save }」后，会显示在这里
     .action = 查看新专辑

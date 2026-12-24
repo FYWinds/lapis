@@ -1,5 +1,5 @@
-//! The one view of its kind there is, for whoever wants something of it: an
-//! action, a menu, another view.
+//! Global access to views that exist only once, for actions, menus and other
+//! views.
 
 use gpui::{App, Context, Entity, Global, WeakEntity};
 
@@ -16,7 +16,7 @@ pub fn get<T: 'static>(cx: &App) -> Option<Entity<T>> {
     cx.try_global::<Installed<T>>()?.0.upgrade()
 }
 
-/// Has it do something, if it is there.
+/// Updates the view, if it exists.
 pub fn with<T: 'static>(cx: &mut App, then: impl FnOnce(&mut T, &mut Context<T>)) {
     if let Some(it) = get(cx) {
         it.update(cx, then);
