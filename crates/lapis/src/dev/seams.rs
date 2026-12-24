@@ -153,20 +153,16 @@ pub fn newest_release(cx: &App) -> Option<Task<Result<Found, Trouble>>> {
 }
 
 const NEWS: &str = "\
-### 注意
-- 更新后需要重新选择一次输出设备
-### 数据变动
-- 播放记录改用新的格式，更新后无法再用旧版本打开
-### 新增
-- 桌面歌词可以显示翻译
-- 均衡器可以存自己的预设
+### 新功能
+- **lyrics:** Show translations in the desktop lyrics
+- **sound:** Keep presets of the equalizer
 ### 修复
-- 修好了换输出设备时偶尔没有声音";
+- **sound:** Play on after the output device has changed";
 const NEWS_BEFORE: &str = "\
-### 改进
-- 打开大歌单更快
 ### 修复
-- 修好了从托盘恢复窗口时位置不对";
+- **ui:** Restore the window where it was
+### 性能
+- Open large playlists faster";
 
 /// What to take for loading one.
 pub fn load_release(package: &Package, cx: &App) -> Option<Load> {

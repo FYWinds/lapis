@@ -22,7 +22,7 @@ use super::parts::{self, busy, button};
 use super::{Shows, turned};
 use crate::app::outside;
 use crate::app::updates::{Stage, updates};
-use crate::engine::changes::{Kind, Section};
+use crate::engine::changes::Section;
 use crate::engine::releases::{Package, Release, Trouble};
 use crate::seams;
 use crate::services::services;
@@ -468,7 +468,7 @@ fn new_version(
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let news = &release.news;
-    let is_silent = news.sections.is_empty();
+    let is_silent = news.sections.is_empty() && release.before.is_empty();
     let before = release.before.iter().map(|news| {
         div()
             .mt(px(14.))
@@ -531,19 +531,6 @@ fn new_version(
 /// The changes of one kind.
 fn section(section: &Section, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let title = match section.kind {
-        Kind::Notice => Some(text::notice()),
-        Kind::Data => Some(text::data()),
-        Kind::New => Some(text::new()),
-        Kind::Better => Some(text::better()),
-        Kind::Fixed => Some(text::fixed()),
-        Kind::Other => None,
-    };
-    let (color, changes) = if section.kind.is_warning() {
-        (theme.danger, theme.text)
-    } else {
-        (theme.text_tertiary, theme.text_secondary)
-    };
     let items = section.changes.iter().map(|change| {
         div()
             .flex()
@@ -558,18 +545,18 @@ fn section(section: &Section, cx: &App) -> impl IntoElement + use<> {
     });
     div()
         .mt(px(8.))
-        .children(title.map(|title| {
+        .child(
             div()
                 .text_size(theme.text_small)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(color)
-                .child(title)
-        }))
+                .text_color(theme.text_tertiary)
+                .child(SharedString::from(section.title.clone())),
+        )
         .child(
             div()
                 .pl(px(4.))
                 .line_height(gpui::relative(1.7))
-                .text_color(changes)
+                .text_color(theme.text_secondary)
                 .children(items),
         )
 }

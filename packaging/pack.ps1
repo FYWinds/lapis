@@ -11,11 +11,9 @@ What belongs to the release of a version is in dist\<version> then:
   lapis.json                         the manifest for scoop
   *.nupkg, releases.win.json         what the first two update themselves from
   SHA256SUMS.txt                     of the files above
-  notes.md                           the text of the release
 
 A preview, whose version is like 0.2.0-canary.12, has none for package
-managers. What is new comes from CHANGELOG.md: from the part of the version, or
-for a preview from the one that is not released yet.
+managers. The text of the release is made by notes.ps1.
 
 It takes some minutes: the program is built once more, to be small.
 
@@ -80,25 +78,11 @@ function Find-Version([string] $file, [string] $pattern) {
     $found.Groups[1].Value
 }
 
-# What CHANGELOG.md has for a version.
-function Find-Notes([semver] $version) {
-    $text = [IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md')) -replace "`r"
-    $title = [regex]::Escape($version) + ' - \d{4}-\d\d-\d\d'
-    # To try something out, no version has to be written down.
-    if ($version.PreReleaseLabel -or $Development) { $title = "(?:$title|未发布)" }
-    $found = [regex]::Match($text, "(?ms)^## $title\n(.*?)(?=^## |\z)")
-    if (-not $found.Success) { throw "CHANGELOG.md has no part '## $version - <date>'." }
-    $notes = $found.Groups[1].Value.Trim()
-    if (-not $notes -and -not $version.PreReleaseLabel) { throw "CHANGELOG.md says nothing of $version." }
-    $notes
-}
-
 $inCargo = '(?s)(\[workspace\.package\].*?version = ")([^"]+)'
 $asked = $Version
 $version = [semver](Find-Version 'Cargo.toml' '(?s)\[workspace\.package\].*?version = "([^"]+)"')
 if ($asked) { $version = $asked }
 $isPreview = [bool] $version.PreReleaseLabel
-$notes = Find-Notes $version
 $library = Find-Version 'Cargo.lock' 'name = "velopack"\r?\nversion = "([^"]+)"'
 $tool = Find-Version '.config\dotnet-tools.json' '(?s)"vpk".*?"version": "([^"]+)"'
 if ($library -ne $tool) {
@@ -185,8 +169,6 @@ try {
     $before = Find-Before
     if ($before) { Copy-Item $before.File $work }
     Write-Host "What has changed is counted from: $($before ? $before.Version : 'nothing')"
-    $changes = Join-Path $work 'changes.md'
-    [IO.File]::WriteAllText($changes, "$notes`n")
 
     $arguments = @(
         'vpk', '--skip-updates', 'pack',
@@ -205,7 +187,6 @@ try {
         "--aumid=$(if ($Development) { 'FYWinds.Lapis.Dev' } else { 'FYWinds.Lapis' })",
         '--outputDir', $work
     )
-    if ($notes) { $arguments += '--releaseNotes', $changes }
     Invoke-Tool dotnet @('tool', 'restore')
     Invoke-Tool dotnet $arguments
 
@@ -245,19 +226,6 @@ try {
 
     $sums = Get-ChildItem $place -File | ForEach-Object { "$((Get-FileHash $_).Hash.ToLowerInvariant())  $($_.Name)" }
     [IO.File]::WriteAllText((Join-Path $place 'SHA256SUMS.txt'), ($sums -join "`n") + "`n")
-    # lapis shows what is above the line.
-    $download = @(
-        '---', '',
-        '| 下载 | 说明 |', '|---|---|',
-        "| ``$name-setup.exe`` | 安装版，适合大多数人 |",
-        "| ``$name-portable.zip`` | 便携版，解压即用，数据放在程序旁边 |", '',
-        '其余文件供应用内更新和包管理器使用。校验值见 `SHA256SUMS.txt`，来源可以用 `gh attestation verify <文件> -R FYWinds/lapis` 核对。'
-    )
-    if ($isPreview) {
-        $download += '', '这是 Canary 版本，主分支每次改动后自动发布，可能不稳定。安装后不能退回正式版，只能等下一个正式版。'
-    }
-    $text = (@($notes, '') + $download) -join "`n"
-    [IO.File]::WriteAllText((Join-Path $place 'notes.md'), $text.TrimStart() + "`n")
     Remove-Item $files, $work -Recurse
 } finally {
     foreach ($path in $kept.Keys) { [IO.File]::WriteAllBytes($path, $kept[$path]) }

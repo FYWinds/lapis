@@ -122,12 +122,9 @@ passed.
 
 `packaging/pack.ps1` makes all packages of the version in `Cargo.toml` and puts
 what belongs to its release into `dist/<version>`. It takes PowerShell 7 and a
-.NET SDK, 8 or newer, for `vpk`, which it gets by itself. The part of the version
-in `CHANGELOG.md` is what the release on GitHub says, and what lapis shows about
-the new version.
+.NET SDK, 8 or newer, for `vpk`, which it gets by itself.
 
-With `-Version 0.2.0-canary.12` it makes a preview, whose text is the
-part of `CHANGELOG.md` that is not released yet. Previews are offered to those
+With `-Version 0.2.0-canary.12` it makes a preview. Previews are offered to those
 who have chosen them in the settings. Nobody is taken back to a lower version:
 who no longer wants previews keeps the one there is until the next version.
 
@@ -172,9 +169,18 @@ without that variable.
 ## Changes
 
 Work on a branch and open a pull request: `main` only takes what has passed the
-checks. What a user will notice goes into the first part of `CHANGELOG.md`, in
-Chinese.
+checks. Pull requests are squashed, so the title of one is what the history says.
+It follows [Conventional Commits](https://www.conventionalcommits.org), with a
+`!` when older versions cannot read the data any more: `feat(store)!: …`.
 
-Every commit of `main` is released as a preview, the Canary version. A version is released by a tag such as
-`v0.2.0` on a commit of `main` that has its number in `Cargo.toml` and its part
-with a date in `CHANGELOG.md`. After that the number in `Cargo.toml` goes up.
+The text of a release is made of these titles by
+[git-cliff](https://git-cliff.org), and lapis shows the same text for a new
+version. `cliff.toml` says how it looks. To see it without releasing anything:
+
+```
+packaging/notes.ps1 -Version 0.2.0 -Before 0.1.0     # writes dist/0.2.0/notes.md
+```
+
+Every commit of `main` is released as a preview, the Canary version. A version is
+released by a tag such as `v0.2.0` on a commit of `main` that has its number in
+`Cargo.toml`. After that the number in `Cargo.toml` goes up.

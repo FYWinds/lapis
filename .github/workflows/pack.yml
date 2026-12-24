@@ -24,12 +24,17 @@ jobs:
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # What has changed is told from the history.
+          fetch-depth: 0
       # Before the version is written to Cargo.toml: what is cached goes by it.
       - uses: ./.github/actions/setup
         with:
           cache: dist
       - name: Get the version before
-        run: packaging/fetch-before.ps1 -Version $env:VERSION
+        run: |
+          $before = packaging/fetch-before.ps1 -Version $env:VERSION
+          "BEFORE=$before" >> $env:GITHUB_ENV
       - name: Pack
         run: |
           packaging/pack.ps1 -Version $env:VERSION
@@ -37,5 +42,9 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/${{ inputs.version }}/SHA256SUMS.txt
+      - name: Write what has changed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: packaging/notes.ps1 -Version $env:VERSION -Before $env:BEFORE -Commit $env:GITHUB_SHA
       - name: Release
         run: packaging/publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA

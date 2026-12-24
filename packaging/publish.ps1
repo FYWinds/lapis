@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Releases what pack.ps1 has made of a version on GitHub.
+Releases on GitHub what pack.ps1 and notes.ps1 have made of a version.
 
 .DESCRIPTION
 Nobody sees the release before all of its files are there. After a preview, those
@@ -35,7 +35,7 @@ if ($releases | Where-Object { $_.isDraft -and $_.tagName -eq $tag }) {
     gh release delete $tag --yes
 }
 $kind = @(if ($isPreview) { '--prerelease' })
-gh release create $tag @files --draft @kind --title "$Version" --notes-file "$place/notes.md" --target $Commit
+gh release create $tag @files --draft @kind --title "v$Version" --notes-file "$place/notes.md" --target $Commit
 gh release edit $tag --draft=false
 
 if ($isPreview) {
