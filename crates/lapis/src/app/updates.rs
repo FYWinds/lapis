@@ -24,6 +24,8 @@ pub enum Stage {
     #[default]
     Unasked,
     Asking,
+    /// This build does not check for updates.
+    Off,
     /// There are no releases.
     Nowhere,
     Newest,
@@ -144,7 +146,7 @@ impl Updates {
             Some(cx.background_spawn(answer))
         });
         let Some(answer) = answer else {
-            return self.show(Stage::Nowhere, cx);
+            return self.show(Stage::Off, cx);
         };
         self.show(Stage::Asking, cx);
         self.work = Some(cx.spawn(async move |this, cx| {

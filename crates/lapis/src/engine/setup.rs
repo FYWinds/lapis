@@ -185,6 +185,11 @@ pub(super) fn current() -> Version {
     version.expect("cargo only accepts valid versions")
 }
 
+/// Whether the program was built without a version, which only packaging sets.
+pub fn is_from_source() -> bool {
+    current() == Version::new(0, 0, 0)
+}
+
 fn is_newer(version: &str) -> bool {
     Version::parse(version).is_ok_and(|version| version > current())
 }

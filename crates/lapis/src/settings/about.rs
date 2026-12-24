@@ -24,6 +24,7 @@ use crate::app::outside;
 use crate::app::updates::{Stage, updates};
 use crate::engine::changes::Section;
 use crate::engine::releases::{Package, Release, Trouble};
+use crate::engine::setup::is_from_source;
 use crate::seams;
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
@@ -366,6 +367,12 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
     let end = match stage {
         Stage::Unasked => vec![again(text::check())],
         Stage::Asking => vec![busy(text::checking(), cx).into_any_element()],
+        Stage::Off => {
+            let off = said(text::never_checked().into(), quiet);
+            // The development panel can simulate a check.
+            let check = cfg!(feature = "devtools").then(|| again(text::check()));
+            [off].into_iter().chain(check).collect()
+        }
         Stage::Nowhere => vec![
             said(text::no_releases().into(), quiet),
             again(text::check()),
@@ -449,7 +456,11 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
                                 .text_color(quiet)
                                 .child(format!(
                                     "{}　{}",
-                                    env!("CARGO_PKG_VERSION"),
+                                    if is_from_source() {
+                                        text::from_source()
+                                    } else {
+                                        env!("CARGO_PKG_VERSION")
+                                    },
                                     text::unofficial()
                                 )),
                         ),
