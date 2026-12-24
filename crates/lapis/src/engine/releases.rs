@@ -646,7 +646,7 @@ mod tests {
         assert!(matches!(ask(), Ok(Found::Nothing)), "missing repository");
         server.put(LIST, 200, "[]");
         assert!(matches!(ask(), Ok(Found::Nothing)), "no releases");
-        server.put(LIST, 200, r#"[{"tag_name": "v0.0.1"}]"#);
+        server.put(LIST, 200, r#"[{"tag_name": "v0.0.0"}]"#);
         assert!(matches!(ask(), Ok(Found::Newest)));
 
         let releases = r####"[

@@ -16,6 +16,11 @@ settings-about-newest = { $ago }已检查，当前为最新版本
 settings-about-load = 下载更新
 settings-about-restart = 重启并更新
 
+# For builds that were not packaged, instead of the version number and the update
+# status.
+settings-about-from-source = 开发版本
+settings-about-never-checked = 不检查更新
+
 # Errors. $reason is one of the messages below.
 settings-about-not-checked = { $ago }检查失败，{ $reason }
 settings-about-not-loaded = 下载失败，{ $reason }

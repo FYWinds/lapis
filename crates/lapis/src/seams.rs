@@ -13,7 +13,7 @@ use crate::desktop::discord::Place;
 use crate::engine::{
     Source,
     releases::{Found, Package, Trouble},
-    setup::Home,
+    setup::{Home, is_from_source},
 };
 use crate::pages::HomePast;
 use crate::shell::route::Route;
@@ -104,7 +104,7 @@ pub fn past(_: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
 
 /// The base URL of the GitHub API for update checks. `None` disables them.
 pub fn releases() -> Option<String> {
-    Some("https://api.github.com".into())
+    (!is_from_source()).then(|| "https://api.github.com".into())
 }
 
 /// Whether this copy can update itself.

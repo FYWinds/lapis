@@ -1,15 +1,21 @@
+# Publishes a stable version. Started by hand; the tag is created when the release
+# is published.
 name: release
 
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      increment:
+        description: Which part of the version to increase
+        type: choice
+        options: [patch, minor, major]
+        default: minor
 
 permissions:
   contents: read
 
 concurrency:
   group: release
-  queue: max
 
 jobs:
   decide:
@@ -22,18 +28,20 @@ jobs:
         with:
           fetch-depth: 0
       - id: decide
+        env:
+          INCREMENT: ${{ inputs.increment }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          next=$(sed -n '/^\[workspace\.package\]/,/^$/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          if [ "$version" != "$next" ]; then
-            echo "::error::The tag is $version, but the version in Cargo.toml is $next."
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Only main can be released."
             exit 1
           fi
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::The commit is not on main."
+          if git tag --points-at HEAD | grep -v -e - ; then
+            echo "::error::This commit is already released."
             exit 1
           fi
+          version=$(sh packaging/next-version.sh "$INCREMENT")
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "$version" >> "$GITHUB_STEP_SUMMARY"
 
   check:
     needs: decide

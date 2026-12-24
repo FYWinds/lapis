@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds all packages of the version in Cargo.toml.
+Builds all packages of a version.
 
 .DESCRIPTION
 Writes the release files to dist\<version>:
@@ -25,7 +25,7 @@ stable version on the previous stable version. lapis relies on this, see
 Releases::lead in crates\lapis\src\engine\releases.rs.
 
 .PARAMETER Version
-Overrides the version in Cargo.toml. The file is restored afterwards.
+Written to Cargo.toml during the build. The file is restored afterwards.
 
 .PARAMETER Development
 Packs the development build under a different name, to test updates.
@@ -39,7 +39,7 @@ Output folder. The default is dist.
 #Requires -Version 7
 [CmdletBinding()]
 param(
-    [semver] $Version,
+    [Parameter(Mandatory)] [semver] $Version,
     [switch] $Development,
     [string] $PackId = $(if ($Development) { 'FYWinds.Lapis.Dev' } else { 'FYWinds.Lapis' }),
     [string] $Output
@@ -80,9 +80,6 @@ function Find-Version([string] $file, [string] $pattern) {
 }
 
 $inCargo = '(?s)(\[workspace\.package\].*?version = ")([^"]+)'
-$asked = $Version
-$version = [semver](Find-Version 'Cargo.toml' '(?s)\[workspace\.package\].*?version = "([^"]+)"')
-if ($asked) { $version = $asked }
 $isPreview = [bool] $version.PreReleaseLabel
 $library = Find-Version 'Cargo.lock' 'name = "velopack"\r?\nversion = "([^"]+)"'
 $tool = Find-Version '.config\dotnet-tools.json' '(?s)"vpk".*?"version": "([^"]+)"'
@@ -109,15 +106,13 @@ function Find-Before {
 Push-Location $root
 $kept = @{}
 try {
-    if ($asked) {
-        foreach ($name in 'Cargo.toml', 'Cargo.lock') {
-            $path = Join-Path $root $name
-            $kept[$path] = [IO.File]::ReadAllBytes($path)
-        }
-        $path = Join-Path $root 'Cargo.toml'
-        $text = [regex]::new($inCargo).Replace([IO.File]::ReadAllText($path), "`${1}$version", 1)
-        [IO.File]::WriteAllText($path, $text)
+    foreach ($name in 'Cargo.toml', 'Cargo.lock') {
+        $path = Join-Path $root $name
+        $kept[$path] = [IO.File]::ReadAllBytes($path)
     }
+    $path = Join-Path $root 'Cargo.toml'
+    $text = [regex]::new($inCargo).Replace([IO.File]::ReadAllText($path), "`${1}$version", 1)
+    [IO.File]::WriteAllText($path, $text)
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     if ($Development) {
         Invoke-Tool cargo @('build', '-p', 'lapis', '--features', 'lapis/devtools')
