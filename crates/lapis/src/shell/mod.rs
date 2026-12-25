@@ -10,8 +10,8 @@ pub mod top_bar;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    NavigationDirection, Render, Subscription, Task, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, NavigationDirection, Render, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::TextSelectionLayer;
 use lapis_ui::metrics::TOP_BAR;
@@ -22,7 +22,7 @@ use crate::app::keys::{
     ScaleUp, ToggleQueue,
 };
 use crate::app::scale::{self, Turn};
-use crate::app::{debug_panel, place};
+use crate::app::{debug_panel, memory, place};
 use crate::data::artwork::ArtworkCache;
 use crate::desktop;
 use crate::dialogs;
@@ -41,6 +41,11 @@ static META: ComponentMeta = component_meta!("Shell");
 
 /// How long the window has to be hidden before pictures are freed.
 const REST: Duration = Duration::from_secs(60);
+
+fn fit_pictures(window: &Window, cx: &mut App) {
+    let artwork = services(cx).artwork.clone();
+    artwork.update(cx, |artwork, _| artwork.fit(window));
+}
 
 /// The main window: its parts, the layers above them, and the window-wide keys.
 pub struct Shell {
@@ -67,6 +72,7 @@ impl Shell {
         engine.set_display_scale(window.display_scale_factor());
         scale::follow(window, cx);
         place::begin(window, cx);
+        fit_pictures(window, cx);
         desktop::tell_player(cx);
         let parts = Parts::new(navigator, window, cx);
         // Only one of each exists, so make them available globally.
@@ -87,6 +93,7 @@ impl Shell {
                     scale::follow(window, cx);
                     debug_panel::make_room(window, cx);
                     place::follow(window, cx);
+                    fit_pictures(window, cx);
                     let scale = window.display_scale_factor();
                     services(cx).engine.set_display_scale(scale);
                     desktop::logo::rescaled(scale, cx);
@@ -103,6 +110,7 @@ impl Shell {
                         cx.spawn(async move |_, cx| {
                             cx.background_executor().timer(REST).await;
                             artwork.update(cx, ArtworkCache::rest);
+                            cx.background_spawn(async { memory::give_back() }).await;
                         })
                     };
                 }),

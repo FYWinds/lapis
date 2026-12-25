@@ -50,8 +50,10 @@ const AGAIN: [Duration; 3] = [
 ];
 /// Interval of all later retries, while the picture is shown as missing.
 const LATER: Duration = Duration::from_secs(20);
-/// Memory limit for decoded pictures, in bytes.
-const ROOM: usize = 48 << 20;
+/// Memory limits for decoded pictures, in bytes. The one in use depends on the
+/// size of the main window; see [`ArtworkCache::fit`].
+const LEAST_ROOM: usize = 16 << 20;
+const MOST_ROOM: usize = 48 << 20;
 /// The same while the main window is hidden.
 const HIDDEN_ROOM: usize = 8 << 20;
 /// Side of the scaled-down copy the colors are taken from, in pixels.
@@ -143,6 +145,8 @@ pub struct ArtworkCache {
     /// The time shared by everything drawn since the last `start`.
     frame: Instant,
     bytes: usize,
+    /// Memory limit for them.
+    room: usize,
     /// Counts uses, to find the least recently used picture.
     clock: u64,
     /// Files that are provided up front, by their address.
@@ -306,6 +310,7 @@ impl ArtworkCache {
             will_start: false,
             frame: Instant::now(),
             bytes: 0,
+            room: MOST_ROOM,
             clock: 0,
             given: HashMap::new(),
         }
@@ -711,10 +716,19 @@ impl ArtworkCache {
         AGAIN.get(*times - 1).copied().unwrap_or(LATER)
     }
 
+    /// Sets the memory limit for a main window of this size. The pictures on
+    /// screen cannot have more pixels than the window, and half as much again
+    /// is left for others.
+    pub fn fit(&mut self, window: &Window) {
+        let size = window.viewport_size().scale(window.scale_factor());
+        let shown = (size.width.as_f32() * size.height.as_f32()) as usize * 4;
+        self.room = (shown + shown / 2).clamp(LEAST_ROOM, MOST_ROOM);
+    }
+
     fn make_room(&mut self, cx: &mut Context<Self>) {
-        if self.bytes > ROOM {
+        if self.bytes > self.room {
             // Free several at once, so this does not run for every new picture.
-            self.shrink(ROOM * 3 / 4, cx);
+            self.shrink(self.room * 2 / 3, cx);
         }
     }
 
@@ -903,8 +917,8 @@ mod tests {
             // A picture that is shown stays, even in place of another size.
             assert!(cache.stand_in(&key(0, 0).0, 1_200).is_some());
             hold(&mut cache, number);
-            cache.let_go(ROOM);
-            assert!(cache.bytes <= ROOM);
+            cache.let_go(MOST_ROOM);
+            assert!(cache.bytes <= MOST_ROOM);
         }
         let there = cache.slots.values().filter_map(Slot::art).count();
         assert_eq!(cache.bytes, there * size_of(LARGE));

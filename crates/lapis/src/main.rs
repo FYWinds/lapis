@@ -28,17 +28,20 @@ mod text;
 mod things;
 mod words;
 
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, TitlebarOptions, WindowHandle, WindowOptions};
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{debug_panel, graphics, keys, logs, looks, place, scale, updates};
+use app::{debug_panel, graphics, keys, logs, looks, memory, place, scale, updates};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance, setup};
+
+/// By then everything needed to show the first page has been created.
+const STARTED: Duration = Duration::from_secs(10);
 
 fn main() {
     setup::answer_updater(desktop::forget);
@@ -160,6 +163,11 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
         let window: WindowHandle<Root> = window.await.expect("cannot open the main window");
         cx.spawn(async move |cx| graphics::complain_if_missing(window.into(), cx).await)
             .detach();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(STARTED).await;
+            cx.background_spawn(async { memory::give_back() }).await;
+        })
+        .detach();
         while rings.recv().await.is_ok() {
             // Another instance was started. The window may be hidden.
             cx.update(|cx| desktop::show_main(cx));
