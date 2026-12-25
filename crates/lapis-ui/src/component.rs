@@ -223,6 +223,10 @@ mod enabled {
             None
         }
 
+        fn inspector_kind(&self) -> Option<&'static str> {
+            Some(self.usage.meta.name)
+        }
+
         fn request_layout(
             &mut self,
             _id: Option<&GlobalElementId>,

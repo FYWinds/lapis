@@ -3,12 +3,14 @@ use lapis_ui::{ActiveTheme, IconButton, IconName, Tabs};
 
 use crate::element_page::ElementPage;
 use crate::frames_page::FramesPage;
-use crate::text::{element, frames};
+use crate::text::{element, frames, tree};
+use crate::tree_page::TreePage;
 use crate::{Page, State};
 
 /// The contents of the panel: a tab for each page.
 pub struct Panel {
     element: Entity<ElementPage>,
+    tree: Entity<TreePage>,
     frames: Entity<FramesPage>,
     extension: Option<AnyView>,
 }
@@ -19,6 +21,7 @@ impl Panel {
         let extension = extension.map(|extension| extension.page);
         Self {
             element: cx.new(|cx| ElementPage::new(window, cx)),
+            tree: cx.new(|_| TreePage::default()),
             frames: cx.new(|_| FramesPage::new()),
             extension: extension.map(|page| page(window, cx)),
         }
@@ -26,6 +29,9 @@ impl Panel {
 
     /// Call when a page is shown, or with `None` when the panel is closed.
     pub fn show(&mut self, page: Option<Page>, window: &mut Window, cx: &mut Context<Self>) {
+        window.record_inspector_tree(page == Some(Page::Tree));
+        // The page cannot do this when it disappears under the mouse.
+        window.highlight_in_inspector(None);
         self.frames.update(cx, |frames, cx| {
             frames.watch(page == Some(Page::Frames), window, cx);
         });
@@ -40,11 +46,13 @@ impl Render for Panel {
         } = cx.global();
         let content = match page {
             Page::Element => Some(self.element.clone().into()),
+            Page::Tree => Some(self.tree.clone().into()),
             Page::Frames => Some(self.frames.clone().into()),
             Page::Extension => self.extension.clone(),
         };
         let tabs = [
             Some((Page::Element, element::page().into())),
+            Some((Page::Tree, tree::page().into())),
             Some((Page::Frames, frames::page().into())),
             extension
                 .as_ref()
@@ -83,7 +91,8 @@ impl Render for Panel {
                     .id(("page", *page as usize))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    // The tree scrolls itself, because it only draws the visible rows.
+                    .when(*page != Page::Tree, |content| content.overflow_y_scroll())
                     .p(px(12.))
                     .children(content),
             )
