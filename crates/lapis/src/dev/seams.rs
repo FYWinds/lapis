@@ -8,8 +8,8 @@ use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
 
 pub use lapis_devtools::{
-    added_width, attach_main_window, begin_frame, count_frame, cursor, is_in_background,
-    name_window, overlay, watches_components as draws_all, window_options,
+    attach_main_window, begin_frame, count_frame, cursor, is_in_background, name_window, overlay,
+    watches_components as draws_all, window_options,
 };
 
 use super::{

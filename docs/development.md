@@ -37,6 +37,7 @@ send nothing.
 | `lapis-ui` | Design tokens and components. Behavior comes from `gpui-base`, styling is defined here |
 | `lapis-licenses` | Licenses of all dependencies, collected at build time |
 | `lapis-experiments` | Temporary experiments declared in code; `src/registry.rs` lists all of them |
+| `lapis-inspector` | The debug panel: element inspector and frame timings |
 | `lapis-devtools` | Development tools, linked only with the `devtools` feature |
 | `lapis-fixtures` | A mock music service and a silent audio output for the development build and tests |
 | `lapis-dev-bridge` | Client of the development feedback bridge, see [`dev-bridge.md`](dev-bridge.md) |
@@ -49,12 +50,15 @@ send nothing.
 
 - **Development panel** (`Ctrl+Shift+D`): override experiments, with immediate
   effect in all windows, and toggle debug options.
-- **Pick tool** (`Ctrl+Shift+C`): hover to highlight an element, use the wheel to
-  move between inner and outer elements, click to select. The panel shows the
-  components the element belongs to and where they are defined and used. Comments
-  can be collected and sent to a coding agent that implements
-  [`dev-bridge.md`](dev-bridge.md), together with source locations and a
-  screenshot of the element.
+- **Debug panel** (`Ctrl+Shift+I`), at the right side of the main window:
+  - 检查 shows the selected element: its bounds, where it was created, and the
+    components it belongs to. Its style can be edited while it stays selected. To
+    select an element, hover to highlight it, use the wheel to move between inner
+    and outer elements, and click.
+  - 性能 shows the CPU and GPU time of the latest frames.
+  - 反馈 (`Ctrl+Shift+C`) collects comments about elements and sends them to a
+    coding agent that implements [`dev-bridge.md`](dev-bridge.md), together with
+    source locations and a screenshot of the element.
 - **Component gallery**: a page showing the theme, all components in all states,
   and the motion presets. Light or dark mode and the accent color can be
   switched there.

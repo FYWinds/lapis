@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Empty, Pixels, Task, Window, WindowOptions, px};
+use gpui::{App, Empty, Task, Window, WindowOptions};
 use lapis_experiments::{Experiments, registry};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
@@ -40,11 +40,6 @@ pub fn attach_main_window(_: &mut Window, _: &mut App) {}
 
 pub fn name_window(_: &'static str, _: &Window, _: &mut App) {}
 
-/// How much wider the main window is than the user has made it.
-pub fn added_width(_: &Window, _: &App) -> Pixels {
-    px(0.)
-}
-
 pub fn begin_frame(_: &Window, _: &mut App) {}
 
 pub fn count_frame(_: &Window, _: &mut App) {}
@@ -54,7 +49,7 @@ pub fn overlay(_: &App) -> Option<Empty> {
 }
 
 /// Whether to redraw all views instead of using cached ones.
-pub fn draws_all(_: &App) -> bool {
+pub fn draws_all(_: &Window, _: &App) -> bool {
     false
 }
 

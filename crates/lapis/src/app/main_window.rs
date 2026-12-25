@@ -7,6 +7,7 @@ use gpui::{
 use lapis_model::Error;
 use lapis_ui::{ActiveTheme, Button, IconName, Message, WindowControls, metrics::TOP_BAR};
 
+use crate::app::debug_panel;
 use crate::engine::{Engine, Ground, Source};
 use crate::pages::files::official;
 use crate::shell::{Shell, route::Route};
@@ -69,6 +70,7 @@ impl MainWindow {
                     Ok((engine, notices)) => {
                         services::install(Arc::new(engine), notices, cx);
                         desktop::start(cx);
+                        debug_panel::start(cx);
                         this.returning = cx.observe_window_activation(window, |_, window, cx| {
                             if window.is_window_active() {
                                 crate::app::looks::apply_motion(cx);

@@ -10,8 +10,8 @@ use gpui::{
 };
 use lapis_store::settings::MainWindow;
 
+use super::debug_panel;
 use super::scale::{LEAST, Scale};
-use crate::seams;
 use crate::services::Services;
 use crate::settings;
 
@@ -152,15 +152,11 @@ fn of(window: &Window, cx: &App) -> MainWindow {
         WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
         WindowBounds::Maximized(bounds) => (bounds, true),
     };
-    let added = if maximized {
-        px(0.)
-    } else {
-        seams::added_width(window, cx)
-    };
+    let bounds = debug_panel::without_room(bounds, cx);
     MainWindow {
         x: bounds.origin.x.as_f32(),
         y: bounds.origin.y.as_f32(),
-        width: (bounds.size.width - added).as_f32(),
+        width: bounds.size.width.as_f32(),
         height: bounds.size.height.as_f32(),
         maximized,
         screen: window

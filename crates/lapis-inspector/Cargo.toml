@@ -1,0 +1,23 @@
+[package]
+name = "lapis-inspector"
+description = "The debug panel of the lapis client: element inspector and frame timings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Without the feature, only unoptimized builds include gpui's inspector.
+gpui = { workspace = true, features = ["inspector"] }
+gpui-base.workspace = true
+lapis-text.workspace = true
+lapis-ui.workspace = true
+
+[build-dependencies]
+lapis-text = { workspace = true, features = ["generate"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

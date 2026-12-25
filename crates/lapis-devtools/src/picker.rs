@@ -1,26 +1,27 @@
 //! The pick tool: pick a region of the window, comment on it, and send the
 //! comments to a coding agent.
 //!
-//! Picking uses gpui's inspector, which can select any `div`, `img` or `svg`
-//! and knows where in the source it was created. This module provides the panel
-//! that the inspector shows, adds a picture of the region and the components it
-//! belongs to, and talks to the agent through `lapis-dev-bridge`.
+//! The debug panel selects the element. This module adds a page to it, a picture
+//! of the region and the components it belongs to, and talks to the agent through
+//! `lapis-dev-bridge`.
 
 use std::collections::BTreeMap;
 use std::panic::Location;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DivInspectorState, Empty, Entity, Focusable, Inspector,
-    InspectorElementId, IntoElement, MouseButton, Pixels, Render, SharedString, Subscription,
-    WeakEntity, Window, div, prelude::*, px,
+    App, Bounds, Context, Entity, Focusable, IntoElement, MouseButton, Pixels, Render,
+    SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::input::{InputEvent, TextareaState};
 use gpui_base::{InputBase, Textarea};
 use lapis_dev_bridge::{self as bridge, Deliver, Delivered, Endpoint, Feedback, Item};
-use lapis_ui::{ActiveExperiments, ActiveTheme, Button, ButtonVariant, ComponentFrame};
+use lapis_inspector::{Component, Extension, Selection};
+use lapis_ui::{
+    ActiveExperiments, ActiveTheme, Button, ButtonVariant, ComponentFrame, TaggedComponent,
+};
 
+use crate::DevTools;
 use crate::capture::{self, Region};
-use crate::{DevTools, picker_width};
 
 /// Margin around the picked region in its picture, in logical pixels.
 const PICTURE_MARGIN: f32 = 24.;
@@ -29,51 +30,29 @@ const PICTURE_MARGIN: f32 = 24.;
 const PICTURE_MIN: (f32, f32) = (640., 360.);
 
 pub(crate) fn init(cx: &mut App) {
-    // gpui passes the bounds of the selected element to renderers registered
-    // for its inspector state. This one only stores the bounds.
-    cx.register_inspector_element(|window, cx| {
-        let picker = entity(window, cx);
-        move |id: InspectorElementId, state: &DivInspectorState, _: &mut Window, cx: &mut App| {
-            picker.update(cx, |picker, _| picker.set_bounds(&id, state.bounds));
-            Empty
-        }
-    });
-    cx.set_inspector_renderer(Box::new(render_panel));
-}
-
-fn render_panel(
-    inspector: &mut Inspector,
-    window: &mut Window,
-    cx: &mut Context<Inspector>,
-) -> AnyElement {
-    let picker = entity(window, cx);
-    let handle = cx.entity().downgrade();
-    let picking = inspector.is_picking();
-    let active = inspector.active_element_id().cloned();
-    picker.update(cx, |picker, cx| {
-        picker.sync(handle, picking, active, window, cx)
-    });
-    // Runs the renderer registered in `init`. Its output is not shown.
-    drop(inspector.render_inspector_states(window, cx));
-    picker.into_any_element()
-}
-
-/// The app's only picker, created on first use. It outlives the inspector, so
-/// comments that were not sent yet are kept when the panel is closed.
-fn entity(window: &mut Window, cx: &mut App) -> Entity<Picker> {
-    if let Some(picker) = cx.global::<DevTools>().picker.clone() {
-        return picker;
-    }
-    let picker = cx.new(|cx| Picker::new(window, cx));
-    cx.global_mut::<DevTools>().picker = Some(picker.clone());
-    picker
-}
-
-#[derive(Clone)]
-struct Selection {
-    id: InspectorElementId,
-    /// Available one frame after the element is selected.
-    bounds: Option<Bounds<Pixels>>,
+    let extension = Extension {
+        title: "反馈".into(),
+        page: |window, cx| {
+            let picker = cx.new(|cx| Picker::new(window, cx));
+            cx.global_mut::<DevTools>().picker = Some(picker.clone());
+            picker.into()
+        },
+        on_pick: |window, cx| {
+            if let Some(picker) = cx.global::<DevTools>().picker.clone() {
+                let comment = picker.read(cx).comment.clone();
+                comment.update(cx, |state, cx| state.focus(window, cx));
+            }
+        },
+        components: |selection, window, cx| {
+            let chain = chain(selection, window, cx).into_iter();
+            let components = chain.map(|component| Component {
+                name: component.usage.meta.name.into(),
+                place: source(component.usage.used).into(),
+            });
+            components.collect()
+        },
+    };
+    lapis_inspector::extend(extension, cx);
 }
 
 struct Target {
@@ -111,10 +90,6 @@ impl Status {
 }
 
 pub(crate) struct Picker {
-    inspector: Option<WeakEntity<Inspector>>,
-    /// The inspector follows the mouse, and a click selects an element.
-    picking: bool,
-    selection: Option<Selection>,
     comment: Entity<TextareaState>,
     /// Comments not yet sent.
     items: Vec<Item>,
@@ -146,9 +121,6 @@ impl Picker {
             },
         );
         let mut this = Self {
-            inspector: None,
-            picking: false,
-            selection: None,
             comment,
             items: Vec::new(),
             targets: Vec::new(),
@@ -161,51 +133,9 @@ impl Picker {
         this
     }
 
-    /// Copies the state of the inspector. Called while the panel renders, so it
-    /// must not notify.
-    fn sync(
-        &mut self,
-        inspector: WeakEntity<Inspector>,
-        picking: bool,
-        active: Option<InspectorElementId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.inspector = Some(inspector);
-        if self.selection.as_ref().map(|selection| &selection.id) != active.as_ref() {
-            self.selection = active.map(|id| Selection { id, bounds: None });
-        }
-        if self.picking && !picking {
-            // A click just selected an element, so focus the comment box.
-            let comment = self.comment.clone();
-            window.defer(cx, move |window, cx| {
-                comment.update(cx, |state, cx| state.focus(window, cx))
-            });
-        }
-        self.picking = picking;
-    }
-
-    fn set_bounds(&mut self, id: &InspectorElementId, bounds: Bounds<Pixels>) {
-        if let Some(selection) = &mut self.selection
-            && selection.id == *id
-        {
-            selection.bounds = Some(bounds);
-        }
-    }
-
-    fn pick_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(inspector) = self.inspector.as_ref().and_then(WeakEntity::upgrade) {
-            inspector.update(cx, |inspector, cx| {
-                inspector.start_picking();
-                cx.notify();
-            });
-            window.refresh();
-        }
-    }
-
     fn add_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.comment.read(cx).value().trim().to_owned();
-        let Some(selection) = self.selection.clone() else {
+        let Some(selection) = lapis_inspector::selection(cx) else {
             self.status = Status::error("请先选择一个元素");
             cx.notify();
             return;
@@ -215,7 +145,8 @@ impl Picker {
             cx.notify();
             return;
         }
-        self.items.push(build_item(comment, &selection, window, cx));
+        let item = build_item(comment, selection, window, cx);
+        self.items.push(item);
         self.comment
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.status = Status::ok(format!("已加入，列表中有 {} 条", self.items.len()));
@@ -343,6 +274,15 @@ fn source(location: &Location<'_>) -> String {
     )
 }
 
+/// The components that contain the element, innermost first.
+fn chain<'a>(selection: &Selection, window: &Window, cx: &'a App) -> Vec<&'a TaggedComponent> {
+    let frame = cx.try_global::<ComponentFrame>();
+    let (Some(drawn), Some(frame)) = (&selection.drawn, frame) else {
+        return Vec::new();
+    };
+    frame.chain(window.window_handle().window_id(), drawn.bounds)
+}
+
 /// The components that contain `selection`, innermost first, in the format of
 /// the bridge, and the text of the innermost one.
 fn components(
@@ -350,10 +290,7 @@ fn components(
     window: &Window,
     cx: &App,
 ) -> (Vec<bridge::Component>, Option<String>) {
-    let (Some(bounds), Some(frame)) = (selection.bounds, cx.try_global::<ComponentFrame>()) else {
-        return (Vec::new(), None);
-    };
-    let chain = frame.chain(window.window_handle().window_id(), bounds);
+    let chain = chain(selection, window, cx);
     let text = chain
         .first()
         .and_then(|component| component.usage.text.as_ref())
@@ -385,11 +322,12 @@ fn components(
 fn build_item(comment: String, selection: &Selection, window: &mut Window, cx: &App) -> Item {
     let (components, text) = components(selection, window, cx);
     let id_path = selection.id.path.global_id.to_string();
+    let bounds = selection.drawn.as_ref().map(|drawn| drawn.bounds);
     Item {
         comment,
         components,
-        element: selection.bounds.map(|bounds| bridge::Element {
-            source: source(selection.id.path.source_location),
+        element: bounds.map(|bounds| bridge::Element {
+            source: selection.source(),
             id_path: (!id_path.is_empty()).then_some(id_path),
             bounds: [
                 bounds.origin.x.as_f32(),
@@ -399,7 +337,7 @@ fn build_item(comment: String, selection: &Selection, window: &mut Window, cx: &
             ],
         }),
         text,
-        image: selection.bounds.and_then(|bounds| picture(bounds, window)),
+        image: bounds.and_then(|bounds| picture(bounds, window)),
     }
 }
 
@@ -442,12 +380,8 @@ fn picture(bounds: Bounds<Pixels>, window: &mut Window) -> Option<bridge::Image>
 fn context(window: &Window, cx: &App) -> bridge::Context {
     let dev = cx.global::<DevTools>();
     let viewport = window.viewport_size();
-    // Report the size available to the UI, without the panel of the pick tool.
-    let panel = if dev.picker_open {
-        picker_width(window)
-    } else {
-        px(0.)
-    };
+    // Report the size available to the UI, without the debug panel.
+    let panel = lapis_inspector::width(window);
     bridge::Context {
         app: dev.info.app.clone(),
         source_root: dev.info.source_root.clone(),
@@ -491,7 +425,8 @@ impl Render for Picker {
                 .bg(theme.raised)
         };
 
-        let selection = self.selection.as_ref().map(|selection| {
+        let picking = lapis_inspector::is_picking(cx);
+        let selection = lapis_inspector::selection(cx).map(|selection| {
             let (components, _) = components(selection, window, cx);
             let lines = components
                 .into_iter()
@@ -508,18 +443,17 @@ impl Render for Picker {
                         .child(note(component.used.unwrap_or(component.defined).into()))
                 });
             card()
-                .child(note(if self.picking {
+                .child(note(if picking {
                     "鼠标指向的元素".into()
                 } else {
                     "选中的元素".into()
                 }))
                 .children(lines)
-                .child(note(
-                    format!("元素创建于 {}", source(selection.id.path.source_location)).into(),
-                ))
+                .child(note(format!("元素创建于 {}", selection.source()).into()))
         });
 
-        let editor = (!self.picking && self.selection.is_some()).then(|| {
+        let has_picked = !picking && selection.is_some();
+        let editor = has_picked.then(|| {
             let comment = self.comment.clone();
             let focused = self.comment.read(cx).focus_handle(cx).is_focused(window);
             let (accent, border) = (theme.accent, theme.border);
@@ -556,9 +490,10 @@ impl Render for Picker {
                                     cx.listener(|this, _, window, cx| this.add_item(window, cx)),
                                 ),
                         )
-                        .child(Button::new("pick-again", "重新选取").on_click(
-                            cx.listener(|this, _, window, cx| this.pick_again(window, cx)),
-                        )),
+                        .child(
+                            Button::new("pick-again", "重新选取")
+                                .on_click(|_, window, cx| lapis_inspector::pick(true, window, cx)),
+                        ),
                 )
         });
 
@@ -670,32 +605,21 @@ impl Render for Picker {
         });
 
         div()
-            .id("picker")
-            .size_full()
-            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_3()
-            .p_3()
-            .bg(theme.sidebar)
-            .border_l_1()
-            .border_color(theme.border)
-            .text_color(theme.text)
-            .text_size(px(13.))
-            .font(theme.font())
-            .child(
-                div().flex().items_center().justify_between().child("选取反馈").child(
-                    Button::new("close-picker", "关闭").variant(ButtonVariant::Ghost).on_click(|_, _, cx| crate::toggle_picker(cx)),
-                ),
-            )
-            .when(self.picking, |panel| {
-                panel.child(note("移动鼠标高亮元素，滚动滚轮切换内外层元素，点击选中。选中元素之前无法操作这个面板，按 Ctrl+Shift+C 退出。".into()))
+            .when(picking, |panel| {
+                panel.child(note(
+                    "移动鼠标高亮元素，滚动滚轮切换内外层元素，点击选中。按 Ctrl+Shift+C 退出。"
+                        .into(),
+                ))
             })
             .children(selection)
             .children(editor)
-            .when(!self.picking && self.selection.is_none(), |panel| {
+            .when(!picking && !has_picked, |panel| {
                 panel.child(
-                    Button::new("pick", "开始选取").on_click(cx.listener(|this, _, window, cx| this.pick_again(window, cx))),
+                    Button::new("pick", "开始选取")
+                        .on_click(|_, window, cx| lapis_inspector::pick(true, window, cx)),
                 )
             })
             .children(pending)

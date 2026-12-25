@@ -142,8 +142,9 @@ impl Parts {
                 self.arrived = None;
             }
         }
-        let shown = |view: AnyView, opacity: f32, below: f32, cx: &App| {
-            let page = if seams::draws_all(cx) || !still {
+        let draws_all = seams::draws_all(window, cx) || !still;
+        let shown = |view: AnyView, opacity: f32, below: f32| {
+            let page = if draws_all {
                 view.into_any_element()
             } else {
                 view.cached(StyleRefinement::default().size_full())
@@ -161,7 +162,7 @@ impl Parts {
         if let Some((before, since)) = &self.leaving {
             let gone = motion::since(*since, PAGE_OUT, Easing::EaseIn, window, cx);
             if gone < 1. {
-                return shown(before.clone(), 1. - gone, 0., cx);
+                return shown(before.clone(), 1. - gone, 0.);
             }
             self.leaving = None;
         }
@@ -169,7 +170,7 @@ impl Parts {
         let entered = motion::since(arrived, PAGE_IN, motion::EMPHASIZED_OUT, window, cx);
         // Slides in by a few pixels, from above when going back.
         let away = if backwards { -6. } else { 10. } * (1. - entered);
-        shown(view, entered, away, cx)
+        shown(view, entered, away)
     }
 
     /// The side panel with its open and close animation. Also updates the space
@@ -234,7 +235,7 @@ impl Parts {
                     .top(gap)
                     .bottom(px(BAR_ROOM) + gap)
                     .w(px(SIDEBAR))
-                    .child(kept(self.sidebar.clone(), cx)),
+                    .child(kept(self.sidebar.clone(), window, cx)),
             )
             .child(
                 part(4)
@@ -243,7 +244,7 @@ impl Parts {
                     .right(gap)
                     .bottom(gap)
                     .h(px(PLAYER_BAR))
-                    .child(kept(self.now_bar.clone(), cx)),
+                    .child(kept(self.now_bar.clone(), window, cx)),
             );
         if covered <= 0. {
             return behind.into_any_element();
@@ -280,8 +281,8 @@ pub fn window_controls() -> Div {
 
 /// Caches a view until it is notified. The devtools that inspect components need
 /// every view drawn in every frame.
-fn kept<V: Render>(view: Entity<V>, cx: &App) -> AnyElement {
-    if seams::draws_all(cx) {
+fn kept<V: Render>(view: Entity<V>, window: &Window, cx: &App) -> AnyElement {
+    if seams::draws_all(window, cx) {
         view.into_any_element()
     } else {
         view.cached(StyleRefinement::default().size_full())

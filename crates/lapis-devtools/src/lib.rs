@@ -3,8 +3,9 @@
 //!
 //! - Experiment overrides and debug switches, in a separate window
 //!   (`Ctrl+Shift+D`).
-//! - The pick tool (`Ctrl+Shift+C`): pick a region of the main window, write a
-//!   comment, and send both to a coding agent through `lapis-dev-bridge`.
+//! - A page of the debug panel (`Ctrl+Shift+C`): pick an element of the main
+//!   window, write a comment, and send both to a coding agent through
+//!   `lapis-dev-bridge`.
 //! - The page and the window frame are saved between runs, so that a restart
 //!   after a rebuild returns to the same place.
 
@@ -22,9 +23,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, BorderStyle, Entity, Global, IntoElement, KeyBinding, Pixels,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, outline,
-    prelude::*, px, rems, size,
+    AnyWindowHandle, App, BorderStyle, Entity, Global, IntoElement, KeyBinding, TitlebarOptions,
+    Window, WindowBounds, WindowOptions, actions, canvas, div, outline, prelude::*, px, size,
 };
 use gpui_base::Root;
 use lapis_experiments::{Experiments, registry};
@@ -119,8 +119,6 @@ pub(crate) struct DevTools {
     /// Windows other than the main one that scripts can control, by name.
     windows: Vec<(&'static str, AnyWindowHandle)>,
     pub(crate) picker: Option<Entity<picker::Picker>>,
-    /// Whether the main window shows the side panel of the pick tool.
-    pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
     /// Number of times each window was drawn.
@@ -178,7 +176,6 @@ pub fn init(cx: &mut App, info: AppInfo) {
         panel_window: None,
         windows: Vec::new(),
         picker: None,
-        picker_open: false,
         choices: Vec::new(),
         frames: frame_log::FrameLog::default(),
         drawn: HashMap::new(),
@@ -192,7 +189,6 @@ pub fn init(cx: &mut App, info: AppInfo) {
     ]);
     cx.on_action(|_: &TogglePicker, cx| toggle_picker(cx));
     cx.on_action(|_: &ToggleDevPanel, cx| toggle_panel(cx));
-    picker::init(cx);
 }
 
 fn load_experiments(path: &std::path::Path) -> Experiments {
@@ -274,9 +270,10 @@ pub fn set_route(cx: &mut App, route: &str) {
     dev.save_state();
 }
 
-/// Call while building the main window.
+/// Call while building the main window, after `lapis_inspector::init`.
 pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     cx.global_mut::<DevTools>().main_window = Some(window.window_handle());
+    picker::init(cx);
     remote::listen(window.window_handle(), cx);
 }
 
@@ -286,16 +283,6 @@ pub fn name_window(name: &'static str, window: &Window, cx: &mut App) {
     let windows = &mut cx.global_mut::<DevTools>().windows;
     windows.retain(|(own, _)| *own != name);
     windows.push((name, window.window_handle()));
-}
-
-/// The width of the main window that the panel of the pick tool occupies, in
-/// logical pixels at the scale of the system. The window was widened by this
-/// amount, unless it is maximized.
-pub fn added_width(window: &Window, cx: &App) -> Pixels {
-    if !cx.global::<DevTools>().picker_open {
-        return px(0.);
-    }
-    picker_width(window) * (window.scale_factor() / window.display_scale_factor())
 }
 
 /// Whether windows must stay in the background, because a tool inspects them
@@ -330,9 +317,9 @@ pub fn window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
 
 /// Whether a tool needs the components of the whole window. Views that are not
 /// redrawn do not report the components inside them.
-pub fn watches_components(cx: &App) -> bool {
-    let dev = cx.global::<DevTools>();
-    dev.picker_open || dev.state.flag(FLAG_COMPONENT_OUTLINES)
+pub fn watches_components(window: &Window, cx: &App) -> bool {
+    let has_outlines = cx.global::<DevTools>().state.flag(FLAG_COMPONENT_OUTLINES);
+    has_outlines || lapis_inspector::shows_components(window, cx)
 }
 
 /// Call at the start of `render` in the root view of a window.
@@ -385,14 +372,14 @@ pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
 
 /// The buttons of the development tools for the app's sidebar. `low` is for
 /// windows with little height, where the buttons are a row of icons.
-pub fn sidebar_controls(low: bool, cx: &App) -> impl IntoElement + use<> {
+pub fn sidebar_controls(low: bool, window: &Window, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
         .when(!low, |controls| controls.flex_col())
         .children(
             [
                 NavItem::new("dev-pick", IconName::MousePointerClick, "选取反馈")
-                    .selected(cx.global::<DevTools>().picker_open)
+                    .selected(lapis_inspector::shows_extension(window, cx))
                     .on_click(|_, _, cx| toggle_picker(cx)),
                 NavItem::new("dev-panel", IconName::Flask, "开发面板")
                     .on_click(|_, _, cx| toggle_panel(cx)),
@@ -405,36 +392,9 @@ pub fn sidebar_controls(low: bool, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
-/// The width that gpui reserves for its inspector panel on the right side of
-/// the window.
-pub(crate) fn picker_width(window: &Window) -> Pixels {
-    rems(30.).to_pixels(window.rem_size())
-}
-
-/// Opens or closes the pick tool in the main window.
+/// Opens the debug panel to pick an element for feedback, or closes it.
 pub(crate) fn toggle_picker(cx: &mut App) {
-    let Some(main_window) = cx.global::<DevTools>().main_window else {
-        return;
-    };
-    cx.defer(move |cx| {
-        let _ = main_window.update(cx, |_, window, cx| {
-            let opening = !cx.global::<DevTools>().picker_open;
-            window.toggle_inspector(cx);
-            cx.global_mut::<DevTools>().picker_open = opening;
-            // The panel reduces the width of the content. Widen the window by
-            // the same amount, so that the inspected UI keeps its layout.
-            if !window.is_maximized() {
-                let mut viewport = window.viewport_size();
-                let panel = picker_width(window);
-                viewport.width = if opening {
-                    viewport.width + panel
-                } else {
-                    (viewport.width - panel).max(px(480.))
-                };
-                window.resize(viewport);
-            }
-        });
-    });
+    lapis_inspector::toggle_extension(cx);
 }
 
 /// Opens or closes the development panel window.
