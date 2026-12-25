@@ -29,4 +29,6 @@ $notes = "$place/notes.md"
 $passed = @(if (-not $Version.PreReleaseLabel) { '--ignore-tags', 'canary' })
 # git-cliff passes it to the GitHub API, which needs a commit hash.
 $Commit = git rev-parse "$Commit^{commit}"
+# Read by cliff.toml.
+$env:NOTES_BEFORE = "v$Before"
 npx --yes git-cliff@2.14.2 @passed --tag "v$Version" --output $notes "v$Before..$Commit"
