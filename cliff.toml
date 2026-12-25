@@ -44,9 +44,11 @@ body = """
   - @{{ it.username }} 的第一个贡献{% if it.pr_number %}：[#{{ it.pr_number }}]({{ self::url() }}/pull/{{ it.pr_number }}){% endif %}
 {% endfor %}
 {%- endif %}
-{%- if previous.version %}
-**完整对比**：[{{ previous.version }}...{{ version }}]({{ self::url() }}/compare/{{ previous.commit_id }}...{{ commit_id }})
-{% endif -%}
+{#- `previous` is empty if `--ignore-tags` matches a tag of the same commit, so
+    notes.ps1 passes the previous version. -#}
+{%- set before = get_env(name="NOTES_BEFORE") %}
+**完整对比**：[{{ before }}...{{ version }}]({{ self::url() }}/compare/{{ before }}...{{ commit_id }})
+
 """
 trim = true
 
