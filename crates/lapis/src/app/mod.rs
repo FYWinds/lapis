@@ -7,6 +7,7 @@ pub mod keys;
 pub mod logs;
 pub mod looks;
 pub mod main_window;
+pub mod memory;
 pub mod network;
 pub mod outside;
 pub mod place;

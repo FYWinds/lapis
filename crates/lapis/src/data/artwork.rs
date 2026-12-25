@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use async_lock::Semaphore;
 use bytes::Bytes;
 use gpui::{App, AppContext as _, Context, EntityId, Pixels, RenderImage, Task, Window};
-use image::{ImageReader, imageops::FilterType};
+use image::{DynamicImage, ImageReader, RgbaImage, imageops::FilterType};
 use lapis_model::{AlbumRef, Answer, Artwork, Error, ErrorKind, FileId};
 use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 
@@ -34,7 +34,10 @@ const READ_AT_ONCE: usize = 32;
 /// is shown of them.
 const LARGE: u64 = 1600 * 1600;
 /// Limits how many of those are decoded at the same time.
-static LARGE_AT_ONCE: Semaphore = Semaphore::new(3);
+static LARGE_AT_ONCE: Semaphore = Semaphore::new(2);
+/// Limits how many pictures are decoded at the same time. A page can request
+/// dozens at once, and each needs many times the memory of the result.
+static DECODING: Semaphore = Semaphore::new(6);
 /// A view that has been redrawn for this long without drawing a picture no
 /// longer shows it.
 const GONE: Duration = Duration::from_millis(400);
@@ -47,8 +50,12 @@ const AGAIN: [Duration; 3] = [
 ];
 /// Interval of all later retries, while the picture is shown as missing.
 const LATER: Duration = Duration::from_secs(20);
-/// Memory limit for decoded pictures, in bytes.
-const ROOM: usize = 96 << 20;
+/// Memory limits for decoded pictures, in bytes. The one in use depends on the
+/// size of the main window; see [`ArtworkCache::fit`].
+const LEAST_ROOM: usize = 16 << 20;
+const MOST_ROOM: usize = 48 << 20;
+/// The same while the main window is hidden.
+const HIDDEN_ROOM: usize = 8 << 20;
 /// Side of the scaled-down copy the colors are taken from, in pixels.
 const SAMPLE: u32 = 48;
 
@@ -138,6 +145,8 @@ pub struct ArtworkCache {
     /// The time shared by everything drawn since the last `start`.
     frame: Instant,
     bytes: usize,
+    /// Memory limit for them.
+    room: usize,
     /// Counts uses, to find the least recently used picture.
     clock: u64,
     /// Files that are provided up front, by their address.
@@ -159,23 +168,37 @@ struct Decoded {
 async fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
     let reader = ImageReader::new(Cursor::new(file));
     let (width, height) = reader.with_guessed_format().ok()?.into_dimensions().ok()?;
-    let _turn = if u64::from(width) * u64::from(height) > LARGE {
+    let _large = if u64::from(width) * u64::from(height) > LARGE {
         Some(LARGE_AT_ONCE.acquire().await)
     } else {
         None
     };
-    let picture = image::load_from_memory(file).ok()?.into_rgba8();
-    // Pictures that are not square are cropped to the middle.
-    let side = picture.width().min(picture.height());
-    let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
-    let middle = image::imageops::crop_imm(&picture, x, y, side, side);
-    let sample = image::imageops::thumbnail(&*middle, SAMPLE, SAMPLE);
+    let _turn = DECODING.acquire().await;
+    let picture = middle(
+        &image::load_from_memory(file).ok()?,
+        pixels.saturating_mul(2),
+    );
+    let sample = image::imageops::thumbnail(&picture, SAMPLE, SAMPLE);
     let palette = Palette::from_bgra(&bgra(sample));
-    let exact = image::imageops::resize(&*middle, pixels, pixels, FilterType::CatmullRom);
+    let exact = image::imageops::resize(&picture, pixels, pixels, FilterType::CatmullRom);
     Some(Decoded {
         picture: finished(exact)?,
         palette,
     })
+}
+
+/// The square in the middle of a picture, scaled down to at most `most` pixels.
+/// Averaging needs little memory. The smooth filter used after it needs 16 bytes
+/// for each pixel it reads, and gives the same result from twice the final size.
+fn middle(picture: &DynamicImage, most: u32) -> RgbaImage {
+    let side = picture.width().min(picture.height());
+    let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
+    let middle = image::imageops::crop_imm(picture, x, y, side, side);
+    if side > most {
+        image::imageops::thumbnail(&*middle, most, most)
+    } else {
+        middle.to_image()
+    }
 }
 
 async fn decoded(file: &[u8], pixels: u32) -> Result<Decoded, Error> {
@@ -287,6 +310,7 @@ impl ArtworkCache {
             will_start: false,
             frame: Instant::now(),
             bytes: 0,
+            room: MOST_ROOM,
             clock: 0,
             given: HashMap::new(),
         }
@@ -692,19 +716,37 @@ impl ArtworkCache {
         AGAIN.get(*times - 1).copied().unwrap_or(LATER)
     }
 
+    /// Sets the memory limit for a main window of this size. The pictures on
+    /// screen cannot have more pixels than the window, and half as much again
+    /// is left for others.
+    pub fn fit(&mut self, window: &Window) {
+        let size = window.viewport_size().scale(window.scale_factor());
+        let shown = (size.width.as_f32() * size.height.as_f32()) as usize * 4;
+        self.room = (shown + shown / 2).clamp(LEAST_ROOM, MOST_ROOM);
+    }
+
     fn make_room(&mut self, cx: &mut Context<Self>) {
-        for picture in self.let_go() {
+        if self.bytes > self.room {
+            // Free several at once, so this does not run for every new picture.
+            self.shrink(self.room * 2 / 3, cx);
+        }
+    }
+
+    /// Call this once the main window has been hidden for a while. The pictures
+    /// are read from disk again when it is shown.
+    pub fn rest(&mut self, cx: &mut Context<Self>) {
+        self.shrink(HIDDEN_ROOM, cx);
+    }
+
+    fn shrink(&mut self, room: usize, cx: &mut Context<Self>) {
+        for picture in self.let_go(room) {
             cx.drop_image(picture, None);
         }
     }
 
-    /// Removes and returns the least recently used pictures if there are too
-    /// many.
-    fn let_go(&mut self) -> Vec<Arc<RenderImage>> {
+    /// Removes and returns the least recently used pictures that do not fit.
+    fn let_go(&mut self, room: usize) -> Vec<Arc<RenderImage>> {
         let mut gone = Vec::new();
-        if self.bytes <= ROOM {
-            return gone;
-        }
         let mut used: Vec<(u64, Key)> = self
             .slots
             .iter()
@@ -715,8 +757,7 @@ impl ArtworkCache {
             .collect();
         used.sort_unstable_by_key(|(used, _)| *used);
         for (_, key) in used {
-            // Free several at once, so this does not run for every new picture.
-            if self.bytes <= ROOM * 3 / 4 {
+            if self.bytes <= room {
                 break;
             }
             self.bytes -= size_of(key.1);
@@ -876,8 +917,8 @@ mod tests {
             // A picture that is shown stays, even in place of another size.
             assert!(cache.stand_in(&key(0, 0).0, 1_200).is_some());
             hold(&mut cache, number);
-            cache.let_go();
-            assert!(cache.bytes <= ROOM);
+            cache.let_go(MOST_ROOM);
+            assert!(cache.bytes <= MOST_ROOM);
         }
         let there = cache.slots.values().filter_map(Slot::art).count();
         assert_eq!(cache.bytes, there * size_of(LARGE));
