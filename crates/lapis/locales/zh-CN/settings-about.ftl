@@ -68,6 +68,10 @@ settings-about-logs = 日志文件
     .open = 打开文件夹
     .words = 反馈 问题 bug
 
+settings-about-developer = 开发者模式
+    .hint = 按 Ctrl+Shift+I 打开调试面板，查看界面元素和绘制耗时
+    .words = 调试 性能 帧率 检查 inspector debug
+
 # The list of third-party projects, and what is used from each of them.
 settings-about-find-project = 搜索项目
 settings-about-library = 程序库

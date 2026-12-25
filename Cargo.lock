@@ -3368,6 +3368,7 @@ dependencies = [
  "image",
  "jiff",
  "lapis-api",
+ "lapis-device",
  "lapis-devtools",
  "lapis-disk",
  "lapis-experiments",

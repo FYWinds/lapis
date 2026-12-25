@@ -585,6 +585,8 @@ group! {
         check_updates: bool = true;
         /// The release channel for updates. See [`System::channel`].
         update_channel: Option<UpdateChannel> = None;
+        /// Makes the debug panel available.
+        developer_mode: bool = false;
     }
 }
 

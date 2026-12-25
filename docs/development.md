@@ -50,7 +50,9 @@ send nothing.
 
 - **Development panel** (`Ctrl+Shift+D`): override experiments, with immediate
   effect in all windows, and toggle debug options.
-- **Debug panel** (`Ctrl+Shift+I`), at the right side of the main window:
+- **Debug panel** (`Ctrl+Shift+I`), at the right side of the main window. Release
+  builds include it without 反馈 and the component list. To use it there, turn on
+  开发者模式 under 关于 in the settings.
   - 检查 shows the selected element: its bounds, where it was created, and the
     components it belongs to. Its style can be edited while it stays selected. To
     select an element, hover to highlight it, use the wheel to move between inner
