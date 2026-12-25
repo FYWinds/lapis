@@ -6,13 +6,13 @@ use gpui::{
     Window, div, px,
 };
 use lapis_model::{Account, Membership, UserRef};
+use lapis_store::settings::Theme;
 use lapis_ui::metrics::CAPSULE;
 use lapis_ui::{
-    ActiveTheme, AppearanceMode, Avatar, Badge, BadgeTone, CoverArt, DropdownMenu, GlassButton,
-    IconName, Menu, MenuItem,
+    ActiveTheme, Avatar, Badge, BadgeTone, CoverArt, DropdownMenu, GlassButton, IconName, Menu,
+    MenuItem,
 };
 
-use crate::app::looks;
 use crate::data::artwork;
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
@@ -158,18 +158,18 @@ impl Render for AccountCapsule {
 
 /// Each click switches to the next mode, and the menu stays open.
 fn appearance_item(cx: &App) -> MenuItem {
-    let (icon, name, next) = match cx.theme().mode {
-        AppearanceMode::System => (
-            IconName::Monitor,
-            common::follow_system(),
-            AppearanceMode::Light,
-        ),
-        AppearanceMode::Light => (IconName::Sun, common::light(), AppearanceMode::Dark),
-        AppearanceMode::Dark => (IconName::Moon, common::dark(), AppearanceMode::System),
+    // The menu is rebuilt right after a click, before the new colors are applied,
+    // so this must not read the mode from the colors in use.
+    let (icon, name, next) = match services(cx).settings.read(cx).appearance.theme {
+        Theme::System => (IconName::Monitor, common::follow_system(), Theme::Light),
+        Theme::Light => (IconName::Sun, common::light(), Theme::Dark),
+        Theme::Dark => (IconName::Moon, common::dark(), Theme::System),
     };
     MenuItem::new(text::appearance())
         .icon(icon)
         .hint(name)
         .stays()
-        .on_select(move |_, cx| looks::set_mode(next, cx))
+        .on_select(move |_, cx| {
+            settings::change(cx, |settings| settings.appearance.theme = next);
+        })
 }
