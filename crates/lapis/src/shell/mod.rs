@@ -7,9 +7,11 @@ pub mod side_panel;
 pub mod sidebar;
 pub mod top_bar;
 
+use std::time::Duration;
+
 use gpui::{
     Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    NavigationDirection, Render, Subscription, Window, div, prelude::*, px,
+    NavigationDirection, Render, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::TextSelectionLayer;
 use lapis_ui::metrics::TOP_BAR;
@@ -21,6 +23,7 @@ use crate::app::keys::{
 };
 use crate::app::scale::{self, Turn};
 use crate::app::{debug_panel, place};
+use crate::data::artwork::ArtworkCache;
 use crate::desktop;
 use crate::dialogs;
 use crate::login::LoginLayer;
@@ -36,6 +39,9 @@ use crate::shell::route::Route;
 
 static META: ComponentMeta = component_meta!("Shell");
 
+/// How long the window has to be hidden before pictures are freed.
+const REST: Duration = Duration::from_secs(60);
+
 /// The main window: its parts, the layers above them, and the window-wide keys.
 pub struct Shell {
     parts: Parts,
@@ -44,7 +50,9 @@ pub struct Shell {
     settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
     onboarding: Entity<Onboarding>,
-    _watching: [Subscription; 5],
+    /// Frees memory once the window has been hidden for a while.
+    resting: Task<()>,
+    _watching: [Subscription; 6],
 }
 
 impl Shell {
@@ -87,6 +95,17 @@ impl Shell {
                     scale::follow(window, cx);
                     place::follow(window, cx);
                 }),
+                cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                    this.resting = if visibility.is_visible() {
+                        Task::ready(())
+                    } else {
+                        let artwork = services(cx).artwork.clone();
+                        cx.spawn(async move |_, cx| {
+                            cx.background_executor().timer(REST).await;
+                            artwork.update(cx, ArtworkCache::rest);
+                        })
+                    };
+                }),
                 cx.observe_in(&settings, window, |_, _, window, cx| {
                     scale::follow(window, cx);
                 }),
@@ -96,6 +115,7 @@ impl Shell {
             login: cx.new(LoginLayer::new),
             onboarding: cx.new(|cx| Onboarding::new(window, cx)),
             focus,
+            resting: Task::ready(()),
         }
     }
 
