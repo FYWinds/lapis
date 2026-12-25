@@ -114,13 +114,3 @@ pub fn logo(cx: &App) -> LogoPaint {
     };
     looks.logo()
 }
-
-/// Saves the light or dark mode in the settings.
-pub fn set_mode(mode: AppearanceMode, cx: &mut App) {
-    let theme = match mode {
-        AppearanceMode::System => Theme::System,
-        AppearanceMode::Dark => Theme::Dark,
-        AppearanceMode::Light => Theme::Light,
-    };
-    settings::change(cx, |settings| settings.appearance.theme = theme);
-}
