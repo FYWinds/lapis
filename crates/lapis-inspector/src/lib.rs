@@ -1,6 +1,6 @@
 //! The debug panel at the right side of the main window. It shows the element
-//! under the mouse with its place in the source code, lets its style be edited
-//! while the program runs, and shows how long frames take.
+//! under the mouse with its place in the source code, all elements as a tree,
+//! and how long frames take. Styles can be edited while the program runs.
 //!
 //! It is the panel of gpui's inspector, which picks and highlights elements.
 //! Development builds add a page of their own with [`extend`].
@@ -11,6 +11,7 @@ mod panel;
 mod selection;
 mod style;
 mod text;
+mod tree_page;
 
 use gpui::{
     AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, Empty, Entity, Global,
@@ -25,6 +26,7 @@ use panel::Panel;
 enum Page {
     #[default]
     Element,
+    Tree,
     Frames,
     /// The page of the [`Extension`].
     Extension,
@@ -266,7 +268,7 @@ fn render(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gpui::{Render, Styled as _, TestAppContext, WindowHandle, div};
+    use gpui::{ParentElement as _, Render, Styled as _, TestAppContext, WindowHandle, div};
 
     use super::*;
 
@@ -274,7 +276,7 @@ pub(crate) mod tests {
 
     impl Render for Content {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size(px(10.))
+            div().size(px(10.)).child(div().child(div()))
         }
     }
 

@@ -57,6 +57,8 @@ send nothing.
     components it belongs to. Its style can be edited while it stays selected. To
     select an element, hover to highlight it, use the wheel to move between inner
     and outer elements, and click.
+  - 元素树 shows all elements of the window. Hover to highlight an element, click
+    to select it.
   - 性能 shows the CPU and GPU time of the latest frames.
   - 反馈 (`Ctrl+Shift+C`) collects comments about elements and sends them to a
     coding agent that implements [`dev-bridge.md`](dev-bridge.md), together with
