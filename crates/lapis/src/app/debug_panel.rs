@@ -1,6 +1,12 @@
-//! The debug panel of the main window. Only development builds enable it.
+//! The debug panel of the main window. It is available in developer mode, and
+//! always in development builds.
 
-use gpui::{App, Bounds, Global, Pixels, Window, point, px, size};
+use std::sync::Arc;
+
+use gpui::{App, Bounds, Entity, Global, Pixels, Window, point, px, size};
+use lapis_store::Settings;
+
+use crate::services::services;
 
 /// How the main window was changed to make room for the panel, in system pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,12 +61,38 @@ impl Global for Made {}
 /// Call once, while building the main window.
 pub fn attach(window: &Window, cx: &mut App) {
     cx.set_global(Made(None));
-    lapis_inspector::init(make_room, window, cx);
+    lapis_inspector::init(make_room, environment, window, cx);
 }
 
-/// Makes the panel available. Call once the services exist.
+/// Makes the panel available according to the settings. Call once the services
+/// exist.
 pub fn start(cx: &mut App) {
-    lapis_inspector::set_enabled(cfg!(feature = "devtools"), cx);
+    let settings = services(cx).settings.clone();
+    follow(settings.clone(), cx);
+    cx.observe(&settings, follow).detach();
+}
+
+fn follow(settings: Entity<Arc<Settings>>, cx: &mut App) {
+    let is_enabled = cfg!(feature = "devtools") || settings.read(cx).system.developer_mode;
+    lapis_inspector::set_enabled(is_enabled, cx);
+}
+
+/// The program and the system, for bug reports. Contains nothing about the user.
+fn environment(window: &Window) -> String {
+    let gpu = window.gpu_specs().map_or_else(
+        || "none".to_owned(),
+        |gpu| format!("{} {}", gpu.device_name, gpu.driver_info),
+    );
+    let size = window.viewport_size();
+    let scale = window.display_scale_factor();
+    format!(
+        "lapis {}\n{}\nGPU: {gpu}\nWindow: {} x {}, scale {scale} x {}",
+        env!("CARGO_PKG_VERSION"),
+        lapis_device::os_version(),
+        size.width.as_f32(),
+        size.height.as_f32(),
+        window.scale_factor() / scale,
+    )
 }
 
 /// Widens the window while the panel is open, so that the interface keeps its

@@ -4,8 +4,9 @@ use gpui::{
     App, Bounds, Context, FrameStats, Hsla, IntoElement, Pixels, Render, Task, Window, canvas, div,
     fill, point, prelude::*, px, relative, size,
 };
-use lapis_ui::{ActiveTheme, Toggle};
+use lapis_ui::{ActiveTheme, Button, IconName, Toggle, clipboard};
 
+use crate::State;
 use crate::text::frames as text;
 
 /// How often the page is updated.
@@ -26,6 +27,8 @@ pub struct FramesPage {
 /// A duration measured in every frame.
 struct Measure {
     name: fn() -> &'static str,
+    /// The name in reports.
+    id: &'static str,
     /// `None` if the frame has no such value.
     of: fn(&FrameStats) -> Option<Duration>,
 }
@@ -33,14 +36,17 @@ struct Measure {
 static MEASURES: [Measure; 3] = [
     Measure {
         name: text::build,
+        id: "build",
         of: |frame| frame.build,
     },
     Measure {
         name: text::submit,
+        id: "submit",
         of: |frame| Some(frame.submit),
     },
     Measure {
         name: text::gpu,
+        id: "gpu",
         of: |frame| frame.gpu,
     },
 ];
@@ -81,6 +87,19 @@ impl FramesPage {
         } else {
             Task::ready(())
         };
+    }
+
+    /// The environment and the contents of the table, for bug reports.
+    fn report(window: &Window, cx: &App) -> String {
+        let environment = (cx.global::<State>().environment)(window);
+        let frames: Vec<_> = window.frame_stats().collect();
+        let count = format!("{} frames: latest, average, lowest, highest", frames.len());
+        let measures = MEASURES.iter().filter_map(|measure| {
+            let values = measure.summary(&frames)?;
+            Some(format!("{}: {}", measure.id, values.join(", ")))
+        });
+        let lines = [environment, count].into_iter().chain(measures);
+        lines.collect::<Vec<_>>().join("\n")
     }
 }
 
@@ -133,6 +152,16 @@ impl Render for FramesPage {
                     .child(every),
             )
             .child(div().text_color(theme.text_tertiary).child(text::note()))
+            .child(
+                div().flex().child(
+                    Button::new("copy-report", text::copy())
+                        .small()
+                        .icon(IconName::Copy)
+                        .on_click(|_, window, cx| {
+                            clipboard::write(Self::report(window, cx), cx);
+                        }),
+                ),
+            )
     }
 }
 

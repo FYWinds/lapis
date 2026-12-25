@@ -33,6 +33,7 @@ jiff.workspace = true
 # Image formats used by cover art.
 image = { workspace = true, features = ["gif", "jpeg", "webp"] }
 lapis-api.workspace = true
+lapis-device.workspace = true
 lapis-devtools = { workspace = true, optional = true }
 lapis-disk.workspace = true
 lapis-experiments.workspace = true

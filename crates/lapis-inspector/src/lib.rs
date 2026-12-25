@@ -53,6 +53,7 @@ actions!(lapis_inspector, [Toggle]);
 struct State {
     window: AnyWindowHandle,
     on_toggle: fn(&mut Window, &mut App),
+    environment: fn(&Window) -> String,
     is_enabled: bool,
     page: Page,
     selection: Option<Selection>,
@@ -66,11 +67,18 @@ impl Global for State {}
 
 /// Call once, while building the window that the panel belongs to. The panel
 /// does not open until [`set_enabled`] is called. `on_toggle` is called whenever
-/// it was opened or closed.
-pub fn init(on_toggle: fn(&mut Window, &mut App), window: &Window, cx: &mut App) {
+/// it was opened or closed. `environment` describes the system in the report
+/// that can be copied from the panel.
+pub fn init(
+    on_toggle: fn(&mut Window, &mut App),
+    environment: fn(&Window) -> String,
+    window: &Window,
+    cx: &mut App,
+) {
     cx.set_global(State {
         window: window.window_handle(),
         on_toggle,
+        environment,
         is_enabled: false,
         page: Page::default(),
         selection: None,
@@ -273,7 +281,7 @@ pub(crate) mod tests {
     pub fn open_window(cx: &mut TestAppContext) -> WindowHandle<Content> {
         cx.update(|cx| lapis_ui::init(cx, lapis_ui::Looks::default()));
         cx.add_window(|window, cx| {
-            init(|_, _| {}, window, cx);
+            init(|_, _| {}, |_| String::new(), window, cx);
             Content
         })
     }

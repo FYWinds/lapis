@@ -644,11 +644,22 @@ impl Shows for Content {
         })
         .hint(text::logs_hint())
         .words(text::logs_words());
+        let developer = Item::switch(
+            "developer-mode",
+            text::developer(),
+            setting!(system.developer_mode),
+        )
+        .hint(text::developer_hint())
+        .words(text::developer_words());
         vec![
             channel
                 .into_iter()
                 .fold(Group::new().item(version).item(checks), Group::item),
-            Group::new().item(licenses).item(source).item(logs),
+            Group::new()
+                .item(licenses)
+                .item(source)
+                .item(logs)
+                .item(developer),
         ]
     }
 

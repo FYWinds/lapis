@@ -17,5 +17,8 @@ frames-gpu = GPU
 frames-every = 每次刷新都重画
     .hint = 用于测量连续绘制的速度
 
+# Copies the environment and the table as text, for bug reports.
+frames-copy = 复制诊断信息
+
 # Explains why there are frames although nothing moves.
 frames-note = 这个面板每秒更新两次，也会产生帧
