@@ -911,7 +911,7 @@ impl Render for Sidebar {
                                 .on_click(|_, _, cx| navigator::go(Route::Gallery, cx)),
                         ),
                     )
-                    .child(lapis_devtools::sidebar_controls(low, cx)),
+                    .child(lapis_devtools::sidebar_controls(low, window, cx)),
             )
         };
         ComponentUse::new(&META).tag(sidebar)

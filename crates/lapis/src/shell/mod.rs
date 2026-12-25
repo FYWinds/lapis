@@ -19,8 +19,8 @@ use crate::app::keys::{
     self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ScaleBack, ScaleDown,
     ScaleUp, ToggleQueue,
 };
-use crate::app::place;
 use crate::app::scale::{self, Turn};
+use crate::app::{debug_panel, place};
 use crate::desktop;
 use crate::dialogs;
 use crate::login::LoginLayer;
@@ -77,6 +77,7 @@ impl Shell {
                 cx.observe_window_activation(window, |_, _, cx| desktop::tell_player(cx)),
                 cx.observe_window_bounds(window, |_, window, cx| {
                     scale::follow(window, cx);
+                    debug_panel::make_room(window, cx);
                     place::follow(window, cx);
                     let scale = window.display_scale_factor();
                     services(cx).engine.set_display_scale(scale);

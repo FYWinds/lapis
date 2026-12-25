@@ -35,7 +35,7 @@ use gpui::{App, AppContext as _, TitlebarOptions, WindowHandle, WindowOptions};
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{graphics, keys, logs, looks, place, scale, updates};
+use app::{debug_panel, graphics, keys, logs, looks, place, scale, updates};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance, setup};
@@ -146,6 +146,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     let window = cx.open_window(options, move |window, cx| {
         window.set_content_scale(scale.factor(), cx);
         lapis_ui::prepare_window(window, cx);
+        debug_panel::attach(window, cx);
         seams::attach_main_window(window, cx);
         desktop::attach(window, cx);
         window

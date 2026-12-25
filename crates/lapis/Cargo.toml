@@ -38,6 +38,7 @@ lapis-disk.workspace = true
 lapis-experiments.workspace = true
 lapis-files.workspace = true
 lapis-fixtures = { workspace = true, optional = true }
+lapis-inspector.workspace = true
 lapis-licenses.workspace = true
 lapis-model.workspace = true
 lapis-player.workspace = true

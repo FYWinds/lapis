@@ -1,6 +1,7 @@
 //! Parts that exist once per program: the main window, shortcuts, the log, the
 //! session, updates, and opening things in other programs.
 
+pub mod debug_panel;
 pub mod graphics;
 pub mod keys;
 pub mod logs;
