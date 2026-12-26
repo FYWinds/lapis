@@ -156,6 +156,8 @@ impl Reporter {
             | Origin::Podcast(_)
             | Origin::Ranking(..)
             | Origin::Daily
+            | Origin::PastDaily(_)
+            | Origin::StyleDaily
             | Origin::Roam
             | Origin::Recent
             | Origin::Cloud => true,
@@ -272,6 +274,7 @@ impl Core {
             origin: entry.source.map_or(Origin::Roam, |source| source.origin),
             scene: self.queue.scene(entry.track),
             whole_list: entry.whole_list,
+            picked: entry.picked,
             mode: self.queue.mode(),
             alg: entry.alg.cloned(),
             quality: sound.stream.quality,

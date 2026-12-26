@@ -27,7 +27,7 @@ A third-party NetEase Cloud Music client for Windows, written in Rust with [gpui
 - **Interface**: rendered by gpui, without Electron or WebView; dark and light themes, three home layouts, three player layouts
 - **Playback**: gapless playback, crossfade, loudness normalization based on EBU R 128, 10-band equalizer, sleep timer; streaming quality depends on your membership
 - **Lyrics**: word-by-word lyrics, translation, romanization, desktop lyrics, mini player
-- **Discovery**: daily recommendations, private roaming, heartbeat mode, charts, search (links to NetEase Cloud Music can be pasted to open them), comments
+- **Discovery**: daily recommendations, including past days and by style, private roaming, heartbeat mode, charts, search (links to NetEase Cloud Music can be pasted to open them), comments
 - **Library**: create, edit and sort playlists; saved albums and artists; recent plays; cloud drive
 - **Podcasts**: subscriptions, variable speed, resume position
 - **Local music**: scans your folders; MP3, FLAC, WAV, AAC, ALAC and Ogg Vorbis

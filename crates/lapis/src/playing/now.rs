@@ -257,6 +257,8 @@ fn source_route(cx: &mut App) -> Option<Route> {
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),
         Origin::Daily => Some(Route::Daily),
+        Origin::PastDaily(_) => Some(Route::PastDaily),
+        Origin::StyleDaily => Some(Route::StyleDaily),
         Origin::Roam => Some(Route::Roam),
         Origin::Search => Some(Route::Search(Term::named(&source.name))),
         Origin::Recent => Some(Route::Recent),

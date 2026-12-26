@@ -83,6 +83,8 @@ pub struct Entry<'a> {
     pub alg: Option<&'a Arc<str>>,
     /// The list was started as a whole instead of by picking a track.
     pub whole_list: bool,
+    /// The track the list was started with, if the user picked one.
+    pub picked: Option<Track>,
     /// The podcast of an episode, if known.
     pub podcast: Option<PodcastId>,
 }

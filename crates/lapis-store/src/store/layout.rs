@@ -40,6 +40,8 @@ pub enum Pin {
     Local,
     Cloud,
     Daily,
+    PastDaily,
+    StyleDaily,
     Roam,
     Charts,
     Playlist(PlaylistId),
@@ -80,6 +82,8 @@ pub enum HomeShelf {
 #[serde(rename_all = "snake_case")]
 pub enum HomeTile {
     Daily,
+    PastDaily,
+    StyleDaily,
     Roam,
     Resume,
     NewReleases,

@@ -12,6 +12,7 @@ use std::{
 use blocking::unblock;
 use bytes::Bytes;
 use futures_lite::stream;
+use jiff::civil::Date;
 use lapis_model::{
     Account, Accounts, Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, ArtistSummary,
     Artwork, AudioRequest, AudioStream, Catalog, ChartGroup, Cloud, CloudFile, CloudFiles, Comment,
@@ -23,14 +24,15 @@ use lapis_model::{
     PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
     Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
     Roamed, Search, SearchOverview, SearchQuery, SessionEnd, SessionEnds, Social, Song, SongId,
-    SongTagGroup, Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep,
-    Uploading, UserId, UserProfile,
+    SongTagGroup, Sound, Style, StyleDaily, StyleGroup, Suggestions, Tag, TagGroup, Thread, Track,
+    TrackEntry, Upload, UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
     albums,
     catalogue::{self, Size},
     connection::Signing,
+    daily,
     devices::SignedIn,
     files::{self, Drive, Traffic},
     history, home, people,
@@ -193,6 +195,8 @@ struct State {
     world: World,
     traffic: Traffic,
     gallery: Gallery,
+    /// The style of the daily songs. `None` until one is chosen.
+    style: Option<Style>,
     drive: Drive,
     verses: Verses,
     /// Songs whose lyrics were requested, newest last.
@@ -376,6 +380,7 @@ impl FakeBackend {
         Some(Account {
             user,
             membership: self.state().membership.unwrap_or(Membership::Vip),
+            music_package: false,
         })
     }
 
@@ -896,6 +901,49 @@ impl Discovery for FakeBackend {
         })
     }
 
+    fn past_days(&self) -> Answer<Vec<Date>> {
+        self.answer(false, |scene| match scene {
+            Scene::Empty => Ok(Vec::new()),
+            _ => Ok(daily::past_days()),
+        })
+    }
+
+    fn past_daily(&self, day: Date) -> Answer<Vec<DailySong>> {
+        self.answer(false, move |scene| match scene {
+            Scene::HalfHome if daily::is_second(day) => Err(failed(ErrorKind::Server)),
+            Scene::ThinHome if daily::is_second(day) => Ok(Vec::new()),
+            _ => Ok(daily::past(day)),
+        })
+    }
+
+    fn daily_styles(&self) -> Answer<Vec<StyleGroup>> {
+        self.answer(false, |scene| match scene {
+            Scene::NoPicks => Err(failed(ErrorKind::Server)),
+            Scene::ThinHome => Ok(Vec::new()),
+            _ => Ok(daily::styles()),
+        })
+    }
+
+    fn style_daily(&self) -> Answer<StyleDaily> {
+        let mut answer = daily::in_style(self.state().style.clone());
+        self.answer(false, |scene| {
+            if scene == Scene::Empty {
+                answer.songs.clear();
+            }
+            Ok(answer)
+        })
+    }
+
+    fn set_daily_style(&self, style: Style) -> Answer<()> {
+        self.change(|state| {
+            if state.scene == Scene::HalfHome {
+                return Err(ErrorKind::Server);
+            }
+            state.style = Some(style);
+            Ok(())
+        })
+    }
+
     fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>> {
         let batch = self.next_batch();
         self.answer(true, move |scene| match (scene, kind) {
@@ -1119,7 +1167,7 @@ impl Recommendations for FakeBackend {
 
     fn dislike_reasons(&self, _: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
         match met {
-            MetIn::Daily => self.answer(false, |_| Ok(catalogue::reasons())),
+            MetIn::Daily | MetIn::Listed => self.answer(false, |_| Ok(catalogue::reasons())),
             MetIn::Roam => self.always(200, catalogue::reasons()),
         }
     }
@@ -1131,12 +1179,14 @@ impl Recommendations for FakeBackend {
     fn dislike_daily(
         &self,
         song: SongId,
+        met: MetIn,
         _: Option<Arc<str>>,
         _: DislikeReason,
     ) -> Answer<Option<DailySong>> {
         self.answer(false, move |scene| match scene {
-            Scene::NoPicks => Ok(None),
             Scene::HalfHome => Err(failed(ErrorKind::Server)),
+            Scene::NoPicks => Ok(None),
+            _ if met != MetIn::Daily => Ok(None),
             _ => Ok(home::instead_of(song)),
         })
     }

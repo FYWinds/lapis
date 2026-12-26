@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use lapis_model::{ErrorKind, HomeContent, HomeKind, PlaylistId};
+use jiff::civil::date;
+use lapis_model::{Discovery, ErrorKind, HomeContent, HomeKind, PlaylistId, Style};
 use serde_json::{Value, json};
 
 use super::{
@@ -11,6 +12,11 @@ use super::{
 };
 
 const HOME: &str = "/api/homepage/block/page";
+const PAST: &str = "/api/discovery/recommend/songs/history/recent";
+const PAST_DAY: &str = "/api/discovery/recommend/songs/history/detail";
+const STYLES: &str = "/api/homepage/daily/song/config/get";
+const STYLE_SONGS: &str = "/api/homepage/category/daily/song/list";
+const SAVE_STYLE: &str = "/api/homepage/daily/song/tag/save";
 
 pub fn serve(service: &Service) {
     service.on(HOME, |request| {
@@ -76,4 +82,94 @@ fn sections_wanted_together_come_together_and_fail_apart() {
     assert_eq!(block_on(missing), Ok(None));
     assert_eq!(bench.service.count(HOME), 1);
     assert!(wanted(&bench.service.last(HOME)).len() >= 3);
+}
+
+#[test]
+fn past_days_are_sorted_and_asked_for_as_they_were_sent() {
+    let bench = Bench::signed_in();
+    let say = |path, data| {
+        let reply = json!({"code": 200, "data": data});
+        bench.service.say(path, Say::json(reply));
+    };
+    let dates = json!([
+        "2026-01-09",
+        "2026-02-01",
+        "soon",
+        "2025-12-30",
+        "2026-02-01"
+    ]);
+    say(PAST, json!({"dates": dates, "songs": null}));
+    let days = block_on(bench.api.past_days()).expect("days");
+    let sorted = [date(2026, 2, 1), date(2026, 1, 9), date(2025, 12, 30)];
+    assert_eq!(days, sorted);
+
+    say(
+        PAST_DAY,
+        json!({"dates": [], "description": null, "songs": [
+            {"id": 1, "name": "A", "alg": "x", "privilege": null},
+            {"id": 2, "name": "B", "reason": "because"},
+        ]}),
+    );
+    let songs = block_on(bench.api.past_daily(days[1])).expect("songs");
+    let sent = bench.service.last(PAST_DAY).business();
+    assert_eq!(sent, json!({"date": "2026-01-09"}));
+    assert_eq!(songs[0].alg.as_deref(), Some("x"));
+    assert_eq!(songs[0].reason, None);
+    assert_eq!(songs[1].reason.as_deref(), Some("because"));
+
+    // Without a membership, both lists are empty.
+    for data in [json!({"dates": [], "songs": null}), json!({}), json!(null)] {
+        say(PAST, data.clone());
+        say(PAST_DAY, data);
+        assert_eq!(block_on(bench.api.past_days()), Ok(vec![]));
+        assert_eq!(block_on(bench.api.past_daily(days[0])), Ok(vec![]));
+    }
+}
+
+#[test]
+fn styles_can_be_chosen_and_their_songs_name_them() {
+    let bench = Bench::signed_in();
+    let say = |path, reply| bench.service.say(path, Say::json(reply));
+    let tag = json!({"categoryId": 10, "tagId": 101, "tagName": "Slow"});
+    let groups = json!([
+        {"categoryId": 10, "categoryName": "Tempo", "tagVOList": [tag, {"tagId": 102}]},
+        {"categoryId": 20, "categoryName": "Empty", "tagVOList": null},
+    ]);
+    say(
+        STYLES,
+        json!({"code": 200, "message": "", "data": {"categorys": groups}}),
+    );
+    let slow = Style {
+        group: 10,
+        id: 101,
+        name: "Slow".into(),
+    };
+    let groups = block_on(bench.api.daily_styles()).expect("styles");
+    assert_eq!((groups.len(), &*groups[0].name), (1, "Tempo"));
+    assert_eq!(groups[0].styles, std::slice::from_ref(&slow));
+
+    let songs = json!([{"id": 1, "name": "A", "alg": "x"}]);
+    let chosen = json!({"categoryId": 10, "categoryName": "Tempo", "tagVOList": [tag]});
+    for (tags, style) in [(chosen, Some(slow.clone())), (json!(null), None)] {
+        let data = json!({"tags": tags, "dailySongs": songs, "demote": false});
+        say(STYLE_SONGS, json!({"code": 200, "data": data}));
+        let daily = block_on(bench.api.style_daily()).expect("songs");
+        assert_eq!((daily.style, daily.songs.len()), (style, 1));
+    }
+    assert_eq!(bench.service.last(STYLE_SONGS).business(), json!({}));
+
+    for (reply, is_saved) in [
+        (json!({"code": 200}), true),
+        (json!({"code": 200, "data": null}), true),
+        (json!({"code": 200, "data": {"saveSuccess": true}}), true),
+        (json!({"code": 200, "data": {"saveSuccess": false}}), false),
+        (json!({"code": 400}), false),
+    ] {
+        say(SAVE_STYLE, reply);
+        let saved = block_on(bench.api.set_daily_style(slow.clone()));
+        assert_eq!(saved.is_ok(), is_saved);
+    }
+    let sent = bench.service.last(SAVE_STYLE).business();
+    let tags = r#"{"categoryId":10,"tagIds":[101]}"#;
+    assert_eq!(sent, json!({ "tags": tags }));
 }

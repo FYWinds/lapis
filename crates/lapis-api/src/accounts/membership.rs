@@ -20,12 +20,14 @@ struct MembershipReply {
 }
 
 #[derive(Deserialize)]
-struct Terms {
+pub struct Terms {
     /// The service's current time, which the expiry dates are compared with.
     #[serde(default, deserialize_with = "lax")]
     now: i64,
     redplus: Option<Term>,
     associator: Option<Term>,
+    #[serde(rename = "musicPackage")]
+    music_package: Option<Term>,
 }
 
 /// Still present after the membership has ended, with a date in the past.
@@ -36,19 +38,26 @@ struct Term {
 }
 
 impl Terms {
-    fn membership(&self) -> Membership {
+    fn is_paid(&self, term: Option<&Term>) -> bool {
         let now = match self.now {
             0 => cookies::now(),
             now => now,
         };
-        let is_paid = |term: &Option<Term>| term.as_ref().is_some_and(|term| term.expires > now);
-        if is_paid(&self.redplus) {
+        term.is_some_and(|term| term.expires > now)
+    }
+
+    pub fn membership(&self) -> Membership {
+        if self.is_paid(self.redplus.as_ref()) {
             Membership::Svip
-        } else if is_paid(&self.associator) {
+        } else if self.is_paid(self.associator.as_ref()) {
             Membership::Vip
         } else {
             Membership::None
         }
+    }
+
+    pub fn music_package(&self) -> bool {
+        self.is_paid(self.music_package.as_ref())
     }
 }
 
@@ -65,14 +74,14 @@ pub async fn read(
     clock: &dyn Clock,
     answer: impl Future<Output = Result<Reply>>,
     limit: Duration,
-) -> Option<Membership> {
+) -> Option<Terms> {
     let reply = timeout(clock, limit, answer)
         .await
         .unwrap_or_else(|| Err(Error::new(ErrorKind::Offline, "no answer in time")))
         .and_then(Reply::accept)
         .and_then(|reply| reply.read::<MembershipReply>());
     match reply {
-        Ok(reply) => Some(reply.data.membership()),
+        Ok(reply) => Some(reply.data),
         Err(error) => {
             log::warn!("could not determine the membership type: {error}");
             None

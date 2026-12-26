@@ -43,6 +43,8 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         Route::Liked => page(route, liked::LikedPage::new, cx),
         Route::Home => page(route, home::HomePage::new, cx),
         Route::Daily => page(route, daily::DailyPage::new, cx),
+        Route::PastDaily => page(route, daily::PastPage::new, cx),
+        Route::StyleDaily => page(route, daily::StylePage::new, cx),
         Route::Roam => page(route, roam::RoamPage::new, cx),
         Route::Charts => page(route, charts::ChartsPage::new, cx),
         Route::Chart(id) => page(route, |cx| chart::ChartPage::new(id, window, cx), cx),

@@ -14,6 +14,9 @@ daily-exchange = 不喜欢，换一首
     .removed = 已移除《{ $title }》
     .failed = 更换失败
 
+# Shown after a dislike was undone in a list where the song had stayed.
+daily-undone = 已撤销
+
 # Actions for the whole list. `.done` is the button's label once it is saved.
 daily-save = { common-keep-as-playlist }
     .done = 已存为歌单

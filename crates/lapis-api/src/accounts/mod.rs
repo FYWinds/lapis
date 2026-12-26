@@ -108,6 +108,7 @@ impl AccountReply {
             } else {
                 Membership::None
             },
+            music_package: false,
         })
     }
 }
@@ -124,16 +125,18 @@ impl Client {
             .ok_or_else(|| Error::new(ErrorKind::SignedOut, "the session is not this account's"))?;
         let request = membership::request(&account.user);
         let answer = self.call(&request);
-        account.membership =
-            match membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await
-            {
-                Some(membership) => membership,
-                // Still a member: prefer the type that was found earlier.
-                None if account.membership != Membership::None => {
-                    account.membership.max(known.membership)
-                }
-                None => account.membership,
-            };
+        match membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await {
+            Some(terms) => {
+                account.membership = terms.membership();
+                account.music_package = terms.music_package();
+            }
+            // Still a member: prefer what was found earlier.
+            None if account.membership != Membership::None => {
+                account.membership = account.membership.max(known.membership);
+                account.music_package = known.music_package;
+            }
+            None => {}
+        }
         let is_news = {
             let mut state = self.state();
             let is_news = state.epoch() == epoch && account != known;

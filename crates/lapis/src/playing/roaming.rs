@@ -207,12 +207,21 @@ pub fn reasons_menu(
     menu.item(MenuItem::new(text::reasons_loading()).disabled(true))
 }
 
+/// Tells what a dislike does.
+pub fn effect(reason: &DislikeReason) -> &'static str {
+    match reason.about {
+        _ if !reason.undoable => text::song_rests(),
+        DislikeAbout::Song => text::song_banned(),
+        DislikeAbout::Artist => text::artist_banned(),
+    }
+}
+
 /// Sends the dislike, skips to the next song, and offers to undo it.
 pub fn dislike(reason: DislikeReason, cx: &mut App) {
     let Some(disliked) = song(cx) else {
         return;
     };
-    let (is_undoable, about) = (reason.undoable, reason.about);
+    let (is_undoable, said) = (reason.undoable, effect(&reason));
     let turn = |way, cx: &mut App| {
         let song = song(cx);
         cx.default_global::<About>().way = song.map(|song| (song, way));
@@ -222,11 +231,6 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
         turn(Way::On, cx);
         return;
     }
-    let said = match about {
-        _ if !is_undoable => text::song_rests(),
-        DislikeAbout::Song => text::song_banned(),
-        DislikeAbout::Artist => text::artist_banned(),
-    };
     let said = Toast::new(said).icon(IconName::ThumbsDown);
     toast(
         cx,

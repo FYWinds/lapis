@@ -3,7 +3,7 @@
 
 use std::{mem, sync::Arc};
 
-use lapis_model::{Account, Error, ErrorKind, Membership, SessionEnd};
+use lapis_model::{Account, Error, ErrorKind, SessionEnd};
 use lapis_player::{Listener, Paused};
 use lapis_store::Profile;
 
@@ -107,13 +107,15 @@ impl Engine {
                 None => Changed::Nothing,
                 Some(before) if before.user.id != account.user.id => Changed::Nothing,
                 Some(before) if before == account => Changed::Nothing,
-                Some(before) => self.refresh(before.membership, account),
+                Some(before) => self.refresh(&before, account),
             },
         }
     }
 
-    fn refresh(&self, before: Membership, account: Account) -> Changed {
-        let changed = if before == account.membership {
+    fn refresh(&self, before: &Account, account: Account) -> Changed {
+        let is_same =
+            before.membership == account.membership && before.is_paid() == account.is_paid();
+        let changed = if is_same {
             Changed::Looks
         } else {
             self.player.set_listener(Some(listener(&account)));

@@ -3551,6 +3551,7 @@ dependencies = [
  "fastrand",
  "futures-lite",
  "image",
+ "jiff",
  "lapis-api",
  "lapis-audio",
  "lapis-disk",
@@ -3584,6 +3585,7 @@ version = "0.0.0"
 dependencies = [
  "bytes",
  "futures-core",
+ "jiff",
  "serde",
 ]
 
@@ -3627,6 +3629,7 @@ dependencies = [
  "event-listener",
  "futures-channel",
  "futures-lite",
+ "jiff",
  "lapis-disk",
  "lapis-model",
  "log",

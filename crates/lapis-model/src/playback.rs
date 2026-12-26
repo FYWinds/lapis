@@ -2,6 +2,7 @@ use std::{ops::Range, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use futures_core::Stream;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -56,11 +57,12 @@ pub trait Recommendations: Send + Sync + 'static {
 
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()>;
 
-    /// Returns the replacement song, if there is one. `alg` comes from the
-    /// [`DailySong`].
+    /// Dislikes a [`DailySong`], which `alg` comes from. Returns the replacement
+    /// song, if there is one; only [`MetIn::Daily`] has replacements.
     fn dislike_daily(
         &self,
         song: SongId,
+        met: MetIn,
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Answer<Option<DailySong>>;
@@ -110,6 +112,10 @@ pub enum Origin {
     Ranking(UserId, RankingSpan),
     /// Today's recommendations.
     Daily,
+    /// The recommendations of an earlier day.
+    PastDaily(Date),
+    /// Today's recommendations in one style.
+    StyleDaily,
     Roam,
     /// Search results.
     Search,
@@ -329,6 +335,8 @@ pub enum MetIn {
     /// In the daily recommendations.
     Daily,
     Roam,
+    /// In another list of songs.
+    Listed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,6 +368,10 @@ pub struct PlayReport {
     pub scene: Scene,
     /// The user started the whole list instead of picking this track.
     pub whole_list: bool,
+    /// The track the user picked when starting the list. `None` if the track was
+    /// not played from a list, or the whole list was started.
+    #[serde(default)]
+    pub picked: Option<Track>,
     /// The mode at the time of the report, not when the track started.
     pub mode: PlayMode,
     /// From its [`Pick`].

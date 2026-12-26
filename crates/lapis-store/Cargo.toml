@@ -13,6 +13,7 @@ workspace = true
 base64.workspace = true
 event-listener.workspace = true
 futures-channel = "0.3.34"
+jiff.workspace = true
 lapis-disk.workspace = true
 lapis-model.workspace = true
 log.workspace = true

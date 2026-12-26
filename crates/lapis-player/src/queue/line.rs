@@ -37,6 +37,7 @@ impl Added {
             recommended: self.recommended,
             alg: self.alg.as_ref(),
             whole_list: false,
+            picked: None,
             podcast: self.source.podcast(self.track),
         }
     }

@@ -16,6 +16,17 @@ pub struct UserRef {
 pub struct Account {
     pub user: UserRef,
     pub membership: Membership,
+    /// Whether it has a music package, which is sold separately and includes
+    /// less than a membership.
+    #[serde(default)]
+    pub music_package: bool,
+}
+
+impl Account {
+    /// Whether it has a membership or a music package.
+    pub fn is_paid(&self) -> bool {
+        self.membership != Membership::None || self.music_package
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

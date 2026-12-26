@@ -8,12 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
+use jiff::civil::Date;
 use lapis_files::Watch;
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Chart, ChartEntry,
     ChartGroup, DailySong, Episode, EpisodeOrder, Error, Feature, HomeContent, HomeKind,
     HomeSection, LastRank, Load, Page, Playlist, PlaylistCard, PlaylistId, PlaylistSummary,
-    Podcast, PodcastId, Result, Song, SongId, TagGroup, Track,
+    Podcast, PodcastId, Result, Song, SongId, StyleDaily, TagGroup, Track,
 };
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
@@ -53,6 +54,9 @@ pub struct HomeData {
     sections: HashMap<HomeKind, Section>,
     charts: Option<Entity<Asked<Vec<ChartGroup>>>>,
     daily: Option<Entity<Asked<Vec<DailySong>>>>,
+    past_days: Option<Entity<Asked<Vec<Date>>>>,
+    past_daily: HashMap<Date, Entity<Asked<Vec<DailySong>>>>,
+    style_daily: Option<Entity<Asked<StyleDaily>>>,
     albums: HashMap<AlbumId, Entity<Asked<Album>>>,
     playlists: HashMap<PlaylistId, Entity<Asked<Playlist>>>,
     podcasts: HashMap<PodcastId, Entity<Asked<Podcast>>>,
@@ -250,8 +254,12 @@ impl HomeData {
         }
     }
 
-    /// Reloads the listening history and the unfinished episodes.
+    /// Reloads the listening history and the unfinished episodes. The style of the
+    /// daily songs may have been changed as well.
     pub fn look_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(daily) = &self.style_daily {
+            daily.update(cx, |daily, cx| daily.again(cx));
+        }
         let profile = services(cx).engine.profile();
         let unfinished = profile.unfinished_episodes(20);
         let lists = profile.lists(20);
@@ -316,6 +324,31 @@ impl HomeData {
         let daily = &mut self.daily;
         daily
             .get_or_insert_with(|| ask(days::songs, &mut self.again, cx))
+            .clone()
+    }
+
+    /// Only for members.
+    pub fn past_days(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Date>>> {
+        let days = &mut self.past_days;
+        days.get_or_insert_with(|| ask(days::past_days, &mut self.again, cx))
+            .clone()
+    }
+
+    pub fn past_daily(
+        &mut self,
+        day: Date,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asked<Vec<DailySong>>> {
+        let songs = self.past_daily.entry(day);
+        songs
+            .or_insert_with(|| ask(|cx| days::past(day, cx), &mut self.again, cx))
+            .clone()
+    }
+
+    pub fn style_daily(&mut self, cx: &mut Context<Self>) -> Entity<Asked<StyleDaily>> {
+        let daily = &mut self.style_daily;
+        daily
+            .get_or_insert_with(|| ask(days::in_style, &mut self.again, cx))
             .clone()
     }
 

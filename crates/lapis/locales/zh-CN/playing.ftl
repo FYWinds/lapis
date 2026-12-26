@@ -69,7 +69,7 @@ playing-time-up = 已到定时时间，播放已停止
 # The menu of reasons for disliking a song while roaming.
 playing-reasons-loading = 正在加载…
 
-# The effect of a reason.
-playing-song-rests = 近期不再播放此歌曲
-playing-song-banned = 不再播放此歌曲
-playing-artist-banned = 不再播放此歌手的歌曲
+# The effect of a reason, also in lists of recommended songs.
+playing-song-rests = 近期不再推荐此歌曲
+playing-song-banned = 不再推荐此歌曲
+playing-artist-banned = 不再推荐此歌手的歌曲

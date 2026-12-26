@@ -23,6 +23,10 @@ pub enum Route {
     LocalPart(LocalPart),
     Cloud,
     Daily,
+    /// The daily songs of earlier days.
+    PastDaily,
+    /// The daily songs in one style.
+    StyleDaily,
     Roam,
     Charts,
     /// The search results for a term.
@@ -66,6 +70,9 @@ impl CategoryNumber {
 }
 
 impl Route {
+    /// The pages with daily songs besides [`Daily`](Self::Daily).
+    pub const OTHER_DAILY: [Self; 2] = [Self::PastDaily, Self::StyleDaily];
+
     /// The icon and name of the page, or of its kind for pages about one item.
     pub fn place(self) -> (IconName, &'static str) {
         match self {
@@ -83,6 +90,8 @@ impl Route {
             }
             Self::Cloud => (IconName::Cloud, common::cloud()),
             Self::Daily => (IconName::CalendarDays, common::daily()),
+            Self::PastDaily => (IconName::History, common::past_daily()),
+            Self::StyleDaily => (IconName::Palette, common::style_daily()),
             Self::Roam => (IconName::Radio, common::roaming()),
             Self::Charts | Self::Chart(_) => (IconName::Chart, common::charts()),
             Self::Search(_) => (IconName::Search, common::search()),
@@ -101,7 +110,9 @@ impl Route {
     /// this page.
     pub fn parent(self) -> Option<Self> {
         match self {
-            Self::Daily | Self::Roam | Self::Charts => Some(Self::Home),
+            Self::Daily | Self::PastDaily | Self::StyleDaily | Self::Roam | Self::Charts => {
+                Some(Self::Home)
+            }
             Self::Podcast(_)
             | Self::FreeEpisodes(_)
             | Self::Episode(_)
@@ -118,7 +129,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 15] = [
+    const PLACES: [(Self, &str); 17] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -128,6 +139,8 @@ impl Route {
         (Self::Downloads, "downloads"),
         (Self::Cloud, "cloud"),
         (Self::Daily, "daily"),
+        (Self::PastDaily, "past-daily"),
+        (Self::StyleDaily, "style-daily"),
         (Self::Roam, "roam"),
         (Self::Charts, "charts"),
         (Self::PodcastUpdates, "podcast-updates"),

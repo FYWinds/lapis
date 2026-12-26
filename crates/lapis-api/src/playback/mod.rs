@@ -66,10 +66,11 @@ impl Recommendations for Api {
     fn dislike_daily(
         &self,
         song: SongId,
+        met: MetIn,
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Answer<Option<DailySong>> {
-        self.carry_out(move |client| client.dislike_daily(song, alg, reason))
+        self.carry_out(move |client| client.dislike_daily(song, met, alg, reason))
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {

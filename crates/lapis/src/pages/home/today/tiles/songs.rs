@@ -108,6 +108,72 @@ pub(super) fn daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     .draw(frame, window, cx)
 }
 
+/// The songs of the latest earlier day.
+pub(super) fn past_daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
+    let head = Head::new(common::past_daily(), Some(Route::PastDaily));
+    let icon = IconName::History;
+    if !days::offers_past(cx) {
+        let text = text::past_daily_members_only();
+        return drawn(quiet(head, icon, text, None, frame, cx), None);
+    }
+    let days = frame.data.update(cx, |data, cx| data.past_days(cx));
+    let day = match Stand::of(&days, cx) {
+        Stand::Coming => return pending(Shape::Songs, frame),
+        Stand::Failed(retry) => return failed(head, retry, frame, cx),
+        Stand::There(days, _) => days.first().copied(),
+    };
+    let none = text::past_daily_none();
+    let Some(day) = day else {
+        return drawn(quiet(head, icon, none, None, frame, cx), None);
+    };
+    let asked = frame.data.update(cx, |data, cx| data.past_daily(day, cx));
+    let songs = match Stand::of(&asked, cx) {
+        Stand::Coming => return pending(Shape::Songs, frame),
+        Stand::Failed(retry) => return failed(head, retry, frame, cx),
+        Stand::There(songs, _) if songs.is_empty() => {
+            return drawn(quiet(head, icon, none, None, frame, cx), None);
+        }
+        Stand::There(songs, _) => songs,
+    };
+    let all = songs.into_iter().map(|daily| Arc::new(daily.song));
+    Set {
+        title: common::past_daily(),
+        route: Route::PastDaily,
+        count: days::date(day),
+        group: Group::new(all, days::past_source(day)),
+        foot: None,
+    }
+    .draw(frame, window, cx)
+}
+
+pub(super) fn style_daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
+    let asked = frame.data.update(cx, |data, cx| data.style_daily(cx));
+    let head = Head::new(common::style_daily(), Some(Route::StyleDaily));
+    let daily = match Stand::of(&asked, cx) {
+        Stand::Coming => return pending(Shape::Songs, frame),
+        Stand::Failed(retry) => return failed(head, retry, frame, cx),
+        Stand::There(daily, _) if daily.songs.is_empty() => {
+            let (icon, text) = (IconName::Palette, text::style_daily_none());
+            return drawn(quiet(head, icon, text, None, frame, cx), None);
+        }
+        Stand::There(daily, _) => daily,
+    };
+    let source = days::style_source(daily.style.as_ref());
+    let count = match daily.style {
+        Some(style) => style.name.to_string(),
+        None => common::songs(daily.songs.len()),
+    };
+    let all = daily.songs.into_iter().map(|daily| Arc::new(daily.song));
+    Set {
+        title: common::style_daily(),
+        route: Route::StyleDaily,
+        count,
+        group: Group::new(all, source),
+        foot: None,
+    }
+    .draw(frame, window, cx)
+}
+
 pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let kind = HomeKind::NewReleases;
     let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));

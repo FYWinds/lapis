@@ -115,6 +115,12 @@ fn a_membership_can_begin() {
     bench.sign_in();
     paid(500);
     assert_eq!(ask(), Ok(Membership::None), "the expiry dates decide");
+    let package = json!({"now": 1000, "musicPackage": {"expireTime": 2000}});
+    let reply = json!({"code": 200, "data": package});
+    bench.service.say(MEMBERSHIP, Say::json(reply));
+    let account = block_on(bench.api.refresh_account()).expect("the account");
+    let found = (account.membership, account.music_package);
+    assert_eq!(found, (Membership::None, true));
     paid(2000);
     assert_eq!(ask(), Ok(Membership::Svip));
 

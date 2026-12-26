@@ -12,5 +12,6 @@ workspace = true
 [dependencies]
 bytes.workspace = true
 futures-core.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 # "rc": text is stored as Arc<str>.
 serde = { workspace = true, features = ["rc"] }

@@ -45,12 +45,24 @@ pub enum Tile {
 type Text = fn() -> &'static str;
 
 /// The kinds the user can choose from, each with its icon, name and description.
-pub const KINDS: [(HomeTile, IconName, Text, Text); 9] = [
+pub const KINDS: [(HomeTile, IconName, Text, Text); 11] = [
     (
         HomeTile::Daily,
         IconName::CalendarDays,
         common::daily,
         text::daily_hint,
+    ),
+    (
+        HomeTile::PastDaily,
+        IconName::History,
+        common::past_daily,
+        text::past_daily_hint,
+    ),
+    (
+        HomeTile::StyleDaily,
+        IconName::Palette,
+        common::style_daily,
+        text::style_daily_hint,
     ),
     (
         HomeTile::Roam,
@@ -142,6 +154,8 @@ pub fn leads(tile: Tile, data: &HomeData, cx: &App) -> (Option<Route>, Option<la
     use lapis_store::Pin;
     match tile {
         Tile::Own(HomeTile::Daily) => (Some(Route::Daily), Some(Pin::Daily)),
+        Tile::Own(HomeTile::PastDaily) => (Some(Route::PastDaily), Some(Pin::PastDaily)),
+        Tile::Own(HomeTile::StyleDaily) => (Some(Route::StyleDaily), Some(Pin::StyleDaily)),
         Tile::Own(HomeTile::Roam) => (Some(Route::Roam), Some(Pin::Roam)),
         Tile::Own(HomeTile::Resume) => (Some(Route::Recent), Some(Pin::Recent)),
         Tile::Own(HomeTile::Week) => (Some(Route::Recent), Some(Pin::Recent)),
@@ -193,6 +207,8 @@ fn drawn(inside: impl IntoElement, playing: Option<bool>) -> Drawn {
 pub fn draw(tile: Tile, period: Period, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     match tile {
         Tile::Own(HomeTile::Daily) => songs::daily(frame, window, cx),
+        Tile::Own(HomeTile::PastDaily) => songs::past_daily(frame, window, cx),
+        Tile::Own(HomeTile::StyleDaily) => songs::style_daily(frame, window, cx),
         Tile::Own(HomeTile::Roam) => roam::roam(frame, window, cx),
         Tile::Own(HomeTile::Resume) => going::resume(period, frame, window, cx),
         Tile::Own(HomeTile::NewReleases) => songs::releases(frame, window, cx),

@@ -38,7 +38,7 @@ pub use catalog::{
 pub use cloud::{Cloud, CloudFile, CloudFiles, CloudSpace, Upload, UploadStep, Uploading};
 pub use discovery::{
     Chart, ChartEntry, ChartGroup, DailySong, Discovery, Feature, FeatureTarget, HomeContent,
-    HomeKind, HomeSection, LastRank, PlaylistCard,
+    HomeKind, HomeSection, LastRank, PlaylistCard, Style, StyleDaily, StyleGroup,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use id::{
