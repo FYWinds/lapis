@@ -52,7 +52,7 @@ pub trait Social: Send + Sync + 'static {
 }
 
 /// The item a comment thread belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Thread {
     Song(SongId),
     Album(AlbumId),

@@ -5,7 +5,7 @@ use gpui::{
     App, BoxShadow, Font, FontFallbacks, Global, Hsla, Pixels, Rgba, Task, Window,
     WindowAppearance, black, font, hsla, point, px, rgb, white,
 };
-
+use gpui_base::{ScrollbarStyles, ScrollbarThumbStyle};
 use lapis_text::Script;
 
 use crate::text::theme as text;
@@ -769,5 +769,15 @@ pub(crate) fn install(cx: &mut App, looks: Looks) {
     colors.input = theme.border;
     colors.ring = theme.accent;
     colors.selection = theme.accent.opacity(0.35);
+    // As thin and round as the scroll bar of a page.
+    let (rest, lively) = (theme.ink(0.14), theme.ink(0.24));
+    let thumb = move |thumb: ScrollbarThumbStyle, color| {
+        thumb.width(px(4.)).radius(px(2.)).inset(px(3.)).bg(color)
+    };
+    let bars = ScrollbarStyles::default()
+        .thumb(|it| thumb(it, rest))
+        .thumb_hover(|it| thumb(it, lively))
+        .thumb_active(|it| thumb(it, lively));
+    base.scrollbar = std::mem::take(&mut base.scrollbar).with_styles(bars);
     cx.set_global(theme);
 }

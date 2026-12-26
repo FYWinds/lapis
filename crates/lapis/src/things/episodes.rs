@@ -17,6 +17,7 @@ use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, 
 
 use crate::data::artwork;
 use crate::data::stock::{Item as Stocked, Stock};
+use crate::messages::share::{self, Parcel};
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -315,6 +316,7 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
         Some(podcast) => menu.item(open_podcast(podcast)),
         None => menu,
     };
+    let menu = menu.item(share::item(Parcel::episode(&episode), cx));
     menu.item(share(&episode))
 }
 

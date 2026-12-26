@@ -28,6 +28,7 @@ use crate::comments::Comments;
 use crate::data::artwork;
 use crate::data::listened::Heard;
 use crate::login;
+use crate::messages::share::{self, Parcel};
 use crate::playing::controls::{Controls, sleep_menu, sleep_text};
 use crate::playing::introduction::Introduction;
 use crate::playing::{now, transport};
@@ -773,6 +774,7 @@ fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
         )
         .separator()
         .item(episodes::open_podcast(episode.podcast.id))
+        .item(share::item(Parcel::episode(episode), cx))
         .item(episodes::share(episode))
 }
 

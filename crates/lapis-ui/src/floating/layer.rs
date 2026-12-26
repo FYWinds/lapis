@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::panic::Location;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Effect, Element, ElementId,
@@ -15,7 +15,9 @@ use gpui_base::{Easing, FocusTrapElement as _, POPUP_PRIORITY};
 
 use super::place::{Anchoring, FloatRoom, place};
 use super::tip::{draw_tip, hide_tip};
-use super::{Body, Float, Floats, GROW, close, floats, grown, growth, open_in, settle, shown_in};
+use super::{
+    Body, Float, Floats, GROW, LEAVE, close, floats, grown, growth, open_in, settle, shown_in,
+};
 use crate::inert::inert;
 use crate::menu::{Outcome, menu_panel};
 use crate::{ActiveTheme, Glass, focus, motion};
@@ -25,7 +27,6 @@ const PRIORITY: usize = POPUP_PRIORITY + 1;
 /// Initial scale of a submenu. It is larger than that of a menu, because the
 /// submenu opens next to a menu that is already visible.
 const SUBMENU_SEED: f32 = 0.9;
-const LEAVE: Duration = Duration::from_millis(200);
 
 /// Mouse presses outside the float close it. They still reach their target.
 struct Dismiss {
@@ -337,10 +338,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
         return None;
     }
     let content = content(Floats::leaving, false, room, window, cx)?;
-    let gone = |(opacity, scale): (f32, f32)| {
-        let end = scale.min(0.9);
-        (opacity * (1. - progress), scale + (end - scale) * progress)
-    };
+    let gone = |size: (f32, f32)| super::leaving(size, progress);
     let (theme, glass) = (cx.theme(), content.glass);
     let panel = frame(content.root, cx);
     let panel = Growing::new(panel, content.anchoring, glass, room, theme, gone(size));

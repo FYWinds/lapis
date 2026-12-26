@@ -11,6 +11,7 @@ pub mod collection;
 pub mod days;
 pub mod library;
 pub mod listened;
+pub mod messages;
 pub mod own_files;
 pub mod scripts;
 pub mod songs;

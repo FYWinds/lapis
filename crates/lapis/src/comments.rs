@@ -262,9 +262,15 @@ impl Comments {
         switch::set(LikedComment(thread, id), liked, self, cx);
     }
 
-    fn answer(&mut self, comment: &Comment, window: &mut Window, cx: &mut Context<Self>) {
-        let name = comment.author.name.clone();
-        self.answering = Some((comment.id, name.clone()));
+    /// Starts a reply to a comment of this thread, which need not be loaded.
+    pub fn answer(
+        &mut self,
+        comment: CommentId,
+        name: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.answering = Some((comment, name.clone()));
         self.input.update(cx, |input, cx| {
             input.set_placeholder(text::comments::reply_to(name), window, cx);
         });
@@ -360,21 +366,9 @@ impl Comments {
     /// The input field, or a sign-in button when signed out.
     fn compose(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let me = services(cx).library.read(cx).user().cloned();
-        let theme = cx.theme();
-        let line = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .py(px(6.))
-            .pl(px(8.))
-            .pr(px(6.))
-            .rounded_full()
-            .bg(theme.ink(0.06))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(theme.text_small);
         let Some(me) = me else {
-            return line
+            let theme = cx.theme();
+            return writing_line(cx)
                 .child(Avatar::new(px(28.)))
                 .child(
                     div()
@@ -392,43 +386,30 @@ impl Comments {
         };
         let is_empty = self.input.read(cx).value().trim().is_empty();
         let is_answering = self.answering.is_some();
-        let focus = self.input.focus_handle(cx);
-        line.cursor_text()
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                focus.focus(window, cx);
-                // Prevents a focusable ancestor from taking the focus back.
-                window.prevent_default();
-            })
-            .child(account::avatar(&me.user, 28., window, cx))
-            .child(
-                clipboard::serve(div(), &self.input, cx)
-                    .flex_1()
-                    .min_w_0()
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        match &*event.keystroke.key {
-                            "enter" => this.send(window, cx),
-                            "escape" if is_answering => this.stop_answering(window, cx),
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
-                    .child(Input::new(&self.input)),
+        let on_key = cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            match &*event.keystroke.key {
+                "enter" => this.send(window, cx),
+                "escape" if is_answering => this.stop_answering(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+        });
+        let avatar = account::avatar(&me.user, 28., window, cx);
+        writing_field(&self.input, Some(avatar), on_key, cx).child(
+            Button::new(
+                "send",
+                if self.sending {
+                    text::comments::sending()
+                } else {
+                    text::comments::send()
+                },
             )
-            .child(
-                Button::new(
-                    "send",
-                    if self.sending {
-                        text::comments::sending()
-                    } else {
-                        text::comments::send()
-                    },
-                )
-                .variant(ButtonVariant::Primary)
-                .small()
-                .round()
-                .disabled(is_empty || self.sending)
-                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-            )
+            .variant(ButtonVariant::Primary)
+            .small()
+            .round()
+            .disabled(is_empty || self.sending)
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+        )
     }
 
     fn head(&self, cx: &mut Context<Self>) -> Div {
@@ -605,7 +586,7 @@ impl Comments {
         };
         let no_reply = account::locked(Act::Reply, cx);
         let no_thumb = account::locked(Act::Thumb, cx);
-        let answered = comment.clone();
+        let answered = author.name.clone();
         let reply = if is_mine {
             act("delete", false)
                 .child(text::common::delete())
@@ -620,7 +601,7 @@ impl Comments {
                 Some(why) => tipped("reply-why", why, reply).into_any_element(),
                 None => reply
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.answer(&answered, window, cx);
+                        this.answer(id, answered.clone(), window, cx);
                     }))
                     .into_any_element(),
             }
@@ -857,6 +838,51 @@ impl Comments {
                 });
             })
     }
+}
+
+/// The frame of a field to write a message in.
+fn writing_line(cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(6.))
+        .pl(px(8.))
+        .pr(px(6.))
+        .rounded_full()
+        .bg(theme.ink(0.06))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(theme.text_small)
+}
+
+/// A field to write a message in. The caller adds the button that sends it.
+/// `on_key` receives the keys before the field.
+pub fn writing_field(
+    input: &Entity<InputState>,
+    avatar: Option<Avatar>,
+    on_key: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let focus = input.focus_handle(cx);
+    let is_bare = avatar.is_none();
+    writing_line(cx)
+        .when(is_bare, |line| line.pl(px(14.)))
+        .cursor_text()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            focus.focus(window, cx);
+            // Prevents a focusable ancestor from taking the focus back.
+            window.prevent_default();
+        })
+        .children(avatar)
+        .child(
+            clipboard::serve(div(), input, cx)
+                .flex_1()
+                .min_w_0()
+                .on_key_down(on_key)
+                .child(Input::new(input)),
+        )
 }
 
 /// The comments, or a placeholder.

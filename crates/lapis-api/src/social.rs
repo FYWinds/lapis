@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use lapis_model::{
-    Answer, Comment, CommentId, CommentOrder, Comments, Cursor, Error, ErrorKind, Membership, Page,
-    Person, PlaylistSummary, Quote, RankedSong, RankingSpan, Reactions, Result, Social, Thread,
-    Track, UserId, UserProfile,
+    AlbumId, Answer, Comment, CommentId, CommentOrder, Comments, Cursor, EpisodeId, Error,
+    ErrorKind, Membership, Page, Person, PlaylistId, PlaylistSummary, PodcastId, Quote, RankedSong,
+    RankingSpan, Reactions, Result, Social, SongId, Thread, Track, UserId, UserProfile,
 };
 use serde::Deserialize;
 
@@ -254,6 +254,21 @@ pub fn thread_name(thread: Thread) -> String {
         Thread::Episode(id) => format!("A_DJ_1_{id}"),
         Thread::Podcast(id) => format!("A_DR_14_{id}"),
     }
+}
+
+/// The inverse of [`thread_name`]. Returns `None` for threads of other items,
+/// such as posts and videos.
+pub fn thread_named(name: &str) -> Option<Thread> {
+    let (kind, id) = name.rsplit_once('_')?;
+    let id = id.parse().ok()?;
+    Some(match kind {
+        "R_SO_4" => Thread::Song(SongId(id)),
+        "R_AL_3" => Thread::Album(AlbumId(id)),
+        "A_PL_0" => Thread::Playlist(PlaylistId(id)),
+        "A_DJ_1" => Thread::Episode(EpisodeId(id)),
+        "A_DR_14" => Thread::Podcast(PodcastId(id)),
+        _ => return None,
+    })
 }
 
 /// A page of hot comments. The cursor also contains the number of comments in

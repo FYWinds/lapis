@@ -71,7 +71,7 @@ pub fn somebody(number: u64) -> UserRef {
     reference(UserId(500 + number))
 }
 
-fn reference(id: UserId) -> UserRef {
+pub fn reference(id: UserId) -> UserRef {
     match id.0 {
         1 => return catalogue::me(),
         2 => return catalogue::somebody_else(),

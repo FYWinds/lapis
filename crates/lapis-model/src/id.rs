@@ -41,6 +41,8 @@ ids! {
     /// A folder in the local music library.
     FolderId,
     CommentId,
+    /// A private message.
+    MessageId,
 }
 
 /// The ID of a podcast category or subcategory. It consists of digits but is

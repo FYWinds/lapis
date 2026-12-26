@@ -37,11 +37,10 @@ use gpui::{
     KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*,
     px, with_effect,
 };
-use gpui_base::Scrollbar;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Ground, Grounded, Icon,
     IconButton, IconName, InputState, Overlay, TextField, component_meta, focus, focus_ring,
-    motion, tipped,
+    motion, short_bar, tipped,
 };
 
 pub use self::equalizer::name as equalizer_name;
@@ -701,7 +700,7 @@ impl SettingsLayer {
                     .track_scroll(&self.scroll)
                     .child(list),
             )
-            .child(Scrollbar::vertical(&self.scroll))
+            .child(short_bar(&self.scroll, cx))
             .into_any_element();
         (body, is_changed)
     }

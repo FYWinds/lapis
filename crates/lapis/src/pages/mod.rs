@@ -3,7 +3,7 @@ mod artist;
 mod chart;
 mod charts;
 mod collection;
-mod common;
+pub mod common;
 mod daily;
 pub mod files;
 #[cfg(feature = "devtools")]

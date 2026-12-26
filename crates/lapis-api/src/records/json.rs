@@ -154,13 +154,28 @@ where
     D: Deserializer<'de>,
     T: Default + DeserializeOwned,
 {
-    let value = <&'de RawValue>::deserialize(deserializer)?.get();
-    Ok(read(value).unwrap_or_else(|error| {
+    Ok(lenient(<&'de RawValue>::deserialize(deserializer)?.get()))
+}
+
+/// Like [`loose`], for a value that may also be sent as text that contains the
+/// JSON.
+pub fn unpacked<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + DeserializeOwned,
+{
+    let json = anything(deserializer)?.filter(|json| !json.is_empty());
+    Ok(json.map(|json| lenient(&json)).unwrap_or_default())
+}
+
+/// Like [`loose`], for a value that has been taken out of its record.
+pub fn lenient<T: Default + DeserializeOwned>(value: &str) -> T {
+    read(value).unwrap_or_else(|error| {
         if value != "null" {
             log::debug!("ignored a field: {}", what_is_wrong(&error));
         }
         T::default()
-    }))
+    })
 }
 
 /// A point in time. The service sends zero or a negative number if there is

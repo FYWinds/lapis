@@ -8,7 +8,7 @@ use gpui::{App, Context, Global, KeyContext, KeyDownEvent, Subscription, WeakEnt
 use super::{SongList, row};
 use crate::app::keys::SHELL;
 use crate::shell::navigator;
-use crate::{desktop, player, settings};
+use crate::{desktop, messages, player, settings};
 
 /// All existing lists, for the shortcuts that work without focus.
 struct Lists {
@@ -49,6 +49,7 @@ pub fn is_elsewhere(window: &Window, cx: &App) -> bool {
     !desktop::is_main(window, cx)
         || player::is_open(cx)
         || settings::is_open(cx)
+        || messages::is_open(cx)
         || !is_page(&window.context_stack())
 }
 

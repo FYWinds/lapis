@@ -31,6 +31,7 @@ use crate::data::asked::{Answered, Asked};
 use crate::data::library::{LibraryEvent, SongsChange};
 use crate::data::scripts;
 use crate::data::{ahead, arrangement, artwork};
+use crate::messages::share::{self, Parcel};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -411,6 +412,7 @@ impl PlaylistPage {
         let is_empty = songs.read(cx).is_empty();
         let (play, shuffle) = (songs.clone(), songs.clone());
         let thing = Thing::from(&playlist.summary);
+        let share = Parcel::of(&thing, cx).map(|parcel| share::item(parcel, cx));
         let link = title.clone();
         let menu = Menu::new()
             .item(
@@ -433,8 +435,10 @@ impl PlaylistPage {
             _ => Pin::Playlist(id),
         };
         let name = SharedString::from(title.clone());
-        let menu = menu
-            .item(arrangement::pin_item(pin, name, cx))
+        let menu = menu.item(arrangement::pin_item(pin, name, cx));
+        let menu = share
+            .into_iter()
+            .fold(menu, Menu::item)
             .item(
                 MenuItem::new(text::common::copy_link())
                     .icon(IconName::Link)

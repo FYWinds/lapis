@@ -16,16 +16,17 @@ use jiff::civil::Date;
 use lapis_model::{
     Account, Accounts, Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, ArtistSummary,
     Artwork, AudioRequest, AudioStream, Catalog, ChartGroup, Cloud, CloudFile, CloudFiles, Comment,
-    CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, DeviceKind,
-    Devices, Discovery, DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error,
-    ErrorKind, FileTags, HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep,
-    LyricMatch, Lyrics, Media, MediaRequest, Membership, MetIn, NewPlaylist, Page, Person, Picks,
-    PlayEvent, PlayReport, Playability, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
-    PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
-    Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
-    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, SessionEnds, Social, Song, SongId,
-    SongTagGroup, Sound, Style, StyleDaily, StyleGroup, Suggestions, Tag, TagGroup, Thread, Track,
-    TrackEntry, Upload, UploadStep, Uploading, UserId, UserProfile,
+    CommentId, CommentOrder, Comments, Container, Conversation, Cursor, DailySong, DeviceKey,
+    DeviceKind, Devices, Discovery, DislikeReason, Download, Episode, EpisodeId, EpisodeOrder,
+    Error, ErrorKind, FileTags, HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode,
+    LoginStep, LyricMatch, Lyrics, Media, MediaRequest, Membership, Mention, MessageBody, Messages,
+    MetIn, NewPlaylist, Notice, Page, Person, Picks, PlayEvent, PlayReport, Playability, Played,
+    Playlist, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary, Podcast, PodcastCategory,
+    PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, PrivateMessage, Quality, RankedSong,
+    RankingSpan, Reactions, Recommendations, Reporting, Result, Roamed, Search, SearchOverview,
+    SearchQuery, SessionEnd, SessionEnds, Shared, Social, Song, SongId, SongTagGroup, Sound, Style,
+    StyleDaily, StyleGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Unread, Upload,
+    UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
@@ -35,7 +36,9 @@ use super::{
     daily,
     devices::SignedIn,
     files::{self, Drive, Traffic},
-    history, home, people,
+    history, home,
+    messages::{self, Post},
+    people,
     pictures::{self, Gallery, PictureLine},
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
@@ -191,6 +194,7 @@ struct State {
     ends: Ends,
     shelf: Shelf,
     talk: Talk,
+    post: Post,
     booth: Booth,
     world: World,
     traffic: Traffic,
@@ -1444,4 +1448,114 @@ impl Cloud for FakeBackend {
     fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
         self.sing(song)
     }
+}
+
+impl FakeBackend {
+    /// Answers a request about messages, which all require signing in.
+    fn about_messages<T: Send + 'static>(
+        &self,
+        empty: T,
+        say: impl FnOnce(&mut Post, &Talk, i64) -> T,
+    ) -> Answer<T> {
+        let state = &mut *self.state();
+        if state.scene == Scene::Loading {
+            return Box::pin(future::pending());
+        }
+        let answer = match state.scene.failure() {
+            Some(kind) => Err(kind),
+            None if state.scene == Scene::Empty => Ok(empty),
+            None => Ok(say(&mut state.post, &state.talk, now())),
+        };
+        after(300, move || answer.map_err(failed))
+    }
+}
+
+fn nothing<T>() -> Page<T> {
+    albums::paged(Vec::new(), None, 1)
+}
+
+impl Messages for FakeBackend {
+    fn unread(&self) -> Answer<Unread> {
+        self.about_messages(Unread::default(), |post, _, now| post.unread(now))
+    }
+
+    fn mark_all_read(&self) -> Answer<()> {
+        self.about_messages((), |post, _, now| post.mark_all_read(now))
+    }
+
+    fn conversations(&self, from: Option<Cursor>) -> Answer<Page<Conversation>> {
+        self.about_messages(nothing(), |post, _, now| {
+            post.conversations(from.as_ref(), now)
+        })
+    }
+
+    fn private_messages(&self, with: UserId, from: Option<Cursor>) -> Answer<Page<PrivateMessage>> {
+        if self.state().post.fails(Some(with), from.as_ref()) {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
+        self.about_messages(nothing(), |post, _, now| {
+            post.messages(with, from.as_ref(), now)
+        })
+    }
+
+    fn mark_conversation_read(&self, with: UserId) -> Answer<()> {
+        self.about_messages((), |post, _, now| post.mark_read(with, now))
+    }
+
+    fn delete_conversation(&self, with: UserId) -> Answer<()> {
+        self.about_messages((), |post, _, _| post.delete(with))
+    }
+
+    fn send_message(&self, to: UserId, text: Arc<str>) -> Answer<Option<PrivateMessage>> {
+        if messages::is_closed(to) {
+            return after(400, || Err(rejected()));
+        }
+        let body = MessageBody {
+            text: Some(text),
+            ..MessageBody::default()
+        };
+        self.change(|state| Ok(state.post.send(to, body, now())))
+    }
+
+    fn share(&self, item: Shared, to: Vec<UserId>, text: Arc<str>) -> Answer<()> {
+        if to.iter().any(|to| messages::is_closed(*to)) {
+            return after(400, || Err(rejected()));
+        }
+        self.change(|state| {
+            let attachment = messages::attachment(item, now()).ok_or(ErrorKind::NotFound)?;
+            for to in to {
+                let body = MessageBody {
+                    text: (!text.is_empty()).then(|| text.clone()),
+                    attachment: Some(attachment.clone()),
+                    remark: None,
+                };
+                state.post.send(to, body, now());
+            }
+            Ok(())
+        })
+    }
+
+    fn replies(&self, from: Option<Cursor>) -> Answer<Page<Mention>> {
+        self.about_messages(nothing(), |post, talk, now| {
+            post.replies(talk, from.as_ref(), now)
+        })
+    }
+
+    fn mentions(&self, from: Option<Cursor>) -> Answer<Page<Mention>> {
+        self.about_messages(nothing(), |post, talk, now| {
+            post.mentions(talk, from.as_ref(), now)
+        })
+    }
+
+    fn notices(&self, from: Option<Cursor>) -> Answer<Page<Notice>> {
+        if self.state().post.fails(None, from.as_ref()) {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
+        self.about_messages(nothing(), |post, _, now| post.notices(from.as_ref(), now))
+    }
+}
+
+/// The error for messages to a person who does not accept them.
+fn rejected() -> Error {
+    failed(ErrorKind::Refused).with_notice("对方只接收已关注的人发来的私信")
 }

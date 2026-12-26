@@ -33,6 +33,8 @@ pub enum Act {
     Follow,
     /// Subscribe to a podcast.
     Subscribe,
+    /// Send a private message.
+    Message,
 }
 
 pub fn is_signed_in(cx: &App) -> bool {
@@ -51,6 +53,7 @@ pub fn locked(act: Act, cx: &App) -> Option<SharedString> {
         Act::Keep => text::sign_in_to_save(),
         Act::Follow => text::sign_in_to_follow(),
         Act::Subscribe => text::sign_in_to_subscribe(),
+        Act::Message => text::sign_in_to_message(),
     };
     Some(why.into())
 }

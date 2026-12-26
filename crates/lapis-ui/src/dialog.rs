@@ -13,7 +13,7 @@ use crate::modal::{Handler, Shown, child_id, hold_focus, parting, shown};
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Glass, IconButton, IconName,
-    component_meta, motion, window_controls,
+    component_meta, motion, short_bar, window_controls,
 };
 
 static DIALOG: ComponentMeta = component_meta!("Dialog");
@@ -200,7 +200,11 @@ impl RenderOnce for Dialog {
                         }))
                         .children(self.body),
                 )
-                .child(Scrollbar::vertical(&scroll));
+                .child(if self.buttons.is_empty() {
+                    short_bar(&scroll, cx).into_any_element()
+                } else {
+                    Scrollbar::vertical(&scroll).into_any_element()
+                });
             let buttons = (!self.buttons.is_empty()).then(|| {
                 let buttons = self.buttons.into_iter().enumerate().map(|(index, button)| {
                     let button = button.min_width(px(72.));

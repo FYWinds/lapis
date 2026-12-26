@@ -6,6 +6,7 @@
 
 mod bar;
 mod frame;
+mod short;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -22,6 +23,7 @@ use crate::rows::Headings;
 use crate::{Rgb, motion};
 
 pub use frame::PageFrame;
+pub use short::short_bar;
 
 /// Distance from the end of the scroll bar to the bottom of the window.
 const BOTTOM: f32 = BAR_ROOM + FLOAT_GAP;

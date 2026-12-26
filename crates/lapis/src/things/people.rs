@@ -3,7 +3,7 @@
 use gpui::{
     App, ElementId, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px,
 };
-use lapis_model::Person;
+use lapis_model::{Person, UserId};
 use lapis_ui::format::count;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, CardShape, ContextMenu, Ground, Grounded, IconName,
@@ -50,11 +50,9 @@ pub fn is_followed(person: &Person, cx: &App) -> bool {
     account::is_signed_in(cx) && people.changed(person.user.id.0).unwrap_or(person.followed)
 }
 
-pub fn is_me(person: &Person, cx: &App) -> bool {
+pub fn is_me(user: UserId, cx: &App) -> bool {
     let library = services(cx).library.read(cx);
-    library
-        .user()
-        .is_some_and(|me| me.user.id == person.user.id)
+    library.user().is_some_and(|me| me.user.id == user)
 }
 
 /// Follows or unfollows a user, and shows the current state. `among` is set for
@@ -96,7 +94,7 @@ pub fn row(
 ) -> impl IntoElement + use<> {
     let id = person.user.id;
     let picture = account::avatar(&person.user, among.picture(), window, cx);
-    let follow = (!is_me(person, cx)).then(|| follow_button(person, Some(among), cx));
+    let follow = (!is_me(person.user.id, cx)).then(|| follow_button(person, Some(among), cx));
     let line = match (&person.signature, person.fan_count) {
         (Some(signature), _) => SharedString::from(signature.clone()),
         (None, Some(fans)) => text::fans(count(fans)).into(),

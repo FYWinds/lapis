@@ -16,13 +16,17 @@ use gpui::{App, AsyncApp};
 use lapis_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, EpisodeOrder, Origin, PlayMode,
     Playability, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastSummary, Result,
-    Scene, Song, SongId, Track, UserId,
+    Scene, Song, SongId, Track, UserId, UserRef,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::{CacheKey, Cached, Pin, Reply};
 use lapis_ui::{IconName, Menu, MenuItem, Wording, toast};
 
 use crate::data::{arrangement, collection, scripts, stock::Item as _};
+use crate::messages::{
+    self,
+    share::{self, Parcel},
+};
 use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
@@ -536,6 +540,16 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
             .item(on(next, icon, play_next))
             .separator();
     }
+    if let Kind::Person(id) = thing.kind
+        && !people::is_me(id, cx)
+    {
+        let user = UserRef {
+            id,
+            name: thing.title.clone(),
+            avatar: thing.artwork.clone(),
+        };
+        menu = menu.item(messages::item(user, cx));
+    }
     let mut keep = keep_item(thing, cx);
     if !is_on_shelf && let Some(keep) = keep.take() {
         menu = menu.item(keep);
@@ -553,6 +567,9 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     if let Some((kind, id)) = thing.kind.address() {
         let title = thing.title.clone();
         let link = MenuItem::new(common::copy_link()).icon(IconName::Link);
+        if let Some(parcel) = Parcel::of(thing, cx) {
+            menu = menu.item(share::item(parcel, cx));
+        }
         menu = menu
             .item(link.on_select(move |_, cx| copy_link(kind, id, &title, cx)))
             .room();

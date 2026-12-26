@@ -28,6 +28,7 @@ use crate::data::{
     collection::{self, Collection},
     library::Library,
     listened::Listened,
+    messages::Inbox,
     own_files::OwnFiles,
     scripts::Scripts,
     songs::Songs,
@@ -91,6 +92,8 @@ pub struct Services {
     /// Which texts are Japanese; see [`scripts`](crate::data::scripts).
     pub scripts: Entity<Scripts>,
     pub network: Entity<Network>,
+    /// The number of unread messages.
+    pub inbox: Entity<Inbox>,
     /// The search history.
     pub searches: Entity<History>,
     /// The user's arrangement of the sidebar.
@@ -158,6 +161,7 @@ impl Services {
             lyrics: cx.new(|_| lyrics),
             scripts: cx.new(|_| Scripts::default()),
             network: cx.new(|_| Network::new()),
+            inbox: cx.new(|_| Inbox::new()),
             searches: cx.new(|_| History::new()),
             arrangement: cx.new(|_| arrangement),
             // The receiver is dropped, so changes are ignored.
@@ -233,6 +237,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         lyrics: lyrics.clone(),
         scripts: scripts.clone(),
         network: network.clone(),
+        inbox: cx.new(|_| Inbox::new()),
         searches: cx.new(|_| History::new()),
         arrangement: arrangement.clone(),
         changes,
@@ -248,6 +253,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     let charts = services.charts.clone();
     let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
+    let inbox = services.inbox.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -283,6 +289,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
+    inbox.update(cx, |inbox, cx| inbox.follow(user, cx));
     scripts.update(cx, |scripts, cx| scripts.follow(&lyrics, cx));
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
@@ -304,6 +311,7 @@ fn reconnected(cx: &mut App) {
     let artwork = services.artwork.clone();
     let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
     let (library, collection) = (services.library.clone(), services.collection.clone());
+    let inbox = services.inbox.clone();
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     artwork.update(cx, ArtworkCache::reconnected);
     songs.update(cx, Songs::retry);
@@ -312,6 +320,7 @@ fn reconnected(cx: &mut App) {
     collection.update(cx, Collection::retry);
     arrangement.update(cx, Arrangement::retry);
     thumbs.update(cx, Thumbs::retry);
+    inbox.update(cx, Inbox::ask);
 }
 
 /// Discards all loaded data and reloads what is always needed. The data of the
@@ -325,6 +334,7 @@ pub fn reload(cx: &mut App) {
     let (collection, charts) = (services.collection.clone(), services.charts.clone());
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
+    let inbox = services.inbox.clone();
     let listened = services.listened.clone();
     let searches = services.searches.clone();
     let lyrics = services.lyrics.clone();
@@ -335,6 +345,7 @@ pub fn reload(cx: &mut App) {
     episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);
     listened.update(cx, Listened::clear);
+    inbox.update(cx, |inbox, cx| inbox.follow(user, cx));
     charts.update(cx, |charts, _| charts.forget());
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     library.update(cx, |library, cx| {

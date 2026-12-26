@@ -14,3 +14,4 @@ shell-account-sign-in-to-reply = 登录后才能回复
 shell-account-sign-in-to-save = 登录后才能收藏
 shell-account-sign-in-to-follow = 登录后才能关注
 shell-account-sign-in-to-subscribe = 登录后才能订阅
+shell-account-sign-in-to-message = 登录后才能发私信

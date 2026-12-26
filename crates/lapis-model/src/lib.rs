@@ -18,6 +18,7 @@ mod id;
 mod library;
 mod load;
 mod lyrics;
+mod messages;
 mod page;
 mod playback;
 mod podcasts;
@@ -42,12 +43,16 @@ pub use discovery::{
 };
 pub use error::{Error, ErrorKind, Result};
 pub use id::{
-    AlbumId, ArtistId, CommentId, EpisodeId, FileId, FolderId, PlaylistId, PodcastCategoryId,
-    PodcastId, SongId, UserId,
+    AlbumId, ArtistId, CommentId, EpisodeId, FileId, FolderId, MessageId, PlaylistId,
+    PodcastCategoryId, PodcastId, SongId, UserId,
 };
 pub use library::{Library, NewPlaylist, Played, PlaylistEdit, SongTag, SongTagGroup, TagGroup};
 pub use load::{Load, Phase};
 pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
+pub use messages::{
+    Attachment, Card, CommentPlace, Conversation, Mention, MessageBody, Messages, Notice,
+    NoticeAct, Picture, PrivateMessage, Shared, SharedComment, Unread,
+};
 pub use page::{Cursor, Page};
 pub use playback::{
     AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, EpisodeLabel,

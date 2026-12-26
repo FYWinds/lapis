@@ -1,6 +1,6 @@
-//! Comments on the current track, in a pane of fixed height: the number of
-//! comments and the sort order at the top, a list that scrolls on its own, and
-//! the input field always at the bottom.
+//! Comments on the current track or another item, in a pane of fixed height: the
+//! number of comments and the sort order at the top, a list that scrolls on its
+//! own, and the input field always at the bottom.
 
 use std::rc::Rc;
 
@@ -24,11 +24,13 @@ pub enum Surface {
 
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Shows comments and follows the current track while it is on screen. Several
-/// panes can share one [`Comments`], so that a draft typed in one of them also
-/// appears in the others.
+/// Shows the comments on an item, or follows the current track while it is on
+/// screen. Several panes can share one [`Comments`], so that a draft typed in one
+/// of them also appears in the others.
 pub struct CommentsPane {
     comments: Entity<Comments>,
+    /// `None` for the current track.
+    fixed: Option<Thread>,
     surface: Surface,
     width: Pixels,
     close: Option<Close>,
@@ -57,22 +59,35 @@ impl CommentsPane {
             _watching: [
                 cx.observe(&comments, |_, _, cx| cx.notify()),
                 cx.observe(&playback, |this, _, cx| {
-                    if this.comments.read(cx).thread != thread(cx) {
+                    if this.comments.read(cx).thread != this.thread(cx) {
                         cx.notify();
                     }
                 }),
             ],
             comments,
+            fixed: None,
             surface,
             width: px(0.),
             close: None,
         }
     }
 
-    /// Number of comments on the current track, once loaded in this pane.
+    /// Shows this thread instead of the one of the current track.
+    pub fn on(mut self, thread: Thread) -> Self {
+        self.fixed = Some(thread);
+        self
+    }
+
+    fn thread(&self, cx: &App) -> Option<Thread> {
+        self.fixed.or_else(|| thread(cx))
+    }
+
+    /// Number of comments on the item, once loaded in this pane.
     pub fn count(&self, cx: &App) -> Option<u64> {
         let comments = self.comments.read(cx);
-        comments.count().filter(|_| comments.thread == thread(cx))
+        comments
+            .count()
+            .filter(|_| comments.thread == self.thread(cx))
     }
 
     /// Sets the width available to the pane.
@@ -210,7 +225,7 @@ impl Comments {
 
 impl Render for CommentsPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (thread, surface, close) = (thread(cx), self.surface, self.close.clone());
+        let (thread, surface, close) = (self.thread(cx), self.surface, self.close.clone());
         let width = self.width - px(LEFT + RIGHT + 2. * ROW);
         self.comments.update(cx, |comments, cx| {
             comments.turn_to(thread, window, cx);

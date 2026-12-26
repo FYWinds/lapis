@@ -42,6 +42,17 @@ impl Link {
         after.filter_map(Self::of_path).next()
     }
 
+    /// A web address, or one of the official client that names an item, such as
+    /// `orpheus://album/1`.
+    fn of_address(address: &str) -> Option<Self> {
+        match address.split_once("://") {
+            Some((scheme, path)) if scheme.eq_ignore_ascii_case(SCHEME) => {
+                Self::of_path(path).or_else(|| passed_on(address))
+            }
+            _ => Self::find(address),
+        }
+    }
+
     /// `path` is everything after the host, such as `/#/song?id=1&userid=2`,
     /// `/m/song?id=1` or `/song/1/`.
     fn of_path(path: &str) -> Option<Self> {
@@ -77,6 +88,32 @@ impl Link {
             "user" | "home" => Route::Person(UserId(id)),
             _ => return None,
         }))
+    }
+}
+
+/// Where a card in a message leads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Item(Link),
+    /// The address of a web page.
+    Web(Arc<str>),
+}
+
+impl Target {
+    /// Chooses from the addresses of a card, best first. Items that lapis can
+    /// show itself take precedence over web pages.
+    pub fn of(addresses: &[Arc<str>]) -> Option<Self> {
+        let item = addresses
+            .iter()
+            .find_map(|address| Link::of_address(address));
+        let is_web = |address: &&Arc<str>| {
+            let scheme = address.split_once("://").map(|(scheme, _)| scheme);
+            scheme.is_some_and(|it| {
+                it.eq_ignore_ascii_case("https") || it.eq_ignore_ascii_case("http")
+            })
+        };
+        let web = || addresses.iter().find(is_web).cloned();
+        item.map(Self::Item).or_else(|| web().map(Self::Web))
     }
 }
 
@@ -125,15 +162,13 @@ pub fn open(link: Link, cx: &mut App) {
     }
     let route = match link {
         Link::Song(id) => {
-            return play_loaded(song(id, cx), play, cx);
+            return play_song(id, cx);
         }
         Link::Page(route) => route,
     };
     navigator::go(route, cx);
     if let Route::Episode(id) = route {
-        let episode = services(cx).ask(|it| it.episode(id));
-        let episode = async move { episode.await.map(Some) };
-        return play_loaded(Box::pin(episode), play_episode, cx);
+        return play_episode_with(id, cx);
     }
     let Some(kind) = Kind::of(route) else {
         return;
@@ -148,6 +183,18 @@ pub fn open(link: Link, cx: &mut App) {
     if kind.playing(cx) != Some(true) {
         things::play(&thing, cx);
     }
+}
+
+/// Loads a song and plays it now, before the rest of the queue.
+pub fn play_song(id: SongId, cx: &mut App) {
+    play_loaded(song(id, cx), play, cx);
+}
+
+/// Like [`play_song`], for an episode.
+pub fn play_episode_with(id: EpisodeId, cx: &mut App) {
+    let episode = services(cx).ask(|it| it.episode(id));
+    let episode = async move { episode.await.map(Some) };
+    play_loaded(Box::pin(episode), play_episode, cx);
 }
 
 /// Requests a song. `None` in the answer means that it doesn't exist.
@@ -273,6 +320,44 @@ mod tests {
         }
         assert_eq!(passed_on("orpheus://openSomething"), None);
         assert_eq!(passed_on("https://music.163.com/song?id=7"), None);
+    }
+
+    #[test]
+    fn cards_lead_to_items_before_web_pages() {
+        let target = |addresses: &[&str]| {
+            let addresses: Vec<Arc<str>> = addresses.iter().map(|&it| it.into()).collect();
+            Target::of(&addresses)
+        };
+        let to = |route| Some(Target::Item(Link::Page(route)));
+        let album = to(Route::Album(AlbumId(7)));
+        assert_eq!(target(&["orpheus://album/7"]), album);
+        assert_eq!(target(&["Orpheus://album/7/?autoplay=1"]), album);
+        assert_eq!(
+            target(&["orpheus://djradio/7"]),
+            to(Route::Podcast(PodcastId(7)))
+        );
+        assert_eq!(
+            target(&["orpheus://program/7"]),
+            to(Route::Episode(EpisodeId(7)))
+        );
+        assert_eq!(target(&["orpheus://user/7"]), to(Route::Person(UserId(7))));
+        let song = Some(Target::Item(Link::Song(SongId(7))));
+        assert_eq!(target(&["orpheus://song/7"]), song);
+
+        let page = "https://example.com/album/7";
+        let site = "https://music.163.com/#/album?id=7";
+        assert_eq!(target(&[page, "orpheus://album/7"]), album);
+        assert_eq!(target(&["orpheus://mv/7", page, site]), album);
+        let web = Some(Target::Web(page.into()));
+        assert_eq!(target(&["orpheus://mv/7", page]), web);
+        for other in [
+            "orpheus://nm/openurl",
+            "javascript:alert(1)",
+            "file:///C:/a.exe",
+            "",
+        ] {
+            assert_eq!(target(&[other]), None, "{other}");
+        }
     }
 
     #[test]

@@ -41,3 +41,7 @@ format-day-and-year = { $year } 年 { $month } 月 { $day } 日
 # Short forms of the two dates above, for places with less room.
 format-short-day = { $month } 月 { $day } 日
 format-short-day-and-year = { $year } 年 { $month } 月 { $day } 日
+
+# The same with the time of day.
+format-short-day-at = { $month } 月 { $day } 日 { $time }
+format-short-day-and-year-at = { $year } 年 { $month } 月 { $day } 日 { $time }

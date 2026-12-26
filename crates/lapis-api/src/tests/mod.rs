@@ -11,6 +11,7 @@ pub mod clock;
 mod cloud;
 mod discovery;
 mod library;
+mod messages;
 mod playback;
 #[cfg(feature = "probe")]
 mod probe;

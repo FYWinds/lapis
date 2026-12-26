@@ -43,6 +43,7 @@ pub(crate) use trigger::{
 const SEED: f32 = 0.55;
 const GROW: Duration = Duration::from_millis(300);
 const FADE: Duration = Duration::from_millis(180);
+const LEAVE: Duration = Duration::from_millis(200);
 
 pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
@@ -377,6 +378,33 @@ fn grown(seed: f32, elapsed: Duration) -> (f32, f32) {
         at(FADE, Easing::EaseOut),
         seed + (1. - seed) * at(GROW, motion::EMPHASIZED_OUT),
     )
+}
+
+/// Opacity and scale of a panel that is not a float but opens like one.
+pub fn growing(opened: Instant, window: &mut Window) -> (f32, f32) {
+    let elapsed = motion::elapsed(opened, Instant::now());
+    if elapsed < GROW {
+        window.request_animation_frame();
+    }
+    growth(elapsed)
+}
+
+/// The same for a panel that was open from `opened` until `closed`. `None` once
+/// it is gone.
+pub fn shrinking(
+    opened: Instant,
+    closed: Instant,
+    window: &mut Window,
+    cx: &App,
+) -> Option<(f32, f32)> {
+    let progress = motion::since(closed, LEAVE, Easing::EaseOut, window, cx);
+    let size = growth(motion::elapsed(opened, closed));
+    (progress < 1.).then(|| leaving(size, progress))
+}
+
+fn leaving((opacity, scale): (f32, f32), progress: f32) -> (f32, f32) {
+    let end = scale.min(0.9);
+    (opacity * (1. - progress), scale + (end - scale) * progress)
 }
 
 /// Applies `change` to the open menu and handles its outcome.
