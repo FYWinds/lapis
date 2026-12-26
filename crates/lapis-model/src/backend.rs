@@ -1,7 +1,8 @@
 use std::pin::Pin;
 
 use crate::{
-    Accounts, Catalog, Cloud, Discovery, Library, Playback, Podcasts, Result, Search, Social,
+    Accounts, Catalog, Cloud, Discovery, Library, Messages, Playback, Podcasts, Result, Search,
+    Social,
 };
 
 /// The future returned by backend methods. It must make progress on any
@@ -33,12 +34,21 @@ pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
 /// [`Server`](crate::ErrorKind::Server), where the change may or may not have
 /// been applied: reload the item to find out.
 pub trait Backend:
-    Accounts + Library + Catalog + Discovery + Search + Playback + Social + Podcasts + Cloud
+    Accounts + Library + Catalog + Discovery + Search + Playback + Social + Messages + Podcasts + Cloud
 {
 }
 
 impl<T> Backend for T where
-    T: Accounts + Library + Catalog + Discovery + Search + Playback + Social + Podcasts + Cloud
+    T: Accounts
+        + Library
+        + Catalog
+        + Discovery
+        + Search
+        + Playback
+        + Social
+        + Messages
+        + Podcasts
+        + Cloud
 {
 }
 

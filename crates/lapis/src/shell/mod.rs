@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_base::TextSelectionLayer;
 use lapis_ui::metrics::TOP_BAR;
-use lapis_ui::{ComponentMeta, ComponentUse, FloatLayer, ToastLayer, component_meta};
+use lapis_ui::{ComponentMeta, ComponentUse, FloatLayer, ToastLayer, clipboard, component_meta};
 
 use crate::app::keys::{
     self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ScaleBack, ScaleDown,
@@ -27,6 +27,7 @@ use crate::data::artwork::ArtworkCache;
 use crate::desktop;
 use crate::dialogs;
 use crate::login::LoginLayer;
+use crate::messages::MessagesPanel;
 use crate::onboarding::Onboarding;
 use crate::player::{self, PlayerPage, Sheet};
 use crate::playing::transport;
@@ -52,6 +53,7 @@ pub struct Shell {
     parts: Parts,
     /// Takes the keyboard focus when the user clicks empty space.
     focus: FocusHandle,
+    messages: Entity<MessagesPanel>,
     settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
     onboarding: Entity<Onboarding>,
@@ -103,7 +105,10 @@ impl Shell {
                     place::follow(window, cx);
                 }),
                 cx.observe_window_visibility(window, |this, visibility, _, cx| {
-                    this.resting = if visibility.is_visible() {
+                    let is_visible = visibility.is_visible();
+                    let messages = this.messages.clone();
+                    messages.update(cx, |it, cx| it.set_window_seen(is_visible, cx));
+                    this.resting = if is_visible {
                         Task::ready(())
                     } else {
                         let artwork = services(cx).artwork.clone();
@@ -118,6 +123,7 @@ impl Shell {
                     scale::follow(window, cx);
                 }),
             ],
+            messages: cx.new(|cx| MessagesPanel::new(&parts.player, cx)),
             parts,
             settings: cx.new(|cx| SettingsLayer::new(window, cx)),
             login: cx.new(LoginLayer::new),
@@ -176,9 +182,13 @@ impl Render for Shell {
             }))
             .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
             // Elements closer to the focus handle the key first.
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let page = &this.parts.player;
-                if event.keystroke.key == "escape" && page.update(cx, PlayerPage::step_back) {
+                let messages = &this.messages;
+                if event.keystroke.key == "escape"
+                    && (messages.update(cx, |it, cx| it.step_back(window, cx))
+                        || page.update(cx, PlayerPage::step_back))
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -199,7 +209,20 @@ impl Render for Shell {
                 };
                 this.go(direction == NavigationDirection::Forward, cx);
             }))
-            .child(parts)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .capture_any_mouse_down({
+                        let messages = self.messages.clone();
+                        move |event, window, cx| {
+                            messages
+                                .update(cx, |it, cx| it.press_behind(event.position, window, cx));
+                        }
+                    })
+                    .child(parts),
+            )
+            .child(self.messages.clone())
             .child(self.settings.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())
@@ -211,7 +234,7 @@ impl Render for Shell {
             .children(seams::overlay(cx));
         // The onboarding is a sibling of the shell, so that the shell's keys are
         // inactive while it is open.
-        let all = div()
+        let all = clipboard::serve_selection(div(), cx)
             .relative()
             .size_full()
             .key_context(keys::WINDOW)

@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use bytes::Bytes;
 use image::{ImageFormat, Rgb, RgbImage};
-use lapis_model::{Answer, Error, ErrorKind};
+use lapis_model::{Answer, Error, ErrorKind, Result};
 
 /// The images in the folder, sorted by name.
 static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
@@ -94,19 +94,35 @@ pub fn load(address: Arc<str>) -> Answer<Bytes> {
             "white" => RgbImage::from_pixel(SIDE, SIDE, Rgb([252, 252, 250])),
             "black" => RgbImage::from_pixel(SIDE, SIDE, Rgb([6, 6, 8])),
             _ => {
+                // `33@960x540` has other proportions than a cover.
+                let (name, size) = match name.split_once('@') {
+                    Some((name, size)) => (name, size.split_once('x')),
+                    None => (name, None),
+                };
                 let number: u64 = name.parse().map_err(|_| missing())?;
+                if let Some((width, height)) = size {
+                    let side = |side: &str| side.parse().map_err(|_| missing());
+                    let (width, height) = (side(width)?, side(height)?);
+                    let kind = image::imageops::FilterType::Triangle;
+                    let shot = image::imageops::resize(&draw(number), width, height, kind);
+                    return file(&shot);
+                }
                 if let Some(path) = FOLDER.get(number as usize % FOLDER.len().max(1)) {
                     return std::fs::read(path).map(Bytes::from).map_err(|_| missing());
                 }
                 draw(number)
             }
         };
-        let mut file = Cursor::new(Vec::new());
-        picture
-            .write_to(&mut file, ImageFormat::Png)
-            .map_err(|error| Error::new(ErrorKind::Protocol, error.to_string()))?;
-        Ok(file.into_inner().into())
+        file(&picture)
     })
+}
+
+fn file(picture: &RgbImage) -> Result<Bytes> {
+    let mut file = Cursor::new(Vec::new());
+    picture
+        .write_to(&mut file, ImageFormat::Png)
+        .map_err(|error| Error::new(ErrorKind::Protocol, error.to_string()))?;
+    Ok(file.into_inner().into())
 }
 
 /// Draws a sleeve in three colors: a background, a circle and a band.

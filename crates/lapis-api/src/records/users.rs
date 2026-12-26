@@ -17,6 +17,9 @@ pub struct UserRecord {
     pub user_id: Option<u64>,
     #[serde(default, deserialize_with = "loose")]
     pub nickname: Arc<str>,
+    /// The account's own name for the user.
+    #[serde(default, deserialize_with = "loose")]
+    pub remark_name: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub avatar_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]

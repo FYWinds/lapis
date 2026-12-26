@@ -8,6 +8,7 @@
 const CHECKED: &[&str] = &[
     "/api/artist/sub",
     "/api/login/token/refresh",
+    "/api/msg/private/send",
     "/api/playlist/create",
     "/api/playlist/subscribe",
     "/api/playlist/update/playcount",

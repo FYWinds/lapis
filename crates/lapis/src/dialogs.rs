@@ -19,6 +19,7 @@ use lapis_ui::{
 use self::edit::EditPlaylist;
 use crate::data::artwork;
 use crate::data::library::SongsChange;
+use crate::messages::share::Share;
 use crate::pages::files;
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -67,6 +68,7 @@ pub struct Dialogs {
     which: Option<Which>,
     is_open: bool,
     edit: Option<Entity<EditPlaylist>>,
+    share: Option<Entity<Share>>,
     /// A dialog owned by a page.
     other: Option<AnyView>,
 }
@@ -87,6 +89,7 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
             which: None,
             is_open: false,
             edit: None,
+            share: None,
             other: None,
         }
     });
@@ -272,6 +275,22 @@ fn reopen(edit: Entity<EditPlaylist>, cx: &mut App) {
     edit.update(cx, |edit, cx| edit.show(cx));
     dialogs(cx).update(cx, |this, cx| {
         this.edit = Some(edit);
+        cx.notify();
+    });
+}
+
+/// Shows the dialog that sends an item to other users.
+pub fn show_share(share: Entity<Share>, cx: &mut App) {
+    dialogs(cx).update(cx, |this, cx| {
+        this.share = Some(share);
+        cx.notify();
+    });
+}
+
+/// Removes that dialog with everything in it. Call when the account changes.
+pub fn drop_share(cx: &mut App) {
+    dialogs(cx).update(cx, |this, cx| {
+        this.share = None;
         cx.notify();
     });
 }
@@ -508,6 +527,7 @@ impl Render for Dialogs {
         let layer = div()
             .absolute()
             .children(self.edit.clone())
+            .children(self.share.clone())
             .children(self.other.clone())
             .child(files::dialogs::layer(cx));
         let Some(which) = &self.which else {

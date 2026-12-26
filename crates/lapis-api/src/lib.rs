@@ -21,6 +21,7 @@ mod endpoints;
 mod gate;
 mod known;
 mod library;
+mod messages;
 mod params;
 mod playback;
 mod podcasts;

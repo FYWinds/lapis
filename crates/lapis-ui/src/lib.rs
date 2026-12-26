@@ -123,9 +123,9 @@ pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::is_open as menu_is_open;
 pub use floating::{
-    FloatLayer, FloatRegion, FloatRoom, ItemBuilder, TipAnchor, close as close_menu,
+    FloatLayer, FloatRegion, FloatRoom, ItemBuilder, TipAnchor, close as close_menu, growing,
     has_suggestions, hide_tip, is_anything_open, offering, on_suggestions_left, open_menu,
-    open_suggestions, point_tip, refresh_menu,
+    open_suggestions, point_tip, refresh_menu, shrinking,
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
@@ -164,7 +164,7 @@ pub use ring::ProgressRing;
 pub use room::PageRoom;
 pub use rows::{Headings, Rows, RowsRoom};
 pub use scrim::Scrim;
-pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
+pub use scroll::{ListGuide, PageFrame, PageScroll, Place, short_bar};
 pub use section::Section;
 pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;

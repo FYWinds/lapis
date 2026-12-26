@@ -31,9 +31,10 @@ use super::listing::Listing;
 use crate::data::artwork;
 use crate::data::asked::{Answered, Asked};
 use crate::dialogs;
+use crate::messages;
 use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::shell::account;
+use crate::shell::account::{self, Act};
 use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::song_list::{Entry, ListSpec};
 use crate::text;
@@ -302,6 +303,7 @@ impl PersonPage {
             header = header.fact(text::person::joined(Calendar::now().day(at).year()));
         }
         let (id, name) = (self.id, person.user.name.clone());
+        let user = person.user.clone();
         let share = move |cx: &mut App| copy_link("user/home", id.0, &name, cx);
         header = if self.is_mine {
             header.action(
@@ -312,6 +314,12 @@ impl PersonPage {
         } else {
             header
                 .action(people::follow_button(person, None, cx))
+                .action(
+                    Button::new("message", text::messages::private())
+                        .icon(IconName::Mail)
+                        .locked(account::locked(Act::Message, cx))
+                        .on_click(move |_, _, cx| messages::talk_to(user.clone(), cx)),
+                )
                 .action(
                     IconButton::new("share", IconName::Link)
                         .tooltip(text::common::copy_link())

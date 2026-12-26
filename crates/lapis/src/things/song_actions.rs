@@ -11,6 +11,7 @@ use lapis_store::settings::PlayNext;
 use lapis_ui::{IconName, ItemBuilder, Menu, MenuItem, Toast, clipboard, toast};
 
 use crate::data::own_files::blocked;
+use crate::messages::share::{self, Parcel};
 use crate::services::services;
 use crate::shell::account::needs_account;
 use crate::shell::navigator;
@@ -298,6 +299,11 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let menu = match *track {
         Track::Song(id) => {
             let title = song.title.clone();
+            let menu = if song.is_only_in_cloud() {
+                menu
+            } else {
+                menu.item(share::item(Parcel::song(song, cx), cx))
+            };
             menu.item(
                 MenuItem::new(common::copy_link())
                     .icon(IconName::Link)

@@ -2,6 +2,7 @@
 //! clipboard, so that tests do not overwrite the user's.
 
 use gpui::{App, ClipboardItem, Div, Entity, Global, InteractiveElement};
+use gpui_base::TextSelection;
 use gpui_base::input::{Copy, Cut, InputBaseState, InputModeKind, Paste};
 #[cfg(windows)]
 use windows_sys::Win32::System::{
@@ -103,4 +104,19 @@ pub fn serve<M: InputModeKind>(around: Div, state: &Entity<InputBaseState<M>>, c
             }
             cx.stop_propagation();
         })
+}
+
+/// The same as [`serve`] for selected text that is not in an input. Belongs on
+/// the outermost element of a window.
+pub fn serve_selection<E: InteractiveElement>(around: E, cx: &App) -> E {
+    if !cx.has_global::<Pretended>() {
+        return around;
+    }
+    around.on_action(|_: &Copy, window, cx| {
+        let text = TextSelection::selected_text(window, cx);
+        let text = text.trim();
+        if !text.is_empty() {
+            write(text, cx);
+        }
+    })
 }

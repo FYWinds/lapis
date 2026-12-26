@@ -13,6 +13,7 @@ mod devices;
 mod files;
 mod history;
 mod home;
+mod messages;
 mod past;
 mod people;
 mod pictures;

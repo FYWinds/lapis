@@ -114,6 +114,20 @@ impl Calendar {
         }
     }
 
+    /// The day and the time: `今天 14:05`, `昨天 23:10`, `3 月 5 日 14:05`,
+    /// `2024 年 3 月 5 日 14:05`.
+    pub fn day_and_time(&self, at: i64) -> String {
+        let (day, time) = (self.day(at), self.time(at));
+        match self.days_since(at) {
+            ..=0 => text::today_at(time),
+            1 => text::yesterday_at(time),
+            _ if day.year() == self.day(self.now).year() => {
+                text::short_day_at(day.month(), day.day(), time)
+            }
+            _ => text::short_day_and_year_at(day.year(), day.month(), day.day(), time),
+        }
+    }
+
     /// For entries under a heading that shows the day: `12 分钟前`, `21:08`,
     /// `周六 22:10`, `11 月 3 日`, `2024 年 11 月 3 日`.
     pub fn within_day(&self, at: i64) -> String {

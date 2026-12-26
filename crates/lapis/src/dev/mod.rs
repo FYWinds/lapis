@@ -13,11 +13,12 @@ use std::sync::Arc;
 use gpui::{App, Global, Window};
 use lapis_devtools::Choice;
 use lapis_fixtures::{FakeBackend, Scene};
-use lapis_model::Track;
+use lapis_model::{Artwork, Track, UserId, UserRef};
 use lapis_player::queue::Entry;
 use lapis_store::Settings;
 
 use crate::engine::{Change, Source, setup::Home};
+use crate::messages::{self, Tab};
 use crate::services::{self, Services, services};
 use crate::shell::{navigator, route::Route};
 use crate::song_list;
@@ -74,8 +75,29 @@ pub fn init(source: &Source, cx: &mut App) {
     install(cx);
     lapis_devtools::set_report(cx, Box::new(report));
     lapis_devtools::set_open(cx, |page, cx| {
-        let route = Route::from_id(page);
-        route.map(|route| navigator::go(route, cx)).is_some()
+        let tab = match page {
+            "messages" => Tab::Private,
+            "messages/replies" => Tab::Replies,
+            "messages/mentions" => Tab::Mentions,
+            "messages/notices" => Tab::Notices,
+            _ => {
+                // The conversation with the user of this ID.
+                let user = page.strip_prefix("messages/").map(str::parse);
+                if let Some(Ok(id)) = user {
+                    let user = UserRef {
+                        id: UserId(id),
+                        name: page.into(),
+                        avatar: Artwork::None,
+                    };
+                    messages::talk_to(user, cx);
+                    return true;
+                }
+                let route = Route::from_id(page);
+                return route.map(|route| navigator::go(route, cx)).is_some();
+            }
+        };
+        messages::show(tab, cx);
+        true
     });
 
     looks::offer_pace(cx);

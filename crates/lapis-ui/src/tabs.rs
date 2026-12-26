@@ -41,6 +41,8 @@ struct Item<T> {
     label: SharedString,
     /// Number of items in it.
     count: Option<SharedString>,
+    /// Whether the number is that of the unread items.
+    is_unread: bool,
     /// Whether there is something new in it.
     is_fresh: bool,
 }
@@ -65,6 +67,7 @@ impl<T: Copy + PartialEq + 'static> Tabs<T> {
             value,
             label: label.into(),
             count: None,
+            is_unread: false,
             is_fresh: false,
         });
         self.items = items.collect();
@@ -82,6 +85,15 @@ impl<T: Copy + PartialEq + 'static> Tabs<T> {
     /// [`items`](Self::items).
     pub fn count(self, tab: T, count: impl Into<SharedString>) -> Self {
         self.change(tab, |item| item.count = Some(count.into()))
+    }
+
+    /// Shows the number of unread items after the label of a tab. Call this after
+    /// [`items`](Self::items).
+    pub fn unread(self, tab: T, count: impl Into<SharedString>) -> Self {
+        self.change(tab, |item| {
+            item.count = Some(count.into());
+            item.is_unread = true;
+        })
     }
 
     /// Marks a tab with a dot, for something new in it. Call this after
@@ -184,11 +196,19 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
             let chosen = index == selected;
             let on_change = self.on_change.clone();
             let measured = measured.clone();
+            let ink = if item.is_unread {
+                accent
+            } else {
+                theme.text_tertiary
+            };
             let amount = item.count.clone().map(|amount| {
                 div()
-                    .ml(px(6.))
+                    .ml(px(if item.is_unread { 4. } else { 6. }))
                     .text_size(theme.text_caption)
-                    .text_color(theme.text_tertiary)
+                    .when(item.is_unread, |amount| {
+                        amount.font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .text_color(ink)
                     .child(amount)
             });
             let fresh = item.is_fresh.then(|| {

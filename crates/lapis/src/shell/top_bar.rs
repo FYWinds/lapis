@@ -9,6 +9,7 @@ use lapis_ui::{
     Icon, IconButton, IconName, InputState, ScrollEdge, component_meta, motion, window_size,
 };
 
+use crate::messages;
 use crate::search::SearchPanel;
 use crate::services::services;
 use crate::shell::account::AccountCapsule;
@@ -21,6 +22,9 @@ static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
 /// Space for the three window buttons.
 const END: f32 = 150.;
 const GAP: f32 = 10.;
+/// Minimum width of the search field, once there is no space for the title
+/// either.
+const LEAST: f32 = 120.;
 
 /// The strip along the top of the window: a few glass capsules without a
 /// background. Dragging it anywhere else moves the window.
@@ -29,7 +33,7 @@ pub struct TopBar {
     search: Entity<InputState>,
     panel: Entity<SearchPanel>,
     account: Entity<AccountCapsule>,
-    _watching: [Subscription; 2],
+    _watching: [Subscription; 3],
 }
 
 impl TopBar {
@@ -37,6 +41,7 @@ impl TopBar {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::search_hint()));
         let panel = cx.new(|cx| SearchPanel::new(&search, &navigator, window, cx));
         let network = services(cx).network.clone();
+        let inbox = services(cx).inbox.clone();
         Self {
             search,
             panel,
@@ -44,6 +49,7 @@ impl TopBar {
             _watching: [
                 cx.observe(&navigator, |_, _, cx| cx.notify()),
                 cx.observe(&network, |_, _, cx| cx.notify()),
+                cx.observe(&inbox, |_, _, cx| cx.notify()),
             ],
             navigator,
         }
@@ -132,7 +138,7 @@ impl TopBar {
         let cover = (!bare).then(|| {
             Cover::new(headline.cover, px(HEADLINE_COVER)).radius(px(HEADLINE_COVER / 2.))
         });
-        let capsule = div()
+        let mut capsule = div()
             .relative()
             .top(px(8. * (1. - raised)))
             .opacity(shown.progress)
@@ -172,6 +178,8 @@ impl TopBar {
                     ),
             )
             .children(play);
+        // Gives way before the search field does.
+        capsule.style().flex_shrink = Some(100.);
         let title = headline.title;
         Some(
             ComponentUse::new(&HEADLINE)
@@ -217,7 +225,7 @@ impl Render for TopBar {
             && !self.search.read(cx).focus_handle(cx).is_focused(window);
         let width = spring(
             "search-width",
-            if narrow { 176. } else { 300. },
+            if narrow { 130. } else { 300. },
             motion::quick(),
             window,
             cx,
@@ -250,10 +258,11 @@ impl Render for TopBar {
                     .items_center()
                     .gap(px(GAP))
                     .child(arrows)
-                    .child(div().flex_none().occlude().w(px(width)).child(field))
+                    .child(div().min_w(px(LEAST)).occlude().w(px(width)).child(field))
                     .children(headline)
                     .child(div().flex_1())
                     .children(offline(cx))
+                    .children(messages::button(cx))
                     .child(div().flex_none().occlude().child(self.account.clone())),
             );
         div()

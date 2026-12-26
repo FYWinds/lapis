@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{App, ElementId, Pixels, SharedString, Window};
 use lapis_model::{
     AlbumSummary, ArtistSummary, Artwork, Chart, ChartEntry, Person, PlaylistCard, PlaylistKind,
-    PlaylistSummary, PodcastSummary,
+    PlaylistSummary, PodcastSummary, UserRef,
 };
 use lapis_ui::format::count;
 use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName, Wording};
@@ -300,13 +300,14 @@ impl From<&Chart> for Thing {
     }
 }
 
+impl From<&UserRef> for Thing {
+    fn from(it: &UserRef) -> Self {
+        thing(Kind::Person(it.id), &it.name, &it.avatar)
+    }
+}
+
 impl From<&Person> for Thing {
     fn from(person: &Person) -> Self {
-        Self {
-            kind: Kind::Person(person.user.id),
-            title: person.user.name.clone(),
-            artwork: person.user.avatar.clone(),
-            summary: Summary::Unknown,
-        }
+        Self::from(&person.user)
     }
 }

@@ -14,6 +14,7 @@ mod login;
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]
 mod made_up;
+mod messages;
 mod onboarding;
 mod pages;
 mod player;

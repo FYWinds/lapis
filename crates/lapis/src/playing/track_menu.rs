@@ -8,6 +8,7 @@ use lapis_player::queue::Section;
 use lapis_ui::{IconName, Menu, MenuItem};
 
 use crate::desktop::mini;
+use crate::messages::share::{self, Parcel};
 use crate::playing::controls::sleep_menu;
 use crate::playing::queue_pane::QueuePane;
 use crate::playing::transport::{player, queue};
@@ -39,7 +40,9 @@ fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
 fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> Menu {
     if let Some(episode) = episode {
         let (id, podcast) = (episode.id, episode.podcast.id);
+        let send = share::item(Parcel::episode(&episode), cx);
         return menu
+            .item(send)
             .item(
                 MenuItem::new(common::copy_link())
                     .icon(IconName::Link)

@@ -457,7 +457,7 @@ fn published_at(podcast: PodcastId, number: u32, now: i64) -> i64 {
     latest - before / many * days * DAY - before % many * 60_000
 }
 
-fn summary(id: PodcastId, now: i64) -> Option<PodcastSummary> {
+pub fn summary(id: PodcastId, now: i64) -> Option<PodcastSummary> {
     let (_, category) = place(id)?;
     let dice = mix(id.0);
     let outline = by_hand(id);

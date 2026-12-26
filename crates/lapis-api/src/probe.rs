@@ -124,7 +124,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// slash matches names directly below it that contain a digit; plain words
 /// could be other endpoints. Check what an endpoint does before adding it,
 /// because names can be misleading.
-const READS: [&str; 78] = [
+const READS: [&str; 80] = [
     "/api/album/detail/dynamic",
     "/api/album/privilege",
     "/api/album/sublist",
@@ -152,10 +152,12 @@ const READS: [&str; 78] = [
     "/api/homepage/category/daily/song/list",
     "/api/homepage/daily/song/config/get",
     "/api/middle/user/device/list",
+    "/api/msg/private/users",
     "/api/music-vip-membership/client/vip/info",
     "/api/pc/daily/rcmd/block",
     "/api/pc/version",
     "/api/pc/voicelist/rcmd/list",
+    "/api/pl/count",
     "/api/play-record/album/list",
     "/api/play-record/djradio/list",
     "/api/play-record/playlist/list",
