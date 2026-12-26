@@ -100,6 +100,7 @@ pub fn started(song: u64) -> PlayReport {
         origin: Origin::Playlist(PlaylistId(12)),
         scene: Scene::Elsewhere,
         whole_list: false,
+        picked: None,
         mode: PlayMode::LoopAll,
         alg: None,
         quality: Quality::ExHigh,

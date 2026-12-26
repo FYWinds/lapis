@@ -38,18 +38,26 @@ data-song-gone = 歌曲已不存在
 # $month and $day are numbers.
 data-date = { $month } 月 { $day } 日
 
-# Weekdays. `.short` is for places with room for one or two characters.
+# Weekdays. `.medium` is shown after a date, `.short` is for places with room for
+# one or two characters.
 data-monday = 星期一
+    .medium = 周一
     .short = 一
 data-tuesday = 星期二
+    .medium = 周二
     .short = 二
 data-wednesday = 星期三
+    .medium = 周三
     .short = 三
 data-thursday = 星期四
+    .medium = 周四
     .short = 四
 data-friday = 星期五
+    .medium = 周五
     .short = 五
 data-saturday = 星期六
+    .medium = 周六
     .short = 六
 data-sunday = 星期日
+    .medium = 周日
     .short = 日

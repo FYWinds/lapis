@@ -63,6 +63,9 @@ pub(super) struct Lineup {
     /// Started without picking a track.
     #[serde(default)]
     pub whole: bool,
+    /// The track the user picked when starting the list.
+    #[serde(default)]
+    pub picked: Option<Track>,
     /// The original list when it was started, including tracks that cannot be
     /// played or have since been removed. Empty if the user built `list`.
     #[serde(default)]
@@ -137,14 +140,15 @@ impl Lineup {
 
     pub fn entry(&self, track: Track) -> Entry<'_> {
         let note = self.notes.get(&track);
-        let source = note.and_then(|note| note.source.as_deref());
-        let source = source.or(self.source.as_deref());
+        let added_from = note.and_then(|note| note.source.as_deref());
+        let source = added_from.or(self.source.as_deref());
         Entry {
             track,
             source,
             recommended: note.is_some_and(|note| note.recommended),
             alg: note.and_then(|note| note.alg.as_ref()),
-            whole_list: self.whole && note.is_none_or(|note| note.source.is_none()),
+            whole_list: self.whole && added_from.is_none(),
+            picked: self.picked.filter(|_| added_from.is_none()),
             podcast: source.and_then(|source| source.podcast(track)),
         }
     }

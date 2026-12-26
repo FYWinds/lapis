@@ -6,11 +6,11 @@ use gpui::{
     AnyElement, App, Context, Div, Effect, ElementId, FontWeight, SharedString, Window, div,
     prelude::*, px, radians, relative, with_effect,
 };
-use jiff::civil::{Date, Weekday};
 use lapis_store::Pin;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, CoverArt, Icon, IconButton, IconName,
-    Menu, MenuItem, Message, PlayButton, Skeleton, metrics, motion, page_width,
+    ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, CoverArt, DropdownMenu, Icon,
+    IconButton, IconName, Menu, MenuItem, Message, PlayButton, Skeleton, metrics, motion,
+    page_width,
 };
 
 use super::super::spines::Spines;
@@ -51,17 +51,22 @@ enum Lead {
     Failed(&'static str, Route),
 }
 
-/// Shorter than [`days::weekday`].
-fn weekday(day: Date) -> &'static str {
-    match day.weekday() {
-        Weekday::Monday => text::monday(),
-        Weekday::Tuesday => text::tuesday(),
-        Weekday::Wednesday => text::wednesday(),
-        Weekday::Thursday => text::thursday(),
-        Weekday::Friday => text::friday(),
-        Weekday::Saturday => text::saturday(),
-        Weekday::Sunday => text::sunday(),
+/// Links to the other pages with daily songs, in a menu if there is little room.
+fn others(is_narrow: bool) -> Vec<AnyElement> {
+    if is_narrow {
+        let more = IconButton::new("lead-more-button", IconName::Ellipsis);
+        let menu = DropdownMenu::new("lead-more", more.tooltip(common::more()), |_, _| {
+            let items = Route::OTHER_DAILY.map(navigator::menu_item);
+            items.into_iter().fold(Menu::new(), Menu::item)
+        });
+        return vec![menu.into_any_element()];
     }
+    let buttons = Route::OTHER_DAILY.map(|route| {
+        navigator::button(route)
+            .variant(ButtonVariant::Ghost)
+            .into_any_element()
+    });
+    buttons.into()
 }
 
 impl Shelves {
@@ -86,7 +91,7 @@ impl Shelves {
                     let note = format!(
                         "{} {} · {}",
                         days::date(day),
-                        weekday(day),
+                        days::short_weekday(day),
                         common::songs(songs.len())
                     );
                     let why = songs.iter().map(|it| it.reason.clone().map(Into::into));
@@ -150,7 +155,9 @@ impl Shelves {
     pub(super) fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let offline = services(cx).network.read(cx).is_offline();
         let lead = self.lead(cx);
-        let narrow = page_width(window, cx) < px(680.);
+        let width = page_width(window, cx);
+        let narrow = width < px(680.);
+        let others = (!offline && account::is_signed_in(cx)).then(|| others(width < px(900.)));
         let (title, note, route) = match &lead {
             Lead::There {
                 title, note, route, ..
@@ -231,6 +238,7 @@ impl Shelves {
                         .on_click(move |_, _, cx| navigator::go(route, cx)),
                 )
             })
+            .children(others.into_iter().flatten())
             .child(div().flex_1())
             .when(!offline, |header| {
                 let again = IconButton::new("renew-all", IconName::RefreshCw)

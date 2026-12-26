@@ -453,6 +453,7 @@ impl Queue {
         };
         let step = self.start(tracks, first, Arc::new(source));
         self.lineup.whole = start.is_none();
+        self.lineup.picked = start.map(|_| first);
         self.lineup.origin = origin.into();
         Ok(step)
     }

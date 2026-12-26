@@ -550,10 +550,11 @@ impl Recommendations for OneStrike {
     fn dislike_daily(
         &self,
         song: SongId,
+        met: MetIn,
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Answer<Option<DailySong>> {
-        self.pass(|api| api.dislike_daily(song, alg, reason))
+        self.pass(|api| api.dislike_daily(song, met, alg, reason))
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {

@@ -115,7 +115,10 @@ impl Render for AccountCapsule {
             .items_center()
             .gap(px(8.))
             .text_color(cx.theme().text_secondary);
-        let Some(Account { user, membership }) = account else {
+        let Some(Account {
+            user, membership, ..
+        }) = account
+        else {
             return capsule
                 .child(Avatar::new(px(24.)))
                 .child(text::signed_out())

@@ -601,6 +601,7 @@ impl Recommendations for TestBackend {
     fn dislike_daily(
         &self,
         _: SongId,
+        _: MetIn,
         _: Option<Arc<str>>,
         _: DislikeReason,
     ) -> Answer<Option<DailySong>> {

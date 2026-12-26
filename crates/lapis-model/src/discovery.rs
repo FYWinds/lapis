@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -11,6 +12,23 @@ use crate::{
 pub trait Discovery: Send + Sync + 'static {
     /// Today's recommended songs.
     fn daily_songs(&self) -> Answer<Vec<DailySong>>;
+
+    /// The earlier days whose daily songs are still available, latest first.
+    /// The service leaves out days on which the account did not use them. The
+    /// list is also empty for an account without a membership.
+    fn past_days(&self) -> Answer<Vec<Date>>;
+
+    /// The daily songs of one of the [`past_days`](Self::past_days).
+    fn past_daily(&self, day: Date) -> Answer<Vec<DailySong>>;
+
+    /// The styles to choose from for [`style_daily`](Self::style_daily).
+    fn daily_styles(&self) -> Answer<Vec<StyleGroup>>;
+
+    /// Today's recommended songs in the style that is saved in the account.
+    fn style_daily(&self) -> Answer<StyleDaily>;
+
+    /// Saves the style for [`style_daily`](Self::style_daily) in the account.
+    fn set_daily_style(&self, style: Style) -> Answer<()>;
 
     /// Loads one section of the home page; `None` if the service has none for
     /// this account. Sections are requested individually so that each can fail
@@ -41,6 +59,36 @@ pub struct DailySong {
     /// The service's identifier for the reason. It must be sent back when the
     /// user dislikes the song.
     pub alg: Option<Arc<str>>,
+}
+
+/// A genre, but also a mood, an occasion or a language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Style {
+    /// The ID of the group it belongs to.
+    pub group: u64,
+    pub id: u64,
+    pub name: Arc<str>,
+}
+
+impl Style {
+    /// Identifies the style. The name may be spelled differently in different
+    /// answers.
+    pub fn key(&self) -> (u64, u64) {
+        (self.group, self.id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StyleGroup {
+    pub name: Arc<str>,
+    pub styles: Vec<Style>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StyleDaily {
+    /// `None` if the service does not say which style the songs are in.
+    pub style: Option<Style>,
+    pub songs: Vec<DailySong>,
 }
 
 /// The sections used to build the home page.

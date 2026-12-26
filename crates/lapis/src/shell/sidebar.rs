@@ -34,7 +34,7 @@ const SECTIONS: [SidebarSection; 2] = [SidebarSection::Own, SidebarSection::Subs
 
 /// Pages offered for pinning while the sidebar is edited, unless they are already
 /// pinned.
-const OFFERS: [Pin; 10] = [
+const OFFERS: [Pin; 12] = [
     Pin::Home,
     Pin::Podcasts,
     Pin::Liked,
@@ -43,6 +43,8 @@ const OFFERS: [Pin; 10] = [
     Pin::Local,
     Pin::Cloud,
     Pin::Daily,
+    Pin::PastDaily,
+    Pin::StyleDaily,
     Pin::Roam,
     Pin::Charts,
 ];
@@ -101,6 +103,8 @@ impl Entry {
             Pin::Local => ("local", 0),
             Pin::Cloud => ("cloud", 0),
             Pin::Daily => ("daily", 0),
+            Pin::PastDaily => ("past-daily", 0),
+            Pin::StyleDaily => ("style-daily", 0),
             Pin::Roam => ("roam", 0),
             Pin::Charts => ("charts", 0),
             Pin::Playlist(id) => ("playlist", id.0),
@@ -152,6 +156,8 @@ fn entry(pin: Pin, cx: &App) -> Option<Entry> {
         Pin::Local => Route::Local,
         Pin::Cloud => Route::Cloud,
         Pin::Daily => Route::Daily,
+        Pin::PastDaily => Route::PastDaily,
+        Pin::StyleDaily => Route::StyleDaily,
         Pin::Roam => Route::Roam,
         Pin::Charts => Route::Charts,
         Pin::Playlist(id) => {

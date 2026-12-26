@@ -52,6 +52,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
         origin: Origin::Playlist(PlaylistId(1)),
         scene: Scene::Liked,
         whole_list: false,
+        picked: Some(track(1)),
         mode: PlayMode::LoopAll,
         alg: None,
         quality: Quality::ExHigh,
@@ -108,10 +109,12 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     let [end, start] = rig.reports(9);
     assert_eq!(end.event, ended(PlayEnd::Replaced, Duration::ZERO));
     assert_eq!((start.origin, start.whole_list), (album().origin, true));
+    assert_eq!(start.picked, None);
     rig.player.next();
     rig.until_playing();
     let [added] = rig.reports(11);
     assert_eq!((added.origin, added.whole_list), (source().origin, false));
+    assert_eq!(added.picked, None);
 
     // Switching accounts is not reported as skipping.
     rig.switch_to(None);

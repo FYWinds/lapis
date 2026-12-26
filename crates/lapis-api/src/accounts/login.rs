@@ -212,10 +212,11 @@ impl Client {
         jar.remove(VISITOR);
         let request = membership::request(&account.user);
         let answer = self.exchange(&engine, &request, Some(&jar));
-        if let Some(membership) =
+        if let Some(terms) =
             membership::read(&*self.tuning.clock, answer, self.tuning.membership_limit).await
         {
-            account.membership = membership;
+            account.membership = terms.membership();
+            account.music_package = terms.music_package();
         }
 
         {

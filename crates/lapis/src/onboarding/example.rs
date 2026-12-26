@@ -431,6 +431,7 @@ pub fn content(settings: Arc<Settings>, pictures: Vec<Bytes>) -> Example {
     let account = Account {
         user: user(),
         membership: Membership::Vip,
+        music_package: false,
     };
     let liked: Vec<SongId> = songs.iter().step_by(3).map(|song| song.id).collect();
     let files = pictures.into_iter().enumerate();

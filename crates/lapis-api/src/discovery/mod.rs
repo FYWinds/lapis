@@ -1,15 +1,17 @@
 //! Recommendations, charts and similar content.
 
+mod daily;
 mod home;
 
 pub use home::Waiting;
 
 use std::{collections::HashMap, sync::Arc};
 
+use jiff::civil::Date;
 use lapis_model::{
     Answer, ArtistId, ArtistSummary, Chart, ChartEntry, ChartGroup, DailySong, Discovery,
     DislikeReason, HomeKind, HomeSection, LastRank, MetIn, PlaylistId, PlaylistSummary, Result,
-    Song, SongId,
+    Song, SongId, Style, StyleDaily, StyleGroup,
 };
 use serde::Deserialize;
 
@@ -30,6 +32,26 @@ use crate::{
 impl Discovery for Api {
     fn daily_songs(&self) -> Answer<Vec<DailySong>> {
         self.run(Client::daily_songs)
+    }
+
+    fn past_days(&self) -> Answer<Vec<Date>> {
+        self.run(Client::past_days)
+    }
+
+    fn past_daily(&self, day: Date) -> Answer<Vec<DailySong>> {
+        self.run(move |client| client.past_daily(day))
+    }
+
+    fn daily_styles(&self) -> Answer<Vec<StyleGroup>> {
+        self.run(Client::daily_styles)
+    }
+
+    fn style_daily(&self) -> Answer<StyleDaily> {
+        self.run(Client::style_daily)
+    }
+
+    fn set_daily_style(&self, style: Style) -> Answer<()> {
+        self.carry_out(move |client| client.set_daily_style(style))
     }
 
     fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>> {
@@ -223,12 +245,11 @@ impl Client {
     pub async fn dislike_daily(
         self: Arc<Self>,
         song: SongId,
+        met: MetIn,
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Result<Option<DailySong>> {
-        let reply = self
-            .dislike(MetIn::Daily, song, alg.as_deref(), &reason)
-            .await?;
+        let reply = self.dislike(met, song, alg.as_deref(), &reason).await?;
         // The dislike was saved, whatever else the answer says.
         let replacement = reply
             .read::<DislikeReply>()

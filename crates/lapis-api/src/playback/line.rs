@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use lapis_model::{
     Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, Result,
-    Scene,
+    Scene, Track,
 };
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +156,12 @@ fn source(
 ) -> (&'static str, String, &'static str) {
     let whole = |kind| if report.whole_list { kind } else { "track" };
     let none = String::new;
+    // Some lists are reported with the ID of the song they were started with.
+    let first = || match report.picked {
+        _ if report.whole_list => none(),
+        Some(Track::Song(id)) => id.to_string(),
+        _ => track.to_owned(),
+    };
     match (report.scene, report.origin) {
         (Scene::Roam, _) | (_, Origin::Roam) => ("userfm", track.to_owned(), "track"),
         // All songs except the one that heartbeat mode was started with were
@@ -183,6 +189,8 @@ fn source(
         (_, Origin::Album(id)) => ("album", id.to_string(), whole("album")),
         (_, Origin::Artist(id)) => ("artist", id.to_string(), whole("artist")),
         (_, Origin::Podcast(id)) => ("djradio", id.to_string(), whole("djradio")),
+        (_, Origin::PastDaily(_)) => ("historyRecommend", first(), whole("dailyRecommend")),
+        (_, Origin::StyleDaily) => ("styleRecommend", first(), whole("dailyRecommend")),
         (_, Origin::Daily) | (Scene::Daily, _) => ("dailySongRecommend", none(), "track"),
         (Scene::Search, _) | (_, Origin::Search) => ("search", none(), "track"),
         (Scene::Liked, _) => {
@@ -205,7 +213,7 @@ fn source(
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{SongId, Track, Trial};
+    use lapis_model::{SongId, Trial};
 
     use super::*;
 
@@ -216,6 +224,7 @@ mod tests {
             origin: Origin::Playlist(PlaylistId(2000002)),
             scene: Scene::Elsewhere,
             whole_list: false,
+            picked: None,
             mode: PlayMode::LoopAll,
             alg: Some("/".into()),
             quality: Quality::ExHigh,
@@ -318,5 +327,31 @@ mod tests {
         let line = read(Scene::Elsewhere, PlayMode::LoopAll, None, Some(trial));
         let read = ["is_audition", "audition_start", "audition_end"].map(|name| &line[name]);
         assert_eq!(read, [1, 30, 60]);
+    }
+
+    #[test]
+    fn a_list_of_daily_songs_is_reported_with_the_song_it_was_started_with() {
+        let whole = PlayReport {
+            origin: Origin::StyleDaily,
+            whole_list: true,
+            ..started()
+        };
+        let picked = PlayReport {
+            whole_list: false,
+            picked: Some(Track::Song(SongId(7))),
+            ..whole.clone()
+        };
+        let added = PlayReport {
+            picked: None,
+            ..picked.clone()
+        };
+        for (report, id, kind) in [
+            (whole, "", "dailyRecommend"),
+            (picked, "7", "track"),
+            (added, "1000001", "track"),
+        ] {
+            let source = source(&report, "1000001", None);
+            assert_eq!(source, ("styleRecommend", id.to_owned(), kind));
+        }
     }
 }

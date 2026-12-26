@@ -72,6 +72,7 @@ impl Roam {
             recommended: false,
             alg: song.alg.as_ref(),
             whole_list: false,
+            picked: None,
             podcast: song
                 .source
                 .as_ref()

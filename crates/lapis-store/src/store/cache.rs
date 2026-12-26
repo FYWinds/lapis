@@ -6,12 +6,13 @@
 
 use std::{marker::PhantomData, sync::Arc, time::Duration};
 
+use jiff::civil::Date;
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, ChartGroup, CloudFiles,
     DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played, Playlist,
     PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
-    PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, TagGroup, UserId,
-    UserProfile,
+    PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, StyleDaily, StyleGroup,
+    TagGroup, UserId, UserProfile,
 };
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -67,6 +68,11 @@ macro_rules! keys {
 
 keys! {
     daily_songs() -> Vec<DailySong> = "daily_songs";
+    past_days() -> Vec<Date> = "past_days";
+    past_daily(day: Date) -> Vec<DailySong> = "past_daily/{day}";
+    /// The styles to choose from for the daily songs.
+    daily_styles() -> Vec<StyleGroup> = "daily_styles";
+    style_daily() -> StyleDaily = "style_daily";
     charts() -> Vec<ChartGroup> = "charts";
     album(id: AlbumId) -> Album = "album/{id}";
     artist(id: ArtistId) -> Artist = "artist/{id}";

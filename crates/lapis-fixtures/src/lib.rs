@@ -8,6 +8,7 @@ mod albums;
 mod backend;
 mod catalogue;
 mod connection;
+mod daily;
 mod devices;
 mod files;
 mod history;

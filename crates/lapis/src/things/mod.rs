@@ -26,6 +26,7 @@ use crate::data::{arrangement, collection, scripts, stock::Item as _};
 use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
+use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, things as text};
 use crate::things::song_actions::copy_link;
@@ -541,6 +542,13 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     }
     if let Some(pin) = thing.kind.pin() {
         menu = menu.item(arrangement::pin_item(pin, thing.title.clone().into(), cx));
+    }
+    if matches!(thing.kind, Kind::Daily) {
+        let others = Route::OTHER_DAILY.map(navigator::menu_item);
+        menu = others
+            .into_iter()
+            .fold(menu.separator(), Menu::item)
+            .separator();
     }
     if let Some((kind, id)) = thing.kind.address() {
         let title = thing.title.clone();

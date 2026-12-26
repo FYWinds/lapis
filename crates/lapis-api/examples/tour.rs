@@ -148,6 +148,8 @@ struct Found {
     liked: Vec<SongId>,
     tag: Option<Arc<str>>,
     home: Vec<HomeSection>,
+    /// The latest past day with daily songs.
+    day: Option<jiff::civil::Date>,
     chart: Option<PlaylistId>,
     media: Option<Media>,
     podcast: Option<PodcastId>,
@@ -1023,6 +1025,35 @@ fn steps() -> Vec<Step> {
     });
 
     step("daily_songs", &[], |api, _| listed(api.daily_songs()));
+    step("past_days", &[], |api, found| {
+        Some(wait(api.past_days()).map(|days| {
+            let mut look = Look::at(days.len());
+            look.odd_if(days.is_empty(), "no days");
+            found.day = days.first().copied();
+            look
+        }))
+    });
+    step("past_daily", &["past_days"], |api, found| {
+        listed(api.past_daily(found.day?))
+    });
+    step("daily_styles", &[], |api, _| {
+        Some(wait(api.daily_styles()).map(|groups| {
+            let styles: Vec<_> = groups.iter().flat_map(|group| &group.styles).collect();
+            let mut look = Look::at(styles.len());
+            look.fact(format!("{} groups", groups.len()));
+            look.odd_if(styles.is_empty(), "no styles");
+            look.tally(&styles, "without a name", |style| style.name.is_empty());
+            look
+        }))
+    });
+    step("style_daily", &[], |api, _| {
+        Some(wait(api.style_daily()).map(|daily| {
+            let mut look = Look::at(daily.songs.len());
+            look.odd_if(daily.style.is_none(), "no style");
+            look.part("songs", &daily.songs);
+            look
+        }))
+    });
     step("home_section/today", &[], |api, found| {
         section(api, found, HomeKind::Today)
     });

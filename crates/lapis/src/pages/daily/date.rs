@@ -1,6 +1,6 @@
 //! The day of the month as a cover-sized number, filled with the covers of the
 //! day's songs. Such a mask cannot be drawn directly, so it is rendered to an
-//! image once per day.
+//! image once for each day.
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -9,11 +9,12 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use bytes::Bytes;
 use gpui::{
-    App, AppContext as _, Context, FontWeight, Global, ParentElement as _, RenderImage,
-    SharedString, Styled as _, SvgSize, TextRun, Window, div, img, prelude::*, px, size,
+    App, AppContext as _, Context, Div, FontWeight, Global, ParentElement as _, RenderImage,
+    SharedString, Styled as _, SvgSize, Task, TextRun, Window, div, img, px, size,
 };
-use lapis_model::{Artwork, Song};
-use lapis_ui::{ActiveTheme, format, metrics};
+use jiff::civil::Date;
+use lapis_model::{Artwork, DailySong, Song};
+use lapis_ui::{ActiveTheme, Skeleton, format, metrics};
 
 use crate::data::artwork;
 
@@ -24,10 +25,85 @@ const ACROSS: usize = 4;
 const TIGHTER: f32 = -0.055;
 /// Size at which the covers are loaded.
 const PIXELS: u32 = 180;
+/// How many images are kept, for going back and forth between days.
+const KEPT: usize = 8;
+
+/// The number in the header of a page.
+pub struct DayNumber {
+    drawing: Task<()>,
+    /// The number and scale factor for which an image was requested that is not
+    /// there yet.
+    awaited: Option<(Number, f32)>,
+}
+
+impl DayNumber {
+    pub fn new() -> Self {
+        Self {
+            drawing: Task::ready(()),
+            awaited: None,
+        }
+    }
+
+    /// Must be called when the songs have changed.
+    pub fn renew(&mut self) {
+        self.awaited = None;
+    }
+
+    /// Draws the day of the month. The bottom aligns with the buttons next to
+    /// it, and the height matches a cover.
+    pub fn draw<V: 'static>(
+        &mut self,
+        day: Date,
+        songs: &[DailySong],
+        is_narrow: bool,
+        window: &Window,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let (size, above, below, left) = if is_narrow {
+            (148., 28., 12., 6.)
+        } else {
+            (236., 48., 20., 8.)
+        };
+        let number = Number::new(day.day(), size, window, cx);
+        let scale = window.scale_factor();
+        let songs: Vec<&Song> = songs.iter().map(|daily| &daily.song).collect();
+        let picture = made(&number, &songs, scale, cx);
+        let of = Some((number.clone(), scale));
+        if picture.is_some() {
+            self.awaited = None;
+        } else if !songs.is_empty() && self.awaited != of {
+            self.drawing = make(number.clone(), &songs, scale, cx);
+            self.awaited = of;
+        }
+        div()
+            .relative()
+            .flex_none()
+            .w(px(number.width - left + 6.))
+            .h(px(size - above - below))
+            .child(
+                number
+                    .draw(picture, cx)
+                    .absolute()
+                    .top(px(-above))
+                    .left(px(-left)),
+            )
+    }
+
+    /// Takes the place of the number until the day is known.
+    pub fn pending(is_narrow: bool) -> Div {
+        let (w, h) = if is_narrow {
+            (134., 108.)
+        } else {
+            (216., 168.)
+        };
+        let place = Skeleton::new().w(px(w)).h(px(h)).rounded(px(12.));
+        div().flex_none().child(place)
+    }
+}
 
 /// The digits, each with its left offset.
 #[derive(Clone, PartialEq)]
-pub struct Number {
+struct Number {
     day: i8,
     size: f32,
     digits: Vec<(char, f32)>,
@@ -39,7 +115,7 @@ pub struct Number {
 
 impl Number {
     /// The height of the box is the font size.
-    pub fn new(day: i8, size: f32, window: &Window, cx: &App) -> Self {
+    fn new(day: i8, size: f32, window: &Window, cx: &App) -> Self {
         // The image is rendered at the size it is drawn at.
         let size = window.box_length(px(size)).as_f32();
         let font = gpui::Font {
@@ -77,7 +153,7 @@ impl Number {
     }
 
     /// Draws the number in a tint of the page color until the image is ready.
-    pub fn draw(&self, picture: Option<Arc<RenderImage>>, cx: &App) -> gpui::Div {
+    fn draw(&self, picture: Option<Arc<RenderImage>>, cx: &App) -> Div {
         let face = div().relative().w(px(self.width)).h(px(self.size));
         if let Some(picture) = picture {
             return face.child(img(picture).size_full());
@@ -133,13 +209,16 @@ impl Number {
     }
 }
 
-/// The last image that was rendered.
 struct Made {
     of: (Number, Vec<Artwork>, f32),
     picture: Arc<RenderImage>,
 }
 
-impl Global for Made {}
+/// The images that were rendered last, the latest at the end.
+#[derive(Default)]
+struct AllMade(Vec<Made>);
+
+impl Global for AllMade {}
 
 /// How far the average brightness of the image is from medium.
 fn extreme(file: &[u8]) -> Option<f32> {
@@ -164,27 +243,23 @@ fn covers_of<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Vec<Artwork> {
 }
 
 /// The image for these songs, if it is already rendered.
-pub fn made(number: &Number, songs: &[&Song], scale: f32, cx: &App) -> Option<Arc<RenderImage>> {
-    let made = cx.try_global::<Made>()?;
-    let (of, covers, at) = &made.of;
-    // Replacing a single song does not change the image.
-    let same = of == number && *at == scale && {
-        let now = covers_of(songs.iter().copied());
-        now.iter().filter(|cover| covers.contains(cover)).count() >= COVERS
-    };
-    same.then(|| made.picture.clone())
+fn made(number: &Number, songs: &[&Song], scale: f32, cx: &App) -> Option<Arc<RenderImage>> {
+    let AllMade(all) = cx.try_global()?;
+    let now = covers_of(songs.iter().copied());
+    let made = all.iter().rfind(|made| {
+        let (of, covers, at) = &made.of;
+        // Replacing a single song does not change the image.
+        let same = now.iter().filter(|cover| covers.contains(cover)).count();
+        of == number && *at == scale && same >= COVERS
+    });
+    made.map(|made| made.picture.clone())
 }
 
 /// Renders the image if there are enough covers, and redraws `V` afterwards.
-pub fn make<V: 'static>(
-    number: Number,
-    songs: &[&Song],
-    scale: f32,
-    cx: &mut Context<V>,
-) -> gpui::Task<()> {
+fn make<V: 'static>(number: Number, songs: &[&Song], scale: f32, cx: &mut Context<V>) -> Task<()> {
     let covers = covers_of(songs.iter().copied());
     if covers.len() < COVERS {
-        return gpui::Task::ready(());
+        return Task::ready(());
     }
     let files: Vec<_> = (covers.iter())
         .map(|cover| artwork::file(cover, PIXELS, cx))
@@ -219,7 +294,12 @@ pub fn make<V: 'static>(
         });
         if let Some(picture) = picture.await {
             let _ = this.update(cx, |_, cx| {
-                cx.set_global(Made { of, picture });
+                let AllMade(all) = cx.default_global();
+                all.push(Made { of, picture });
+                let old = (all.len() > KEPT).then(|| all.remove(0));
+                if let Some(old) = old {
+                    cx.drop_image(old.picture, None);
+                }
                 cx.notify();
             });
         }

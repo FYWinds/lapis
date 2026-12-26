@@ -85,6 +85,7 @@ fn place(met: MetIn) -> &'static str {
     match met {
         MetIn::Daily => "DAILY_SONG",
         MetIn::Roam => "PRIVATE_FM",
+        MetIn::Listed => "songOperation",
     }
 }
 

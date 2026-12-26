@@ -37,15 +37,6 @@ home-shelves-daily-not-loaded = 每日推荐加载失败
 home-shelves-hot-songs-not-loaded = 热歌榜加载失败
 home-shelves-no-downloads = 暂无已下载的歌曲
 
-# Weekdays in their short form, shown after a date.
-home-shelves-monday = 周一
-home-shelves-tuesday = 周二
-home-shelves-wednesday = 周三
-home-shelves-thursday = 周四
-home-shelves-friday = 周五
-home-shelves-saturday = 周六
-home-shelves-sunday = 周日
-
 # The current, last or first song of roaming.
 home-shelves-roaming-at = 正在播放《{ $song }》
 home-shelves-roaming-left-at = 继续播放《{ $song }》

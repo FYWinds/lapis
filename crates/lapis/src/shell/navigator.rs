@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::Window;
 use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Render};
-use lapis_ui::{CoverArt, PageScroll, Wording};
+use lapis_ui::{Button, CoverArt, MenuItem, PageScroll, Wording};
 
 use crate::data::artwork::ArtworkCache;
 use crate::data::collection;
@@ -139,6 +139,22 @@ pub fn go(route: Route, cx: &mut App) {
         this.forward.clear();
         this.turned(false, cx);
     });
+}
+
+/// A button with the icon and name of a page, which opens it.
+pub fn button(route: Route) -> Button {
+    let (icon, name) = route.place();
+    Button::new(name, name)
+        .icon(icon)
+        .on_click(move |_, _, cx| go(route, cx))
+}
+
+/// Like [`button`], for a menu.
+pub fn menu_item(route: Route) -> MenuItem {
+    let (icon, name) = route.place();
+    MenuItem::new(name)
+        .icon(icon)
+        .on_select(move |_, cx| go(route, cx))
 }
 
 /// Opens the page the current track is played from, unless it is already open,

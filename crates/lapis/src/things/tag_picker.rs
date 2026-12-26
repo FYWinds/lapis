@@ -3,9 +3,12 @@
 
 use std::sync::Arc;
 
-use gpui::{Context, EventEmitter, IntoElement, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, EventEmitter, IntoElement, Render, SharedString, Window, div,
+    prelude::*, px,
+};
 use lapis_ui::format::thousands;
-use lapis_ui::{ActiveTheme, Chip};
+use lapis_ui::{ActiveTheme, Chip, window_size};
 
 use crate::text::common;
 
@@ -66,25 +69,9 @@ impl TagPicker {
 }
 
 impl Render for TagPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_full = self.picked.len() >= self.most;
-        let panel = div()
-            .w(px(500.))
-            .py(px(14.))
-            .px(px(16.))
-            .flex()
-            .flex_col()
-            .gap(px(10.));
-        if self.groups.is_empty() {
-            let waiting = div()
-                .text_size(theme.text_small)
-                .text_color(theme.text_tertiary)
-                .child(common::loading());
-            return panel.child(waiting);
-        }
-        let (small, quiet) = (theme.text_small, theme.text_tertiary);
-        panel.children(self.groups.iter().map(|group| {
+        let groups = self.groups.iter().map(|group| {
             let chips = group.tags.iter().map(|(tag, count)| {
                 let is_picked = self.picked.contains(tag);
                 let name = SharedString::from(tag.clone());
@@ -98,28 +85,58 @@ impl Render for TagPicker {
                     None => chip,
                 }
             });
-            div()
-                .flex()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(76.))
-                        .h(px(28.))
-                        .flex()
-                        .items_center()
-                        .text_size(small)
-                        .text_color(quiet)
-                        .child(SharedString::from(group.name.clone())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .children(chips),
-                )
-        }))
+            (SharedString::from(group.name.clone()), chips.collect())
+        });
+        panel(groups.collect(), window, cx)
     }
+}
+
+/// The content of a popover with tags in named groups. While `groups` is empty,
+/// the panel shows that they are loading.
+pub fn panel(groups: Vec<(SharedString, Vec<Chip>)>, window: &Window, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (small, quiet) = (theme.text_small, theme.text_tertiary);
+    let panel = div()
+        .id("tags")
+        .w(px(500.))
+        .max_h(window_size(window, cx).height - px(24.))
+        .overflow_y_scroll()
+        .py(px(14.))
+        .px(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(10.));
+    if groups.is_empty() {
+        let waiting = div()
+            .text_size(small)
+            .text_color(quiet)
+            .child(common::loading());
+        return panel.child(waiting).into_any_element();
+    }
+    let rows = groups.into_iter().map(|(name, chips)| {
+        div()
+            .flex_none()
+            .flex()
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(76.))
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .text_size(small)
+                    .text_color(quiet)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(chips),
+            )
+    });
+    panel.children(rows).into_any_element()
 }

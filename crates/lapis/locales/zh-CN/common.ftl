@@ -72,6 +72,8 @@ common-paid = 付费
 # Pages of the app.
 common-home = 首页
 common-daily = 每日推荐
+common-past-daily = 历史日推
+common-style-daily = 风格日推
 common-roaming = 私人漫游
 common-charts = 排行榜
 common-queue = 播放队列

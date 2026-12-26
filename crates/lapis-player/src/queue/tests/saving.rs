@@ -43,7 +43,7 @@ fn a_file_of_an_earlier_version_can_be_read() {
     for new in ["line", "podcasts"] {
         value.as_object_mut().unwrap().remove(new).unwrap();
     }
-    for new in ["next", "origin", "whole"] {
+    for new in ["next", "origin", "whole", "picked"] {
         let lineup = value["lineup"].as_object_mut().unwrap();
         lineup.remove(new).unwrap();
     }
