@@ -51,7 +51,7 @@ fn main() {
     let ground = match Ground::take(&source) {
         Ok(Taken::Ours(ground)) => Arc::new(ground),
         Ok(Taken::Running(dir)) => {
-            if !instance::call(&dir) {
+            if !instance::call(&dir, passed_on().as_deref()) {
                 instance::complain(text::app::not_answering());
             }
             return;
@@ -75,9 +75,9 @@ fn main() {
         }
     }
     let (ring, rings) = async_channel::unbounded();
-    let answering = instance::answer(ground.dir(), move || {
+    let answering = instance::answer(ground.dir(), move |message| {
         // Only fails while the program is shutting down.
-        let _ = ring.try_send(());
+        let _ = ring.try_send(message);
     });
     if let Err(error) = answering {
         log::error!("a second instance cannot bring up this window: {error}");
@@ -113,7 +113,14 @@ fn main() {
     logs::finish();
 }
 
-fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
+/// The address that the program was started with, if it was started by a link on
+/// the website.
+fn passed_on() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    args.find(|it| links::passed_on(it).is_some())
+}
+
+fn start(ground: Arc<Ground>, source: Source, rings: Receiver<Option<String>>, cx: &mut App) {
     let settings = ground.preferences().get();
     let is_hidden = desktop::starts_hidden(&settings);
     looks::init(&settings.appearance, cx);
@@ -128,6 +135,9 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     })
     .detach();
 
+    if let Some(link) = passed_on().as_deref().and_then(links::passed_on) {
+        links::open(link, cx);
+    }
     let route = seams::saved_route(&source, cx).unwrap_or_default();
     let saved = settings.remembered.main_window.as_ref();
     let screen = place::screen(saved, cx);
@@ -169,9 +179,14 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
             cx.background_spawn(async { memory::give_back() }).await;
         })
         .detach();
-        while rings.recv().await.is_ok() {
+        while let Ok(message) = rings.recv().await {
             // Another instance was started. The window may be hidden.
-            cx.update(|cx| desktop::show_main(cx));
+            cx.update(|cx| {
+                desktop::show_main(cx);
+                if let Some(link) = message.as_deref().and_then(links::passed_on) {
+                    links::open(link, cx);
+                }
+            });
         }
     })
     .detach();

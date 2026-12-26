@@ -505,8 +505,7 @@ impl SearchPanel {
             if place == Place::Number {
                 cx.background_executor().timer(PAUSE).await;
             }
-            let Ok(answer) = this.update(cx, |_, cx| services(cx).ask(|it| it.songs(vec![id])))
-            else {
+            let Ok(answer) = this.update(cx, |_, cx| links::song(id, cx)) else {
                 return;
             };
             let answer = answer.await;
@@ -514,8 +513,7 @@ impl SearchPanel {
                 let Some(linked) = &mut this.linked else {
                     return;
                 };
-                let song = answer.map(|songs| songs.into_iter().next().map(Arc::new));
-                linked.song.finish(song);
+                linked.song.finish(answer);
                 // The item was just added at the front, so the selection moves down.
                 let chosen = this.at.is_some_and(|_| this.linked_item().is_some());
                 this.at = this.at.map(|at| at + usize::from(chosen));

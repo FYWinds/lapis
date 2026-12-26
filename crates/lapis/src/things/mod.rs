@@ -71,6 +71,19 @@ struct Contents {
 }
 
 impl Kind {
+    /// The item that a page is about, if its songs can be played.
+    pub fn of(route: Route) -> Option<Self> {
+        Some(match route {
+            Route::Playlist(id) => Self::Playlist(id),
+            Route::Chart(id) => Self::Chart(id),
+            Route::Album(id) => Self::Album(id),
+            Route::Artist(id) => Self::Artist(id),
+            Route::Podcast(id) => Self::Podcast(id),
+            Route::Daily => Self::Daily,
+            _ => return None,
+        })
+    }
+
     pub fn route(self) -> Route {
         match self {
             Self::Playlist(id) => Route::Playlist(id),
@@ -162,10 +175,15 @@ async fn or_kept<T>(answer: Result<T>, kept: Reply<Option<Cached<T>>>) -> Result
 
 /// Requests all tracks of an item.
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
-    let of_songs = |songs: Vec<Song>| Contents {
+    let of_songs = |songs: Vec<Song>, source| Contents {
         list: songs.iter().map(Candidate::from).collect(),
         songs: songs.into_iter().map(Arc::new).collect(),
-        source: thing.source(),
+        source,
+    };
+    // The title may be outdated, or unknown if only a link is known.
+    let named = |name: &Arc<str>| Source {
+        name: name.clone(),
+        ..thing.source()
     };
     match thing.kind {
         Kind::Playlist(id) | Kind::Chart(id) => {
@@ -206,22 +224,26 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
                 drop(profile.cache(CacheKey::album(id), album.clone()));
             }
             let album = or_kept(answer, profile.cached(CacheKey::album(id))).await?;
-            Ok(of_songs(album.songs))
+            let source = named(&album.summary.title);
+            Ok(of_songs(album.songs, source))
         }
         Kind::Artist(id) => {
             let answer = cx.update(|cx| services(cx).ask(|it| it.artist(id)));
-            Ok(of_songs(answer.await?.top_songs))
+            let artist = answer.await?;
+            Ok(of_songs(artist.top_songs, named(&artist.summary.name)))
         }
         Kind::Daily => {
             let answer = cx.update(|cx| services(cx).ask(|it| it.daily_songs()));
             let songs = answer.await?.into_iter().map(|daily| daily.song);
-            Ok(of_songs(songs.collect()))
+            Ok(of_songs(songs.collect(), thing.source()))
         }
         Kind::Podcast(id) => {
             let order = EpisodeOrder::Latest;
             let answer =
                 cx.update(|cx| services(cx).ask(|it| it.podcast_episodes(id, order, None)));
             let all = answer.await?.items;
+            let title = all.first().map(|episode| &episode.podcast.title);
+            let source = named(title.unwrap_or(&thing.title));
             let list = cx.update(|cx| {
                 let candidate = |episode| episodes::candidate(episode, cx);
                 all.iter().map(candidate).collect()
@@ -229,10 +251,10 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
             Ok(Contents {
                 list,
                 songs: Vec::new(),
-                source: thing.source(),
+                source,
             })
         }
-        Kind::Person(_) => Ok(of_songs(Vec::new())),
+        Kind::Person(_) => Ok(of_songs(Vec::new(), thing.source())),
     }
 }
 

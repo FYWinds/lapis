@@ -1,7 +1,7 @@
 //! Desktop integration outside the main window: the notification area icon and
 //! its menu, the taskbar buttons and progress, the system media controls,
-//! notifications, autostart, global shortcuts, desktop lyrics, the mini player
-//! and the Discord activity.
+//! notifications, autostart, links from the website, global shortcuts, desktop
+//! lyrics, the mini player and the Discord activity.
 
 pub mod autostart;
 pub mod discord;
@@ -17,6 +17,7 @@ mod system;
 mod taskbar;
 mod toast;
 pub mod tray_menu;
+pub mod web_links;
 mod window;
 
 use std::time::Duration;
@@ -143,6 +144,7 @@ pub fn forget() {
     let told = [
         ("autostart entry", autostart::forget()),
         ("notification registration", toast::forget(notices::APP_ID)),
+        ("registration for links", web_links::forget()),
     ];
     for (what, forgotten) in told {
         if let Err(error) = forgotten {

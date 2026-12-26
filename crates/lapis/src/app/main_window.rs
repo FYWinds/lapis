@@ -12,7 +12,7 @@ use crate::engine::{Engine, Ground, Source};
 use crate::pages::files::official;
 use crate::shell::{Shell, route::Route};
 use crate::text::{app as text, common};
-use crate::{desktop, services, words};
+use crate::{desktop, links, services, words};
 
 /// Starting usually takes less time than this. After it, a message is shown.
 const SOON: Duration = Duration::from_millis(1_500);
@@ -78,6 +78,7 @@ impl MainWindow {
                         });
                         let shell = cx.new(|cx| Shell::new(this.route, window, cx));
                         official::ask_once(cx);
+                        links::open_waiting(cx);
                         State::Open(shell)
                     }
                     Err(error) => {

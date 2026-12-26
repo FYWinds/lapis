@@ -30,6 +30,9 @@ desktop-downloaded-more = { $titles }……
 # not be changed.
 desktop-autostart-refused = Windows 拒绝修改启动项
 
+# Shown when lapis cannot be set to open links from the website.
+desktop-web-links-refused = Windows 拒绝修改链接的打开方式
+
 # Button shown to others next to the current track in Discord. Opens the song's
 # page. At most 32 characters.
 desktop-discord-open = 在网易云音乐中打开

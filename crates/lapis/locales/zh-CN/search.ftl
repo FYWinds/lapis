@@ -64,6 +64,7 @@ search-copied-link = 剪贴板中的链接
 search-song-by-id = 该 ID 对应的歌曲
 search-song-not-loaded = 歌曲加载失败
 search-no-such-song = 没有找到这首歌
+search-link-not-opened = 无法打开链接
 
 # Where a song played from a link comes from, in place of the name of a playlist.
 search-link = 链接
