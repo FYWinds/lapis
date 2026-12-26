@@ -472,6 +472,14 @@ impl Queue {
         }
         let section = match self.line.find(track) {
             Some(_) => Section::Line,
+            None if self.roaming => {
+                // A track from the line may be playing in place of this one.
+                if self.roam.track() == Some(track) {
+                    self.line.current = None;
+                    return Ok(Step::Play(track));
+                }
+                return Ok(self.advance(Left::Heard).unwrap_or(Step::Stay));
+            }
             None => Section::List,
         };
         Ok(self.jump(section, track))

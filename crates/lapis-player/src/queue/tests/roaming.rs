@@ -107,3 +107,19 @@ fn old_choices_of_the_service_expire() {
     queue.expire_roam(3 * HOUR);
     assert_eq!(queue.roam().current(), None);
 }
+
+#[test]
+fn a_track_can_cut_in_without_ending_the_roaming() {
+    let mut queue = roaming();
+    let cut_in = |queue: &mut Queue, id: u64| queue.cut_in(song(id).into(), playlist(2));
+    assert_eq!(cut_in(&mut queue, 7), Ok(play(7)));
+    assert!(queue.is_roaming());
+    assert_eq!(queue.finished(), restock(2));
+
+    // The song that a track from the line has interrupted.
+    let _ = queue.restock(picks(4..=6), 0);
+    let _ = queue.line_up(candidates([11]), playlist(2));
+    assert_eq!(queue.next(1000), play(11));
+    assert_eq!(cut_in(&mut queue, 2), Ok(play(2)));
+    assert_eq!(now(&queue), 2);
+}

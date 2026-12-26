@@ -3,6 +3,12 @@
 
 use gpui::{App, ClipboardItem, Div, Entity, Global, InteractiveElement};
 use gpui_base::input::{Copy, Cut, InputBaseState, InputModeKind, Paste};
+#[cfg(windows)]
+use windows_sys::Win32::System::{
+    DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+    Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+    Ole::CF_UNICODETEXT,
+};
 
 #[derive(Default)]
 struct Pretended(Option<String>);
@@ -26,7 +32,45 @@ pub fn write(text: impl Into<String>, cx: &mut App) {
 pub fn read(cx: &App) -> Option<String> {
     match cx.try_global::<Pretended>() {
         Some(Pretended(text)) => text.clone(),
-        None => cx.read_from_clipboard()?.text(),
+        None => read_text(cx),
+    }
+}
+
+#[cfg(not(windows))]
+fn read_text(cx: &App) -> Option<String> {
+    cx.read_from_clipboard()?.text()
+}
+
+/// gpui would also read a picture that was copied with the text, which can take a
+/// while.
+#[cfg(windows)]
+fn read_text(_: &App) -> Option<String> {
+    struct Open;
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: only created while the clipboard is open.
+            unsafe { CloseClipboard() };
+        }
+    }
+
+    // SAFETY: the clipboard stays open while its memory is used, and the memory is
+    // locked. Its size limits the search for the end of the text.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let _open = Open;
+        let memory = GetClipboardData(CF_UNICODETEXT.into());
+        let start = GlobalLock(memory).cast::<u16>();
+        if start.is_null() {
+            return None;
+        }
+        let text = std::slice::from_raw_parts(start, GlobalSize(memory) / size_of::<u16>());
+        let end = text.iter().position(|unit| *unit == 0);
+        let text = String::from_utf16_lossy(&text[..end.unwrap_or(text.len())]);
+        GlobalUnlock(memory);
+        Some(text)
     }
 }
 

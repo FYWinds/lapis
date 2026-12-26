@@ -29,4 +29,4 @@ lapis-text = { workspace = true, features = ["generate"] }
 gpui = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
