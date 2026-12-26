@@ -2,9 +2,10 @@
 //! one.
 //!
 //! The lock on the data directory decides which process is first. The second
-//! one signals it through an event named after the directory.
+//! one signals it through an event named after the directory. A message is passed
+//! in a file there.
 
-use std::{ffi::c_void, io, path::Path, ptr, thread, time::Duration};
+use std::{ffi::c_void, fs, io, path::Path, ptr, thread, time::Duration};
 
 use windows_sys::Win32::{
     Foundation::{CloseHandle, WAIT_OBJECT_0},
@@ -20,6 +21,8 @@ use windows_sys::Win32::{
 /// yet.
 const TRIES: u32 = 60;
 const PAUSE: Duration = Duration::from_millis(50);
+/// The file with the message.
+const MESSAGE: &str = "message";
 
 struct Event(*mut c_void);
 
@@ -46,10 +49,13 @@ fn name(dir: &Path) -> Vec<u16> {
     wide(&format!("Local\\lapis {dir}"))
 }
 
-/// Calls `ring` whenever another process calls [`call`] with the same
-/// directory, until this process ends.
-pub fn answer(dir: &Path, ring: impl Fn() + Send + 'static) -> io::Result<()> {
+/// Calls `ring` with the message whenever another process calls [`call`] with the
+/// same directory, until this process ends.
+pub fn answer(dir: &Path, ring: impl Fn(Option<String>) + Send + 'static) -> io::Result<()> {
     let name = name(dir);
+    let message = dir.join(MESSAGE);
+    // Left behind if the previous instance ended before reading it.
+    let _ = fs::remove_file(&message);
     // SAFETY: the name ends with a zero and outlives the call.
     let event = Event(unsafe { CreateEventW(ptr::null(), 0, 0, name.as_ptr()) });
     if event.0.is_null() {
@@ -61,15 +67,19 @@ pub fn answer(dir: &Path, ring: impl Fn() + Send + 'static) -> io::Result<()> {
             let event = event;
             // SAFETY: the handle is open until the thread ends.
             while unsafe { WaitForSingleObject(event.0, INFINITE) } == WAIT_OBJECT_0 {
-                ring();
+                let said = fs::read_to_string(&message).ok();
+                if said.is_some() {
+                    let _ = fs::remove_file(&message);
+                }
+                ring(said);
             }
         })?;
     Ok(())
 }
 
-/// Makes the instance that uses this directory show its window. Returns false
-/// if it is not listening.
-pub fn call(dir: &Path) -> bool {
+/// Makes the instance that uses this directory show its window, and passes it the
+/// message. Returns false if it is not listening.
+pub fn call(dir: &Path, message: Option<&str>) -> bool {
     let name = name(dir);
     for _ in 0..TRIES {
         // SAFETY: the name ends with a zero and outlives the call.
@@ -79,6 +89,12 @@ pub fn call(dir: &Path) -> bool {
             continue;
         }
         let event = Event(event);
+        // Not earlier: an instance that is starting removes old messages.
+        if let Some(message) = message
+            && let Err(error) = lapis_disk::replace(dir.join(MESSAGE), message.as_bytes())
+        {
+            log::error!("cannot pass a message to the running instance: {error}");
+        }
         // Only a process started by the user may bring a window to the front or
         // let another process do so. If Windows refuses, the window flashes in
         // the taskbar instead.
@@ -115,12 +131,15 @@ mod tests {
         let (sender, rings) = std::sync::mpsc::channel();
         // Different case, as a shortcut may have it.
         let same = dir.path().to_string_lossy().to_uppercase();
-        answer(dir.path(), move || {
-            let _ = sender.send(());
+        answer(dir.path(), move |message| {
+            let _ = sender.send(message);
         })?;
-        assert!(call(Path::new(&same)));
         // Only a failure takes this long.
-        assert!(rings.recv_timeout(Duration::from_secs(20)).is_ok());
+        let heard = || rings.recv_timeout(Duration::from_secs(20)).ok().flatten();
+        assert!(call(Path::new(&same), Some("hello")));
+        assert_eq!(heard().as_deref(), Some("hello"));
+        assert!(call(Path::new(&same), None));
+        assert_eq!(heard(), None);
         Ok(())
     }
 }

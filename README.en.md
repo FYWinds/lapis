@@ -32,7 +32,7 @@ A third-party NetEase Cloud Music client for Windows, written in Rust with [gpui
 - **Podcasts**: subscriptions, variable speed, resume position
 - **Local music**: scans your folders; MP3, FLAC, WAV, AAC, ALAC and Ogg Vorbis
 - **Downloads**: embeds cover, lyrics and tags; upgrades existing files to a better quality; can share the official client's download folder
-- **System integration**: system media controls, global shortcuts, taskbar controls, tray, Discord Rich Presence
+- **System integration**: system media controls, global shortcuts, taskbar controls, tray, opening songs from the website, Discord Rich Presence
 - **Network**: HTTP and SOCKS5 proxies; cached playlists and downloaded songs work offline
 
 ## Screenshots

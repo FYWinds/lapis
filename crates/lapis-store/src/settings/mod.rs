@@ -579,6 +579,8 @@ group! {
         close_button: CloseButton = CloseButton::Hide;
         /// Shows the playback progress on the taskbar button.
         taskbar_progress: bool = true;
+        /// Opens links that the music website passes to the official client.
+        web_links: bool = false;
         notify_song: bool = false;
         notify_download: bool = true;
         /// Checks at every start.

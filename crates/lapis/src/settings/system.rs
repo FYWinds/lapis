@@ -498,6 +498,10 @@ impl Shows for Content {
         .hint(text::taskbar_progress_hint())
         .words(text::taskbar_progress_words());
 
+        let web_links = Item::switch("web-links", text::web_links(), setting!(system.web_links))
+            .hint(text::web_links_hint())
+            .words(text::web_links_words());
+
         let songs = Item::switch(
             "notify-song",
             text::notify_song(),
@@ -531,6 +535,7 @@ impl Shows for Content {
                 .item(close_button),
             Group::titled(text::taskbar()).item(progress),
             Group::titled(text::notices()).item(songs).item(downloads),
+            Group::titled(text::browser()).item(web_links),
             self.network(cx),
             differences(),
             Group::new().item(onboarding).item(everything),

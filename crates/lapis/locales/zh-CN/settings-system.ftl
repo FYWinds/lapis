@@ -31,6 +31,13 @@ settings-system-notify-song = 切换歌曲时
 settings-system-notify-download = 下载完成时
     .words = 通知 提醒
 
+settings-system-browser = 浏览器
+
+# The button on the website of NetEase Cloud Music is called "去客户端播放".
+settings-system-web-links = 用 lapis 响应网页上的「去客户端播放」
+    .hint = 代替官方客户端接收网易云音乐网页的跳转，只对当前 Windows 用户生效，关闭后恢复原状
+    .words = 链接 网页 浏览器 跳转 协议 orpheus 默认
+
 settings-system-network = 网络
 
 settings-system-proxy = 代理

@@ -263,6 +263,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         .detach();
     session::follow(&engine, happened, cx);
     desktop::autostart::start(cx);
+    desktop::web_links::start(cx);
     updates::start(cx);
     download_folder::follow_moves(cx);
     cx.spawn(async move |cx| {
