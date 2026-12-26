@@ -368,15 +368,17 @@ impl Core {
                 Ok(())
             }
             // Recommendations cannot be based on a file.
-            (Track::Song(_) | Track::File(_), _) => {
-                let picked = self.knowledge.judge(picked);
-                let step = self.queue().cut_in(picked, source)?;
-                self.obey(step, By::User);
-                self.plan();
-                Ok(())
-            }
+            (Track::Song(_) | Track::File(_), _) => self.cut_in(picked, source),
             (Track::Episode(_), _) => self.start_list(list, Some(at), source),
         }
+    }
+
+    pub fn cut_in(&mut self, candidate: Candidate, source: Source) -> Result<(), Refused> {
+        let candidate = self.knowledge.judge(candidate);
+        let step = self.queue().cut_in(candidate, source)?;
+        self.obey(step, By::User);
+        self.plan();
+        Ok(())
     }
 
     fn start_list(

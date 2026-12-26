@@ -57,6 +57,17 @@ search-for-words = 搜索「{ $words }」
 search-open-directly = 直接打开
 search-offline = 没有网络，无法搜索线上歌曲
 
+# A link to a page or a song, typed into the field or copied. $kind is the name of
+# a kind of page, e.g. "歌单".
+search-open-link = 打开{ $kind }
+search-copied-link = 剪贴板中的链接
+search-song-by-id = 该 ID 对应的歌曲
+search-song-not-loaded = 歌曲加载失败
+search-no-such-song = 没有找到这首歌
+
+# Where a song played from a link comes from, in place of the name of a playlist.
+search-link = 链接
+
 # An artist's name and an alias.
 search-other-name = { $name }（{ $other }）
 

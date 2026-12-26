@@ -12,6 +12,8 @@ lapis 没有自己的服务器，不收集使用数据、日志和崩溃信息�
 | 签名服务 | 部分请求的内容，包括搜索和播放的歌曲。请只填写可信的服务地址 | 默认不启用 |
 | Discord | 正在播放的歌曲，发送给本机运行的 Discord | 默认不启用 |
 
+打开搜索面板时，lapis 会查看剪贴板中是否有网易云音乐的链接。只有链接指向歌曲时，才会向网易云音乐请求这首歌的信息，剪贴板的其他内容不会发送，也不会保存。
+
 网易云音乐如何处理这些数据，请查看网易云音乐的隐私政策。
 
 ## 本地数据
@@ -35,6 +37,8 @@ lapis has no server of its own and does not collect usage data, logs or crash re
 | GitHub | A check for new versions at startup, without identifying information | About page of the settings |
 | Signing service | The content of some requests, including what you search for and play. Only use a service you trust | Off by default |
 | Discord | The song that is playing, sent to the Discord app on your computer | Off by default |
+
+When the search panel opens, lapis checks whether the clipboard contains a link to NetEase Cloud Music. If the link is to a song, lapis requests the details of that song from NetEase Cloud Music. Nothing else in the clipboard is sent or stored.
 
 See the privacy policy of NetEase Cloud Music for how it handles this data.
 

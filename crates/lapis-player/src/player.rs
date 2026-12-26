@@ -432,6 +432,11 @@ impl Player {
         self.shared.update(|core| core.play(list, start, source))
     }
 
+    /// Plays a track right away and keeps the queue; see [`Queue::cut_in`].
+    pub fn cut_in(&self, track: Candidate, source: Source) -> Result<(), Refused> {
+        self.shared.update(|core| core.cut_in(track, source))
+    }
+
     /// See [`Queue::next`].
     pub fn next(&self) {
         self.shared.update(Core::next);

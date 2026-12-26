@@ -3,6 +3,7 @@
 //! focus, so all keyboard input for the panel goes through it.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,25 +15,29 @@ use gpui::{
 };
 use gpui_base::input::{Delete, InputAccessibility, InputEvent, InputState, MoveLeft, MoveRight};
 use lapis_model::{
-    BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Suggestion, Suggestions,
+    BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Song, SongId, Suggestion,
+    Suggestions, Track,
 };
 use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Cover, Glass, Ground, Grounded, Icon, IconName, SearchField,
-    Skeleton, Wording, close_menu, has_suggestions, on_suggestions_left, open_suggestions,
-    text_width,
+    ActiveTheme, Badge, BadgeTone, Cover, CoverArt, Glass, Ground, Grounded, Icon, IconName,
+    SearchField, Skeleton, Wording, clipboard, close_menu, has_suggestions, on_suggestions_left,
+    open_suggestions, text_width,
 };
 
 use super::{History, hits};
-use crate::data::scripts;
+use crate::data::own_files::blocked;
+use crate::data::{artwork, scripts};
+use crate::links::{self, Link};
 use crate::services::services;
 use crate::shell::navigator::{self, Navigator};
 use crate::shell::route::Route;
 use crate::text;
 use crate::things::Thing;
 use crate::things::cards;
-use crate::things::song_marks::{marked, names};
+use crate::things::song_marks::{self, marked, names};
+use crate::words;
 
 const ID: &str = "search-panel";
 /// Width of the focused field, which the panel is centered on.
@@ -58,6 +63,8 @@ const CHIP_SIDES: f32 = 12.;
 /// An item that can be selected.
 #[derive(Clone)]
 enum Item {
+    /// The link in [`Linked`].
+    Link(Link),
     Past(PastSearch),
     Hot(Arc<str>),
     Word(Arc<str>),
@@ -70,7 +77,7 @@ impl Item {
         match self {
             Self::Past(past) => Some(&past.words),
             Self::Hot(words) | Self::Word(words) => Some(words),
-            Self::Open(_) => None,
+            Self::Link(_) | Self::Open(_) => None,
         }
     }
 
@@ -80,6 +87,35 @@ impl Item {
 
     fn is_hot(&self) -> bool {
         matches!(self, Self::Hot(_))
+    }
+}
+
+/// Where a link was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Field,
+    /// The field, as a number that may be the ID of a song.
+    Number,
+    Clipboard,
+}
+
+/// A link to open directly.
+struct Linked {
+    link: Link,
+    place: Place,
+    /// The song, if the link leads to one. `None` in it means that it doesn't
+    /// exist.
+    song: Load<Option<Arc<Song>>>,
+    _asking: Task<()>,
+}
+
+impl Linked {
+    fn song(&self) -> Option<&Arc<Song>> {
+        self.song.value()?.as_ref()
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.link, Link::Page(_)) || self.song().is_some()
     }
 }
 
@@ -105,6 +141,9 @@ pub struct SearchPanel {
     hot_since: Option<Instant>,
     /// `None` while the user hasn't typed anything.
     found: Option<Found>,
+    linked: Option<Linked>,
+    /// The last link that was opened from the clipboard. It is no longer offered.
+    used: Option<Link>,
     items: Vec<Item>,
     at: Option<usize>,
     /// Last position of the pointer. The selection follows the pointer only
@@ -154,6 +193,8 @@ impl SearchPanel {
             hot: Load::default(),
             hot_since: None,
             found: None,
+            linked: None,
+            used: None,
             items: Vec::new(),
             at: None,
             pointer: gpui::Point::default(),
@@ -269,6 +310,7 @@ impl SearchPanel {
         self.typed = self.field.read(cx).value();
         self.touched = false;
         self.found = None;
+        self.look_for_link(cx);
         self.ask_for_hot(cx);
         self.open(window, cx);
         // On the next frame, because a click still places the cursor.
@@ -315,6 +357,7 @@ impl SearchPanel {
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
         self.at = None;
+        self.linked = None;
         self.asking[1] = Task::ready(());
         let page = navigator::installed(cx).map(|it| it.read(cx).current().route);
         let words = match page {
@@ -381,7 +424,8 @@ impl SearchPanel {
     /// Requests suggestions. The previous ones stay visible in the meantime.
     fn ask(&mut self, waits: bool, cx: &mut Context<Self>) {
         let words: Arc<str> = self.typed.trim().into();
-        if words.is_empty() {
+        self.look_for_link(cx);
+        if words.is_empty() || self.has_only_link() {
             self.found = None;
             self.asking[1] = Task::ready(());
             self.collect(cx);
@@ -416,9 +460,100 @@ impl SearchPanel {
         });
     }
 
+    /// Looks for a link in the field, or in the clipboard while the user hasn't
+    /// typed anything.
+    fn look_for_link(&mut self, cx: &mut Context<Self>) {
+        let words = self.typed.trim();
+        let found = if !self.touched || words.is_empty() {
+            let copied = clipboard::read(cx).and_then(|text| Link::find(&text));
+            let new = copied.filter(|link| self.used != Some(*link));
+            new.map(|link| (link, Place::Clipboard))
+        } else if let Some(link) = Link::find(words) {
+            Some((link, Place::Field))
+        } else {
+            links::typed_id(words).map(|id| (Link::Song(id), Place::Number))
+        };
+        let Some((link, place)) = found else {
+            self.linked = None;
+            return;
+        };
+        if let Some(linked) = &mut self.linked
+            && linked.link == link
+            && linked.song.error().is_none()
+        {
+            linked.place = place;
+            return;
+        }
+        let mut song = Load::default();
+        let asking = match link {
+            Link::Song(id) => {
+                song.begin();
+                self.ask_for_song(id, place, cx)
+            }
+            Link::Page(_) => Task::ready(()),
+        };
+        self.linked = Some(Linked {
+            link,
+            place,
+            song,
+            _asking: asking,
+        });
+    }
+
+    fn ask_for_song(&self, id: SongId, place: Place, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            if place == Place::Number {
+                cx.background_executor().timer(PAUSE).await;
+            }
+            let Ok(answer) = this.update(cx, |_, cx| services(cx).ask(|it| it.songs(vec![id])))
+            else {
+                return;
+            };
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(linked) = &mut this.linked else {
+                    return;
+                };
+                let song = answer.map(|songs| songs.into_iter().next().map(Arc::new));
+                linked.song.finish(song);
+                // The item was just added at the front, so the selection moves down.
+                let chosen = this.at.is_some_and(|_| this.linked_item().is_some());
+                this.at = this.at.map(|at| at + usize::from(chosen));
+                this.collect(cx);
+                cx.notify();
+            });
+        })
+    }
+
+    /// Whether the field contains a link, so that there is nothing to search for.
+    fn has_only_link(&self) -> bool {
+        let linked = self.linked.as_ref();
+        linked.is_some_and(|linked| linked.place == Place::Field)
+    }
+
+    /// The item for the link. It comes before all others.
+    fn linked_item(&self) -> Option<Item> {
+        let linked = self.linked.as_ref().filter(|linked| linked.is_ready())?;
+        Some(Item::Link(linked.link))
+    }
+
+    /// The number of items before those of the search.
+    fn before(&self) -> usize {
+        usize::from(matches!(self.items.first(), Some(Item::Link(_))))
+    }
+
+    /// Where the search history is in the items.
+    fn past_items(&self) -> Range<usize> {
+        let before = self.before();
+        let count = self.items.iter().filter(|item| item.is_past()).count();
+        before..before + count
+    }
+
     /// Collects the items in the order of keyboard navigation.
     fn collect(&mut self, cx: &App) {
-        self.items = match &self.found {
+        let linked = self.linked_item();
+        let items = match &self.found {
+            _ if self.has_only_link() => Vec::new(),
             None => {
                 let past = self.past(cx).iter().cloned().map(Item::Past);
                 let hot = self.hot.value().into_iter().flatten().take(HOT);
@@ -438,6 +573,7 @@ impl SearchPanel {
                 items
             }
         };
+        self.items = linked.into_iter().chain(items).collect();
         self.at = self.at.filter(|at| *at < self.items.len());
         self.places
             .borrow_mut()
@@ -470,6 +606,11 @@ impl SearchPanel {
             }
             "enter" => match self.at.and_then(|at| self.items.get(at)).cloned() {
                 Some(item) => self.run(item, window, cx),
+                None if self.has_only_link() => {
+                    if let Some(item) = self.linked_item() {
+                        self.run(item, window, cx);
+                    }
+                }
                 None => super::go(&self.typed.clone(), cx),
             },
             _ => return,
@@ -483,12 +624,12 @@ impl SearchPanel {
         let Some(at) = self.at.filter(|_| self.is_open(window, cx)) else {
             return false;
         };
-        let past = self.items.iter().filter(|item| item.is_past()).count();
+        let past = self.past_items();
         let hot = self.items.iter().filter(|item| item.is_hot()).count();
-        let (range, by) = if at < past {
-            (0..past, 1)
+        let (range, by) = if past.contains(&at) {
+            (past, 1)
         } else if self.items[at].is_hot() {
-            (past..past + hot, hot.div_ceil(2))
+            (past.end..past.end + hot, hot.div_ceil(2))
         } else {
             return false;
         };
@@ -518,7 +659,7 @@ impl SearchPanel {
     /// in lines, so there it is the nearest item in the next line.
     fn step(&self, down: bool) -> Option<usize> {
         let count = self.items.len();
-        let past = self.items.iter().filter(|item| item.is_past()).count();
+        let past = self.past_items();
         let Some(at) = self.at else {
             return if down {
                 (count > 0).then_some(0)
@@ -526,12 +667,12 @@ impl SearchPanel {
                 count.checked_sub(1)
             };
         };
-        if at < past {
+        if past.contains(&at) {
             let places = self.places.borrow();
-            return match in_next_line(&places[..past], at, down) {
-                Some(next) => Some(next),
-                None if down => (past < count).then_some(past),
-                None => None,
+            return match in_next_line(&places[past.clone()], at - past.start, down) {
+                Some(next) => Some(past.start + next),
+                None if down => (past.end < count).then_some(past.end),
+                None => past.start.checked_sub(1),
             };
         }
         let next = if down {
@@ -597,6 +738,25 @@ impl SearchPanel {
 
     fn run(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         match &item {
+            Item::Link(link) => {
+                if self
+                    .linked
+                    .as_ref()
+                    .is_some_and(|it| it.place == Place::Clipboard)
+                {
+                    self.used = Some(*link);
+                }
+                match link {
+                    Link::Page(route) => navigator::go(*route, cx),
+                    Link::Song(_) => {
+                        let song = self.linked.as_ref().and_then(|it| it.song().cloned());
+                        if let Some(song) = song {
+                            links::play(song, cx);
+                        }
+                    }
+                }
+                self.leave(window, cx);
+            }
             Item::Open(route) => {
                 navigator::go(*route, cx);
                 self.leave(window, cx);
@@ -617,8 +777,8 @@ impl SearchPanel {
         self.history
             .update(cx, |history, cx| history.remove(past, cx));
         self.collect(cx);
-        let count = self.past(cx).len();
-        let next = self.at.filter(|at| *at < count);
+        let past = self.past_items();
+        let next = self.at.filter(|at| past.contains(at));
         if by_pointer {
             self.at = next;
             self.write(self.typed.clone(), window, cx);
@@ -682,10 +842,20 @@ impl SearchPanel {
         if let Some(words) = item.words() {
             return Some(words.clone().into());
         }
+        if let Item::Link(link) = item {
+            let song = self.linked.as_ref().and_then(Linked::song);
+            return Some(match (link, song) {
+                (Link::Page(route), _) => text::search::open_link(route.place().1).into(),
+                (Link::Song(_), Some(song)) => {
+                    text::search::suggestion(&song.title, names(&song.artists)).into()
+                }
+                (Link::Song(_), None) => return None,
+            });
+        }
         let Some(Found::Suggestions { typed, found }) = &self.found else {
             return Some(text::search::in_local().into());
         };
-        let words = found.words.len().min(WORDS);
+        let words = self.before() + found.words.len().min(WORDS);
         let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed, cx);
         Some(text::search::suggestion(name.text(), details.text()).into())
     }
@@ -718,7 +888,7 @@ impl SearchPanel {
             return None;
         }
         let theme = cx.theme();
-        let words = past.iter().enumerate().map(|(at, past)| {
+        let words = (self.before()..).zip(past).map(|(at, past)| {
             let is_at = self.at == Some(at);
             let label = SharedString::from(past.words.clone());
             let long = text_width(
@@ -860,7 +1030,7 @@ impl SearchPanel {
                 .gap(px(10.))
         };
         if let Some(hot) = self.hot.value() {
-            let before = self.past(cx).len();
+            let before = self.past_items().end;
             let rows = hot.iter().take(HOT).enumerate().map(|(place, hot)| {
                 let at = before + place;
                 let color = if place < 3 {
@@ -984,9 +1154,23 @@ impl SearchPanel {
         let of = thing(found);
         let art = cards::art(&of, px(40.), window, cx);
         let (name, details, is_round) = describe(found, typed, cx);
+        let name_hits = hits(name.text(), typed);
+        let name = marked(name, name_hits, cx).into_any_element();
+        let leads = Icon::new(IconName::ChevronRight);
+        self.picture_row(at, (art, is_round), (name, details), leads, cx)
+    }
+
+    /// A row with a picture and two lines of text. `icon` shows what a click does.
+    fn picture_row(
+        &self,
+        at: usize,
+        (art, is_round): (CoverArt, bool),
+        (name, details): (AnyElement, Wording),
+        icon: Icon,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let radius = if is_round { px(20.) } else { theme.radius_sm };
-        let name_hits = hits(name.text(), typed);
         let row = div()
             .h(px(54.))
             .px(px(10.))
@@ -1003,20 +1187,98 @@ impl SearchPanel {
                     .flex_col()
                     .gap(px(1.))
                     .text_color(theme.text_secondary)
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(marked(name, name_hits, cx)),
-                    )
+                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
                     .child(div().truncate().text_size(theme.text_small).child(details)),
             )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .size(px(15.))
-                    .color(theme.text_tertiary),
-            );
+            .child(icon.size(px(15.)).color(theme.text_tertiary));
         self.item(at, row, cx)
+    }
+
+    /// The row of the link, if there is something to show.
+    fn linked(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let linked = self.linked.as_ref()?;
+        let is_alone = linked.place == Place::Field;
+        let row = match (linked.link, linked.song.phase(), linked.song()) {
+            (Link::Page(route), ..) => {
+                let (icon, name) = route.place();
+                let words = text::search::open_link(name).into_any_element();
+                self.line(0, icon, words, cx).into_any_element()
+            }
+            (_, _, Some(song)) => self.linked_song(song, window, cx).into_any_element(),
+            (_, Phase::Loading, _) if linked.place != Place::Number => {
+                let bar = |width| Skeleton::new().w(px(width)).h(px(10.)).rounded_full();
+                div()
+                    .h(px(54.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(Skeleton::new().flex_none().size(px(40.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(bar(160.))
+                            .child(bar(90.)),
+                    )
+                    .into_any_element()
+            }
+            (_, Phase::Failed(error), _) if is_alone => {
+                let (icon, said) = if is_offline(error) {
+                    (IconName::WifiOff, text::common::network_lost())
+                } else {
+                    (IconName::CircleAlert, text::search::song_not_loaded())
+                };
+                let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
+                self.trouble(icon, said, again, cx).into_any_element()
+            }
+            (_, Phase::Ready, None) if is_alone => div()
+                .h(px(40.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .text_color(cx.theme().text_secondary)
+                .child(text::search::no_such_song())
+                .into_any_element(),
+            _ => return None,
+        };
+        let title = match linked.place {
+            Place::Field => return Some(row),
+            Place::Number => text::search::song_by_id(),
+            Place::Clipboard => text::search::copied_link(),
+        };
+        let block = div().mb(px(8.)).child(heading(title, None, cx)).child(row);
+        Some(block.into_any_element())
+    }
+
+    fn linked_song(
+        &self,
+        song: &Arc<Song>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let album = &song.album;
+        let art = artwork::cover(&album.artwork, artwork::seed(album), px(40.), window, cx);
+        let title = div()
+            .text_color(cx.theme().text)
+            .child(song_marks::title(song, cx));
+        let artists = names(&song.artists);
+        let (icon, details) = match blocked(Track::Song(song.id), song, cx) {
+            Some(why) => {
+                let details = format!("{} · {artists}", words::blocked(why));
+                (IconName::Ban, Wording::from(details))
+            }
+            None => (IconName::Play, artists.into()),
+        };
+        let icon = Icon::new(icon);
+        self.picture_row(
+            0,
+            (art, false),
+            (title.into_any_element(), details),
+            icon,
+            cx,
+        )
     }
 
     fn suggested(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1027,16 +1289,19 @@ impl SearchPanel {
                 let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
                 return div()
                     .child(self.trouble(IconName::WifiOff, text::search::offline(), again, cx))
-                    .child(self.line(0, IconName::HardDrive, local, cx))
+                    .child(self.line(self.before(), IconName::HardDrive, local, cx))
                     .into_any_element();
             }
         };
         if found.words.is_empty() && found.direct.is_empty() {
             let words = text::search::for_words(typed).into_any_element();
-            return self.line(0, IconName::Search, words, cx).into_any_element();
+            let line = self.line(self.before(), IconName::Search, words, cx);
+            return line.into_any_element();
         }
-        let words: Vec<_> = found.words.iter().take(WORDS).enumerate().collect();
-        let count = words.len();
+        let words: Vec<_> = (self.before()..)
+            .zip(found.words.iter().take(WORDS))
+            .collect();
+        let count = self.before() + words.len();
         let words: Vec<_> = words
             .into_iter()
             .map(|(at, word)| {
@@ -1053,7 +1318,7 @@ impl SearchPanel {
             })
             .collect();
         let direct = (!direct.is_empty()).then(|| {
-            let is_below = count > 0;
+            let is_below = !found.words.is_empty();
             div()
                 .when(is_below, |direct| direct.mt(px(8.)))
                 .child(heading(text::search::open_directly(), None, cx))
@@ -1066,7 +1331,10 @@ impl SearchPanel {
 impl Render for SearchPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = window.viewport_size().height - px(TOP_BAR + BAR_ROOM);
-        let content = if self.found.is_some() {
+        let linked = self.linked(window, cx);
+        let content = if self.has_only_link() {
+            div().into_any_element()
+        } else if self.found.is_some() {
             self.suggested(window, cx)
         } else {
             let past = self.chips(window, cx);
@@ -1100,6 +1368,7 @@ impl Render for SearchPanel {
                     cx.notify();
                 }
             }))
+            .children(linked)
             .child(content)
     }
 }

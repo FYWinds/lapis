@@ -9,6 +9,7 @@ mod dev;
 mod dialogs;
 mod elsewhere;
 mod engine;
+mod links;
 mod login;
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]
