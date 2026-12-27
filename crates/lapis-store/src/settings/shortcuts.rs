@@ -237,6 +237,10 @@ pub struct Shortcuts {
     /// Whether the global shortcuts are enabled.
     pub global_enabled: bool,
     pub media_keys: bool,
+    /// Whether space plays and pauses even while a control that would use it, such
+    /// as a button, has the focus. Only applies if
+    /// [`plays_with_space`](Self::plays_with_space) is true.
+    pub space_always_plays: bool,
     /// Indexed by reach, then by action.
     keys: [[Option<Shortcut>; COUNT]; 2],
 }
@@ -282,6 +286,12 @@ impl Shortcuts {
         Ok(loser)
     }
 
+    /// Whether space on its own is the in-app shortcut of [`Action::PlayPause`].
+    pub fn plays_with_space(&self) -> bool {
+        let shortcut = self.get(Action::PlayPause, Reach::App);
+        shortcut.is_some_and(|it| &*it.key == "Space" && !(it.ctrl || it.alt || it.shift || it.win))
+    }
+
     /// Returns the action that has this shortcut.
     fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
         places().find(|(action, reach)| self.get(*action, *reach) == Some(shortcut))
@@ -300,6 +310,7 @@ impl Default for Shortcuts {
         Self {
             global_enabled: true,
             media_keys: true,
+            space_always_plays: true,
             keys: Reach::ALL.map(|reach| Action::ALL.map(|action| action.default(reach))),
         }
     }
@@ -315,6 +326,9 @@ impl Group for Shortcuts {
         }
         if let Some(value) = read_value(name, "media_keys", table) {
             group.media_keys = value;
+        }
+        if let Some(value) = read_value(name, "space_always_plays", table) {
+            group.space_always_plays = value;
         }
         // The file takes priority over the defaults: a new default may be a
         // shortcut that the user has assigned to another action.
@@ -345,6 +359,11 @@ impl Group for Shortcuts {
         if self.media_keys != known.media_keys {
             let value = (self.media_keys != default.media_keys).then(|| self.media_keys.write());
             write_value("media_keys", value, table);
+        }
+        if self.space_always_plays != known.space_always_plays {
+            let value = (self.space_always_plays != default.space_always_plays)
+                .then(|| self.space_always_plays.write());
+            write_value("space_always_plays", value, table);
         }
         for (action, reach) in places() {
             let keys = |group: &Self| group.keys[reach as usize][action as usize].clone();

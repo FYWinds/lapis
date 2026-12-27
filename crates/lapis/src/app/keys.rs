@@ -10,6 +10,7 @@ use gpui::{
 };
 use lapis_store::Settings;
 use lapis_store::settings::{Action, Reach, Shortcut, Shortcuts};
+use lapis_ui::focus;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_CHAR, MapVirtualKeyW, VIRTUAL_KEY, VkKeyScanW,
 };
@@ -122,11 +123,11 @@ pub fn bind(settings: Arc<Settings>, cx: &mut App) {
 }
 
 fn chosen(shortcuts: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
-    let context = |name| {
+    let context = |name: &str| {
         let context = KeyBindingContextPredicate::parse(name).expect("valid key context");
         Rc::new(context)
     };
-    let (shell, field) = (context(SHELL), context(lapis_ui::focus::INPUT));
+    let (shell, field) = (context(SHELL), context(focus::INPUT));
     let mut bindings = Vec::new();
     for which in Action::ALL {
         let (Some(does), Some(shortcut)) = (action(which), shortcuts.get(which, Reach::App)) else {
@@ -148,6 +149,20 @@ fn chosen(shortcuts: &Shortcuts, cx: &App) -> Vec<KeyBinding> {
         {
             bindings.push(binding.with_meta(CHOSEN));
         }
+    }
+    if shortcuts.space_always_plays && shortcuts.plays_with_space() {
+        // These come after the bindings of the controls themselves, so they win.
+        // Text fields keep the key. Outside the shell, nothing can be played.
+        let controls = context(&format!("{SHELL} > ({})", focus::SPACE.join(" || ")));
+        let binding = KeyBinding::load(
+            "space",
+            Box::new(PlayPause),
+            Some(controls),
+            false,
+            None,
+            cx,
+        );
+        bindings.push(binding.expect("valid keystroke").with_meta(CHOSEN));
     }
     bindings
 }
@@ -246,7 +261,113 @@ pub fn written(shortcut: &Shortcut) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    use gpui::{Context, Entity, KeyUpEvent, Render, TestAppContext, Window, div, prelude::*};
+    use lapis_ui::{
+        Button, FloatLayer, InputState, Looks, Menu, MenuItem, Select, SelectOption, TextField,
+    };
+
     use super::*;
+
+    type Heard = Rc<RefCell<Vec<&'static str>>>;
+
+    /// A button, a select list and a text field, in this order.
+    struct Page {
+        heard: Heard,
+        context: &'static str,
+        field: Entity<InputState>,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (played, pressed) = (self.heard.clone(), self.heard.clone());
+            let options = ["one", "two"].map(SelectOption::new);
+            div()
+                .size_full()
+                .key_context(self.context)
+                .on_action(move |_: &PlayPause, _, _| played.borrow_mut().push("play"))
+                .child(
+                    Button::new("button", "it")
+                        .on_click(move |_, _, _| pressed.borrow_mut().push("button")),
+                )
+                .child(Select::new("select", 0).options(options))
+                .child(TextField::new("field", &self.field))
+                .child(FloatLayer::new())
+        }
+    }
+
+    fn press(key: &'static str, cx: &mut gpui::VisualTestContext) {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).expect("valid keystroke"),
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn space_plays_unless_it_is_typed(cx: &mut TestAppContext) {
+        cx.update(|cx| lapis_ui::init(cx, Looks::default()));
+        let set = |always: bool, key: &str, cx: &mut App| {
+            let mut settings = Settings::default();
+            let shortcuts = &mut settings.shortcuts;
+            shortcuts.space_always_plays = always;
+            let key = Some(key.parse().expect("valid shortcut"));
+            let set = shortcuts.set(Action::PlayPause, Reach::App, key);
+            set.expect("any key can be an in-app shortcut");
+            bind(Arc::new(settings), cx);
+        };
+        for (always, key, context, plays) in [
+            (true, "Space", SHELL, true),
+            (false, "Space", SHELL, false),
+            (true, "Ctrl+P", SHELL, false),
+            // During the onboarding.
+            (true, "Space", WINDOW, false),
+        ] {
+            let heard = Heard::default();
+            cx.update(|cx| set(always, key, cx));
+            let (page, cx) = cx.add_window_view(|window, cx| Page {
+                heard: heard.clone(),
+                context,
+                field: cx.new(|cx| InputState::new(window, cx)),
+            });
+            cx.run_until_parked();
+            let next = |cx: &mut gpui::VisualTestContext| {
+                cx.update(|window, cx| window.focus_next(cx));
+                cx.run_until_parked();
+            };
+
+            next(cx);
+            press("space", cx);
+            assert_eq!(heard.take(), [if plays { "play" } else { "button" }]);
+            press("enter", cx);
+            assert_eq!(heard.take(), ["button"]);
+
+            next(cx);
+            press("space", cx);
+            assert_eq!(heard.take().is_empty(), !plays);
+            press("escape", cx);
+
+            next(cx);
+            press("space", cx);
+            assert!(heard.take().is_empty());
+            let typed = page.read_with(cx, |page, cx| page.field.read(cx).value());
+            assert_eq!(typed, " ");
+
+            let chosen = heard.clone();
+            cx.update(|window, cx| {
+                let menu = move |_: &mut Window, _: &mut App| {
+                    let chosen = chosen.clone();
+                    let item = MenuItem::new("one");
+                    Menu::new().item(item.on_select(move |_, _| chosen.borrow_mut().push("item")))
+                };
+                lapis_ui::open_menu("menu", gpui::Bounds::default(), menu, window, cx);
+            });
+            cx.run_until_parked();
+            press("space", cx);
+            assert_eq!(heard.take(), [if plays { "play" } else { "item" }]);
+        }
+    }
 
     #[test]
     fn what_was_pressed_is_what_is_bound() {

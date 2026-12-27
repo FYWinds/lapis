@@ -7,6 +7,11 @@ settings-keys-global = 全局快捷键
 settings-keys-media = 响应键盘媒体键
     .words = 耳机 播放键
 
+settings-keys-space = 空格键始终用于播放/暂停
+    .hint = 选中按钮、菜单等控件时也有效，这些控件改用回车键触发。在输入框中仍然输入空格
+    .unused = 仅在「播放/暂停」的应用内快捷键为空格时有效
+    .words = 空格 键盘 焦点 按钮 回车
+
 # The shortcut table: instructions, and its two column headers.
 settings-keys-how = 点击后按下新的组合键，按退格键清除
 settings-keys-in-app = 应用内

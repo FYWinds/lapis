@@ -172,6 +172,7 @@ impl Content {
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = parts::now(cx);
+        let plays_with_space = settings.shortcuts.plays_with_space();
         let switches = Group::new()
             .item(
                 Item::switch(
@@ -185,6 +186,20 @@ impl Shows for Content {
             .item(
                 Item::switch("media-keys", text::media(), setting!(shortcuts.media_keys))
                     .words(text::media_words()),
+            )
+            .item(
+                Item::switch(
+                    "space-plays",
+                    text::space(),
+                    setting!(shortcuts.space_always_plays),
+                )
+                .hint(if plays_with_space {
+                    text::space_hint()
+                } else {
+                    text::space_unused()
+                })
+                .words(text::space_words())
+                .dim(!plays_with_space),
             );
         let table = Group::new().head(head(cx));
         let table = Action::ALL.into_iter().fold(table, |table, action| {
