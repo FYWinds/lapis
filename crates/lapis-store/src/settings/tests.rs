@@ -37,6 +37,7 @@ fn settings_get_into_the_file_and_out_of_it() {
     });
     let keys = &mut settings.shortcuts;
     keys.media_keys = false;
+    keys.space_always_plays = false;
     let plus = Some("Ctrl++".parse().unwrap());
     keys.set(Action::Like, Reach::App, plus).unwrap();
     keys.set(Action::Next, Reach::Global, None).unwrap();

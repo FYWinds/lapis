@@ -24,6 +24,9 @@ pub const STEERED: &str = "Steered";
 pub(crate) const MENU: &str = "Menu";
 /// The context gpui-base sets on text fields.
 pub const INPUT: &str = "Input";
+/// The contexts of all controls that are activated with space. All of them can
+/// be activated with enter as well. The last one is set by gpui-base.
+pub const SPACE: [&str; 4] = [PRESSED, STEERED, MENU, "Select"];
 
 /// Prevents plain keys of the focused control from triggering bindings of the
 /// application. Those bindings need a context of their own, because one without
