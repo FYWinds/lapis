@@ -198,8 +198,7 @@ fn made(
         .rounded(glass.radius())
         .bg(theme.floating)
         .border_1()
-        .border_color(theme.border_strong)
-        .shadow(theme.shadow_floating());
+        .border_color(theme.border_strong);
     (solid, Effect::new())
 }
 

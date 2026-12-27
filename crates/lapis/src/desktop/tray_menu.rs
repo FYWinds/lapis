@@ -2,9 +2,8 @@
 //! closes as soon as it loses the focus.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    MouseButton, Render, ScrollDelta, ScrollEvent, Subscription, Window, WindowOptions, div,
-    prelude::*, px, size,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    ScrollDelta, ScrollEvent, Subscription, Window, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_base::Root;
 use lapis_store::settings::MiniView;
@@ -40,11 +39,8 @@ const TRANSPORT: f32 = 52.;
 const VOLUME: f32 = 44.;
 const LINE: f32 = 9.;
 const ROW: f32 = 32.;
-/// Gap between the menu and the taskbar. The window ends at the taskbar, so
-/// that it does not cover the icons.
+/// Gap between the menu and the taskbar.
 const GAP: f32 = 6.;
-/// Space for the shadow on the other sides of the menu.
-const SHADE: f32 = 36.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
@@ -85,12 +81,8 @@ fn height(drawn: impl Fn(f32) -> f32, cx: &App) -> f32 {
     drawn(2. * EDGE) + drawn(HEAD) + drawn(TRANSPORT) + drawn(VOLUME) + 2. * drawn(LINE) + rows
 }
 
-/// Size of the menu including the space around it.
 fn window_size(drawn: impl Fn(f32) -> f32, cx: &App) -> gpui::Size<gpui::Pixels> {
-    size(
-        px(WIDTH + 2. * SHADE),
-        px(drawn(SHADE + GAP) + height(&drawn, cx)),
-    )
+    size(px(WIDTH), px(height(drawn, cx)))
 }
 
 /// The same size, rounded to the pixels of an existing window.
@@ -136,15 +128,14 @@ pub fn open(cx: &mut App) {
                 running.menu = Some(window.window_handle());
             }
             let scale = window.scale_factor();
-            let around = [SHADE, GAP].map(|it| physical(it, scale));
             let size = drawn_size(window, cx).map(|length| physical(length.as_f32(), scale));
             let size = POINT {
                 x: size.width,
                 y: size.height,
             };
-            Some((Handle::of(window)?, size, around))
+            Some((Handle::of(window)?, size, physical(GAP, scale)))
         });
-        let Ok(Some((handle, size, [shade, gap]))) = handle else {
+        let Ok(Some((handle, size, gap))) = handle else {
             return;
         };
         if let Err(error) = handle.remove_frame() {
@@ -154,14 +145,7 @@ pub fn open(cx: &mut App) {
             x: icon.left,
             y: icon.top,
         });
-        let menu = POINT {
-            x: size.x - 2 * shade,
-            y: size.y - shade - gap,
-        };
-        let mut at = menu_place(icon, menu, gap, work);
-        at.x -= shade;
-        at.y -= shade;
-        if let Err(error) = handle.place(at, size) {
+        if let Err(error) = handle.place(menu_place(icon, size, gap, work), size) {
             log::warn!("cannot position the tray menu: {error}");
         }
         handle.show(!seams::is_in_background());
@@ -586,15 +570,19 @@ impl Render for TrayMenu {
             rows.push(self.row(item, cx).into_any_element());
         }
         let theme = cx.theme();
-        let menu = div()
+        div()
+            .id("tray-menu")
+            .track_focus(&self.focus)
+            // Handled before the slider and the buttons, which take the focus
+            // when clicked.
+            .capture_key_down(cx.listener(Self::on_key))
+            .relative()
             .size_full()
             .p(px(EDGE))
             .flex()
             .flex_col()
-            .occlude()
             .rounded(theme.radius_lg)
             .bg(theme.raised)
-            .shadow(theme.shadow_floating())
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
@@ -610,21 +598,7 @@ impl Render for TrayMenu {
                     .rounded(theme.radius_lg)
                     .border_1()
                     .border_color(theme.border_strong),
-            );
-        div()
-            .id("around")
-            .track_focus(&self.focus)
-            // Handled before the slider and the buttons, which take the focus
-            // when clicked.
-            .capture_key_down(cx.listener(Self::on_key))
-            .size_full()
-            .pt(px(SHADE))
-            .px(px(SHADE))
-            .pb(px(GAP))
-            // To the user, the shadow is outside the menu, so a click closes it.
-            .on_mouse_down(MouseButton::Left, |_, window, cx| close(window, cx))
-            .on_mouse_down(MouseButton::Right, |_, window, cx| close(window, cx))
-            .child(menu.relative())
+            )
     }
 }
 
@@ -640,9 +614,9 @@ mod tests {
         let _world = made_up::start(cx);
         let (menu, cx) = cx.add_window_view(TrayMenu::new);
         let volume = |cx: &App| services(cx).settings.read(cx).remembered.volume;
-        cx.simulate_resize(size(px(WIDTH + 2. * SHADE), px(450.)));
-        let down = SHADE + EDGE + HEAD + TRANSPORT + VOLUME / 2.;
-        let at = point(px(SHADE + 150.), px(down));
+        cx.simulate_resize(size(px(WIDTH), px(450.)));
+        let down = EDGE + HEAD + TRANSPORT + VOLUME / 2.;
+        let at = point(px(150.), px(down));
         cx.simulate_click(at, Modifiers::none());
         let clicked = cx.read(volume);
         assert!((30..70).contains(&clicked), "the click missed the slider");

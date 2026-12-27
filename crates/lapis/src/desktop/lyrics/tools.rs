@@ -624,12 +624,13 @@ fn put<E: Styled>(element: E, bounds: Bounds<Pixels>) -> E {
         .h(bounds.size.height)
 }
 
-/// Must fit into `place::SHADOW`; anything beyond that is cut off.
+/// Must fit into `place::SHADOW`; anything beyond that is cut off. A shadow
+/// reaches about three times its blur radius.
 fn shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: black().opacity(0.24),
-        offset: point(px(0.), px(2.)),
-        blur_radius: px(6.),
+        color: black().opacity(0.28),
+        offset: point(px(0.), px(1.)),
+        blur_radius: px(2.5),
         spread_radius: px(0.),
         inset: false,
     }]
