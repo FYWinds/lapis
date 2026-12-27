@@ -1002,10 +1002,12 @@ impl Mini {
         } else {
             black().opacity(0.08)
         };
+        // Has to fade out within `frame::MARGIN`, where the window ends. A shadow
+        // reaches about three times its blur radius.
         let shadow = if cx.theme().is_dark() {
-            vec![shade(16., 44., -14., 0.55), shade(4., 14., 0., 0.18)]
+            vec![shade(8., 14., -4., 0.5), shade(2., 6., 0., 0.18)]
         } else {
-            vec![shade(16., 44., -16., 0.38), shade(3., 10., 0., 0.1)]
+            vec![shade(8., 14., -4., 0.34), shade(2., 5., 0., 0.1)]
         };
         let (left, top) = slot.card(frame.size);
         let radius = px(frame.radius);
