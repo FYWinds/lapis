@@ -5,7 +5,7 @@ use gpui::{
 
 use crate::{
     ActiveTheme, Button, ComponentMeta, ComponentUse, Icon, IconName, component_meta, metrics,
-    window_size,
+    page_height,
 };
 
 static META: ComponentMeta = component_meta!("Message");
@@ -86,6 +86,7 @@ impl Message {
 impl RenderOnce for Message {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let page = page_height(window, cx) - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
         let height = match self.room {
             Room::Line => {
                 let words = div()
@@ -125,14 +126,8 @@ impl RenderOnce for Message {
                 return self.usage.text(|| title).tag(line);
             }
             Room::Block => px(220.),
-            Room::Page => {
-                window_size(window, cx).height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.)
-            }
-            Room::Below(header) => {
-                let page =
-                    window_size(window, cx).height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
-                (page - header).max(px(220.))
-            }
+            Room::Page => page,
+            Room::Below(header) => (page - header).max(px(220.)),
         };
         let message = div()
             .w_full()

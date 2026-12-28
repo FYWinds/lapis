@@ -49,6 +49,19 @@ settings-player-translation = 显示翻译
 settings-player-romanization = 显示音译
     .words = 罗马音 拼音 注音
 
+# The lyric island, a capsule with the current line over the other pages.
+settings-player-island = 显示{ common-lyric-island }
+    .hint = 浏览其他页面时，在播放条上方显示当前歌词
+    .words = 胶囊 悬浮 浮动 主窗口
+settings-player-island-position = { common-place }
+    .words = 歌词岛 居中 左 右 对齐
+settings-player-island-romanization = { settings-player-romanization }
+    .hint = 显示在歌词上方
+    .words = 歌词岛 罗马音 拼音 注音
+settings-player-island-translation = { settings-player-translation }
+    .hint = 显示在歌词下方
+    .words = 歌词岛 译文 中文
+
 # Where 下一首播放 inserts a song: before or after the songs that were added
 # earlier. Each option has its own hint.
 settings-player-play-next = { common-play-next }

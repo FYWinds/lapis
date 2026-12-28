@@ -30,6 +30,12 @@ pub fn page_width(window: &Window, cx: &App) -> Pixels {
     window_size(window, cx).width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
 }
 
+/// The height of the window for pages that are laid out to fill it. It excludes
+/// the space at the end of a page that is reserved for the lyric island.
+pub fn page_height(window: &Window, cx: &App) -> Pixels {
+    window_size(window, cx).height - PageRoom::get(cx).foot
+}
+
 impl CardShape {
     fn count(self, page: f32) -> usize {
         let steps: &[f32] = match self {

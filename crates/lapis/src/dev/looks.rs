@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::App;
 use jiff::{ToSpan as _, ZonedDateTime};
 use lapis_devtools::Choice;
-use lapis_store::settings::{Backdrop, Home, LyricFont, Motion, PageStyle};
+use lapis_store::settings::{Backdrop, Home, IslandPosition, LyricFont, Motion, PageStyle};
 use lapis_ui::{clock, motion};
 
 use super::{Named, OFF_AND_ON, deeds, setting};
@@ -94,6 +94,38 @@ pub fn offer(cx: &mut App) {
         "逐字跟唱",
         &OFF_AND_ON,
         |settings| &mut settings.lyrics.word_by_word,
+        cx,
+    );
+    setting(
+        "island",
+        "歌词岛",
+        &OFF_AND_ON,
+        |settings| &mut settings.lyric_island.shown,
+        cx,
+    );
+    setting(
+        "island-position",
+        "歌词岛：位置",
+        &[
+            (IslandPosition::Left, "left", "居左"),
+            (IslandPosition::Center, "center", "居中"),
+            (IslandPosition::Right, "right", "居右"),
+        ],
+        |settings| &mut settings.lyric_island.position,
+        cx,
+    );
+    setting(
+        "island-romanization",
+        "歌词岛：音译",
+        &OFF_AND_ON,
+        |settings| &mut settings.lyric_island.romanization,
+        cx,
+    );
+    setting(
+        "island-translation",
+        "歌词岛：翻译",
+        &OFF_AND_ON,
+        |settings| &mut settings.lyric_island.translation,
         cx,
     );
     deeds(

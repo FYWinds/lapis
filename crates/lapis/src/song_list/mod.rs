@@ -1528,10 +1528,10 @@ mod tests {
             page.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
         }
-        list.read_with(cx, |list, _| {
+        list.read_with(cx, |list, cx| {
             let row = list.row_with(wanted).expect("the row should be back");
             let first = list.scroll.first_row().expect("the page should scroll");
-            assert!((first..first + list.scroll.rows_in_view()).contains(&row));
+            assert!((first..first + list.scroll.rows_in_view(cx)).contains(&row));
         });
     }
 

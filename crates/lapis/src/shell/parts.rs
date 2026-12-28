@@ -13,6 +13,7 @@ use lapis_ui::{
     ActiveTheme, PageRoom, PageTint, Palette, Wash, WindowControls, inert, motion, window_size,
 };
 
+use crate::lyrics::capsule::Capsule;
 use crate::player::PlayerPage;
 use crate::playing::now::Now;
 use crate::playing::now_bar::NowBar;
@@ -35,6 +36,7 @@ pub struct Parts {
     pub navigator: Entity<Navigator>,
     pub sidebar: Entity<Sidebar>,
     pub top_bar: Entity<TopBar>,
+    pub capsule: Entity<Capsule>,
     pub now_bar: Entity<NowBar>,
     pub panel: Entity<SidePanel>,
     pub player: Entity<PlayerPage>,
@@ -77,6 +79,7 @@ impl Parts {
             palette: Palette::NEUTRAL,
             sidebar: cx.new(|cx| Sidebar::new(navigator.clone(), cx)),
             top_bar: cx.new(|cx| TopBar::new(navigator.clone(), window, cx)),
+            capsule: cx.new(Capsule::new),
             now_bar,
             player,
             _watching: [
@@ -224,6 +227,12 @@ impl Parts {
             .child(Wash::new(self.palette))
             .child(PageTint::new(&self.navigator.read(cx).current().scroll))
             .child(part(1).absolute().inset_0().child(page))
+            .child(
+                part(4)
+                    .absolute()
+                    .inset_0()
+                    .child(kept(self.capsule.clone(), window, cx)),
+            )
             .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
             // After the page, so that the top bar sees the current scroll
             // position.
@@ -238,7 +247,7 @@ impl Parts {
                     .child(kept(self.sidebar.clone(), window, cx)),
             )
             .child(
-                part(4)
+                part(5)
                     .absolute()
                     .left(gap)
                     .right(gap)

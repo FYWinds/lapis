@@ -13,7 +13,7 @@ use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt,
     DropdownMenu, IconButton, IconName, LargeButton, ListHeader, Menu, Message, PageFrame,
     PageScroll, PlayButton, Select, SelectOption, Skeleton, Toast, component_meta, metrics, motion,
-    page_width, tipped, toast,
+    page_height, page_width, tipped, toast,
 };
 
 use crate::app::network::Back;
@@ -585,7 +585,7 @@ impl Render for RoamPage {
             return usage.tag(div().size_full().child(frame.child(message)));
         }
         let width = page_width(window, cx).as_f32();
-        let height = window.viewport_size().height.as_f32();
+        let height = page_height(window, cx).as_f32();
         let room = height - metrics::TOP_BAR - metrics::BAR_ROOM - 16.;
         let (small, narrow) = (width <= 800., width <= 640.);
         let side = if narrow {

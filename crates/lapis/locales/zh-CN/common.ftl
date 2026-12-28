@@ -141,6 +141,7 @@ common-leap-on = 快进 15 秒
 common-light = 浅色
 common-load-more = 加载更多
 common-local-and-downloads = 本地与下载
+common-lyric-island = 歌词岛
 common-lyrics = 歌词
 common-lyrics-loading = 正在加载歌词
 common-lyrics-not-loaded = 歌词加载失败

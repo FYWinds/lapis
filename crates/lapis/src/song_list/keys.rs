@@ -99,7 +99,7 @@ impl SongList {
         let last = self.view.len().saturating_sub(1);
         let modifiers = event.keystroke.modifiers;
         let at = self.cursor.and_then(|cursor| self.row_of(cursor));
-        let screen = self.scroll.rows_in_view().saturating_sub(1).max(1);
+        let screen = self.scroll.rows_in_view(cx).saturating_sub(1).max(1);
         let to = match &*event.keystroke.key {
             // Without a cursor, the first press goes to the first row.
             "up" => at.map_or(0, |at| at.saturating_sub(1)),
@@ -147,7 +147,7 @@ impl SongList {
         // The column headers are inside this element too. If one of them kept
         // the focus, it would still look focused, and Enter would sort.
         self.focus.focus(window, cx);
-        self.scroll.show_row(to);
+        self.scroll.show_row(to, cx);
     }
 
     fn open_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {

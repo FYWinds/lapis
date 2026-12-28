@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement, SharedString, Window,
     div, prelude::*, px,
 };
-use gpui_base::{Transition, transition};
+use gpui_base::{Transition, spring, transition};
 use lapis_model::{Playability, Track};
 use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, motion};
 
@@ -161,11 +161,18 @@ pub(super) fn bar(
         .children(take_out)
         .child(line())
         .child(close);
+    let lift = spring(
+        ElementId::from(("batch-lift", list.entity_id())),
+        room.island.as_f32(),
+        motion::quick(),
+        window,
+        cx,
+    );
     let bar = div()
         .absolute()
         .left(px(metrics::PAGE_LEFT))
         .right(room.right)
-        .bottom(px(metrics::BAR_ROOM + 16.))
+        .bottom(px(metrics::BAR_ROOM + 16. + lift))
         .flex()
         .justify_center()
         .opacity(shown)

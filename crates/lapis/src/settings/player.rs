@@ -18,7 +18,7 @@ use lapis_ui::{
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, pictures, quiet_button, segments};
 use super::{Shows, art, close};
-use crate::lyrics::family;
+use crate::lyrics::{capsule, family};
 use crate::player::{self, Door};
 use crate::playing::controls;
 use crate::playing::playback::Turned;
@@ -357,6 +357,35 @@ impl Shows for Content {
         )
         .words(text::romanization_words());
 
+        let island = Item::switch("island", text::island(), setting!(lyric_island.shown))
+            .hint(text::island_hint())
+            .words(text::island_words());
+        let is_off = !settings.lyric_island.shown;
+        let island_position = Item::segments(
+            "island-position",
+            text::island_position(),
+            setting!(lyric_island.position),
+            &capsule::positions(),
+        )
+        .dim(is_off)
+        .words(text::island_position_words());
+        let island_romanization = Item::switch(
+            "island-romanization",
+            text::island_romanization(),
+            setting!(lyric_island.romanization),
+        )
+        .hint(text::island_romanization_hint())
+        .dim(is_off)
+        .words(text::island_romanization_words());
+        let island_translation = Item::switch(
+            "island-translation",
+            text::island_translation(),
+            setting!(lyric_island.translation),
+        )
+        .hint(text::island_translation_hint())
+        .dim(is_off)
+        .words(text::island_translation_words());
+
         let play_next = settings.playback.play_next;
         let queue = Item::segments(
             "play-next",
@@ -454,6 +483,11 @@ impl Shows for Content {
                 .item(words)
                 .item(translation)
                 .item(romanization),
+            Group::titled(common::lyric_island())
+                .item(island)
+                .item(island_position)
+                .item(island_romanization)
+                .item(island_translation),
             Group::titled(common::queue()).item(queue).item(heartbeat),
             Group::titled(text::mode_animation()).item(animations),
         ]

@@ -234,7 +234,9 @@ impl Playback {
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let now = services(cx).engine.player().snapshot();
         if now == self.snapshot {
-            return self.see_spot(cx);
+            self.see_spot(cx);
+            // The user has seeked, which also moves a paused track.
+            return cx.notify();
         }
         let before = std::mem::replace(&mut self.snapshot, now);
         let now = &self.snapshot;
@@ -717,6 +719,8 @@ impl Playback {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
+    use std::{cell::Cell, rc::Rc};
+
     use gpui::{App, TestAppContext};
     use lapis_model::PodcastId;
 
@@ -770,13 +774,18 @@ mod tests {
         assert!(cx.read(at) >= place);
         play(other, cx);
 
-        // Seeking while paused is remembered too.
+        // Seeking while paused is remembered too, and views are told about it.
         until(cx, "a sound", |cx| {
             playback.read(cx).is_playing() && playback.read(cx).position(cx).length.is_some()
         });
         cx.read(|cx| services(cx).engine.player().pause());
         until(cx, "a pause", |cx| !playback.read(cx).is_playing());
+        cx.run_until_parked();
+        let is_told = Rc::new(Cell::new(false));
+        let told = is_told.clone();
+        let _watching = cx.update(|cx| cx.observe(&playback, move |_, _| told.set(true)));
         cx.read(|cx| services(cx).engine.player().seek(place));
+        until(cx, "the notification", |_| is_told.get());
         until(cx, "the place", |cx| {
             let spot = playback.read(cx).spot;
             spot.is_some_and(|spot| spot.at >= place)

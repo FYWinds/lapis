@@ -1,6 +1,7 @@
 //! Lyrics of the current track. They are loaded once for all views that show
 //! them. Also contains the view that follows playback.
 
+pub mod capsule;
 mod island;
 mod sheet;
 mod spring;

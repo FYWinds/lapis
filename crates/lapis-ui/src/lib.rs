@@ -110,7 +110,7 @@ pub use chart_card::ChartCard;
 pub use checkbox::Checkbox;
 pub use chip::Chip;
 pub use coast::Coast;
-pub use columns::{CardShape, Columns, page_width};
+pub use columns::{CardShape, Columns, page_height, page_width};
 #[cfg(feature = "devtools")]
 pub use component::{ComponentFrame, ComponentTag, TaggedComponent};
 pub use component::{ComponentMeta, ComponentUse};
