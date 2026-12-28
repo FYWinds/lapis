@@ -171,7 +171,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
         events,
         scale,
         icons,
-        light_taskbar: is_taskbar_light(),
+        light_taskbar: system_uses_light_theme(cx),
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
@@ -390,18 +390,16 @@ fn handle(event: Event, cx: &mut App) {
     let player = services(cx).engine.player();
     match event {
         Event::System(SystemEvent::TrayPressed) => show_main(cx),
-        Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
-        Event::System(SystemEvent::Look) => {
-            cx.global_mut::<Desktop>().light_taskbar = is_taskbar_light();
-            refresh(cx);
-            logo::follow(cx);
-        }
+        Event::System(SystemEvent::TrayMenu) => tray_menu::open(None, cx),
+        Event::System(SystemEvent::Look) => look_again(cx),
         Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
         Event::System(SystemEvent::Screens) => {
             lyrics::surroundings_changed(cx);
+            lyrics::taskbar::taskbar_changed(cx);
             logo::follow(cx);
             navigator::in_window(cx, scale::follow);
         }
+        Event::System(SystemEvent::Taskbar) => lyrics::taskbar::taskbar_changed(cx),
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),
@@ -457,7 +455,23 @@ fn look(cx: &App) -> Shown {
     }
 }
 
-fn is_taskbar_light() -> bool {
+/// Applies the colors of the taskbar, which may have changed.
+pub fn look_again(cx: &mut App) {
+    cx.global_mut::<Desktop>().light_taskbar = system_uses_light_theme(cx);
+    refresh(cx);
+    logo::follow(cx);
+    lyrics::taskbar::taskbar_changed(cx);
+}
+
+pub fn is_taskbar_light(cx: &App) -> bool {
+    cx.try_global::<Desktop>()
+        .is_some_and(|desktop| desktop.light_taskbar)
+}
+
+fn system_uses_light_theme(cx: &App) -> bool {
+    if let Some(is_light) = seams::is_taskbar_light(cx) {
+        return is_light;
+    }
     windows_registry::CURRENT_USER
         .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_u32("SystemUsesLightTheme"))

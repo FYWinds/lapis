@@ -5,6 +5,21 @@
 settings-desktop-shown = 显示桌面歌词
     .hint = 可随时按 { $keys } 开关
 
+# Whether the lyrics float on the desktop or are in the taskbar. The hint is for
+# the taskbar.
+settings-desktop-style = 样式
+    .hint = 歌词显示在任务栏的空白处，点击歌词打开主窗口
+    .words = 悬浮 任务栏 嵌入
+
+# Why there are no lyrics in the taskbar.
+settings-desktop-taskbar-missing = 找不到任务栏，无法显示歌词
+settings-desktop-taskbar-vertical = 任务栏在屏幕侧边，无法显示歌词
+settings-desktop-taskbar-full = 任务栏空间不足，歌词已隐藏
+
+# The position in the free space of the taskbar.
+settings-desktop-taskbar-position = 位置
+    .words = 居中 左 右
+
 settings-desktop-locked = 锁定位置
     .hint = 锁定后，鼠标点击会穿过歌词，作用于后面的窗口
     .words = 穿透 固定

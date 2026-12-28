@@ -1,7 +1,9 @@
-//! The desktop lyrics: a line with a smaller one below it, on top of all other
-//! windows and without a background. When the pointer is over them, a background
-//! appears, and a strip of controls beside it, which is a second window. When
-//! the lyrics are locked, clicks pass through them.
+//! The desktop lyrics: a line with a smaller one below it. They either float on
+//! top of all other windows, or are on the taskbar, see [`taskbar`].
+//!
+//! The floating lyrics have no background. When the pointer is over them, a
+//! background appears, and a strip of controls beside it, which is a second
+//! window. When the lyrics are locked, clicks pass through them.
 
 mod hover;
 pub mod ink;
@@ -11,6 +13,8 @@ mod place;
 #[cfg(feature = "devtools")]
 mod report;
 mod scene;
+pub mod taskbar;
+mod text;
 mod tools;
 
 #[cfg(feature = "devtools")]
@@ -26,14 +30,14 @@ use gpui::{
     Point, Size, Task, WeakEntity, px, size,
 };
 use lapis_model::{Phase, PlayState};
-use lapis_store::settings::{self, LyricsPlace, SecondLine};
+use lapis_store::settings::{self, LyricsPlace, LyricsStyle, SecondLine};
 use lapis_ui::{ActiveTheme, motion};
 use windows::Win32::Foundation::{POINT, RECT};
 
 use self::{
     hover::{Hover, Pointer, Shown},
-    lines::Lines,
     place::Tools,
+    text::TextView,
     tools::{Key, Panel, Strip, ToolsView},
 };
 use super::geometry::{Edges, contains, size_of_rect, union};
@@ -59,6 +63,7 @@ pub fn start(cx: &mut App) {
     let desk = cx.new(DesktopLyrics::new);
     cx.set_global(Shared(desk.clone()));
     desk.update(cx, |desk, cx| desk.apply(cx));
+    taskbar::start(cx);
 }
 
 /// Call when a screen was added, removed or resized, or when the mini player
@@ -86,7 +91,8 @@ struct Hold {
     edges: Edges,
 }
 
-/// Position of the lyrics and state of the controls, shared by both windows.
+/// Position of the floating lyrics and state of the controls, shared by both
+/// windows.
 pub struct DesktopLyrics {
     look: settings::DesktopLyrics,
     /// The saved places for horizontal and for vertical text.
@@ -223,10 +229,14 @@ impl DesktopLyrics {
 
     // Showing and hiding.
 
+    fn is_on(&self) -> bool {
+        self.look.shown && self.look.style == LyricsStyle::Floating
+    }
+
     /// Whether the lyrics should be visible now.
     fn is_wanted(&self, cx: &App) -> bool {
         let is_playing = services(cx).playback.read(cx).is_playing();
-        self.look.shown
+        self.is_on()
             && !(self.look.hide_in_full_screen && self.is_covered)
             && !(self.look.hide_when_paused && !is_playing)
     }
@@ -243,7 +253,7 @@ impl DesktopLyrics {
             } else {
                 self.conceal(cx);
             }
-        } else if !self.look.shown && !self.is_visible {
+        } else if !self.is_on() && !self.is_visible {
             // Already hidden when it was turned off, but still open.
             self.conceal(cx);
         }
@@ -308,7 +318,7 @@ impl DesktopLyrics {
         self.hiding = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(motion::paced(GONE)).await;
             let _ = this.update(cx, |this, cx| {
-                if this.look.shown {
+                if this.is_on() {
                     if let Some(windows) = &this.windows {
                         let handle = windows.text_handle;
                         later(cx, move || uncover(handle, Some(RECT::default())));
@@ -330,8 +340,7 @@ impl DesktopLyrics {
     /// the settings require it.
     fn look_behind(&mut self, cx: &mut Context<Self>) {
         let asks = |this: &Self| {
-            let look = &this.look;
-            let asks = look.shown && look.hide_in_full_screen && this.windows.is_some();
+            let asks = this.is_on() && this.look.hide_in_full_screen && this.windows.is_some();
             asks.then(|| this.windows.as_ref().map(|it| it.text_handle))
                 .flatten()
         };
@@ -733,7 +742,7 @@ async fn open_windows(
     let text = cx.update(|cx| {
         cx.open_window(options(), move |window, cx| {
             seams::name_window("lyrics", window, cx);
-            cx.new(|cx| Lines::new(&for_text, window, cx))
+            cx.new(|cx| TextView::new(&for_text, window, cx))
         })
     });
     let text = text.await?;

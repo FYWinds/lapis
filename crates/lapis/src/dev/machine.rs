@@ -20,6 +20,8 @@ pub struct Pretend {
     pub stays_inside: bool,
     /// Act as if another program were running in full screen.
     pub is_covered: bool,
+    /// The color of the taskbar. `None` uses the system setting.
+    pub is_taskbar_light: Option<bool>,
     /// The simulated update check. `None` runs a real one.
     pub releases: Option<Releases>,
 }

@@ -23,6 +23,10 @@ desktop-lyrics-size = 字号 { $size }
 desktop-lyrics-unlock = 解锁
     .hint = 已锁定，点击会穿过歌词
 
+# Styles: a window that can be placed anywhere, or in the taskbar.
+desktop-lyrics-floating = 悬浮
+desktop-lyrics-taskbar = 任务栏
+
 # Options for the second line.
 desktop-lyrics-second-none = 不显示
 desktop-lyrics-second-next = 下一句
@@ -50,6 +54,9 @@ desktop-lyrics-color-green = 绿色
 desktop-lyrics-color-blue = 蓝色
 desktop-lyrics-color-violet = 紫色
 desktop-lyrics-color-ink = 黑色
+
+# On the taskbar, instead of white and black: the usual text color there.
+desktop-lyrics-color-plain = 跟随任务栏
 
 # A single character used to preview each color.
 desktop-lyrics-color-sample = 词

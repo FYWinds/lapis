@@ -1,8 +1,15 @@
 //! Display names of the lyrics options, for the control strip and the settings.
 
-use lapis_store::settings::{DesktopAlignment, LyricDirection, SecondLine};
+use lapis_store::settings::{DesktopAlignment, LyricDirection, LyricsStyle, SecondLine};
 
 use crate::text::{common, desktop_lyrics as text};
+
+pub fn styles() -> [(LyricsStyle, &'static str); 2] {
+    [
+        (LyricsStyle::Floating, text::floating()),
+        (LyricsStyle::Taskbar, text::taskbar()),
+    ]
+}
 
 pub fn second_lines() -> [(SecondLine, &'static str); 4] {
     [

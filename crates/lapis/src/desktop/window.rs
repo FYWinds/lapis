@@ -19,23 +19,30 @@ use windows::{
                 SetWindowRgn,
             },
         },
-        System::LibraryLoader::GetModuleHandleW,
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Ole::RevokeDragDrop,
+            Threading::{AttachThreadInput, GetCurrentThreadId},
+        },
         UI::{
+            HiDpi::GetDpiForWindow,
             Shell::{
                 DefSubclassProc, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
                 RemoveWindowSubclass, SHQueryUserNotificationState, SetWindowSubclass,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GCLP_HICON, GCLP_HICONSM,
-                GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-                GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_PARENT, GCLP_HICON,
+                GCLP_HICONSM, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetCursorPos,
+                GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+                HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, IsWindow,
                 IsWindowVisible, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE,
-                SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
-                SetClassLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
-                SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_MOUSEACTIVATE,
-                WM_NCDESTROY, WM_SETICON, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                SW_SHOW, SW_SHOWNA, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SendMessageW, SetClassLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
+                SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
+                WM_DESTROY, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETICON, WNDCLASSW, WS_CAPTION,
+                WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -52,8 +59,12 @@ const SUBCLASS: usize = 0x6c70_0001;
 
 /// A native window. The methods send it messages that gpui handles, so call
 /// them only through [`later`].
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Handle(HWND);
+
+// SAFETY: this is an identifier that the system checks in every call, not a
+// pointer that anything here dereferences.
+unsafe impl Send for Handle {}
 
 /// Options for a window that floats above others and is not on the taskbar. It
 /// stays hidden until it has been positioned.
@@ -87,8 +98,29 @@ impl Handle {
         }
     }
 
+    /// A window that does not belong to gpui.
+    pub fn foreign(hwnd: HWND) -> Self {
+        Self(hwnd)
+    }
+
     pub fn hwnd(self) -> HWND {
         self.0
+    }
+
+    pub fn exists(self) -> bool {
+        unsafe { IsWindow(Some(self.0)).as_bool() }
+    }
+
+    pub fn scale(self) -> f32 {
+        // Zero if the window is gone.
+        unsafe { GetDpiForWindow(self.0) }.max(96) as f32 / 96.
+    }
+
+    /// The IDs of the thread and the process that the window belongs to.
+    pub fn owner(self) -> (u32, u32) {
+        let mut process = 0;
+        let thread = unsafe { GetWindowThreadProcessId(self.0, Some(&mut process)) };
+        (thread, process)
     }
 
     /// Sets the icon for the taskbar and the window switcher, also for all
@@ -193,9 +225,69 @@ impl Handle {
     /// Keeps clicks from focusing the window. The style alone is not enough:
     /// gpui answers `WM_MOUSEACTIVATE` with `MA_ACTIVATE`.
     pub fn never_activate(self) -> Result<()> {
-        self.change_style(WS_EX_NOACTIVATE, true);
         self.make_layered()?;
+        self.refuse_focus()
+    }
+
+    /// Like [`Self::never_activate`], for windows that are never click-through.
+    pub fn refuse_focus(self) -> Result<()> {
+        self.change_style(WS_EX_NOACTIVATE, true);
         unsafe { SetWindowSubclass(self.0, Some(quiet_proc), SUBCLASS, 0).ok() }
+    }
+
+    /// Makes a hidden popup a child of a window that may belong to another
+    /// program. Returns whether that worked; otherwise it stays a popup.
+    pub fn embed_into(self, parent: Self) -> bool {
+        unsafe {
+            // A child cannot be on top of all windows.
+            _ = self.set_on_top(false);
+            self.set_popup(false);
+            self.change_style(WS_EX_NOPARENTNOTIFY, true);
+            // The result of the call is not reliable, so check the parent.
+            _ = SetParent(self.0, Some(parent.0));
+            if !self.is_child_of(parent) {
+                _ = SetParent(self.0, None);
+                self.set_popup(true);
+                _ = self.set_on_top(true);
+                return false;
+            }
+            // The system now processes the input of both threads together, so
+            // that each of them blocks the other when it does not respond.
+            // Neither of them needs that.
+            let detached = AttachThreadInput(GetCurrentThreadId(), parent.owner().0, false);
+            if let Err(error) = detached.ok() {
+                log::warn!("cannot separate the input from that of the parent window: {error}");
+            }
+        }
+        self.raise_later(true);
+        true
+    }
+
+    pub fn is_child_of(self, parent: Self) -> bool {
+        unsafe { GetAncestor(self.0, GA_PARENT) == parent.0 }
+    }
+
+    fn set_popup(self, is_popup: bool) {
+        let (on, off) = if is_popup {
+            (WS_POPUP, WS_CHILD)
+        } else {
+            (WS_CHILD, WS_POPUP)
+        };
+        unsafe {
+            let old = GetWindowLongPtrW(self.0, GWL_STYLE);
+            let new = old & !(off.0 as isize) | on.0 as isize;
+            SetWindowLongPtrW(self.0, GWL_STYLE, new);
+        }
+    }
+
+    /// Moves the window above its siblings, or above all other windows if it is
+    /// not a child. Returns immediately, so it can be called on any thread.
+    pub fn raise_later(self, is_child: bool) {
+        let after = if is_child { HWND_TOP } else { HWND_TOPMOST };
+        let flags =
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS;
+        // Fails only if the window is gone.
+        _ = unsafe { SetWindowPos(self.0, Some(after), 0, 0, 0, 0, flags) };
     }
 
     /// Removes the frame of gpui's popups. The system draws a shadow and a line
@@ -323,6 +415,9 @@ unsafe extern "system" fn quiet_proc(
     unsafe {
         match message {
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            // gpui only does this when it closes the window itself, not when the
+            // window is destroyed along with its parent. That would leak it.
+            WM_DESTROY => _ = RevokeDragDrop(hwnd),
             WM_NCDESTROY => {
                 _ = RemoveWindowSubclass(hwnd, Some(quiet_proc), id);
             }
@@ -335,6 +430,11 @@ unsafe extern "system" fn quiet_proc(
 /// The work area of the monitor at a point, or of the nearest monitor.
 pub fn work_area(at: POINT) -> RECT {
     unsafe { monitor_info(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST)) }.rcWork
+}
+
+/// The bounds of the monitor at a point, or of the nearest monitor.
+pub fn screen(at: POINT) -> RECT {
+    unsafe { monitor_info(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST)) }.rcMonitor
 }
 
 unsafe fn monitor_info(monitor: HMONITOR) -> MONITORINFO {

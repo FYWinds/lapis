@@ -3,15 +3,15 @@
 use gpui::App;
 use lapis_devtools::Choice;
 use lapis_store::settings::{
-    DesktopAlignment, LyricColor, LyricDirection, LyricsPlace, MiniView, SecondLine,
+    DesktopAlignment, LyricColor, LyricDirection, LyricsPlace, LyricsStyle, MiniView, SecondLine,
 };
 
 use super::{
-    Named, OFF_AND_ON, deeds,
+    Named, OFF_AND_ON, deeds, has_services,
     machine::{Pretend, pretend},
     setting,
 };
-use crate::desktop::{mini, tray_menu};
+use crate::desktop::{look_again, mini, tray_menu};
 
 pub fn offer(cx: &mut App) {
     deeds(
@@ -39,7 +39,7 @@ pub fn offer(cx: &mut App) {
         &[(false, "none", "不操作"), (true, "open", "打开")],
         |opens, cx| {
             if opens {
-                tray_menu::open(cx);
+                tray_menu::open(None, cx);
             }
         },
         cx,
@@ -49,6 +49,27 @@ pub fn offer(cx: &mut App) {
         "桌面歌词",
         &OFF_AND_ON,
         |settings| &mut settings.desktop_lyrics.shown,
+        cx,
+    );
+    setting(
+        "desk-style",
+        "桌面歌词：样式",
+        &[
+            (LyricsStyle::Floating, "floating", "悬浮"),
+            (LyricsStyle::Taskbar, "taskbar", "任务栏"),
+        ],
+        |settings| &mut settings.desktop_lyrics.style,
+        cx,
+    );
+    setting(
+        "desk-taskbar-position",
+        "桌面歌词：在任务栏上的位置",
+        &[
+            (DesktopAlignment::Start, "start", "靠左"),
+            (DesktopAlignment::Center, "center", "居中"),
+            (DesktopAlignment::End, "end", "靠右"),
+        ],
+        |settings| &mut settings.desktop_lyrics.taskbar_position,
         cx,
     );
     setting(
@@ -149,6 +170,26 @@ pub fn offer(cx: &mut App) {
             |cx| pretend(cx).is_covered,
             |is_covered, cx| cx.default_global::<Pretend>().is_covered = is_covered,
         ),
+    );
+    lapis_devtools::offer(
+        cx,
+        Choice::of(
+            "taskbar",
+            "任务栏颜色",
+            &[
+                (None, "real", "实际颜色"),
+                (Some(false), "dark", "深色"),
+                (Some(true), "light", "浅色"),
+            ],
+            |cx| pretend(cx).is_taskbar_light,
+            |is_light, cx| {
+                cx.default_global::<Pretend>().is_taskbar_light = is_light;
+                if has_services(cx) {
+                    look_again(cx);
+                }
+            },
+        )
+        .note("影响任务栏上的歌词、任务栏按钮和托盘图标"),
     );
     /// x, y and length.
     const PLACES: [Named<Option<(f32, f32, f32)>>; 4] = [
