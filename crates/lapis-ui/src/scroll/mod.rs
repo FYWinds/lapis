@@ -20,7 +20,7 @@ use gpui_base::Easing;
 
 use crate::metrics::{BAR_ROOM, FLOAT_GAP, TOP_BAR};
 use crate::rows::Headings;
-use crate::{Rgb, motion};
+use crate::{PageRoom, Rgb, motion};
 
 pub use frame::PageFrame;
 pub use short::short_bar;
@@ -40,6 +40,11 @@ const GLIDE_LIMIT: f32 = 4000.;
 const GLIDE: Duration = Duration::from_millis(420);
 /// How long a row stays highlighted after the page has scrolled to it.
 const LIGHT: Duration = Duration::from_millis(1300);
+
+/// Height at the bottom of a page that the player bar and the lyric island cover.
+fn covered(cx: &App) -> f32 {
+    BOTTOM + PageRoom::get(cx).island.as_f32()
+}
 
 /// A position in a long list where dragging stops, such as a month or a letter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,20 +279,24 @@ impl PageScroll {
     }
 
     /// How many rows are visible at a time.
-    pub fn rows_in_view(&self) -> usize {
+    pub fn rows_in_view(&self, cx: &App) -> usize {
         self.0.rows.get().map_or(1, |span| {
-            let room = self.page_height() - TOP_BAR - span.head - BOTTOM;
-            (room / span.row).max(1.) as usize
+            (self.rows_room(span, cx) / span.row).max(1.) as usize
         })
     }
 
+    /// Height of the visible part of the page below the head of the list.
+    fn rows_room(&self, span: RowSpan, cx: &App) -> f32 {
+        self.page_height() - TOP_BAR - span.head - covered(cx)
+    }
+
     /// Scrolls just far enough to show all of a row.
-    pub fn show_row(&self, row: usize) {
+    pub fn show_row(&self, row: usize, cx: &App) {
         let Some(span) = self.0.rows.get() else {
             return;
         };
         let highest = self.row_top(span, row) - TOP_BAR - span.head;
-        let lowest = highest + span.row - (self.page_height() - TOP_BAR - span.head - BOTTOM);
+        let lowest = highest + span.row - self.rows_room(span, cx);
         let offset = self.offset().as_f32();
         let to = offset.clamp(lowest.min(highest), highest);
         if to != offset {

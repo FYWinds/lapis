@@ -147,12 +147,13 @@ impl DropZone {
                 .effect(theme)
                 .opacity(shown)
                 .scale(0.985 + 0.015 * grown);
+            let room = PageRoom::get(cx);
             div()
                 .absolute()
                 .top(px(metrics::TOP_BAR + 4.))
-                .bottom(px(metrics::BAR_ROOM + 12.))
+                .bottom(px(metrics::BAR_ROOM + 12.) + room.island)
                 .left(px(metrics::PAGE_LEFT + 12.))
-                .right(PageRoom::get(cx).right + px(12.))
+                .right(room.right + px(12.))
                 .child(with_effect(frame, effect))
         });
         div()

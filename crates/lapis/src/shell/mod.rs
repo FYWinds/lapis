@@ -15,7 +15,9 @@ use gpui::{
 };
 use gpui_base::TextSelectionLayer;
 use lapis_ui::metrics::TOP_BAR;
-use lapis_ui::{ComponentMeta, ComponentUse, FloatLayer, ToastLayer, clipboard, component_meta};
+use lapis_ui::{
+    ComponentMeta, ComponentUse, FloatLayer, PageRoom, ToastLayer, clipboard, component_meta,
+};
 
 use crate::app::keys::{
     self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ScaleBack, ScaleDown,
@@ -26,9 +28,10 @@ use crate::app::{debug_panel, memory, place};
 use crate::data::artwork::ArtworkCache;
 use crate::desktop;
 use crate::dialogs;
-use crate::login::LoginLayer;
+use crate::login::{self, LoginLayer};
+use crate::lyrics::capsule;
 use crate::messages::MessagesPanel;
-use crate::onboarding::Onboarding;
+use crate::onboarding::{self, Onboarding};
 use crate::player::{self, PlayerPage, Sheet};
 use crate::playing::transport;
 use crate::seams;
@@ -59,7 +62,7 @@ pub struct Shell {
     onboarding: Entity<Onboarding>,
     /// Frees memory once the window has been hidden for a while.
     resting: Task<()>,
-    _watching: [Subscription; 6],
+    _watching: [Subscription; 9],
 }
 
 impl Shell {
@@ -83,7 +86,10 @@ impl Shell {
         parts.player.update(cx, |_, cx| installed::set(cx));
         let search = parts.top_bar.read(cx).search_panel().clone();
         search::install(&search, cx);
-        Self {
+        let settings_layer = cx.new(|cx| SettingsLayer::new(window, cx));
+        let login = cx.new(LoginLayer::new);
+        let onboarding = cx.new(|cx| Onboarding::new(window, cx));
+        let mut this = Self {
             _watching: [
                 // Key events are not delivered while nothing has the focus.
                 cx.on_focus_lost(window, |this, window, cx| {
@@ -122,15 +128,27 @@ impl Shell {
                 cx.observe_in(&settings, window, |_, _, window, cx| {
                     scale::follow(window, cx);
                 }),
+                cx.observe(&settings_layer, |this, _, cx| this.cover_pages(cx)),
+                cx.observe(&login, |this, _, cx| this.cover_pages(cx)),
+                cx.observe(&onboarding, |this, _, cx| this.cover_pages(cx)),
             ],
             messages: cx.new(|cx| MessagesPanel::new(&parts.player, cx)),
             parts,
-            settings: cx.new(|cx| SettingsLayer::new(window, cx)),
-            login: cx.new(LoginLayer::new),
-            onboarding: cx.new(|cx| Onboarding::new(window, cx)),
+            settings: settings_layer,
+            login,
+            onboarding,
             focus,
             resting: Task::ready(()),
-        }
+        };
+        this.cover_pages(cx);
+        this
+    }
+
+    /// Hides the lyric island while a layer covers the pages.
+    fn cover_pages(&mut self, cx: &mut Context<Self>) {
+        let is_covered = settings::is_open(cx) || login::is_open(cx) || onboarding::is_open(cx);
+        let capsule = &self.parts.capsule;
+        capsule.update(cx, |capsule, cx| capsule.set_covered(is_covered, cx));
     }
 
     /// Goes to the next or previous page. While the full player page is open,
@@ -161,6 +179,15 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        // Not in `Parts::draw`, because the preview in the first-run setup draws
+        // other parts with a temporary `PageRoom`.
+        let foot = capsule::foot(cx);
+        let island = if self.parts.player.read(cx).is_open() {
+            px(0.)
+        } else {
+            self.parts.capsule.read(cx).room(cx)
+        };
+        PageRoom::update(cx, |room| (room.island, room.foot) = (island, foot));
         let parts = self.parts.draw(window, cx);
         let root = transport::on_keys(parts::ground(cx))
             .id("shell")

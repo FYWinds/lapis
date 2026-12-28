@@ -12,7 +12,7 @@ use lapis_model::{
 };
 use lapis_ui::{
     ActiveTheme, Button, Card, CardGrid, CardShape, Chip, IconName, Message, Section, Shelf,
-    TrackColumn, TrackRow, TrackTable, metrics, page_width,
+    TrackColumn, TrackRow, TrackTable, metrics, page_height, page_width,
 };
 
 use super::super::common;
@@ -264,7 +264,7 @@ impl SearchPage {
         });
         // Center the message and the popular searches together.
         let bars = metrics::TOP_BAR + metrics::BAR_ROOM + 24.;
-        let height = window.viewport_size().height - px(bars + TABS_HEIGHT);
+        let height = page_height(window, cx) - px(bars + TABS_HEIGHT);
         let title = text::search::nothing(self.shown.words());
         let message = Message::new(IconName::Search, title)
             .text(text::search::nothing_hint())

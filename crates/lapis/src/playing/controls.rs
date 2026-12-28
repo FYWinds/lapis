@@ -14,9 +14,9 @@ use lapis_store::{
     settings::{ModeAnimation, Output},
 };
 use lapis_ui::{
-    ActiveTheme, BarButton, DropdownMenu, FloatRegion, IconName, Menu, MenuItem, MenuTrigger,
-    ModeButton, MorphStyle, Popover, Segmented, Slider, SliderState, Toast, VolumeButton, format,
-    toast,
+    ActiveTheme, BarButton, ContextMenu, DropdownMenu, FloatRegion, IconName, Menu, MenuItem,
+    MenuTrigger, ModeButton, MorphStyle, Popover, Segmented, Slider, SliderState, Toast,
+    VolumeButton, format, toast,
 };
 
 use crate::playing::now;
@@ -468,17 +468,41 @@ pub fn sleep_menu(cx: &App) -> Menu {
     menu.separator().item(cancel)
 }
 
-/// Toggles the desktop lyrics.
-pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
+/// Toggles the desktop lyrics. A right click opens a menu that also has the
+/// lyric island.
+pub fn lyrics_button(fit: &Fit, cx: &App) -> ContextMenu {
     let shown = services(cx).settings.read(cx).desktop_lyrics.shown;
-    fit.button("desktop-lyrics", IconName::Captions)
+    let button = fit
+        .button("desktop-lyrics", IconName::Captions)
         .on(shown)
         .tooltip(if shown {
             text::hide_lyrics()
         } else {
             text::show_lyrics()
         })
-        .act(|_, cx| Some(transport::toggle_desktop_lyrics(cx).into()))
+        .act(|_, cx| Some(transport::toggle_desktop_lyrics(cx).into()));
+    ContextMenu::new(fit.id("lyrics-menu"), button, |_, cx| lyrics_menu(cx)).over(&fit.region)
+}
+
+fn lyrics_menu(cx: &App) -> Menu {
+    let settings = services(cx).settings.read(cx);
+    Menu::new()
+        .item(
+            MenuItem::new(common::desktop_lyrics())
+                .switch(settings.desktop_lyrics.shown)
+                .on_select(|_, cx| {
+                    transport::toggle_desktop_lyrics(cx);
+                }),
+        )
+        .item(
+            MenuItem::new(common::lyric_island())
+                .switch(settings.lyric_island.shown)
+                .on_select(|_, cx| {
+                    settings::change(cx, |settings| {
+                        settings.lyric_island.shown = !settings.lyric_island.shown;
+                    });
+                }),
+        )
 }
 
 /// Opens the menu for the output device and the audio effects.

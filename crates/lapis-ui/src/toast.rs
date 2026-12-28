@@ -333,12 +333,9 @@ struct Stage {
 
 impl RenderOnce for ToastLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let batch = if PageRoom::get(cx).batch {
-            BATCH_LIFT
-        } else {
-            0.
-        };
-        let batch = spring("toast-lift", batch, motion::quick(), window, cx);
+        let room = PageRoom::get(cx);
+        let lift = room.island.as_f32() + if room.batch { BATCH_LIFT } else { 0. };
+        let lift = spring("toast-lift", lift, motion::quick(), window, cx);
         let entries: Vec<(u64, Toast, bool)> = cx
             .try_global::<Toasts>()
             .into_iter()
@@ -384,7 +381,7 @@ impl RenderOnce for ToastLayer {
             .justify_end()
             .items_center()
             .px(px(16.))
-            .pb(px(BAR_ROOM + LIFT + batch))
+            .pb(px(BAR_ROOM + LIFT + lift))
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)

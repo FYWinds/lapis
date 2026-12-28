@@ -13,6 +13,12 @@ pub struct PageRoom {
     pub covered: Pixels,
     /// Whether the bar for several selected rows is shown at the bottom.
     pub batch: bool,
+    /// Height above the player bar taken up by the lyric island while it is
+    /// shown, including a gap. Everything else that floats there is above it.
+    pub island: Pixels,
+    /// Additional space at the end of a page, so that its last row can be
+    /// scrolled clear of the island.
+    pub foot: Pixels,
 }
 
 impl Global for PageRoom {}

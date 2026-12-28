@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_base::transition;
 
-use super::{BOTTOM, PageScroll, Place, RowSpan};
+use super::{PageScroll, Place, RowSpan, covered};
 use crate::metrics::{TOP_BAR, centering};
 use crate::{ActiveTheme, Glass, PageRoom, format, motion};
 
@@ -61,8 +61,9 @@ struct Track {
 }
 
 impl Track {
-    fn new(page: f32, most: f32) -> Self {
-        let length = (page - TOP_BAR - BOTTOM).max(LEAST_THUMB);
+    /// `covered` is the height below the bar.
+    fn new(page: f32, most: f32, covered: f32) -> Self {
+        let length = (page - TOP_BAR - covered).max(LEAST_THUMB);
         let thumb = (length * page / (page + most)).clamp(LEAST_THUMB, length);
         Self { length, thumb }
     }
@@ -145,8 +146,8 @@ impl Grip {
         self.scroll.0.rows.get().filter(|span| span.count >= LONG)
     }
 
-    fn track(&self) -> Track {
-        Track::new(self.scroll.page_height(), self.scroll.most())
+    fn track(&self, cx: &App) -> Track {
+        Track::new(self.scroll.page_height(), self.scroll.most(), covered(cx))
     }
 
     /// Position of the pointer along the bar.
@@ -155,7 +156,7 @@ impl Grip {
     }
 
     fn begin(&self, event: &MouseDownEvent, on_bar: bool, cx: &mut App) {
-        let track = self.track();
+        let track = self.track(cx);
         let most = self.scroll.most();
         let at = self.scroll.offset().as_f32() / most.max(1.);
         let grip = self.along(event.position.y) - track.middle(at);
@@ -175,7 +176,7 @@ impl Grip {
 
     fn drag_to(&self, y: Pixels, cx: &mut App) {
         let along = self.along(y);
-        let (track, most) = (self.track(), self.scroll.most());
+        let (track, most) = (self.track(cx), self.scroll.most());
         let target = {
             let mut bar = self.scroll.0.bar.borrow_mut();
             let Some(drag) = &mut bar.drag else {
@@ -220,7 +221,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
     }
     let now = Instant::now();
     let offset = scroll.offset().as_f32();
-    let track = grip.track();
+    let track = grip.track(cx);
     let room = PageRoom::get(cx);
     let span = grip.span();
     let (near, drag, settle, travelling) = {
@@ -362,7 +363,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
             div()
                 .absolute()
                 .top(px(TOP_BAR + span.map_or(0., |span| span.head)))
-                .bottom(px(BOTTOM))
+                .bottom(px(covered(cx)))
                 .right(room.right + px(10.))
                 .w(px(54.))
                 .opacity(marked)
@@ -439,7 +440,7 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
                     .id("scroll-bar")
                     .absolute()
                     .top(px(TOP_BAR))
-                    .bottom(px(BOTTOM))
+                    .bottom(px(covered(cx)))
                     .right(room.right)
                     .w(px(10.))
                     .block_mouse_except_scroll()
@@ -468,7 +469,7 @@ mod tests {
 
     #[test]
     fn the_thumb_reaches_both_ends_and_finds_its_way_back() {
-        let track = Track::new(760., 560_000.);
+        let track = Track::new(760., 560_000., 80.);
         assert_eq!(track.top(1.) + track.thumb, track.length);
         for at in [0., 0.25, 1.] {
             assert!((track.at(track.middle(at)) - at).abs() < 1e-4);

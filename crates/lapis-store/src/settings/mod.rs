@@ -65,6 +65,7 @@ settings! {
     now_playing: NowPlaying,
     /// For the lyrics panel, the full page and the mini player.
     lyrics: Lyrics,
+    lyric_island: LyricIsland,
     desktop_lyrics: DesktopLyrics,
     mini_player: MiniPlayer,
     playback: Playback,
@@ -257,6 +258,25 @@ choice! {
 
 choice! {
     LyricAlignment {
+        Left = "left",
+        Center = "center",
+        Right = "right",
+    }
+}
+
+group! {
+    /// The capsule with the current line over the pages of the main window. Its
+    /// font and highlighting are those of `Lyrics`.
+    LyricIsland {
+        shown: bool = false;
+        position: IslandPosition = IslandPosition::Center;
+        romanization: bool = false;
+        translation: bool = false;
+    }
+}
+
+choice! {
+    IslandPosition {
         Left = "left",
         Center = "center",
         Right = "right",

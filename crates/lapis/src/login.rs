@@ -28,6 +28,11 @@ pub fn open(cx: &mut App) {
     installed::with(cx, |this: &mut LoginLayer, cx| this.open(None, cx));
 }
 
+pub fn is_open(cx: &App) -> bool {
+    let layer = installed::get::<LoginLayer>(cx);
+    layer.is_some_and(|layer| layer.read(cx).open)
+}
+
 /// Tells the user that their session has ended and lets them sign in again.
 pub fn session_ended(end: SessionEnd, who: Option<Account>, cx: &mut App) {
     installed::with(cx, |this: &mut LoginLayer, cx| {

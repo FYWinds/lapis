@@ -10,7 +10,7 @@ use gpui::{
 use gpui_base::{spring, transition};
 
 use super::bar::{Grip, scroll_bar};
-use super::{BOTTOM, ListGuide, Look, PageScroll};
+use super::{ListGuide, Look, PageScroll, covered};
 use crate::floating;
 use crate::metrics::{BAR_ROOM, PAGE_LEFT, TOP_BAR};
 use crate::text::parts as text;
@@ -187,7 +187,7 @@ impl RenderOnce for PageFrame {
                             .w_full()
                             .min_h_full()
                             .pt(px(TOP_BAR))
-                            .pb(px(BAR_ROOM + 16.))
+                            .pb(px(BAR_ROOM + 16.) + room.foot)
                             .pl(px(PAGE_LEFT))
                             .pr(room.right)
                             .children(self.children),
@@ -209,12 +209,13 @@ fn locate_button(
 ) -> impl IntoElement + use<> {
     let scroll = &grip.scroll;
     let page = scroll.page_height();
+    let room = PageRoom::get(cx);
     // Direction of the row from the visible area; `None` while it is visible.
     let way = playing.zip(scroll.0.rows.get()).and_then(|(row, span)| {
         let middle = scroll.row_top(span, row) + 0.5 * span.row - scroll.offset().as_f32();
         if middle < TOP_BAR + span.head {
             Some(IconName::ChevronUp)
-        } else if middle > page - BOTTOM {
+        } else if middle > page - covered(cx) {
             Some(IconName::ChevronDown)
         } else {
             None
@@ -237,13 +238,14 @@ fn locate_button(
         last.read(cx).set(way);
     }
     let way = last.read(cx).get();
-    // Placed above the bar for several selected rows and above toasts.
-    let room = PageRoom::get(cx);
-    let clear = match (room.batch, has_toasts(cx)) {
-        (true, true) => 100.,
-        (false, false) => 0.,
-        _ => 52.,
-    };
+    // Placed above the lyric island, the bar for several selected rows and
+    // toasts.
+    let clear = room.island.as_f32()
+        + match (room.batch, has_toasts(cx)) {
+            (true, true) => 100.,
+            (false, false) => 0.,
+            _ => 52.,
+        };
     let clear = spring("locate-clear", clear, motion::quick(), window, cx);
     let layer = div()
         .absolute()

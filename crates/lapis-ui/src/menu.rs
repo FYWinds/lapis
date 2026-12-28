@@ -924,6 +924,7 @@ pub struct ContextMenu {
     child: AnyElement,
     menu: MenuBuilder,
     focus: Option<FocusHandle>,
+    region: Option<FloatRegion>,
     usage: ComponentUse,
 }
 
@@ -940,8 +941,16 @@ impl ContextMenu {
             child: child.into_any_element(),
             menu: Rc::new(menu),
             focus: None,
+            region: None,
             usage: ComponentUse::new(&CONTEXT_MENU),
         }
+    }
+
+    /// Opens the menu above this region, which contains the child, instead of at
+    /// the pointer.
+    pub fn over(mut self, region: &FloatRegion) -> Self {
+        self.region = Some(region.clone());
+        self
     }
 
     /// The focus handle of the child. While it is focused, the menu key also
@@ -961,7 +970,13 @@ impl ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = floating::is_open(&self.id, window, cx);
-        let target = floating::context_target(self.id, self.child, self.focus, self.menu, window);
+        let (id, child, menu) = (self.id, self.child, self.menu);
+        let target = match self.region {
+            None => {
+                floating::context_target(id, child, self.focus, menu, window).into_any_element()
+            }
+            region => floating::context_over(id, child, region, menu, window).into_any_element(),
+        };
         self.usage.props(|| format!("open={open}")).tag(target)
     }
 }
