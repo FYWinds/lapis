@@ -1,63 +1,58 @@
-//! The lyrics window: the two lines, the background that appears behind them,
-//! and the resize edges.
+//! The two lines: their layout, animation and painting, for both styles of the
+//! desktop lyrics.
 
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, BoxShadow, Context, DispatchPhase, Effect, Entity, FontWeight, Hsla, IntoElement,
-    LinearMask, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    Size, Subscription, Task, Window, canvas, div, fill, mask_stop, point, prelude::*, px, size,
-    with_effect,
+    App, Bounds, BoxShadow, Context, Effect, Entity, FontWeight, Hsla, LinearMask, Pixels, Point,
+    Size, Subscription, Task, Window, fill, mask_stop, point, px, size,
 };
-use gpui_base::{Easing, Transition, transition};
+use gpui_base::Easing;
 use lapis_model::{PlayState, SongId, Track};
-use lapis_store::settings::{DesktopAlignment, LyricColor};
+use lapis_store::settings::{DesktopAlignment, LyricColor, SecondLine};
 use lapis_ui::{
-    ActiveTheme, LyricFill, LyricPlace, LyricStyle, LyricText, Theme, TimedWord, motion,
+    ActiveTheme, LyricFill, LyricPlace, LyricStyle, LyricText, Palette, Theme, TimedWord, motion,
 };
 
 use super::{
-    DesktopLyrics,
-    hover::Shown,
-    ink::{Ground, Ink, outline_of},
-    place::{self, FIRST_HEIGHT, INSET, SECOND_HEIGHT},
+    ink::{Ink, outline_of},
+    place::{FIRST_HEIGHT, SECOND_HEIGHT},
     scene::{Light, Row, Scene},
 };
 use crate::data::artwork;
-use crate::desktop::geometry::Edges;
 use crate::lyrics::{CurrentLyrics, GapKind, Moment};
 use crate::playing::{now::Now, playback::Playback};
-use crate::seams;
 use crate::services::services;
 
 const TURN: Duration = Duration::from_millis(420);
 /// Extra delay of the second line's animation.
 const LATER: Duration = Duration::from_millis(70);
 const LEAVE: Duration = Duration::from_millis(260);
-const REST: Duration = Duration::from_millis(400);
-const APPEAR: Duration = Duration::from_millis(150);
 /// Redraw interval for the dots of a gap, which change slowly.
 const DOTS: Duration = Duration::from_millis(33);
 /// Width of the soft edge between sung and unsung text, in font sizes.
 const SOFT: f32 = 0.36;
-/// The smallest factor by which a line that is too long is scaled down.
-const SHRUNK: f32 = 0.8;
 /// Space between a title and the dots after it.
 const BEFORE_DOTS: f32 = 12.;
 /// Length of the fade at the ends of a scrolling line, in font sizes.
 const FADE: f32 = 1.2;
-const RADIUS: f32 = 16.;
-/// Width of the resize areas at the edges and at the corners.
-const EDGE: f32 = 8.;
-const CORNER: f32 = 14.;
 
-/// The settings and window size that the line layout depends on.
+/// Everything that the layout of the lines depends on.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Frame {
-    window: Size<Pixels>,
-    size: u8,
-    is_vertical: bool,
-    alignment: DesktopAlignment,
+pub struct Frame {
+    /// The area for both lines.
+    pub area: Size<Pixels>,
+    /// Font sizes of the two lines.
+    pub first: f32,
+    pub second: f32,
+    /// Space between the two lines.
+    pub gap: f32,
+    /// Padding at both ends of the lines.
+    pub inset: f32,
+    /// The smallest factor by which a line that is too long is scaled down.
+    pub shrinks: f32,
+    pub is_vertical: bool,
+    pub alignment: DesktopAlignment,
 }
 
 impl Frame {
@@ -71,7 +66,7 @@ impl Frame {
     }
 
     fn room(&self) -> f32 {
-        self.along(self.window) - 2. * INSET
+        self.along(self.area) - 2. * self.inset
     }
 
     fn step(&self, along: f32) -> Point<Pixels> {
@@ -127,11 +122,10 @@ const DOT_GAP: f32 = 0.26;
 
 impl Line {
     fn new(row: &Row, is_second: bool, frame: &Frame, window: &Window, cx: &App) -> Self {
-        let size = f32::from(frame.size);
         let (mut em, weight, line_height) = if is_second {
-            (place::second_size(size), 600., SECOND_HEIGHT)
+            (frame.second, 600., SECOND_HEIGHT)
         } else {
-            (size, 700., FIRST_HEIGHT)
+            (frame.first, 700., FIRST_HEIGHT)
         };
         let words: &[TimedWord] = match &row.light {
             Light::Words(words) => words,
@@ -159,8 +153,8 @@ impl Line {
             (true, true) => dots_length(em, is_second) + BEFORE_DOTS,
         };
         let room = frame.room() - dots;
-        if length(&text) > room {
-            em *= (room / length(&text) - 0.002).max(SHRUNK);
+        if length(&text) > room && frame.shrinks < 1. {
+            em *= (room / length(&text) - 0.002).max(frame.shrinks);
             text = Some(set(em));
         }
         let whole = length(&text);
@@ -229,7 +223,7 @@ impl Pair {
     fn new(scene: Scene, frame: &Frame, window: &Window, cx: &App) -> Self {
         let mut first = Line::new(&scene.first, false, frame, window, cx);
         let mut second = (scene.second.as_ref()).map(|row| Line::new(row, true, frame, window, cx));
-        let gap = place::between(f32::from(frame.size));
+        let gap = frame.gap;
         let below = second.as_ref().map_or(0., |line| gap + line.across(frame));
         let whole = first.across(frame) + below;
         let put = |line: &mut Line, before: f32| {
@@ -238,12 +232,12 @@ impl Pair {
                 DesktopAlignment::Center => 0.5,
                 DesktopAlignment::End => 1.,
             };
-            let along = INSET + (frame.room() - frame.along(line.bounds.size)) * share;
+            let along = frame.inset + (frame.room() - frame.along(line.bounds.size)) * share;
             line.bounds.origin = if frame.is_vertical {
-                let right = (frame.window.width.as_f32() + whole) / 2. - before;
+                let right = (frame.area.width.as_f32() + whole) / 2. - before;
                 point(px(right) - line.bounds.size.width, px(along))
             } else {
-                let top = (frame.window.height.as_f32() - whole) / 2. + before;
+                let top = (frame.area.height.as_f32() - whole) / 2. + before;
                 point(px(along), px(top))
             };
         };
@@ -264,18 +258,76 @@ impl Pair {
     }
 }
 
+/// What keeps the text readable on its background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Halo {
+    None,
+    Shadow,
+    OutlineAndShadow,
+}
+
 /// Colors and playback progress for one frame.
 struct Paint {
+    /// Where the area of the lines is in the window.
+    origin: Point<Pixels>,
     ink: Ink,
-    outline: bool,
+    halo: Halo,
     lit: Hsla,
     at: f32,
     /// How much of the gap has passed.
     done: f32,
 }
 
+/// When the lines have to be drawn again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Next {
+    Frame,
+    In(Duration),
+    /// Not before something changes.
+    Idle,
+}
+
+impl Next {
+    /// Notifies the view after the delay, for as long as the task is kept.
+    /// The view requests the next frame itself.
+    pub fn wake<V: 'static>(self, cx: &Context<V>) -> Task<()> {
+        let Self::In(rest) = self else {
+            return Task::ready(());
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(rest).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+    }
+}
+
+/// A view that contains the lines.
+pub trait ShowsLines: Sized + 'static {
+    fn lines(&mut self) -> &mut Lines;
+    fn is_seen(&self, cx: &App) -> bool;
+
+    /// Notifies the view when the content of the lines may have changed.
+    fn watch(cx: &mut Context<Self>) -> [Subscription; 3] {
+        fn stale<V: ShowsLines, T>(this: &mut V, _: Entity<T>, cx: &mut Context<V>) {
+            this.lines().outdate();
+            // No need to redraw while the lyrics are hidden.
+            if this.is_seen(cx) {
+                cx.notify();
+            }
+        }
+        let services = services(cx);
+        let (lyrics, playback) = (services.lyrics.clone(), services.playback.clone());
+        let songs = services.songs.clone();
+        [
+            cx.observe(&lyrics, stale),
+            cx.observe(&playback, stale),
+            // Until now, only the ID of the next song may have been known.
+            cx.observe(&songs, stale),
+        ]
+    }
+}
+
 pub struct Lines {
-    desk: Entity<DesktopLyrics>,
     lyrics: Entity<CurrentLyrics>,
     playback: Entity<Playback>,
     frame: Option<Frame>,
@@ -288,50 +340,16 @@ pub struct Lines {
     /// The data that the scene is built from may have changed.
     is_stale: bool,
     ink: Ink,
-    /// The resize edges under the pointer.
-    pointed: Edges,
-    waking: Task<()>,
     /// The next song, which is announced after the last line.
     next: Option<SongId>,
-    _watching: [Subscription; 5],
 }
 
 impl Lines {
-    pub fn new(desk: &Entity<DesktopLyrics>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (lyrics, playback, songs) = {
-            let services = services(cx);
-            (
-                services.lyrics.clone(),
-                services.playback.clone(),
-                services.songs.clone(),
-            )
-        };
-        fn stale<T>(this: &mut Lines, _: Entity<T>, cx: &mut Context<Lines>) {
-            this.is_stale = true;
-            // No need to redraw while the lyrics are hidden.
-            if this.desk.read(cx).is_visible() {
-                cx.notify();
-            }
-        }
+    pub fn new(cx: &App) -> Self {
+        let services = services(cx);
         Self {
-            _watching: [
-                cx.observe(desk, |this, _, cx| {
-                    this.is_stale = true;
-                    cx.notify();
-                }),
-                cx.observe(&lyrics, stale),
-                cx.observe(&playback, stale),
-                // Until now, only the ID of the next song may have been known.
-                cx.observe(&songs, stale),
-                cx.observe_window_bounds(window, |this, window, cx| {
-                    let scale = window.scale_factor();
-                    this.desk.update(cx, |desk, cx| desk.set_scale(scale, cx));
-                    cx.notify();
-                }),
-            ],
-            desk: desk.clone(),
-            lyrics,
-            playback,
+            lyrics: services.lyrics.clone(),
+            playback: services.playback.clone(),
             frame: None,
             pair: None,
             before: None,
@@ -339,14 +357,21 @@ impl Lines {
             moment: None,
             is_stale: true,
             ink: Ink::new(LyricColor::White, None),
-            pointed: Edges::default(),
-            waking: Task::ready(()),
             next: None,
         }
     }
 
+    /// Call when the data or the settings may have changed.
+    pub fn outdate(&mut self) {
+        self.is_stale = true;
+    }
+
+    pub fn ink(&self) -> &Ink {
+        &self.ink
+    }
+
     /// Loads the next song, so that its title is known when it is announced.
-    fn ask_for_next(&mut self, cx: &mut Context<Self>) {
+    fn ask_for_next(&mut self, cx: &mut App) {
         let queue = &self.playback.read(cx).snapshot().queue;
         let next = match queue.following() {
             Some(Track::Song(id)) if !queue.is_roaming() => id,
@@ -366,28 +391,27 @@ impl Lines {
         length.map_or(0., |length| length.as_secs_f32())
     }
 
-    /// Advances to the current playback position. Returns whether the next
-    /// frame will differ.
-    fn step(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let look = self.desk.read(cx).look().clone();
+    /// Advances to the current playback position.
+    pub fn step(
+        &mut self,
+        frame: Frame,
+        second_line: SecondLine,
+        is_seen: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> Next {
         let at = self.playback.read(cx).position(cx).at.as_secs_f32();
         let length = self.length(cx);
         let sheet = (self.lyrics.read(cx).sheet()).filter(|sheet| sheet.timed);
         let moment = sheet.map(|sheet| sheet.moment(at, length));
         let next = sheet.and_then(|sheet| sheet.next_change(at, length));
 
-        let frame = Frame {
-            window: window.viewport_size(),
-            size: look.size,
-            is_vertical: place::is_vertical(look.direction),
-            alignment: look.alignment,
-        };
         let is_new_frame = self.frame.replace(frame) != Some(frame);
         if is_new_frame || self.is_stale || moment != self.moment {
             if matches!(moment, Some(Moment::Gap(gap)) if gap.kind == GapKind::Outro) {
                 self.ask_for_next(cx);
             }
-            let scene = Scene::now(look.second_line, moment, cx);
+            let scene = Scene::now(second_line, moment, cx);
             let is_new = self.pair.as_ref().is_none_or(|pair| pair.scene != scene);
             if is_new || is_new_frame {
                 let pair = Pair::new(scene, &frame, window, cx);
@@ -412,8 +436,7 @@ impl Lines {
         let pair = self.pair.as_ref().expect("the pair was set above");
         let sings = is_playing && pair.lines().any(|line| line.is_moving(at));
         if (turning && self.before.is_some()) || sings {
-            self.waking = Task::ready(());
-            return true;
+            return Next::Frame;
         }
         let word = pair
             .first
@@ -424,49 +447,65 @@ impl Lines {
             .reduce(f32::min)
             .map(|next| Duration::from_secs_f32((next - at).max(0.) / speed.max(0.1)));
         let dots = matches!(moment, Some(Moment::Gap(_))).then_some(DOTS);
-        let is_seen = self.desk.read(cx).is_visible();
         let rest = rest.into_iter().chain(dots).min();
         let rest = rest.filter(|_| is_playing && is_seen);
-        self.waking = match rest {
-            None => Task::ready(()),
-            Some(rest) => cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(rest).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            }),
-        };
-        false
+        rest.map_or(Next::Idle, Next::In)
     }
 
     /// Updates the text colors. The colors of a cover are only known once it
     /// has loaded; until then the previous ones stay.
-    fn mix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let color = self.desk.read(cx).look().color;
+    pub fn mix(
+        &mut self,
+        color: LyricColor,
+        ink: impl FnOnce(Option<&Palette>) -> Ink,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         if color != LyricColor::Cover {
-            self.ink = Ink::new(color, None);
+            self.ink = ink(None);
             return;
         }
         let Some(now) = Now::get(cx) else {
             return;
         };
         match now.palette(cx) {
-            Some(palette) => self.ink = Ink::new(color, Some(&palette)),
+            Some(palette) => self.ink = ink(Some(&palette)),
             None => {
                 artwork::cover(&now.artwork, now.seed, px(48.), window, cx);
             }
         }
     }
 
+    /// The part of the area with text, including the lines that are still fading
+    /// out. `None` before the first step.
+    pub fn extent(&self) -> Option<Bounds<Pixels>> {
+        let before = self.before.as_ref().map(|(before, _)| before);
+        let lines = self.pair.iter().chain(before).flat_map(Pair::lines);
+        lines
+            .map(|line| line.bounds)
+            .reduce(|all, bounds| all.union(&bounds))
+    }
+
     // Drawing.
 
-    fn paint(&self, rest: f32, window: &mut Window, cx: &App) {
+    /// `origin` is the position of the area in the window. `rest` is the
+    /// progress of the fade to the colors for paused playback, from 0 to 1.
+    pub fn paint(
+        &self,
+        origin: Point<Pixels>,
+        halo: Halo,
+        rest: f32,
+        window: &mut Window,
+        cx: &App,
+    ) {
         let (Some(pair), Some(frame)) = (&self.pair, self.frame) else {
             return;
         };
-        let look = self.desk.read(cx).look();
         let at = self.playback.read(cx).position(cx).at.as_secs_f32();
         let mut paint = Paint {
+            origin,
             ink: self.ink,
-            outline: look.outline,
+            halo,
             lit: self.ink.resting(rest),
             at,
             done: match self.moment {
@@ -488,7 +527,7 @@ impl Lines {
         let come = part(TURN, Duration::ZERO, motion::EMPHASIZED_OUT);
         let later = part(TURN, LATER, motion::EMPHASIZED_OUT);
         let gone = part(LEAVE, Duration::ZERO, Easing::EaseOut);
-        let step = f32::from(frame.size) * 0.5;
+        let step = frame.first * 0.5;
         let faded = |opacity: f32, up: f32| Effect::new().opacity(opacity).translate(frame.up(up));
 
         let leaves = faded(1. - gone, step * gone);
@@ -514,63 +553,17 @@ impl Lines {
         };
         pair.first.paint_with(&comes, &frame, &paint, window);
     }
-
-    fn edges_at(at: Point<Pixels>, window: &Window) -> Edges {
-        let Size { width, height } = window.viewport_size();
-        let near = |reach: f32| Edges {
-            left: at.x < px(reach),
-            top: at.y < px(reach),
-            right: at.x >= width - px(reach),
-            bottom: at.y >= height - px(reach),
-        };
-        let corner = near(CORNER);
-        if (corner.left || corner.right) && (corner.top || corner.bottom) {
-            corner
-        } else {
-            near(EDGE)
-        }
-    }
-
-    fn listen(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let desk = self.desk.clone();
-        let this = cx.weak_entity();
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-                let edges = Self::edges_at(event.position, window);
-                desk.update(cx, |desk, cx| desk.press(edges, event.position, cx));
-            }
-        });
-        let desk = self.desk.clone();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble {
-                let is_held = event.pressed_button == Some(MouseButton::Left);
-                desk.update(cx, |desk, cx| desk.drag(event.position, is_held, cx));
-                let _ = this.update(cx, |this, cx| {
-                    let edges = Self::edges_at(event.position, window);
-                    if std::mem::replace(&mut this.pointed, edges) != edges {
-                        cx.notify();
-                    }
-                });
-            }
-        });
-        let desk = self.desk.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
-                desk.update(cx, |desk, cx| desk.release(cx));
-            }
-        });
-    }
 }
 
 impl Line {
-    /// `bounds` with a margin for the outline and shadows.
-    fn area(&self) -> Bounds<Pixels> {
-        self.bounds.dilate(px(self.em * 0.8))
+    /// The bounds in the window, with a margin for the outline and shadows.
+    fn area(&self, paint: &Paint) -> Bounds<Pixels> {
+        (self.bounds + paint.origin).dilate(px(self.em * 0.8))
     }
 
     fn paint_with(&self, effect: &Effect, frame: &Frame, paint: &Paint, window: &mut Window) {
         let middle = effect.origin(gpui::relative(0.5), gpui::relative(0.5));
-        window.paint_effect(self.area(), &middle, |window| {
+        window.paint_effect(self.area(paint), &middle, |window| {
             self.paint(frame, paint, window);
         });
     }
@@ -579,8 +572,8 @@ impl Line {
         if self.over > 0. {
             let sung = self.sung(paint.at, frame);
             let slid = (sung - self.room / 2.).clamp(0., self.over);
-            let area = self.area();
-            let before = self.bounds.origin - area.origin;
+            let area = self.area(paint);
+            let before = self.bounds.origin + paint.origin - area.origin;
             let before = if frame.is_vertical {
                 before.y
             } else {
@@ -606,7 +599,7 @@ impl Line {
                 self.paint_text(slid, frame, paint, window);
             });
         } else if self.row.light == Light::Dim {
-            window.paint_effect(self.area(), &Effect::new().opacity(0.8), |window| {
+            window.paint_effect(self.area(paint), &Effect::new().opacity(0.8), |window| {
                 self.paint_text(0., frame, paint, window);
             });
         } else {
@@ -622,9 +615,12 @@ impl Line {
             return;
         };
         let em = px(self.em);
-        let place = LyricPlace::from(self.bounds.origin - frame.step(slid));
-        let halo = paint.ink.halo(em, self.is_second, paint.outline);
-        text.paint_halo(place, &halo, window);
+        let place = LyricPlace::from(self.bounds.origin + paint.origin - frame.step(slid));
+        if paint.halo != Halo::None {
+            let has_outline = paint.halo == Halo::OutlineAndShadow;
+            let halo = paint.ink.halo(em, self.is_second, has_outline);
+            text.paint_halo(place, &halo, window);
+        }
         match &self.row.light {
             Light::Words(_) => {
                 let fill = LyricFill {
@@ -655,7 +651,7 @@ impl Line {
         for number in 0..3 {
             let along = first + number as f32 * (side + self.em * DOT_GAP);
             let mut dot = Bounds::new(
-                self.bounds.origin + frame.step(along),
+                self.bounds.origin + paint.origin + frame.step(along),
                 size(px(side), px(side)),
             );
             let aside = (self.across(frame) - side) / 2.;
@@ -664,15 +660,17 @@ impl Line {
             } else {
                 point(px(0.), px(aside))
             };
-            let shadow = BoxShadow {
-                color: paint.ink.edge(0.6),
-                offset: Point::default(),
-                blur_radius: px(self.em * 0.3),
-                spread_radius: px(0.),
-                inset: false,
-            };
-            window.paint_drop_shadows(dot, (dot.size.width / 2.).into(), &[shadow]);
-            if paint.outline {
+            if paint.halo != Halo::None {
+                let shadow = BoxShadow {
+                    color: paint.ink.edge(0.6),
+                    offset: Point::default(),
+                    blur_radius: px(self.em * 0.3),
+                    spread_radius: px(0.),
+                    inset: false,
+                };
+                window.paint_drop_shadows(dot, (dot.size.width / 2.).into(), &[shadow]);
+            }
+            if paint.halo == Halo::OutlineAndShadow {
                 window.paint_quad(round(dot.dilate(ring), paint.ink.edge(0.62)));
             }
             window.paint_quad(round(dot, paint.ink.unlit));
@@ -681,80 +679,5 @@ impl Line {
                 window.paint_quad(round(dot, paint.lit.opacity(lit)));
             }
         }
-    }
-}
-
-impl Render for Lines {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (is_visible, has_ground, is_vertical) = {
-            let desk = self.desk.read(cx);
-            (
-                desk.is_visible(),
-                desk.shown() == Shown::Controls,
-                place::is_vertical(desk.look().direction),
-            )
-        };
-        let whole = transition("whole", f32::from(is_visible), motion::fade(), window, cx);
-        let appear = Transition::new(motion::paced(APPEAR)).easing(Easing::EaseOut);
-        let ground = transition("ground", f32::from(has_ground), appear, window, cx);
-        let rests = !self.playback.read(cx).is_playing();
-        let rest = Transition::new(motion::paced(REST)).easing(Easing::EaseOut);
-        let rest = transition("rest", f32::from(rests), rest, window, cx);
-
-        self.mix(window, cx);
-        let is_moving = self.step(window, cx);
-        if is_moving && whole > 0. {
-            window.request_animation_frame();
-        }
-        seams::count_frame(window, cx);
-
-        let view = cx.entity();
-        let text = canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
-            move |_, hitbox, window, cx| {
-                view.update(cx, |this, cx| {
-                    if has_ground {
-                        window.set_cursor_style(this.pointed.cursor(), &hitbox);
-                    }
-                    this.paint(rest, window, cx);
-                    this.listen(window, cx);
-                });
-            },
-        );
-        let colors = Ground::under(&self.ink);
-        let grip = |start: bool| {
-            let (long, thin) = (px(26.), px(3.));
-            let grip = div().absolute().rounded(px(2.)).bg(colors.ink(0.4));
-            if is_vertical {
-                let grip = grip
-                    .w(long)
-                    .h(thin)
-                    .left(gpui::relative(0.5))
-                    .ml(-long / 2.);
-                if start { grip.top_0() } else { grip.bottom_0() }
-            } else {
-                let grip = grip.w(thin).h(long).top(gpui::relative(0.5)).mt(-long / 2.);
-                if start { grip.left_0() } else { grip.right_0() }
-            }
-        };
-        let content = div()
-            .relative()
-            .size_full()
-            .when(ground > 0., |window| {
-                window
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(RADIUS))
-                            .border_1()
-                            .border_color(colors.ink(0.14))
-                            .bg(colors.color)
-                            .opacity(ground),
-                    )
-                    .children([true, false].map(|start| grip(start).opacity(ground)))
-            })
-            .child(text.absolute().inset_0().size_full());
-        with_effect(content, Effect::new().opacity(whole))
     }
 }

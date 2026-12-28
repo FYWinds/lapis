@@ -6,12 +6,12 @@ use gpui::{
     ScrollDelta, ScrollEvent, Subscription, Window, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_base::Root;
-use lapis_store::settings::MiniView;
+use lapis_store::settings::{LyricsStyle, MiniView};
 use lapis_ui::{
     ActiveTheme, BarButton, Cover, CoverArt, Ground, Grounded, Icon, IconName, ItemSwitch, Slider,
     SliderState, format,
 };
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{POINT, RECT};
 
 use super::{
     Desktop,
@@ -53,9 +53,9 @@ enum Item {
 }
 
 fn items(cx: &App) -> &'static [Item] {
-    let shown = services(cx).settings.read(cx).desktop_lyrics.shown;
-    // The lock item is only useful while the lyrics are shown.
-    if shown {
+    let lyrics = &services(cx).settings.read(cx).desktop_lyrics;
+    // The lock item is only useful while the floating lyrics are shown.
+    if lyrics.shown && lyrics.style == LyricsStyle::Floating {
         &[
             Item::Lyrics,
             Item::Lock,
@@ -90,7 +90,8 @@ fn drawn_size(window: &Window, cx: &App) -> gpui::Size<gpui::Pixels> {
     window_size(|length| window.box_length(px(length)).as_f32(), cx)
 }
 
-pub fn open(cx: &mut App) {
+/// Opens the menu above `anchor`, or above the notification area icon.
+pub fn open(anchor: Option<RECT>, cx: &mut App) {
     let Some(running) = &mut cx.global_mut::<Desktop>().running else {
         return;
     };
@@ -102,7 +103,7 @@ pub fn open(cx: &mut App) {
         if !seams::is_in_background() {
             running.system.allow_menu();
         }
-        running.system.tray_rect()
+        anchor.map_or_else(|| running.system.tray_rect(), Ok)
     }) else {
         return;
     };

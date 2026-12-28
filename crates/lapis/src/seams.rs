@@ -67,6 +67,11 @@ pub fn takes_hotkeys() -> bool {
     true
 }
 
+/// The color of the taskbar to use instead of the one in the system settings.
+pub fn is_taskbar_light(_: &App) -> Option<bool> {
+    None
+}
+
 /// Whether to act as if a program were running in full screen.
 pub fn is_covered(_: &App) -> bool {
     false

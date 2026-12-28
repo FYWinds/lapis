@@ -61,6 +61,41 @@ impl Ink {
         }
     }
 
+    /// Colors for the taskbar, where the text has no outline or shadow. Text that
+    /// has not been sung follows the color of the taskbar.
+    pub fn on_taskbar(color: LyricColor, cover: Option<&Palette>, is_light: bool) -> Self {
+        let (text, ground) = if is_light {
+            (rgb(0x1b1b1b).into(), rgb(0xeeeeee))
+        } else {
+            (white(), rgb(0x202020))
+        };
+        let lit = match (color, is_light) {
+            // One of them would be invisible.
+            (LyricColor::White | LyricColor::Ink, _) => text,
+            (LyricColor::Cover, true) => cover.map_or(text, |cover| {
+                Tone::Header.apply(cover.vibrant, Appearance::Dark).into()
+            }),
+            (LyricColor::Cover, false) => cover.map_or(text, |cover| {
+                Tone::Header.apply(cover.vibrant, Appearance::Light).into()
+            }),
+            (_, false) => Self::new(color, None).lit,
+            (LyricColor::Red, true) => rgb(0xc3283c).into(),
+            (LyricColor::Amber, true) => rgb(0x915a00).into(),
+            (LyricColor::Green, true) => rgb(0x0c7a43).into(),
+            (LyricColor::Blue, true) => rgb(0x0063b1).into(),
+            (LyricColor::Violet, true) => rgb(0x743bbd).into(),
+        };
+        let ground = Hsla::from(ground);
+        let faded = |amount: f32| Hsla::from(Rgb::from(text).blend(Rgb::from(ground), amount));
+        Self {
+            lit,
+            unlit: faded(0.42),
+            plain: faded(0.22),
+            edge: ground,
+            is_dark: is_light,
+        }
+    }
+
     /// The color of sung text while playback is paused. `rest` is the progress
     /// of the fade, from 0 to 1.
     pub fn resting(&self, rest: f32) -> Hsla {

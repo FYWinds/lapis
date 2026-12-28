@@ -266,6 +266,7 @@ choice! {
 group! {
     DesktopLyrics {
         shown: bool = false;
+        style: LyricsStyle = LyricsStyle::Floating;
         /// The mouse clicks through to the window behind.
         locked: bool = false;
         second_line: SecondLine = SecondLine::Translation;
@@ -277,6 +278,19 @@ group! {
         outline: bool = true;
         hide_in_full_screen: bool = true;
         hide_when_paused: bool = false;
+        /// Where the lyrics are in the free space of the taskbar. Only for
+        /// `LyricsStyle::Taskbar`, which does not use the lock, size, direction,
+        /// alignment and outline.
+        taskbar_position: DesktopAlignment = DesktopAlignment::End;
+    }
+}
+
+choice! {
+    LyricsStyle {
+        /// A window that can be placed anywhere on the desktop.
+        Floating = "floating",
+        /// In the free space of the taskbar.
+        Taskbar = "taskbar",
     }
 }
 

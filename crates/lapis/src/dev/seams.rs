@@ -48,6 +48,11 @@ pub fn takes_hotkeys() -> bool {
     !is_in_background() || std::env::var_os("LAPIS_DEV_HOTKEYS").is_some()
 }
 
+/// The color of the taskbar to use instead of the one in the system settings.
+pub fn is_taskbar_light(cx: &App) -> Option<bool> {
+    pretend(cx).is_taskbar_light
+}
+
 /// Whether to act as if a program were running in full screen.
 pub fn is_covered(cx: &App) -> bool {
     pretend(cx).is_covered

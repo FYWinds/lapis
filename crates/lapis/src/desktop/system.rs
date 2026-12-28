@@ -48,6 +48,9 @@ pub enum SystemEvent {
     Hotkey(Action),
     /// The monitors or the work area have changed.
     Screens,
+    /// There is a new taskbar, because Explorer has restarted, or the scale of
+    /// the taskbar has changed.
+    Taskbar,
 }
 
 pub struct SystemWindow {
@@ -262,7 +265,7 @@ impl State {
                 if let Err(error) = self.show(hwnd) {
                     log::warn!("cannot add the icon to the new taskbar: {error}");
                 }
-                return true;
+                SystemEvent::Taskbar
             }
             _ => return false,
         };

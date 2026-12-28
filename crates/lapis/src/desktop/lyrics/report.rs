@@ -14,8 +14,10 @@ pub fn report(cx: &App) -> String {
         format!("{},{},{},{}", it.left, it.top, it.right, it.bottom)
     };
     let strip = desk.tools.part(desk.tools.strip, 1.);
+    let taskbar = super::taskbar::shared(cx);
+    let taskbar = taskbar.map_or_else(String::new, |it| it.read(cx).report());
     format!(
-        "desk open={} visible={} covered={} shown={:?} text={} real={} tools={} strip={} part={} \
+        "{taskbar}\ndesk open={} visible={} covered={} shown={:?} text={} real={} tools={} strip={} part={} \
          panel={:?} size={} scale={} places={:?}",
         desk.windows.is_some(),
         desk.is_visible,
