@@ -29,14 +29,27 @@ impl LocalSong {
 
     /// Returns the lyrics from a file next to the song.
     pub fn lyrics(&self) -> Answer<Option<LyricSheet>> {
-        // A track from a cue sheet could at best match a lyrics file named
-        // after the sheet, which would then apply to every track.
+        self.read_lyrics(lyrics_beside)
+    }
+
+    /// Returns the lyrics from the tags of the file.
+    pub fn embedded_lyrics(&self) -> Answer<Option<LyricSheet>> {
+        self.read_lyrics(tags::lyrics)
+    }
+
+    fn read_lyrics(
+        &self,
+        read: fn(&Path) -> io::Result<Option<String>>,
+    ) -> Answer<Option<LyricSheet>> {
+        // The lyrics of a file with several tracks would apply to every track.
         let path = self.cue.is_none().then(|| self.path.clone());
         Box::pin(async move {
             let Some(path) = path else {
                 return Ok(None);
             };
-            unblock(move || find_lyrics(&path)).await.map_err(storage)
+            let text = unblock(move || read(&path)).await.map_err(storage)?;
+            let sheet = text.map(|text| parse_lyrics(&text));
+            Ok(sheet.filter(|sheet| !sheet.lines.is_empty()))
         })
     }
 }
@@ -72,17 +85,21 @@ fn beside(path: &Path, dirs: &[&str], file: &str) -> Option<PathBuf> {
     places.find(|place| place.is_file())
 }
 
-fn find_lyrics(path: &Path) -> io::Result<Option<LyricSheet>> {
+fn lyrics_beside(path: &Path) -> io::Result<Option<String>> {
     let name = path.with_extension("lrc");
     let name = name.file_name().unwrap_or_default().to_string_lossy();
-    let Some(found) = beside(path, &LYRICS, &name) else {
-        return Ok(None);
-    };
-    if fs::metadata(&found)?.len() > LYRICS_LIMIT {
+    match beside(path, &LYRICS, &name) {
+        Some(found) => lyrics_text(&found),
+        None => Ok(None),
+    }
+}
+
+/// Reads an `.lrc` file. `None` if it is too large to contain lyrics.
+pub(crate) fn lyrics_text(path: &Path) -> io::Result<Option<String>> {
+    if fs::metadata(path)?.len() > LYRICS_LIMIT {
         return Ok(None);
     }
-    let sheet = parse_lyrics(&text::decode(&fs::read(found)?));
-    Ok(Some(sheet).filter(|sheet| !sheet.lines.is_empty()))
+    Ok(Some(text::decode(&fs::read(path)?)))
 }
 
 /// Parses the text of an `.lrc` file. If two lines have the same timestamp, the
@@ -193,7 +210,11 @@ fn credit(line: &str) -> Option<LyricCredit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing;
+    use crate::{
+        extra::ExtraTags,
+        label::{NewTags, label},
+        testing,
+    };
 
     #[test]
     fn lyrics_are_read() {
@@ -237,9 +258,22 @@ mod tests {
             let cover = find_cover(&song, "a/b").unwrap();
             assert_eq!(cover.unwrap(), content.as_bytes());
         }
-        assert!(find_lyrics(&song).unwrap().is_none());
+        assert!(lyrics_beside(&song).unwrap().is_none());
         fs::create_dir(dir.path().join("lyric")).unwrap();
         fs::write(dir.path().join("lyric/song.lrc"), "[00:01.00]一").unwrap();
-        assert_eq!(&*find_lyrics(&song).unwrap().unwrap().lines[0].text, "一");
+        assert_eq!(lyrics_beside(&song).unwrap().unwrap(), "[00:01.00]一");
+
+        // The lyrics in the tags are separate.
+        assert!(tags::lyrics(&song).unwrap().is_none());
+        let mut extra = ExtraTags::default();
+        extra.set_lyric_text("[00:01.00]二");
+        let tags = NewTags {
+            extra: Some(&extra),
+            ..NewTags::default()
+        };
+        let tagged = dir.path().join("tagged.flac");
+        label(&song, &tagged, &tags).unwrap();
+        assert!(lyrics_beside(&tagged).unwrap().is_none());
+        assert_eq!(tags::lyrics(&tagged).unwrap().unwrap(), "[00:01.00]二");
     }
 }

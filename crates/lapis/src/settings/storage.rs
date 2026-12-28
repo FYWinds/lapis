@@ -597,6 +597,10 @@ impl Shows for Content {
             setting!(downloads.lyrics),
         )
         .words(text::lyrics_words());
+        let field = setting!(downloads.extra_tags);
+        let tags = Item::switch("extra-tags", text::extra_tags(), field)
+            .hint(text::extra_tags_hint())
+            .words(text::extra_tags_words());
 
         let upgrade = Item::switch(
             "upgrade-played",
@@ -676,6 +680,7 @@ impl Shows for Content {
                 .item(subfolders)
                 .item(at_once)
                 .item(lyrics)
+                .item(tags)
                 .item(upgrade),
             Group::titled(text::cache())
                 .item(songs)

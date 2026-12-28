@@ -379,12 +379,14 @@ impl Engine {
 
         // The screen is unknown until there is a window.
         let display_scale = 1.0;
+        let meter = Arc::new(Meter::open(database.clone()));
         let downloads = Arc::new(Downloads::open(DownloadsConfig {
             database: database.clone(),
             sound: backend.clone(),
             catalog: backend.clone(),
             cloud: backend.clone(),
             pictures: pictures.fetch(),
+            meter: meter.clone(),
             settings: settings::downloads(&settings.downloads, &ground.music, display_scale),
         }));
         let library_options = library_options(&*loaded(&downloads).await);
@@ -393,7 +395,6 @@ impl Engine {
             ground.preferences.clone(),
             library_options.clone(),
         ));
-        let meter = Arc::new(Meter::open(database.clone()));
         let files = Arc::new(Files {
             library: local.clone(),
             downloads: downloads.clone(),

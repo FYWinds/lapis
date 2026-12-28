@@ -3523,6 +3523,7 @@ dependencies = [
  "fastrand",
  "futures-core",
  "futures-lite",
+ "jiff",
  "lapis-api",
  "lapis-audio",
  "lapis-disk",

@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use lapis_model::{FileId, FolderId, Origin, SongId};
+use lapis_model::{AlbumId, FileId, FolderId, Origin, SongId};
 use lapis_store::Opened;
 
 use super::song::{FileState, LocalSong, in_album};
@@ -212,6 +212,16 @@ fn finish(groups: BTreeMap<String, Gathered>, album: bool) -> Arc<[Group]> {
 }
 
 fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
+    let page_of = |song: &LocalSong| song.online.song()?.album.id;
+    // Files from the service only have an album artist if they were downloaded
+    // with additional tags. The others belong to the same album.
+    let artists: HashMap<(AlbumId, String), Arc<str>> = (songs.iter())
+        .filter(|song| !song.tags.album_artist.is_empty())
+        .filter_map(|song| {
+            let album = (page_of(song)?, text::fold(&song.tags.album));
+            Some((album, song.tags.album_artist.clone()))
+        })
+        .collect();
     let mut groups: BTreeMap<String, Gathered> = BTreeMap::new();
     let mut only_online = Vec::new();
     for song in songs {
@@ -224,27 +234,30 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             only_online.push((song, online, id));
             continue;
         }
+        let artist = match &*tags.album_artist {
+            "" => page_of(song).and_then(|id| artists.get(&(id, name.clone()))),
+            _ => Some(&tags.album_artist),
+        };
         // Many albums have the same name. They are distinguished by their artist
         // or, without one, by the directory of the files.
         let key = if name.is_empty() {
             name
-        } else if tags.album_artist.is_empty() {
+        } else if let Some(artist) = artist {
+            format!("{name}\n\n{}", text::fold(artist))
+        } else {
             let dir = song.path.parent().unwrap_or(&song.path);
             format!("{name}\n{}", text::fold(&dir.to_string_lossy()))
-        } else {
-            format!("{name}\n\n{}", text::fold(&tags.album_artist))
         };
         let group = groups.entry(key).or_insert_with(|| Gathered {
             name: tags.album.clone(),
-            artist: match &*tags.album_artist {
-                "" => joined(&tags.artists).into(),
-                _ => tags.album_artist.clone(),
+            artist: match artist {
+                None => joined(&tags.artists).into(),
+                Some(artist) => artist.clone(),
             },
             ..Gathered::default()
         });
         if group.page.is_none() && !group.name.is_empty() {
-            let album = song.online.song().and_then(|online| online.album.id);
-            group.page = album.map(Origin::Album);
+            group.page = page_of(song).map(Origin::Album);
         }
         group.songs.push(song.clone());
     }

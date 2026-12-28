@@ -17,6 +17,7 @@ use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconN
 
 use super::download_folder::{self, Choice};
 use super::matching::Matching;
+use super::tagging::{self, Report, State as Tagging};
 use super::upgrade::{self, Plan};
 use super::{official, shown};
 use crate::app::outside::reveal;
@@ -24,7 +25,10 @@ use crate::playing::now::quality_name;
 use crate::services::services;
 use crate::settings;
 use crate::shell::navigator;
-use crate::text::{common, files, files_downloads, files_official, files_upgrade as upgrade_text};
+use crate::text::{
+    common, files, files_downloads, files_official, files_tags as tags_text,
+    files_upgrade as upgrade_text,
+};
 use crate::words;
 
 type Then = Rc<dyn Fn(bool, &mut App)>;
@@ -58,6 +62,8 @@ enum Which {
     Facts(Facts),
     Folder(Choice),
     Upgrade(Upgrading),
+    /// Adding missing tags. Its state is in [`tagging`].
+    Tags,
     /// Whether to continue in the download folder of the official client.
     Official(OfficialFolder),
 }
@@ -85,11 +91,15 @@ fn dialogs(cx: &mut App) -> Entity<FileDialogs> {
     if let Some(Installed(dialogs)) = cx.try_global() {
         return dialogs.clone();
     }
-    let dialogs = cx.new(|_| FileDialogs {
-        which: None,
-        is_open: false,
-        looking: Task::ready(()),
-        matching: None,
+    let tagging = tagging::tagging(cx);
+    let dialogs = cx.new(|cx| {
+        cx.observe(&tagging, |_, _, cx| cx.notify()).detach();
+        FileDialogs {
+            which: None,
+            is_open: false,
+            looking: Task::ready(()),
+            matching: None,
+        }
     });
     cx.set_global(Installed(dialogs.clone()));
     dialogs
@@ -141,6 +151,17 @@ pub fn upgrade(files: Vec<(SongId, Quality)>, cx: &mut App) {
         });
     });
     self::dialogs(cx).update(cx, |this, _| this.looking = looking);
+}
+
+/// Shows the state of adding missing tags.
+pub fn tag(cx: &mut App) {
+    open(Which::Tags, cx);
+}
+
+/// Whether the dialog of [`tag`] is open.
+pub fn is_tagging(cx: &mut App) -> bool {
+    let dialogs = dialogs(cx).read(cx);
+    dialogs.is_open && matches!(dialogs.which, Some(Which::Tags))
 }
 
 /// Asks whether to use the download folder of the official client.
@@ -312,6 +333,82 @@ impl FileDialogs {
         }
     }
 
+    fn tagging(&self, cx: &mut Context<Self>) -> Dialog {
+        let tagging = tagging::tagging(cx);
+        let state = tagging.read(cx).state().clone();
+        let theme = cx.theme();
+        let about = |text: SharedString| {
+            div()
+                .text_size(theme.text_small)
+                .text_color(theme.text_secondary)
+                .line_height(relative(1.6))
+                .child(text)
+        };
+        let leave = |label: &'static str| {
+            Button::new("tags-no", label).on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+        };
+        let dialog = Dialog::new("add-tags", self.is_open)
+            .title(tags_text::title())
+            .width(px(460.));
+        match state {
+            Tagging::Asks(files) => dialog
+                .child(tags_text::ask(files.len()))
+                .child(about(tags_text::ask_text().into()))
+                .child(about(tags_text::ask_left_out().into()))
+                .button(leave(common::cancel()))
+                .button(
+                    Button::new("tags-yes", tags_text::ask_start())
+                        .variant(ButtonVariant::Primary)
+                        .on_click(move |_, _, cx| tagging.update(cx, |it, cx| it.start(cx))),
+                ),
+            Tagging::Runs {
+                done,
+                all,
+                is_stopping,
+            } => {
+                let part = done as f32 / all.max(1) as f32;
+                let stop = if is_stopping {
+                    tags_text::running_stopping()
+                } else {
+                    tags_text::running_stop()
+                };
+                dialog
+                    .child(tags_text::running(done, all))
+                    .child(ProgressBar::new("tags-done", part).quiet(is_stopping))
+                    .child(about(tags_text::running_text().into()))
+                    .button(
+                        Button::new("tags-stop", stop)
+                            .disabled(is_stopping)
+                            .on_click(move |_, _, cx| tagging.update(cx, |it, cx| it.stop(cx))),
+                    )
+                    .button(leave(tags_text::running_hide()))
+            }
+            Tagging::Done(report) => {
+                let Report {
+                    complete,
+                    failed,
+                    left,
+                    trouble,
+                    ..
+                } = &report;
+                let rest = [
+                    (*complete > 0 && report.changed > 0)
+                        .then(|| tags_text::done_complete(complete)),
+                    (*left > 0).then(|| tags_text::done_left(left)),
+                ];
+                let rest = rest.into_iter().flatten().map(|text| about(text.into()));
+                let trouble = trouble.clone();
+                let trouble = trouble.map(|why| about(why).text_color(theme.danger));
+                dialog
+                    .child(tagging::headline(&report))
+                    .children(rest)
+                    .children(trouble)
+                    .children((!failed.is_empty()).then(|| failures(failed, cx)))
+                    .button(leave(common::close()))
+            }
+        }
+    }
+
     fn official(&self, folder: &OfficialFolder, cx: &mut Context<Self>) -> Dialog {
         Dialog::new("official-folder", self.is_open)
             .title(files_official::ask())
@@ -383,6 +480,41 @@ impl FileDialogs {
     }
 }
 
+/// The files that lack tags, and why.
+fn failures(failed: &[(SharedString, SharedString)], cx: &App) -> gpui::Div {
+    /// The number of files listed by name.
+    const NAMED: usize = 20;
+    let theme = cx.theme();
+    let rows = failed.iter().take(NAMED).map(|(title, why)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(px(190.))
+                    .truncate()
+                    .child(title.clone()),
+            )
+            .child(div().min_w_0().text_color(theme.danger).child(why.clone()))
+    });
+    let more = failed.len().saturating_sub(NAMED);
+    div()
+        .mt(px(4.))
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .rounded(theme.radius_md)
+        .bg(theme.ink(0.05))
+        .text_size(theme.text_small)
+        .text_color(theme.text_secondary)
+        .child(tags_text::done_failed(failed.len()))
+        .children(rows)
+        .children((more > 0).then(|| tags_text::done_more_failed(more)))
+}
+
 /// Shows the path of the folder the dialog is about.
 fn place_of(folder: &Path, cx: &App) -> gpui::Div {
     let theme = cx.theme();
@@ -424,6 +556,7 @@ impl Render for FileDialogs {
                 let state = state.clone();
                 layer.child(self.upgrading(&state, cx).on_close(close))
             }
+            Some(Which::Tags) => layer.child(self.tagging(cx).on_close(close)),
             Some(Which::Official(folder)) => {
                 let folder = folder.clone();
                 layer.child(self.official(&folder, cx).on_close(close))

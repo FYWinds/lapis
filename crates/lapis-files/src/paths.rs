@@ -10,7 +10,8 @@ use std::{
 
 use lapis_model::{Error, ErrorKind};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, GetVolumePathNameW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    FILE_ATTRIBUTE_NORMAL, GetDiskFreeSpaceExW, GetVolumePathNameW, MOVEFILE_WRITE_THROUGH,
+    MoveFileExW, SetFileAttributesW,
 };
 
 /// Milliseconds since the Unix epoch.
@@ -50,6 +51,21 @@ pub(crate) fn is_within(key: &str, root: &str) -> bool {
 /// Makes a path absolute and removes redundant parts.
 pub(crate) fn tidy(path: &Path) -> io::Result<PathBuf> {
     Ok(std::path::absolute(path)?.components().collect())
+}
+
+/// Sets the attributes of a file, such as `FILE_ATTRIBUTE_HIDDEN`.
+pub(crate) fn set_attributes(path: &Path, attributes: u32) -> io::Result<()> {
+    let path = wide(path)?;
+    // Zero would leave them as they are.
+    let attributes = match attributes {
+        0 => FILE_ATTRIBUTE_NORMAL,
+        attributes => attributes,
+    };
+    // SAFETY: the path ends with a zero.
+    if unsafe { SetFileAttributesW(path.as_ptr(), attributes) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Converts a path for system calls that reject long paths without a prefix.

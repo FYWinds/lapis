@@ -15,7 +15,8 @@ use std::{
 use blocking::unblock;
 use futures_lite::{StreamExt, future};
 use lapis_model::{
-    Artwork, AudioRequest, AudioStream, Container, Download, ErrorKind, Media, Purpose, Song,
+    ArtistRef, Artwork, AudioRequest, AudioStream, Container, Download, ErrorKind, Media, Purpose,
+    Song,
 };
 use lapis_store::settings::Subfolders;
 use md5::{Digest, Md5};
@@ -28,7 +29,7 @@ use super::{
     naming::{self, Names},
 };
 use crate::{
-    Failure,
+    ExtraTags, Failure,
     clock::Clock,
     label::{NewTags, label, sniff},
     ncm,
@@ -56,6 +57,8 @@ pub(super) const SPARE: u64 = 32 << 20;
 const LARGEST: u64 = 1 << 40;
 /// Timeout for covers and lyrics.
 const EXTRAS: Duration = Duration::from_secs(30);
+/// Timeout for data that is only used in additional tags.
+const EXTRA_TAGS: Duration = Duration::from_secs(5);
 
 type Outcome<T> = Result<T, Failure>;
 
@@ -504,9 +507,9 @@ impl Transfer<'_> {
             let what = &entry.row.what;
             (what.item.clone(), what.replaces, what.quiet)
         })?;
-        let extras = extras(self.hub, &item).await;
-        let lyrics = extras.lyrics.clone();
-        let names = names(&item, extras.album_artist.clone());
+        let extras = extras(self.hub, &item, &download).await;
+        let lyrics = extras.lyrics.clone().filter(|_| settings.lyrics);
+        let names = names(&item, extras.album_artist());
         let (done, download) = {
             let (item, parts) = (item.clone(), self.parts.clone());
             unblock(move || {
@@ -589,8 +592,12 @@ impl Transfer<'_> {
             // The user keeps the old file somewhere else.
             return;
         }
-        let path = old.path.clone();
-        for (song, error) in unblock(move || paths::recycle(hub::all_files(&[old]))).await {
+        let (id, path) = (old.id, old.path.clone());
+        // Neither moved nor written while it is being recycled.
+        self.hub.lists().held.insert(id);
+        let kept = unblock(move || paths::recycle(hub::all_files(&[old]))).await;
+        self.hub.release(id);
+        for (song, error) in kept {
             log::warn!("the old file could not be recycled: {error}");
             if song.is_some() {
                 // Another program has it open. It is recycled later.
@@ -679,7 +686,34 @@ pub(super) fn digest(path: &Path) -> io::Result<String> {
 struct Extras {
     cover: Option<Vec<u8>>,
     lyrics: Option<Arc<str>>,
-    album_artist: String,
+    album_artists: Option<Arc<[ArtistRef]>>,
+    /// Whether to write additional tags.
+    is_tagged: bool,
+}
+
+impl Extras {
+    /// The first artist of the album, for its folder.
+    fn album_artist(&self) -> String {
+        let first = self.album_artists.as_ref().and_then(|all| all.first());
+        first.map_or_else(String::new, |artist| artist.name.to_string())
+    }
+
+    fn tags(&self, song: &Song, media: &Media) -> Option<ExtraTags> {
+        self.is_tagged.then(|| {
+            let mut tags = ExtraTags::default();
+            tags.set_song(song);
+            if let Some(gain) = media.gain {
+                tags.set_loudness(gain, media.peak);
+            }
+            if let Some(artists) = &self.album_artists {
+                tags.set_album_artists(artists);
+            }
+            if let Some(lyrics) = &self.lyrics {
+                tags.set_lyric_text(lyrics);
+            }
+            tags
+        })
+    }
 }
 
 struct Place<'a> {
@@ -700,8 +734,10 @@ fn write_new(temporary: &Path, to: &Path, content: &[u8]) -> io::Result<()> {
     moved
 }
 
-async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
+async fn extras(hub: &Rc<Hub>, item: &Item, download: &Download) -> Extras {
     let settings = hub.settings();
+    // Only this program and the official client play `.ncm` files.
+    let is_tagged = settings.extra_tags && matches!(item, Item::Song(_)) && !download.label.sealed;
     let artwork = match item {
         Item::Song(song) => &song.album.artwork,
         Item::Episode(episode) if episode.artwork == Artwork::None => &episode.podcast.artwork,
@@ -725,51 +761,47 @@ async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
         let Item::Song(song) = item else {
             return None;
         };
-        if !settings.lyrics {
+        if !(settings.lyrics || is_tagged) {
             return None;
         }
         let text = hub.config.catalog.lyric_text(song.id).await;
         let text = text.inspect_err(|error| log::warn!("lyrics could not be loaded: {error}"));
         text.ok().flatten().filter(|text| !text.is_empty())
     };
-    let album_artist = async {
-        let Item::Song(song) = item else {
-            return None;
-        };
-        if settings.subfolders != Subfolders::ArtistAlbum {
-            return None;
-        }
-        let id = song.album.id?;
-        let known = hub.lists().albums.get(&id).cloned();
-        let album = match known {
-            Some(album) => album,
-            None => {
-                let album = Rc::new(hub.config.catalog.album(id).await.ok()?);
-                hub.lists().albums.insert(id, album.clone());
-                album
+    let names_folder = settings.subfolders == Subfolders::ArtistAlbum;
+    let album_artists = async {
+        match item {
+            Item::Song(song) if names_folder || is_tagged => {
+                hub.album_artists(song.album.id?).await
             }
-        };
-        album
-            .summary
-            .artists
-            .first()
-            .map(|artist| artist.name.to_string())
+            _ => None,
+        }
     };
-    let ((cover, lyrics), album_artist) = future::zip(
-        future::zip(in_time(&*hub.clock, cover), in_time(&*hub.clock, lyrics)),
-        in_time(&*hub.clock, album_artist),
+    let limit = |is_needed| if is_needed { EXTRAS } else { EXTRA_TAGS };
+    let clock = &*hub.clock;
+    let ((cover, lyrics), album_artists) = future::zip(
+        future::zip(
+            in_time(clock, EXTRAS, cover),
+            in_time(clock, limit(settings.lyrics), lyrics),
+        ),
+        in_time(clock, limit(names_folder), album_artists),
     )
     .await;
     Extras {
         cover,
         lyrics,
-        album_artist: album_artist.unwrap_or_default(),
+        album_artists,
+        is_tagged,
     }
 }
 
-async fn in_time<T>(clock: &dyn Clock, work: impl Future<Output = Option<T>>) -> Option<T> {
+async fn in_time<T>(
+    clock: &dyn Clock,
+    limit: Duration,
+    work: impl Future<Output = Option<T>>,
+) -> Option<T> {
     let late = async {
-        clock.after(EXTRAS).await;
+        clock.after(limit).await;
         None
     };
     future::or(work, late).await
@@ -941,9 +973,14 @@ fn dress(item: &Item, download: &Download, extras: &Extras, parts: &Parts) -> Ou
         let _ = fs::remove_file(inside);
         ready
     } else {
+        let extra = match item {
+            Item::Song(song) => extras.tags(song, media),
+            Item::Episode(_) | Item::Cloud(_) => None,
+        };
         let tags = NewTags {
             note: note.as_deref(),
             cover: extras.cover.as_deref(),
+            extra: extra.as_ref(),
             ..tags
         };
         if !nothing && tag(ready, &tags)? {

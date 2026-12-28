@@ -72,6 +72,7 @@ pub enum Known {
 /// the file they play.
 pub struct Meter {
     shared: Arc<Shared>,
+    database: Database,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -92,6 +93,10 @@ struct State {
     urgent: Vec<Request>,
     /// A new list of files that the thread has not processed yet.
     files: Option<Vec<Arc<Path>>>,
+    /// Files whose audio is the same although their stamp has changed, with the
+    /// old and the new stamp. A measurement that began before still has the old
+    /// one.
+    restamped: HashMap<String, (Stamp, Stamp)>,
 }
 
 #[derive(Clone, Copy)]
@@ -144,7 +149,7 @@ impl Meter {
         let shared = Arc::new(Shared::default());
         let worker = Worker {
             shared: shared.clone(),
-            database,
+            database: database.clone(),
             settle,
             queue: VecDeque::new(),
             looked: None,
@@ -156,6 +161,7 @@ impl Meter {
             .expect("failed to spawn a thread");
         Self {
             shared,
+            database,
             thread: Some(thread),
         }
     }
@@ -201,6 +207,22 @@ impl Meter {
             peak: Some(0.0),
         };
         entry.loudness.or(entry.is_final().then_some(silence))
+    }
+
+    /// Keeps the loudness of a file that is about to be replaced with a copy with
+    /// the same audio. If that fails, call this again with the stamps swapped.
+    pub(crate) fn keep(&self, path: &Path, old: Stamp, new: Stamp) {
+        if old == new {
+            return;
+        }
+        let key = paths::key(path);
+        self.shared.change(|state| {
+            if let Some(entry) = state.known.get_mut(&key).filter(|it| it.stamp == old) {
+                entry.stamp = new;
+            }
+            state.restamped.insert(key.clone(), (old, new));
+        });
+        drop(self.database.run(move |file| restamp(file, &key, old, new)));
     }
 
     /// Measures audio that is being played and is not a file of the user. All of
@@ -392,16 +414,20 @@ impl Worker {
                 None
             }
         };
-        let entry = Entry {
+        let mut entry = Entry {
             stamp,
             method: METHOD,
             loudness: sound.as_ref().map(loudness),
         };
-        self.shared
-            .change(|state| _ = state.known.insert(key.clone(), entry));
+        self.shared.change(|state| {
+            if let Some((_, new)) = state.restamped.get(&key).filter(|(old, _)| *old == stamp) {
+                entry.stamp = *new;
+            }
+            state.known.insert(key.clone(), entry);
+        });
         drop(
             self.database
-                .run(move |file| save(file, &key, stamp, sound)),
+                .run(move |file| save(file, &key, entry.stamp, sound)),
         );
         Outcome::Done(entry.loudness)
     }
@@ -486,6 +512,21 @@ fn save(
             sound.map(|sound| sound.true_peak),
             sound.map(|sound| packed(&sound.course)),
         ])?;
+    Ok(())
+}
+
+fn restamp(file: &Connection, key: &str, old: Stamp, new: Stamp) -> rusqlite::Result<()> {
+    file.prepare_cached(
+        "UPDATE loudness SET size = ?, modified = ?
+         WHERE path = ? AND size = ? AND modified = ?",
+    )?
+    .execute(params![
+        new.size as i64,
+        new.modified,
+        key,
+        old.size as i64,
+        old.modified,
+    ])?;
     Ok(())
 }
 

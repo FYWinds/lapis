@@ -43,7 +43,8 @@ enum Place {
     Song(SongId),
     /// The song exists only in the user's cloud drive.
     Cloud(SongId),
-    /// Next to the file, otherwise from the matching song, if it is known.
+    /// Next to the file, otherwise from the matching song, if it is known. The
+    /// lyrics in the tags of the file are only used if that song has none.
     File(FileId, Option<SongId>),
 }
 
@@ -128,6 +129,25 @@ async fn beside(place: Place, cx: &mut AsyncApp) -> Option<Words> {
     let sheet = cx.update(|cx| services(cx).engine.local().lyrics(file));
     let sheet = sheet.await.ok()??;
     Some(Lyrics::Written(sheet).into())
+}
+
+/// Loads the lyrics from the tags of a local file. The service often has better
+/// ones, with timed words and a translation.
+async fn embedded(place: Place, cx: &mut AsyncApp) -> Option<Words> {
+    let Place::File(file, _) = place else {
+        return None;
+    };
+    let sheet = cx.update(|cx| services(cx).engine.local().embedded_lyrics(file));
+    let sheet = sheet.await.ok()??;
+    Some(Lyrics::Written(sheet).into())
+}
+
+/// Replaces missing lyrics with those from the tags of the file, if it has any.
+async fn or_embedded(words: Words, place: Place, cx: &mut AsyncApp) -> Words {
+    match words {
+        Words::Missing => embedded(place, cx).await.unwrap_or(Words::Missing),
+        words => words,
+    }
 }
 
 /// Returns where the lyrics of the next track come from, or `None` if the next
@@ -329,20 +349,35 @@ impl CurrentLyrics {
         let now = (self.clock)();
         let trusts = trusts_recent(cx);
         self.asking = Some(cx.spawn(async move |this, cx| {
+            // Shows lyrics until the service has answered.
+            let show = |words, cx: &mut AsyncApp| {
+                let _ = this.update(cx, |this, cx| {
+                    this.show(words, true);
+                    cx.notify();
+                });
+            };
+            let mut has_kept = false;
             let answer = match (beside(place, cx).await, place.online()) {
                 (Some(words), _) => Ok(words),
                 (None, None) => Ok(Words::Missing),
                 (None, Some(online)) => match online.kept(now, &profile).await {
                     Some((words, true)) if trusts => Ok(words),
                     Some((words, _)) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.show(words, true);
-                            cx.notify();
-                        });
+                        has_kept = !matches!(words, Words::Missing);
+                        show(or_embedded(words, place, cx).await, cx);
                         online.ask(&profile, cx).await
                     }
                     None => online.ask(&profile, cx).await,
                 },
+            };
+            let answer = match answer {
+                Ok(words) => Ok(or_embedded(words, place, cx).await),
+                Err(error) => {
+                    if !has_kept && let Some(words) = embedded(place, cx).await {
+                        show(words, cx);
+                    }
+                    Err(error)
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 // `asking` is this task, which must not be dropped while it is
@@ -382,6 +417,7 @@ impl CurrentLyrics {
                 },
             };
             if let Some(words) = words {
+                let words = or_embedded(words, place, cx).await;
                 let _ = this.update(cx, |this, _| this.remember(place, words));
             }
         });
@@ -427,9 +463,14 @@ mod tests {
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use futures_lite::future::block_on;
     use gpui::TestAppContext;
+    use lapis_files::{ExtraTags, Item};
     use lapis_fixtures::{Scene, Verses};
-    use lapis_model::Origin;
+    use lapis_model::{CloudFile, Origin, Quality};
     use lapis_player::queue::Source;
 
     use super::*;
@@ -478,10 +519,87 @@ mod window_tests {
         });
         // The network is back.
         world.backend.set_scene(Scene::Usual);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(15));
+        cx.executor().advance_clock(Duration::from_secs(15));
         until(cx, "an answer", |cx| {
             is_there(cx) && !lyrics.read(cx).is_old
+        });
+    }
+
+    #[gpui::test]
+    fn lyrics_in_the_tags_are_the_last_choice(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        world.backend.set_verses(Verses::Words);
+        let song = lapis_fixtures::picks(SongId(100_321), 1).songs.remove(0);
+        let id = song.id;
+        let item = Item::Cloud(CloudFile {
+            song,
+            matched: true,
+            name: "a.mp3".into(),
+            // Long enough not to be left out as a short sound.
+            size: 1_500_000,
+            bitrate: 320_000,
+            added_at: None,
+        });
+        let engine = cx.update(|cx| services(cx).engine.weak().upgrade().expect("the engine"));
+        let downloads = engine.downloads();
+        drop(downloads.add(vec![item], Quality::Standard));
+        until(cx, "the download", |_| downloads.state().files().len() == 1);
+        let file = downloads.state().files()[0].clone();
+        let mut tags = ExtraTags::default();
+        tags.set_lyric_text("[00:01.00]tag");
+        let added = block_on(downloads.add_tags(file.id, tags));
+        assert_eq!(added.expect("an answer"), Ok(true));
+
+        // A folder of the user, without a lyrics file.
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::copy(&file.path, dir.path().join("a.mp3")).expect("a copy");
+        let local = engine.local();
+        drop(local.add_folder(dir.path()));
+        // The application is not notified of this.
+        let begun = Instant::now();
+        while local.state().songs.all().is_empty() {
+            assert!(begun.elapsed() < Duration::from_secs(20));
+            thread::sleep(Duration::from_millis(5));
+        }
+        let file = local.state().songs.all()[0].clone();
+        assert_eq!(file.online.song().map(|song| song.id), Some(id));
+
+        let (playback, lyrics) = cx.read(|cx| {
+            let services = services(cx);
+            (services.playback.clone(), services.lyrics.clone())
+        });
+        let is_embedded = |cx: &App| {
+            let sheet = lyrics.read(cx).sheet();
+            sheet.map(|sheet| &*sheet.lines[0].text == "tag")
+        };
+        let source = Source {
+            origin: Origin::Other,
+            name: "list".into(),
+            scene: lapis_model::Scene::Elsewhere,
+        };
+        // The service cannot be reached.
+        world.backend.set_scene(Scene::Offline);
+        playback.update(cx, |playback, cx| {
+            playback.play_list(vec![Track::File(file.id).into()], Some(0), source, cx);
+        });
+        until(cx, "the lyrics from the tags", |cx| {
+            is_embedded(cx) == Some(true) && lyrics.read(cx).asking.is_none()
+        });
+
+        world.backend.set_scene(Scene::Usual);
+        lyrics.update(cx, |lyrics, cx| lyrics.forget(cx));
+        until(cx, "the lyrics of the service", |cx| {
+            is_embedded(cx) == Some(false)
+        });
+
+        // The service no longer has any.
+        world.backend.set_verses(Verses::Missing);
+        lyrics.update(cx, |lyrics, cx| {
+            lyrics.clock = || days::stamp() + 31 * DAY;
+            lyrics.forget(cx);
+        });
+        until(cx, "the lyrics from the tags again", |cx| {
+            is_embedded(cx) == Some(true)
         });
     }
 }

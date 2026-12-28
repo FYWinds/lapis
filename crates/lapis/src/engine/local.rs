@@ -4,6 +4,7 @@
 use std::{io, path::Path, sync::Arc};
 
 use async_channel::Receiver;
+use blocking::unblock;
 use futures_lite::future::block_on;
 use lapis_files::{AudioFile, Downloaded, Downloads, Known, Library, LocalSong, Meter};
 use lapis_model::{Error, ErrorKind, FileId, Quality, Result, Track};
@@ -156,6 +157,27 @@ impl LocalFiles for Files {
 }
 
 impl Engine {
+    /// Returns the loudness correction of a downloaded file in dB, and its peak.
+    /// Measures the file with priority if nothing is known. `None` if that is not
+    /// possible.
+    pub fn loudness_of(
+        &self,
+        file: &Downloaded,
+    ) -> impl Future<Output = Option<(f32, Option<f32>)>> + use<> {
+        let told = file.gain.map(|gain| (gain, file.peak));
+        let (meter, path) = (self.meter.clone(), file.path.clone());
+        async move {
+            if told.is_some() {
+                return told;
+            }
+            let loudness = match unblock(move || meter.loudness(&path)).await {
+                Known::Loudness(loudness) => loudness?,
+                Known::Soon(measured) => measured.recv().await.ok()?,
+            };
+            Some((REFERENCE - loudness.integrated, loudness.peak))
+        }
+    }
+
     /// Measures the loudness of files that have not been measured yet. Call when
     /// the music library or the downloads change, and once at startup.
     pub fn measure_files(&self) {

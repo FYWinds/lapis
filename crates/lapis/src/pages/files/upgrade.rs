@@ -18,7 +18,7 @@ use crate::text::{common, files_upgrade as text};
 use crate::words;
 
 /// Maximum number of songs per request.
-const LOT: usize = 500;
+pub const LOT: usize = 500;
 
 /// The songs that this account can download in a better quality.
 #[derive(Clone, Default)]

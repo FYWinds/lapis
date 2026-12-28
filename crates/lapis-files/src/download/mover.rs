@@ -344,10 +344,14 @@ impl Hub {
     }
 
     /// Excludes these files from the move, so that the caller can work with them.
-    /// Waits until none of them is being moved.
+    /// Waits until none of them is being moved or written. That stays true until
+    /// the caller waits for something else.
     pub async fn keep_from_moving(&self, ids: &[DownloadId]) {
         let ids: HashSet<_> = ids.iter().copied().collect();
         loop {
+            // Checked again after every wait: from the last check to the end, no
+            // other task runs.
+            self.wait_for_held(Some(&ids)).await;
             let mut released = {
                 let mut lists = self.lists();
                 let Some(work) = lists.mover.as_mut().and_then(Mover::work) else {
@@ -495,6 +499,8 @@ impl Hub {
     /// Saves the targets of these files before they are moved. Returns the plans
     /// that are still wanted.
     async fn begin(&self, plans: Vec<Plan>) -> Option<Vec<Plan>> {
+        let ids = plans.iter().map(|plan| plan.id).collect();
+        self.wait_for_held(Some(&ids)).await;
         let mut going = Vec::with_capacity(plans.len());
         let files = {
             let mut guard = self.lists();
@@ -652,7 +658,7 @@ fn check(folder: &Path, files: &[Arc<Downloaded>]) -> Outcome<()> {
     has_room(needed, free)
 }
 
-fn has_room(needed: u64, free: u64) -> Outcome<()> {
+pub(super) fn has_room(needed: u64, free: u64) -> Outcome<()> {
     let needed = needed.saturating_add(SPARE);
     if free < needed {
         let detail = format!("{needed} bytes are needed and {free} are free");

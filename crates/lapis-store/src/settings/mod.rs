@@ -573,6 +573,9 @@ group! {
         at_once: u8 = 3, within 1..=5;
         /// Saves the lyrics next to the song.
         lyrics: bool = true;
+        /// Writes tags for other players that the official client does not
+        /// write.
+        extra_tags: bool = true;
         /// If a song is loaded for playback in a better quality than its file,
         /// it replaces the file.
         upgrade_played: bool = false;

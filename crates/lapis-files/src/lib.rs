@@ -9,7 +9,8 @@
 //! - [`AudioFile`] reads the audio data of any of these files at any offset,
 //!   even inside an `.ncm` file; [`ncm`] reads and writes that format.
 //! - [`read`] and [`label`] read and write the tags of a file. A [`Note`] is
-//!   the metadata by which the official client recognizes its own files.
+//!   the metadata by which the official client recognizes its own files, and
+//!   [`ExtraTags`] are for other players.
 //!
 //! The first four keep their records in a [`Database`](lapis_store::Database)
 //! that must be opened with [`LIBRARY_SCHEMA`], [`DOWNLOADS_SCHEMA`],
@@ -22,6 +23,7 @@ mod beside;
 mod clock;
 mod cue;
 mod download;
+mod extra;
 mod label;
 mod library;
 mod loudness;
@@ -45,8 +47,9 @@ pub use beside::parse_lyrics;
 pub use download::{
     Added, DownloadId, DownloadSettings, Downloaded, Downloads, DownloadsConfig, DownloadsState,
     FailureKind, Item, Job, JobId, JobState, Loaded, MoveState, Moving, Pictures, ReadAt,
-    SCHEMA as DOWNLOADS_SCHEMA, Space, Upgrade, check_folder, name_of,
+    SCHEMA as DOWNLOADS_SCHEMA, Space, Untagged, Upgrade, check_folder, name_of,
 };
+pub use extra::{Extra, ExtraTags};
 /// Notifies about changes to the state of the types above.
 pub use lapis_disk::Watch;
 pub use library::{

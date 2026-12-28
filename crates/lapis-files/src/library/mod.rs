@@ -383,6 +383,14 @@ impl Library {
         }
     }
 
+    /// Returns the lyrics from the tags of a file.
+    pub fn embedded_lyrics(&self, song: FileId) -> Answer<Option<LyricSheet>> {
+        match self.state().songs.get(song) {
+            Some(song) => song.embedded_lyrics(),
+            None => Box::pin(async { Ok(None) }),
+        }
+    }
+
     // Matching songs with the catalog.
 
     /// Applies matches chosen by the user. Pass the old values to undo this.
