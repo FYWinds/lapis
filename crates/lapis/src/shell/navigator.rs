@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui::Window;
 use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Render};
+use lapis_model::Track;
 use lapis_ui::{Button, CoverArt, MenuItem, PageScroll, Wording};
 
 use crate::data::artwork::ArtworkCache;
@@ -30,6 +31,9 @@ pub trait Page: Render + Sized {
     /// Scrolls to the current track, if it is on this page.
     fn show_playing(_this: &Entity<Self>, _cx: &mut App) {}
 
+    /// Scrolls to a track, if it is on this page. Clears a search that hides it.
+    fn show_track(_this: &Entity<Self>, _track: Track, _window: &mut Window, _cx: &mut App) {}
+
     /// Switches to `route` within the page, for example to another tab, and
     /// returns whether the page can show it. This adds no history entry.
     fn turn_to(_this: &Entity<Self>, _route: Route, _cx: &mut App) -> bool {
@@ -53,6 +57,7 @@ pub const HEADLINE_COVER: f32 = 26.;
 
 type HeadlineOf = Rc<dyn Fn(&mut Window, &mut App) -> Option<Headline>>;
 type TurnTo = Rc<dyn Fn(Route, &mut App) -> bool>;
+type ShowTrack = Rc<dyn Fn(Track, &mut Window, &mut App)>;
 
 /// An open page with its type erased.
 #[derive(Clone)]
@@ -63,6 +68,7 @@ pub struct OpenPage {
     pub headline: HeadlineOf,
     returned: Rc<dyn Fn(&mut App)>,
     show_playing: Rc<dyn Fn(&mut App)>,
+    show_track: ShowTrack,
     turn_to: TurnTo,
 }
 
@@ -83,6 +89,10 @@ impl OpenPage {
             show_playing: Rc::new({
                 let page = page.clone();
                 move |cx| P::show_playing(&page, cx)
+            }),
+            show_track: Rc::new({
+                let page = page.clone();
+                move |track, window, cx| P::show_track(&page, track, window, cx)
             }),
             turn_to: Rc::new(move |route, cx| P::turn_to(&page, route, cx)),
         }
@@ -166,6 +176,17 @@ pub fn show_playing(route: Route, cx: &mut App) {
     with_window(cx, |this, _, cx| {
         let show = this.current.show_playing.clone();
         cx.defer(move |cx| show(cx));
+    });
+}
+
+/// Opens a page, unless it is already open, and scrolls to a track on it.
+pub fn show_track(route: Route, track: Track, cx: &mut App) {
+    if !is_at(route, cx) {
+        go(route, cx);
+    }
+    with_window(cx, move |this, window, cx| {
+        let show = this.current.show_track.clone();
+        window.defer(cx, move |window, cx| show(track, window, cx));
     });
 }
 

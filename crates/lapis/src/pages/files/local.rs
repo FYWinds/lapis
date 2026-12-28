@@ -11,6 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_files::{Group, Songs, find_groups};
+use lapis_model::Track;
 use lapis_store::Opened;
 use lapis_ui::format::{Calendar, length, size, thousands};
 use lapis_ui::{
@@ -185,6 +186,13 @@ impl Local {
     pub fn show_playing(&mut self, cx: &mut Context<Self>) {
         self.turn_to(Tab::Songs, cx);
         self.list.read(cx).show_playing(cx);
+    }
+
+    pub fn show_track(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to(Tab::Songs, cx);
+        self.find
+            .update(cx, |find, cx| find.set_value("", window, cx));
+        self.list.update(cx, |list, cx| list.show_track(track, cx));
     }
 
     fn start_picking(&mut self, cx: &mut Context<Self>) {

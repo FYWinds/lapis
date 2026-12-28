@@ -10,6 +10,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use lapis_files::{DownloadId, FailureKind, Item, MoveState, Space};
+use lapis_model::Track;
 use lapis_store::Opened;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
@@ -248,7 +249,7 @@ impl Downloads {
 
     pub fn show_playing(&mut self, cx: &mut Context<Self>) {
         let track = services(cx).playback.read(cx).track();
-        let is_episode = matches!(track, Some(lapis_model::Track::Episode(_)));
+        let is_episode = matches!(track, Some(Track::Episode(_)));
         let tab = if is_episode {
             Tab::Episodes
         } else {
@@ -256,6 +257,18 @@ impl Downloads {
         };
         self.turn_to(tab, cx);
         self.list().read(cx).show_playing(cx);
+    }
+
+    pub fn show_track(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = match track {
+            Track::Episode(_) => Tab::Episodes,
+            _ => Tab::Songs,
+        };
+        self.turn_to(tab, cx);
+        self.find
+            .update(cx, |find, cx| find.set_value("", window, cx));
+        self.list()
+            .update(cx, |list, cx| list.show_track(track, cx));
     }
 
     /// Sorts by size, largest first, to help find files to delete.

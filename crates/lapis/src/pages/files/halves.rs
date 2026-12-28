@@ -7,6 +7,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render,
     SharedString, Task, Window, div, prelude::*, px,
 };
+use lapis_model::Track;
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, CoverArt, Icon, IconName, InputState, ListGuide,
     ListHeader, PageFrame, PageScroll, Toast, component_meta, metrics, toast,
@@ -259,6 +260,15 @@ impl Page for HalvesPage {
         });
     }
 
+    fn show_track(this: &Entity<Self>, track: Track, window: &mut Window, cx: &mut App) {
+        this.update(cx, |this, cx| match this.half {
+            Half::Local => (this.local).update(cx, |it, cx| it.show_track(track, window, cx)),
+            Half::Downloads => {
+                (this.downloads).update(cx, |it, cx| it.show_track(track, window, cx));
+            }
+        });
+    }
+
     fn turn_to(this: &Entity<Self>, route: Route, cx: &mut App) -> bool {
         let Some(half) = Half::of(route) else {
             return false;
@@ -266,9 +276,8 @@ impl Page for HalvesPage {
         this.update(cx, |this, cx| {
             this.half = half;
             this.moved = Some(Instant::now());
-            // The user clicked a title, so the top of the page is in view.
             this.show_half(cx);
-            this.scroll.to_top();
+            this.scroll.jump(px(0.));
             cx.notify();
         });
         true

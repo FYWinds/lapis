@@ -338,7 +338,12 @@ impl AlbumPage {
             return;
         };
         match self.saved {
-            Saved::All => navigator::go(Route::Downloads, cx),
+            Saved::All => {
+                let first = Self::playable(album).next().map(|song| song.id);
+                if let Some(first) = first {
+                    song_actions::see_file(Track::Song(first), cx);
+                }
+            }
             Saved::Part(_) => {}
             Saved::No if album.bought == Some(false) => {
                 let refused = Toast::new(text::album::to_buy_first()).icon(IconName::Lock);

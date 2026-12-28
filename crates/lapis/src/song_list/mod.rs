@@ -305,6 +305,8 @@ pub struct SongList {
     /// An entry to keep at its position on screen, and the row it was in.
     held: Option<(u32, usize)>,
     slide: Option<Slide>,
+    /// The track to scroll to once the rows are arranged.
+    sought: Option<Track>,
     drag: Option<Drag>,
     focus: FocusHandle,
     /// The page currently shows this list, and not another tab.
@@ -381,6 +383,7 @@ impl SongList {
             coming: None,
             held: None,
             slide: None,
+            sought: None,
             drag: None,
             focus: cx.focus_handle().tab_stop(true),
             is_shown: true,
@@ -839,6 +842,13 @@ impl SongList {
         self.view = answer.view.into();
         self.places = answer.places.into();
         self.groups = answer.groups.into();
+        if let Some(track) = self.sought.take()
+            && let Some(row) = self.row_with(track)
+        {
+            // The page still has the height of the previous rows.
+            self.scroll.jump(px(0.));
+            self.scroll.reveal_row(row);
+        }
         cx.notify();
     }
 
@@ -982,9 +992,12 @@ impl SongList {
 
     // Playback.
 
-    fn playing_row(&self, cx: &App) -> Option<usize> {
-        let track = services(cx).playback.read(cx).track()?;
+    fn row_with(&self, track: Track) -> Option<usize> {
         self.row_of(*self.at.get(&track)?)
+    }
+
+    fn playing_row(&self, cx: &App) -> Option<usize> {
+        self.row_with(services(cx).playback.read(cx).track()?)
     }
 
     /// The scroll bar labels and the current row, for the page frame.
@@ -998,6 +1011,20 @@ impl SongList {
     /// Scrolls to the row of the current track, if there is one.
     pub fn show_playing(&self, cx: &App) {
         if let Some(row) = self.playing_row(cx) {
+            self.scroll.reveal_row(row);
+        }
+    }
+
+    /// Scrolls to the row of a track, and shows all rows if a search is active.
+    pub fn show_track(&mut self, track: Track, cx: &mut Context<Self>) {
+        self.sought = Some(track);
+        // Arranging the rows again also scrolls to the track.
+        self.look_for(SharedString::default(), cx);
+        if self.arranging.is_none()
+            && self.sought.is_some()
+            && let Some(row) = self.row_with(track)
+        {
+            self.sought = None;
             self.scroll.reveal_row(row);
         }
     }
@@ -1448,9 +1475,65 @@ mod tests {
 
     use gpui::TestAppContext;
     use lapis_model::{Origin, Scene};
+    use lapis_ui::PageFrame;
 
     use super::*;
     use crate::made_up;
+
+    struct Alone(Entity<SongList>);
+
+    impl Render for Alone {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let list = self.0.read(cx);
+            PageFrame::new("alone", &list.scroll)
+                .guide(list.guide(cx))
+                .child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_track_is_shown_although_a_search_hides_it(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        // Only the longer list is searched in the background.
+        for count in [AT_ONCE / 2, AT_ONCE * 2] {
+            shows_what_a_search_hides(count, &mut cx.clone());
+        }
+    }
+
+    fn shows_what_a_search_hides(count: usize, cx: &mut TestAppContext) {
+        let source = Source {
+            origin: Origin::Other,
+            name: "some".into(),
+            scene: Scene::Elsewhere,
+        };
+        let songs = lapis_fixtures::picks(SongId(100_000), count as u64).songs;
+        let wanted = Track::Song(songs[count / 2].id);
+        let words = songs[3].title.to_string();
+        let entries: Arc<[Entry]> = (songs.into_iter())
+            .map(|song| Arc::new(song).into())
+            .collect();
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            let spec = ListSpec::new(source);
+            Alone(cx.new(|cx| SongList::new(entries, spec, PageScroll::new(), cx)))
+        });
+        let list = page.read_with(cx, |page, _| page.0.clone());
+        list.update(cx, |list, cx| list.look_for(words.into(), cx));
+        cx.run_until_parked();
+        assert!(list.read_with(cx, |list, _| list.view.len() < count));
+
+        list.update(cx, |list, cx| list.show_track(wanted, cx));
+        cx.run_until_parked();
+        // Lays out the rows, then scrolls.
+        for _ in 0..2 {
+            page.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        list.read_with(cx, |list, _| {
+            let row = list.row_with(wanted).expect("the row should be back");
+            let first = list.scroll.first_row().expect("the page should scroll");
+            assert!((first..first + list.scroll.rows_in_view()).contains(&row));
+        });
+    }
 
     #[gpui::test]
     fn what_is_gone_is_not_taken_out_again(cx: &mut TestAppContext) {

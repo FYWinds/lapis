@@ -289,20 +289,24 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
         .disabled(is_blocked)
         .on_select(move |_, cx| start(cx));
     let next = MenuItem::new(label).icon(icon).disabled(is_blocked);
-    let load = MenuItem::new(common::download())
-        .icon(IconName::Download)
-        .disabled(is_blocked);
     let one = match &*episodes {
         [one] => Some(one.clone()),
         _ => None,
     };
+    let see = (one.as_ref()).and_then(|it| song_actions::see_file_item(Track::Episode(it.id), cx));
     let (for_next, for_load) = (episodes.clone(), episodes);
+    let load = see.unwrap_or_else(|| {
+        MenuItem::new(common::download())
+            .icon(IconName::Download)
+            .disabled(is_blocked)
+            .on_select(move |_, cx| download(&for_load, cx))
+    });
     let menu = Menu::new()
         .item(play)
         .item(next.on_select(move |_, cx| play_next(&for_next, source.clone(), cx)))
         .separator()
         .item(marking)
-        .item(load.on_select(move |_, cx| download(&for_load, cx)));
+        .item(load);
     let Some(episode) = one else {
         return menu;
     };
