@@ -8,16 +8,17 @@ use lapis_files::Item;
 use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
-use lapis_ui::{IconName, ItemBuilder, Menu, MenuItem, Toast, clipboard, toast};
+use lapis_ui::{IconName, ItemBuilder, Menu, MenuItem, OnDisk, Toast, clipboard, toast};
 
-use crate::data::own_files::blocked;
+use crate::data::own_files::{blocked, on_disk};
+use crate::engine::OwnFile;
 use crate::messages::share::{self, Parcel};
 use crate::services::services;
 use crate::shell::account::needs_account;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, song_actions as text};
-use crate::{dialogs, words};
+use crate::{dialogs, player, words};
 
 /// A track selected from a list.
 #[derive(Clone)]
@@ -159,10 +160,11 @@ pub fn download_items(items: Vec<Item>, one: Option<Arc<str>>, noun: Noun, cx: &
     }
     let services = services(cx);
     let quality = services.settings.read(cx).downloads.quality;
+    let first = items.first().map(Item::track);
     let added = services.engine.download(items, quality);
     cx.spawn(async move |cx| {
         let added = added.await;
-        cx.update(|cx| toast(cx, downloading(added, one.as_deref(), noun)));
+        cx.update(|cx| toast(cx, downloading(added, one.as_deref(), first, noun)));
     })
     .detach();
 }
@@ -170,8 +172,11 @@ pub fn download_items(items: Vec<Item>, one: Option<Arc<str>>, noun: Noun, cx: &
 fn downloading(
     added: lapis_model::Result<lapis_files::Added>,
     one: Option<&str>,
+    first: Option<Track>,
     noun: Noun,
 ) -> Toast {
+    let is_one = one.is_some();
+    let is_there = matches!(&added, Ok(added) if added.jobs.is_empty() && added.coming == 0);
     let toast = match (added, one) {
         (Err(error), _) => {
             return words::failed(text::download_failed(), &error);
@@ -201,7 +206,39 @@ fn downloading(
     };
     toast
         .icon(IconName::Download)
-        .action(common::see(), |_, cx| navigator::go(Route::Downloads, cx))
+        .action(common::see(), move |_, cx| match first {
+            // It may have finished since.
+            Some(track) if is_there || is_one => see_file(track, cx),
+            _ => navigator::go(Route::Downloads, cx),
+        })
+}
+
+/// Shows the file of a track in the downloads or in the local music. Without a
+/// file, shows the downloads, where it may be in progress.
+pub fn see_file(track: Track, cx: &mut App) {
+    player::leave(cx);
+    match (track, services(cx).engine.file_of(track)) {
+        (_, Some(OwnFile::Download(_))) => navigator::show_track(Route::Downloads, track, cx),
+        (_, Some(OwnFile::Library(song))) => {
+            navigator::show_track(Route::Local, Track::File(song.id), cx);
+        }
+        (Track::File(_), None) => navigator::show_track(Route::Local, track, cx),
+        (Track::Song(_) | Track::Episode(_), None) => navigator::go(Route::Downloads, cx),
+    }
+}
+
+/// The menu item that shows the file of a track. `None` if there is no file.
+pub fn see_file_item(track: Track, cx: &App) -> Option<MenuItem> {
+    let is_download = match track {
+        Track::File(_) => false,
+        _ => on_disk(track, cx)? == OnDisk::Downloaded,
+    };
+    let item = if is_download {
+        MenuItem::new(text::see_download()).icon(IconName::Download)
+    } else {
+        MenuItem::new(text::see_file()).icon(IconName::HardDrive)
+    };
+    Some(item.on_select(move |_, cx| see_file(track, cx)))
 }
 
 /// The web address of an item in the catalog.
@@ -281,18 +318,24 @@ pub fn leads(menu: Menu, song: &Song) -> Menu {
 }
 
 /// Adds the items that save and download songs and, for a single song, the ones
-/// that copy its link and title and open its album and artists.
+/// that show its file if there is one, copy its link and title and open its album and artists.
 pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let songs: Vec<_> = (picks.iter())
         .filter(|pick| pick.is_playable(cx) && matches!(pick.track, Track::Song(_)))
         .map(|pick| pick.song.clone())
         .collect();
-    let menu = menu.item(keep_item(picks, None, cx)).item(
-        MenuItem::new(common::download())
-            .icon(IconName::Download)
-            .disabled(songs.is_empty())
-            .on_select(move |_, cx| download(songs.clone(), cx)),
-    );
+    let see = match picks {
+        [one] => see_file_item(one.track, cx),
+        _ => None,
+    };
+    let menu = menu
+        .item(keep_item(picks, None, cx))
+        .item(see.unwrap_or_else(|| {
+            MenuItem::new(common::download())
+                .icon(IconName::Download)
+                .disabled(songs.is_empty())
+                .on_select(move |_, cx| download(songs.clone(), cx))
+        }));
     let [Pick { track, song, .. }] = picks else {
         return menu;
     };
