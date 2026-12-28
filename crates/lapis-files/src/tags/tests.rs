@@ -11,7 +11,7 @@ use crate::{
     label::{NewTags, label},
     ncm,
     note::NoteKind,
-    testing,
+    testing::{self, audio, find, m4a},
 };
 
 fn put(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> PathBuf {
@@ -24,28 +24,6 @@ fn note() -> String {
     let json = r#"{"musicId":"7","musicName":"歌","artist":[["甲","1"],["乙","2"]],"album":"集"}"#;
     let (kind, json) = (NoteKind::Song, json.into());
     Note { kind, json }.text()
-}
-
-/// Loads one of the test files of the decoder.
-fn audio(name: &str) -> Vec<u8> {
-    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../lapis-audio/tests/audio");
-    fs::read(Path::new(tests).join(name)).unwrap()
-}
-
-fn find(file: &[u8], what: &[u8]) -> usize {
-    let mut places = file.windows(what.len());
-    places.position(|window| window == what).unwrap()
-}
-
-/// An M4A file with its metadata before the audio, as in a stream.
-fn m4a() -> Vec<u8> {
-    let mut file = audio("first.m4a");
-    let (sound, end) = (find(&file, b"mdat") - 4, find(&file, b"moov") - 4);
-    file[sound..].rotate_left(end - sound);
-    let chunk = find(&file, b"mdat") as u32 + 4;
-    let place = find(&file, b"stco") + 12;
-    file[place..place + 4].copy_from_slice(&chunk.to_be_bytes());
-    file
 }
 
 #[test]

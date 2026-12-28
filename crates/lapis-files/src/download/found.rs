@@ -2,7 +2,7 @@
 //! official client, or that the user put there. Files that identify their song
 //! are listed as downloads like all others.
 //!
-//! They are only read. Their metadata is saved, so that most of them do not have
+//! They are only read here. Their metadata is saved, so that most of them do not have
 //! to be read again at the next start.
 
 use std::{
@@ -550,6 +550,11 @@ impl Lists {
             let Some(new) = read.get(&key) else {
                 return true;
             };
+            if file.stamp() == Some(new.stamp) {
+                // Tags were added to it during the scan.
+                read.remove(&key);
+                return true;
+            }
             let same = new.file.as_ref();
             let same = same.filter(|new| new.item.track() == file.item.track());
             let Some(new) = same else {

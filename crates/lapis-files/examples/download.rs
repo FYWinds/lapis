@@ -29,7 +29,7 @@ use futures_lite::{StreamExt, future::block_on, stream};
 use lapis_api::{Api, Config, Proxy, SignServer, SignerConfig, Upkeep};
 use lapis_files::{
     AudioFile, DOWNLOADS_SCHEMA, DownloadSettings, Downloaded, Downloads, DownloadsConfig, Format,
-    Item, JobId, JobState, Note, NoteKind, parse_lyrics,
+    Item, JobId, JobState, LOUDNESS_SCHEMA, Meter, Note, NoteKind, parse_lyrics,
 };
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, AudioRequest, AudioStream, Catalog,
@@ -144,9 +144,11 @@ fn run(options: &Options) -> Outcome<()> {
     let sealed = pick(Some(Tag::Vip));
 
     let scratch = tempfile::tempdir()?;
-    let database = Database::open(scratch.path().join("lapis.db"), [DOWNLOADS_SCHEMA]);
+    let schemas = [DOWNLOADS_SCHEMA, LOUDNESS_SCHEMA];
+    let database = Database::open(scratch.path().join("lapis.db"), schemas);
     let agent = picture_client()?;
     let downloads = Downloads::open(DownloadsConfig {
+        meter: Arc::new(Meter::open(database.clone())),
         database,
         sound: service.clone(),
         catalog: service.clone(),
@@ -660,8 +662,8 @@ impl Catalog for OneStrike {
         self.never()
     }
 
-    fn album(&self, _: AlbumId) -> Answer<Album> {
-        self.never()
+    fn album(&self, id: AlbumId) -> Answer<Album> {
+        self.pass(|api| api.album(id))
     }
 
     fn artist(&self, _: ArtistId) -> Answer<Artist> {

@@ -4,6 +4,7 @@ use futures_lite::future::block_on;
 
 use super::*;
 use crate::{
+    ExtraTags,
     label::{NewTags, label},
     note::{Note, NoteKind},
     testing::{self, Service, song},
@@ -683,4 +684,39 @@ fn what_did_not_play_once_is_read_again() {
     });
     assert_eq!(block_on(changed).unwrap(), 1);
     assert_eq!(ids(&home.open(options()).scanned()), before);
+}
+
+#[test]
+fn an_album_stays_together_when_some_files_have_more_tags() {
+    let mut home = Home::new();
+    let note = |id| {
+        let json = format!(r#"{{"musicId":"{id}","albumId":"30","album":"专辑"}}"#);
+        let kind = NoteKind::Song;
+        Note { kind, json }.text()
+    };
+    let mut extra = ExtraTags::default();
+    extra.set_album_artists(&[song(1, "x").artists[0].clone()]);
+    let (one, two) = (note(1), note(2));
+    home.put_song(
+        "a/1.mp3",
+        &NewTags {
+            note: Some(&one),
+            ..named("一")
+        },
+    );
+    home.put_song(
+        "b/2.mp3",
+        &NewTags {
+            note: Some(&two),
+            extra: Some(&extra),
+            ..named("二")
+        },
+    );
+    home.put_song("a/3.mp3", &named("三"));
+    let state = home.start(quiet());
+    let albums = state.songs.albums();
+    let mut counts: Vec<_> = albums.iter().map(|album| album.songs.len()).collect();
+    counts.sort();
+    // Nothing tells to which album of this name the third song belongs.
+    assert_eq!(counts, [1, 2]);
 }

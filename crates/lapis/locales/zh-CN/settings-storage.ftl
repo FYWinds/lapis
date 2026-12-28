@@ -70,6 +70,11 @@ settings-storage-at-once = 同时下载数
 settings-storage-lyrics = 同时保存歌词
     .words = lrc 歌词文件
 
+# Tags for other players, written into new downloads.
+settings-storage-extra-tags = 写入更多标签
+    .hint = 在之后下载的歌曲中写入专辑歌手、发行日期、歌词、词曲作者和回放增益等，供其他播放器使用
+    .words = 元数据 作词 作曲 编曲 碟号 专辑艺术家 ReplayGain id3
+
 settings-storage-upgrade = 播放时升级音质
     .hint = 播放的音质高于本机文件时，加载完成后保存，并替换下载文件夹中的原文件
     .words = 音质 替换 自动 无损

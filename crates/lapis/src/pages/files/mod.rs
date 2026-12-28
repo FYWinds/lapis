@@ -15,6 +15,7 @@ pub mod official;
 mod part;
 mod rows;
 mod shelf;
+mod tagging;
 mod transfers;
 mod trouble;
 mod upgrade;
@@ -35,7 +36,7 @@ pub use self::shelf::guess_size;
 use crate::app::outside::{self, Wanted};
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::text::{files, files_upgrade};
+use crate::text::{files, files_tags, files_upgrade};
 
 /// Returns the last component of a path, or the whole path for a drive root.
 pub fn name_of(path: &Path) -> String {
@@ -92,6 +93,13 @@ fn upgrade_button(act: fn(&mut App)) -> IconButton {
     IconButton::new("upgrade-all", IconName::ArrowUp)
         .tooltip(files_upgrade::all())
         .on_click(move |_, _, cx| act(cx))
+}
+
+/// The header button that adds missing tags to all downloads.
+fn tags_button() -> IconButton {
+    IconButton::new("tag-all", IconName::Tag)
+        .tooltip(files_tags::all())
+        .on_click(|_, _, cx| tagging::ask_for_all(cx))
 }
 
 /// A square icon tile, used where there is no cover.

@@ -5,6 +5,7 @@ mod hub;
 mod job;
 mod mover;
 mod naming;
+mod retag;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -27,13 +28,14 @@ use lapis_store::{
 
 pub use job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState};
 pub use mover::{MoveState, Moving};
+pub use retag::Untagged;
 
 use self::{
     hub::{Hub, ProgressMap, Shelf},
     mover::SharedTally,
 };
 use crate::{
-    Failure, Progress,
+    ExtraTags, Failure, Meter, Progress,
     clock::{Clock, SystemClock},
     paths, records,
     signal::Shown,
@@ -83,6 +85,8 @@ pub struct DownloadsConfig {
     /// Provides the user's own files.
     pub cloud: Arc<dyn Cloud>,
     pub pictures: Pictures,
+    /// Knows the loudness of the files.
+    pub meter: Arc<Meter>,
     pub settings: DownloadSettings,
 }
 
@@ -96,6 +100,8 @@ pub struct DownloadSettings {
     pub subfolders: Subfolders,
     /// Whether to save the lyrics in a file next to the song.
     pub lyrics: bool,
+    /// Whether to write tags that the official client does not write.
+    pub extra_tags: bool,
     /// Physical pixels per logical pixel of the system, without the interface
     /// scale of the app. Determines the size of covers.
     pub display_scale: f32,
@@ -109,6 +115,7 @@ impl DownloadSettings {
             file_name: FileName::ArtistTitle,
             subfolders: Subfolders::None,
             lyrics: true,
+            extra_tags: true,
             display_scale: 1.0,
         }
     }
@@ -218,7 +225,8 @@ pub struct Space {
 /// metadata that the official client writes.
 ///
 /// Files that the official client saved in the folder are listed as downloads as
-/// well. The folder is watched for them, but they are never changed.
+/// well. The folder is watched for them. They are only changed by
+/// [`Downloads::add_tags`].
 ///
 /// All methods return immediately and their work happens in the background,
 /// whether or not the answer is awaited. [`Downloads::watch`] reports when the
@@ -415,6 +423,25 @@ impl Downloads {
     /// others stay where they are. Also dismisses a finished move.
     pub fn cancel_move(&self) {
         self.worker.tell(|hub| hub.cancel_move());
+    }
+
+    /// Reads which additional tags the files do not have. Files that have all of
+    /// them are left out, and those that cannot be read come with the reason.
+    pub fn untagged(
+        &self,
+        files: Vec<DownloadId>,
+    ) -> Answer<Vec<(DownloadId, Result<Untagged, Failure>)>> {
+        self.worker
+            .ask_async(async move |hub| Ok(hub.untagged(files).await))
+    }
+
+    /// Adds the tags that a file does not have. Its audio and its other tags stay
+    /// the same, it keeps its place on the list, and it can be played the whole
+    /// time. Returns whether the file was changed. After a failure, the file is as
+    /// it was.
+    pub fn add_tags(&self, file: DownloadId, tags: ExtraTags) -> Answer<Result<bool, Failure>> {
+        self.worker
+            .ask_async(async move |hub| Ok(hub.add_tags(file, tags).await))
     }
 
     /// Checks which files still exist. This also happens at the start.

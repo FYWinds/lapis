@@ -349,6 +349,8 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
         more.add_id3v2(&tag);
         info.tags.fill(more.tags);
         info.note = info.note.or(more.note.map(Into::into));
+        info.gain = info.gain.or(more.gain);
+        info.peak = info.peak.or(more.peak);
     }
     if let Some(ncm) = file.ncm() {
         info.sealed = true;
@@ -608,6 +610,26 @@ fn try_cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok(best
         .map(|picture| picture.data().to_vec())
         .filter(|data| !data.is_empty()))
+}
+
+/// Returns the embedded lyrics. Reads from disk and blocks the caller.
+pub(crate) fn lyrics(path: &Path) -> io::Result<Option<String>> {
+    guarded(|| try_lyrics(path)).unwrap_or(Ok(None))
+}
+
+fn try_lyrics(path: &Path) -> io::Result<Option<String>> {
+    let file = AudioFile::open(path)?;
+    let Some(kind) = probe(&file, Format::of_extension(path))? else {
+        return Ok(None);
+    };
+    let options = options(true, false).read_properties(false).to_owned();
+    let from = BufReader::new(file.reader());
+    let Ok(read) = Probe::with_file_type(from, kind).options(options).read() else {
+        return Ok(None);
+    };
+    let keys = [ItemKey::Lyrics, ItemKey::UnsyncLyrics];
+    let mut texts = (read.tags().iter()).flat_map(|tag| keys.map(|key| tag.get_string(key)));
+    Ok(texts.find_map(|text| text.map(Into::into)))
 }
 
 #[cfg(test)]

@@ -14,13 +14,13 @@ use lapis_ui::{
 
 use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
-use super::super::{name_of, shown};
+use super::super::{name_of, shown, tagging};
 use super::{Off, bitrate, day, first_items, icon_item, named, sealed_note, upgrade_item};
 use crate::app::outside::reveal;
 use crate::playing::now::{self, quality_name};
 use crate::services::services;
 use crate::song_list::{Drawn, Kind, Start};
-use crate::text::{common, files_rows as text};
+use crate::text::{common, files_rows as text, files_tags};
 use crate::things::episodes;
 use crate::things::song_actions::Pick;
 use crate::words;
@@ -162,6 +162,27 @@ fn download_facts(file: &Downloaded, cx: &mut App) {
     dialogs::tell(Facts { rows, path }, cx);
 }
 
+/// Adds a menu item for adding missing tags to the files, unless all of them are
+/// episodes.
+fn tags_item(menu: Menu, files: &[Arc<Downloaded>]) -> Menu {
+    if files
+        .iter()
+        .all(|file| matches!(*file.item, Item::Episode(_)))
+    {
+        return menu;
+    }
+    let files: Vec<_> = files
+        .iter()
+        .filter(|file| file.takes_tags())
+        .cloned()
+        .collect();
+    menu.item(
+        icon_item(files_tags::title(), IconName::Tag)
+            .disabled(files.is_empty())
+            .on_select(move |_, cx| tagging::ask(files.clone(), cx)),
+    )
+}
+
 /// A menu for downloading a song again in another quality.
 fn quality_menu(file: &Arc<Downloaded>, cx: &App) -> Menu {
     QUALITIES.into_iter().fold(Menu::new(), |menu, quality| {
@@ -247,6 +268,7 @@ impl Kind for DownloadKind {
             Item::Cloud(_) | Item::Episode(_) => None,
         });
         let menu = upgrade_item(menu, songs.map(|song| (song.id, &song.title)), cx);
+        let menu = tags_item(menu, &files);
         let [file] = &*files else {
             return menu;
         };

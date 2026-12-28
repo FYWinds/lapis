@@ -1,4 +1,9 @@
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use futures_lite::future::block_on;
 use lapis_model::{
@@ -8,7 +13,9 @@ use lapis_model::{
 
 use super::{hub, *};
 use crate::{
+    Extra, Known,
     label::{NewTags, label},
+    loudness::SCHEMA as LOUDNESS,
     ncm::NcmFile,
     note::{Note, NoteKind},
     tags,
@@ -23,6 +30,7 @@ struct Home {
     clock: Clock,
     settings: DownloadSettings,
     downloads: Option<Downloads>,
+    meter: Option<Arc<Meter>>,
     /// Dropped last, because files in it cannot be deleted while they are open.
     dir: tempfile::TempDir,
 }
@@ -39,6 +47,7 @@ impl Home {
             service: Service::new(),
             clock: Clock::default(),
             downloads: None,
+            meter: None,
         };
         home.open();
         home
@@ -50,8 +59,11 @@ impl Home {
 
     /// Opens the downloads, or closes and reopens them.
     fn open(&mut self) {
-        self.downloads = None;
+        (self.downloads, self.meter) = (None, None);
         let service = Arc::new(self.service.clone());
+        let loudness = testing::database(self.dir.path().join("loudness.db"), LOUDNESS);
+        let meter = Arc::new(Meter::open(loudness));
+        self.meter = Some(meter.clone());
         let config = DownloadsConfig {
             database: self.database(),
             sound: service.clone(),
@@ -63,6 +75,7 @@ impl Home {
                 );
                 Box::pin(async { Ok(Bytes::from_static(COVER)) })
             }),
+            meter,
             settings: self.settings.clone(),
         };
         self.downloads = Some(Downloads::build(config, Arc::new(self.clock.clone())));
@@ -1147,4 +1160,254 @@ fn nobody_sees_a_quiet_upgrade() {
     assert!(home.downloads().state().jobs.is_empty() && home.downloads().progress().is_empty());
     home.go_on();
     home.listed(&["歌手 - 歌1.mp3"]);
+}
+
+// Additional tags.
+
+fn tag(path: &Path, key: lofty::tag::ItemKey) -> Option<String> {
+    use lofty::file::TaggedFileExt;
+    let file = lofty::read_from_path(path).unwrap();
+    file.primary_tag()?.get_string(key).map(Into::into)
+}
+
+#[test]
+fn downloads_have_tags_for_other_players() {
+    use lofty::tag::ItemKey::*;
+
+    let mut home = Home::new();
+    home.service.change(|shop| {
+        let lyrics = "{\"t\":0,\"c\":[{\"tx\":\"作曲: \"},{\"tx\":\"甲\"}]}\n[00:01.00]一";
+        shop.lyrics.insert(SongId(1), lyrics.into());
+    });
+    (1..=5).for_each(|id| drop(home.sell(id)));
+    home.add(1..=3);
+    let state = home.done(3);
+    // All of them are on the same album.
+    assert_eq!(home.service.see(|shop| shop.albums), 1);
+    let path = |state: &DownloadsState, id| state.file_of(track(id)).unwrap().path.clone();
+    let first = path(&state, 1);
+    assert_eq!(tag(&first, AlbumArtist).unwrap(), "群星");
+    assert_eq!(tag(&first, ReplayGainTrackGain).unwrap(), "-1.50 dB");
+    assert_eq!(tag(&first, ReplayGainTrackPeak).unwrap(), "0.500000");
+    assert_eq!(tag(&first, Composer).unwrap(), "甲");
+    assert_eq!(tag(&first, UnsyncLyrics).unwrap(), "[00:01.00]一");
+    // The lyrics file is the same as from the official client.
+    let lyrics = fs::read_to_string(first.with_extension("lrc")).unwrap();
+    assert!(lyrics.starts_with('{'));
+
+    // The rest is written if the album cannot be loaded.
+    home.service.change(|shop| shop.fail_albums = true);
+    home.open();
+    home.add([4]);
+    let state = home.until("the fourth file", |state| state.files().len() == 4);
+    assert_eq!(tag(&path(&state, 4), AlbumArtist), None);
+    assert!(tag(&path(&state, 4), ReplayGainTrackGain).is_some());
+
+    home.settings.extra_tags = false;
+    home.downloads().set_settings(home.settings.clone());
+    home.add([5]);
+    let state = home.until("the fifth file", |state| state.files().len() == 5);
+    assert_eq!(tag(&path(&state, 5), ReplayGainTrackGain), None);
+    assert_eq!(home.service.see(|shop| shop.albums), 2);
+}
+
+impl Home {
+    fn untagged(&self) -> Vec<(DownloadId, Result<Untagged, Failure>)> {
+        let state = self.downloads().state();
+        let ids = state.files().iter().map(|file| file.id).collect();
+        block_on(self.downloads().untagged(ids)).unwrap()
+    }
+
+    fn add_tags(&self, file: DownloadId) -> Result<bool, Failure> {
+        let mut tags = ExtraTags::default();
+        tags.set_song(&song(1, "歌"));
+        tags.set_loudness(-3.0, None);
+        block_on(self.downloads().add_tags(file, tags)).unwrap()
+    }
+
+    fn copies(&self) -> usize {
+        let parts = self.settings.folder.join(".lapis");
+        fs::read_dir(parts).map_or(0, Iterator::count)
+    }
+
+    fn loudness(&self, path: &Path) -> Option<f32> {
+        let loudness = match self.meter.as_ref().unwrap().loudness(path) {
+            Known::Loudness(loudness) => loudness,
+            Known::Soon(answer) => block_on(answer.recv()).ok(),
+        };
+        loudness.map(|loudness| loudness.integrated)
+    }
+}
+
+#[test]
+fn a_file_that_is_needed_stays_where_it_is() {
+    let mut home = Home::new();
+    home.put_noted("sub/a.mp3", 1, &testing::mp3(3));
+    let id = home.listed(&["a.mp3"]).files()[0].id;
+    home.use_folder("other");
+    home.until("the folder", |state| state.elsewhere() == [id]);
+    let tell = |held: bool| {
+        let done = home.downloads().worker.ask_async(async move |hub| {
+            if held {
+                hub.lists().held.insert(id);
+            } else {
+                hub.release(id);
+            }
+            Ok(())
+        });
+        block_on(done).unwrap();
+    };
+
+    // The move and the other task both wait for the file, the move first.
+    tell(true);
+    home.downloads().move_files(vec![id]);
+    let target = home.settings.folder.join("sub");
+    let begun = Instant::now();
+    while !target.exists() {
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(5));
+    }
+    thread::sleep(Duration::from_millis(100));
+    let kept = home.downloads().worker.ask_async(async move |hub| {
+        hub.keep_from_moving(&[id]).await;
+        Ok(hub.file(id).map(|file| file.path.clone()))
+    });
+    tell(false);
+    let path = block_on(kept).unwrap().unwrap();
+    home.until("the end of the move", |state| {
+        let moving = state.moving.as_ref();
+        moving.is_none_or(|moving| moving.state == MoveState::Done)
+    });
+    assert_eq!(home.downloads().state().files()[0].path, path);
+    assert!(path.exists());
+}
+
+#[test]
+fn a_file_with_more_tags_is_still_the_same() {
+    use std::os::windows::fs::MetadataExt;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    };
+
+    let mut home = Home::new();
+    // Has no padding, so its size changes.
+    let sound = testing::audio("sweep-cbr.mp3");
+    let path = home.put_noted("a.mp3", 1, &sound);
+    fs::write(path.with_extension("lrc"), "[00:01]x").unwrap();
+    paths::set_attributes(
+        &path,
+        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    )
+    .unwrap();
+    let mut state = home.listed(&["a.mp3"]);
+    for _ in 0..2 {
+        let file = state.file_of(track(1)).unwrap().clone();
+        assert!(file.takes_tags());
+        let loudness = home.loudness(&path).unwrap();
+        let before = fs::metadata(&path).unwrap();
+        let untagged = home.untagged();
+        let [(id, Ok(missing))] = &untagged[..] else {
+            panic!("{untagged:?}");
+        };
+        assert_eq!(
+            (*id, missing.lyrics.as_deref()),
+            (file.id, Some("[00:01]x"))
+        );
+        let is_first = missing.missing.contains(&Extra::Gain);
+        assert!(missing.missing.contains(&Extra::Composer));
+
+        // It is being played.
+        let playing = crate::AudioFile::open(&path).unwrap();
+        assert_eq!(home.add_tags(file.id).unwrap(), is_first);
+        let mut start = [0; 100];
+        playing.read_at(playing.size() - 228, &mut start).unwrap();
+        assert_eq!(start, sound[sound.len() - 100..]);
+
+        let after = fs::metadata(&path).unwrap();
+        // Other programs read the file again if this time has changed.
+        assert_eq!(after.last_write_time() > before.last_write_time(), is_first);
+        assert_eq!(after.creation_time(), before.creation_time());
+        let attributes = |meta: &fs::Metadata| meta.file_attributes() | FILE_ATTRIBUTE_ARCHIVE;
+        assert_eq!(attributes(&after), attributes(&before));
+        assert_eq!(after.len() != before.len(), is_first);
+        // Measuring again would take a request.
+        let meter = home.meter.as_ref().unwrap();
+        assert!(matches!(meter.loudness(&path), Known::Loudness(Some(_))));
+        assert_eq!(home.loudness(&path), Some(loudness));
+        assert_eq!(home.copies(), 0);
+
+        // The same is true after a restart and another look at the folder.
+        home.open();
+        home.put_noted("b.mp3", 2, &sound);
+        state = home.listed(&["a.mp3", "b.mp3"]);
+        let again = state.file_of(track(1)).unwrap();
+        assert_eq!(
+            (again.id, again.size, again.finished_at, again.gain),
+            (file.id, after.len(), file.finished_at, None)
+        );
+        home.others(&[]);
+        let meter = home.meter.as_ref().unwrap();
+        assert!(matches!(meter.loudness(&path), Known::Loudness(Some(_))));
+        fs::remove_file(home.settings.folder.join("b.mp3")).unwrap();
+        state = home.listed(&["a.mp3"]);
+    }
+    assert_eq!(tags::read(&path).unwrap().gain, Some(-3.0));
+}
+
+#[test]
+fn a_file_that_cannot_be_tagged_stays_as_it_was() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const READ: u32 = 1;
+
+    let mut home = Home::new();
+    let path = home.put_noted("a.mp3", 1, &testing::mp3(3));
+    let id = home.listed(&["a.mp3"]).files()[0].id;
+    let old = fs::read(&path).unwrap();
+    let kind = |home: &Home| home.add_tags(id).unwrap_err().kind;
+
+    // Another program does not let go of it.
+    for share in [READ, 0] {
+        let mut options = fs::File::options();
+        let open = options.read(true).share_mode(share).open(&path).unwrap();
+        assert_eq!(kind(&home), FailureKind::InUse);
+        drop(open);
+        assert_eq!(fs::read(&path).unwrap(), old);
+    }
+    let protect = |on| {
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(on);
+        fs::set_permissions(&path, permissions).unwrap();
+    };
+    protect(true);
+    assert_eq!(kind(&home), FailureKind::NoPermission);
+    protect(false);
+    assert_eq!((fs::read(&path).unwrap(), home.copies()), (old.clone(), 0));
+
+    // The program was stopped while it made a copy.
+    home.downloads = None;
+    let parts = home.settings.folder.join(".lapis");
+    fs::create_dir_all(&parts).unwrap();
+    fs::write(parts.join(format!("{}.tags", id.0)), "half").unwrap();
+    home.open();
+    home.until("the old copy to go", |_| true);
+    let gone = home.downloads().worker.ask_async(async |hub| {
+        hub.sweep().await;
+        Ok(())
+    });
+    block_on(gone).unwrap();
+    assert_eq!(home.copies(), 0);
+    assert_eq!(home.add_tags(id), Ok(true));
+
+    // The tag is damaged, or the file is gone.
+    fs::write(
+        &path,
+        [b"ID3\x03\0\0\0\0\0\x0Agarbage!!!", &old[..]].concat(),
+    )
+    .unwrap();
+    assert_eq!(kind(&home), FailureKind::Damaged);
+    assert!(matches!(&home.untagged()[..], [(_, Err(_))]));
+    fs::remove_file(&path).unwrap();
+    assert_eq!(kind(&home), FailureKind::NoFolder);
+    assert_eq!(home.copies(), 0);
 }

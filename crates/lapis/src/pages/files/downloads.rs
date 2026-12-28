@@ -25,7 +25,9 @@ use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
 use super::upgrade::upgrade_downloads;
-use super::{Meter, PlaceButton, disk_of, download_folder, name_of, shown, upgrade_button};
+use super::{
+    Meter, PlaceButton, disk_of, download_folder, name_of, shown, tags_button, upgrade_button,
+};
 use crate::app::outside::open_folder;
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
@@ -374,6 +376,7 @@ impl Downloads {
         let list = self.list().read(cx);
         let (is_empty, is_silent) = (list.is_empty(), list.known().blocked == list.len());
         let list = Some(self.list());
+        let has_tagged = state.files().iter().any(|file| file.takes_tags());
         let header = header
             .action(play_button(list, cx).disabled(is_silent))
             .action(shuffle_button(list, cx).disabled(is_silent))
@@ -383,7 +386,8 @@ impl Downloads {
                 }))
                 .disabled(is_empty),
             )
-            .action(upgrade_button(upgrade_downloads).disabled(is_empty));
+            .action(upgrade_button(upgrade_downloads).disabled(is_empty))
+            .action(tags_button().disabled(!has_tagged));
         match self.meter(window, cx) {
             Some(meter) => header.aside(meter),
             None => header,

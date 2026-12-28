@@ -139,3 +139,32 @@ fn what_is_about_to_be_played_goes_first_and_the_end_waits_for_nothing() {
     assert!(recorded.contains(&"next.wav".to_owned()));
     assert!(recorded.len() < files.len(), "{recorded:?}");
 }
+
+#[test]
+fn a_copy_with_the_same_sound_is_not_measured_again() {
+    let mut home = Home::new();
+    let path = home.put("a.wav", &sound(-20.0, 2));
+    let old = stamp(&path).unwrap();
+    let new = Stamp {
+        size: old.size + 1,
+        ..old
+    };
+    let meter = home.open();
+    // The measurement began before the file was replaced.
+    meter.keep(&path, old, new);
+    assert!(is_near(told(meter.loudness(&path)), -20.0));
+    let stamps = |meter: &Meter| {
+        let state = meter.shared.state();
+        state
+            .known
+            .values()
+            .map(|entry| entry.stamp)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(stamps(meter), [new]);
+    // The file could not be replaced after all.
+    meter.keep(&path, new, old);
+    let meter = home.open();
+    assert!(matches!(meter.loudness(&path), Known::Loudness(Some(_))));
+    assert_eq!(stamps(meter), [old]);
+}

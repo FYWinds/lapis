@@ -2,7 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell, RefMut},
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -13,7 +13,7 @@ use std::{
 use async_executor::LocalExecutor;
 use blocking::unblock;
 use lapis_disk::Signal;
-use lapis_model::{Album, AlbumId, Download, Error, Quality, Track};
+use lapis_model::{AlbumId, ArtistRef, Download, Error, Quality, Track};
 use lapis_store::{Database, Opened, rusqlite};
 use notify::RecommendedWatcher;
 use serde::{Deserialize, Serialize};
@@ -181,7 +181,10 @@ pub(super) struct Lists {
     /// Files restored since the last scan of the folder began, which may have
     /// missed them.
     pub back: HashSet<DownloadId>,
-    pub albums: HashMap<AlbumId, Rc<Album>>,
+    /// The artists of albums, or `None` while they are being requested.
+    pub albums: HashMap<AlbumId, Option<Arc<[ArtistRef]>>>,
+    /// Files that are being written or recycled, so nothing else may touch them.
+    pub held: HashSet<DownloadId>,
     opened: Option<Opened>,
 }
 
@@ -206,6 +209,14 @@ pub(super) struct Hub {
     /// Scan the folder without waiting for changes to settle.
     pub hurry: Cell<bool>,
     pub watching: RefCell<Option<(PathBuf, RecommendedWatcher)>>,
+    /// Notified after each request for an album.
+    asked: Signal,
+    /// Notified when a file is no longer in [`Lists::held`].
+    pub let_go: Signal,
+    /// Folders in which copies for new tags were made since the start.
+    pub worked_in: RefCell<BTreeSet<PathBuf>>,
+    /// Whether the state will be published shortly.
+    pub is_showing: Cell<bool>,
     executor: Weak<LocalExecutor<'static>>,
 }
 
@@ -231,6 +242,7 @@ impl worker::Hub for Hub {
     async fn open(self: &Rc<Self>) {
         self.load().await;
         self.show();
+        self.spawn(Self::sweep);
         self.spawn(Self::follow_folder);
     }
 
@@ -251,6 +263,7 @@ impl worker::Hub for Hub {
 
     async fn close(self: &Rc<Self>) {
         self.end_move().await;
+        self.wait_for_held(None).await;
         self.stop_busy(None, &JobState::Paused);
         let cancelled = self.lists().queue.all_cancelled();
         let parts = self.give_up(&cancelled);
@@ -258,6 +271,9 @@ impl worker::Hub for Hub {
         // Waits until all earlier database work is done.
         let _ = self.config.database.flush().await;
         transfer::remove_parts_dir(&self.settings().folder);
+        for folder in self.worked_in.take() {
+            transfer::remove_parts_dir(&folder);
+        }
     }
 }
 
@@ -281,6 +297,7 @@ impl Hub {
             removed: HashMap::new(),
             back: HashSet::new(),
             albums: HashMap::new(),
+            held: HashSet::new(),
             opened: None,
         };
         Rc::new(Self {
@@ -294,6 +311,10 @@ impl Hub {
             stirred: Arc::default(),
             hurry: Cell::new(false),
             watching: RefCell::new(None),
+            asked: Signal::new(),
+            let_go: Signal::new(),
+            worked_in: RefCell::default(),
+            is_showing: Cell::new(false),
             executor: Rc::downgrade(executor),
         })
     }
@@ -584,6 +605,37 @@ impl Hub {
     fn stop_busy(&self, ids: Option<Vec<JobId>>, state: &JobState) {
         let busy = self.lists().queue.which(ids, JobState::is_busy);
         self.stop(&busy, state);
+    }
+
+    /// Returns the artists of an album. Each album is requested once, no matter how
+    /// many downloads need it. `None` if the request failed.
+    pub async fn album_artists(self: &Rc<Self>, id: AlbumId) -> Option<Arc<[ArtistRef]>> {
+        let is_known = self.lists().albums.contains_key(&id);
+        if !is_known {
+            self.lists().albums.insert(id, None);
+            // The caller may stop waiting while others still need the answer.
+            self.spawn(async move |hub| {
+                let album = hub.config.catalog.album(id).await;
+                let album = album.inspect_err(|error| {
+                    log::warn!("an album could not be loaded: {error}");
+                });
+                {
+                    let albums = &mut hub.lists().albums;
+                    match album {
+                        Ok(album) => _ = albums.insert(id, Some(album.summary.artists)),
+                        Err(_) => _ = albums.remove(&id),
+                    }
+                }
+                hub.asked.notify();
+            });
+        }
+        loop {
+            let mut asked = self.asked.watch();
+            if let Some(artists) = self.lists().albums.get(&id)? {
+                return Some(artists.clone());
+            }
+            asked.changed().await;
+        }
     }
 
     // User actions.

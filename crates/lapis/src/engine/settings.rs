@@ -186,6 +186,7 @@ pub fn downloads(
         file_name: settings.file_name,
         subfolders: settings.subfolders,
         lyrics: settings.lyrics,
+        extra_tags: settings.extra_tags,
         display_scale,
     }
 }

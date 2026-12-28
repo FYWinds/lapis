@@ -888,6 +888,9 @@ impl Catalog for FakeBackend {
     }
 
     fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {
+        if self.scene() == Scene::Offline {
+            return after(100, || Err(failed(ErrorKind::Offline)));
+        }
         files::lyric_text(song)
     }
 

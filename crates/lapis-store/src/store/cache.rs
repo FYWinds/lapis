@@ -8,9 +8,9 @@ use std::{marker::PhantomData, sync::Arc, time::Duration};
 
 use jiff::civil::Date;
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, ChartGroup, CloudFiles,
-    DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played, Playlist,
-    PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistRef, ArtistSummary, Artwork, ChartGroup,
+    CloudFiles, DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played,
+    Playlist, PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
     PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, StyleDaily, StyleGroup,
     TagGroup, UserId, UserProfile,
 };
@@ -75,6 +75,10 @@ keys! {
     style_daily() -> StyleDaily = "style_daily";
     charts() -> Vec<ChartGroup> = "charts";
     album(id: AlbumId) -> Album = "album/{id}";
+    /// The artists of an album. `None` if the album no longer exists.
+    album_artists(id: AlbumId) -> Option<Arc<[ArtistRef]>> = "album_artists/{id}";
+    /// The service was asked for this song, but did not provide a release date.
+    no_release_date(song: SongId) -> () = "no_release_date/{song}";
     artist(id: ArtistId) -> Artist = "artist/{id}";
     /// The picture of an artist, for places that show nothing else about them.
     portrait(id: ArtistId) -> Artwork = "portrait/{id}";
@@ -85,6 +89,8 @@ keys! {
     similar_artists(id: ArtistId) -> Vec<ArtistSummary> = "similar_artists/{id}";
     similar_songs(id: SongId) -> Vec<Song> = "similar_songs/{id}";
     lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
+    /// The text for the tags of a file. `None` if the service has none.
+    lyric_text(song: SongId) -> Option<Arc<str>> = "lyric_text/{song}";
     /// For a song that only exists in the cloud drive of the account.
     cloud_lyrics(song: SongId) -> Lyrics = "cloud_lyrics/{song}";
     /// The titles and first artists of songs, and whether they were found to be

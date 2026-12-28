@@ -60,6 +60,28 @@ pub fn flac(seconds: u32) -> Vec<u8> {
     file
 }
 
+/// Loads one of the test files of the decoder.
+pub fn audio(name: &str) -> Vec<u8> {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../lapis-audio/tests/audio");
+    std::fs::read(std::path::Path::new(tests).join(name)).unwrap()
+}
+
+pub fn find(file: &[u8], what: &[u8]) -> usize {
+    let mut places = file.windows(what.len());
+    places.position(|window| window == what).unwrap()
+}
+
+/// An M4A file with its metadata before the audio, as in a stream.
+pub fn m4a() -> Vec<u8> {
+    let mut file = audio("first.m4a");
+    let (sound, end) = (find(&file, b"mdat") - 4, find(&file, b"moov") - 4);
+    file[sound..].rotate_left(end - sound);
+    let chunk = find(&file, b"mdat") as u32 + 4;
+    let place = find(&file, b"stco") + 12;
+    file[place..place + 4].copy_from_slice(&chunk.to_be_bytes());
+    file
+}
+
 /// A WAV file with a tone in both channels.
 pub fn tone(amplitude: f32, seconds: u32) -> Vec<u8> {
     const RATE: u32 = 8000;
@@ -127,7 +149,7 @@ type Waiting = Vec<(Duration, Sender<()>)>;
 pub struct Clock(Arc<(Mutex<Waiting>, Condvar)>);
 
 impl Clock {
-    const SHORT: Duration = Duration::from_secs(10);
+    const SHORT: Duration = Duration::from_secs(5);
 
     /// Ends all timers with this duration. Waits until there is at least one.
     #[track_caller]
@@ -218,6 +240,10 @@ pub struct Shop {
     /// The best available quality. `None` means that all are available.
     pub most: Option<Quality>,
     pub lyrics: HashMap<SongId, String>,
+    /// How often an album was requested.
+    pub albums: usize,
+    /// Albums cannot be loaded.
+    pub fail_albums: bool,
     /// Songs that [`Catalog::identify`] recognizes, by title.
     pub known: HashMap<Arc<str>, Song>,
     /// The files in the cloud drive, and its capacity.
@@ -480,7 +506,11 @@ impl Catalog for Service {
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {
-        self.answer(|_| {
+        self.answer(|shop| {
+            shop.albums += 1;
+            if shop.fail_albums {
+                return Err(error(ErrorKind::Server));
+            }
             Ok(Album {
                 summary: AlbumSummary {
                     id,
