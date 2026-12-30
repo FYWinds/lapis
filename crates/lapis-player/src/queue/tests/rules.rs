@@ -255,6 +255,101 @@ fn shuffled_the_place_is_that_in_the_round() {
     assert_eq!(queue.place(), place(5, 6));
 }
 
+#[test]
+fn a_list_is_played_through_after_one_round() {
+    type Act = fn(&mut Queue) -> Step;
+    let acts: [Act; 2] = [|queue| queue.finished(), |queue| queue.next(0)];
+    for act in acts {
+        for mode in [PlayMode::LoopAll, PlayMode::Shuffle] {
+            for count in [1, 4] {
+                let mut queue = playing(mode, 1..=count, 0);
+                for index in 1..=count {
+                    assert_eq!(queue.is_last(), index == count, "{mode:?}");
+                    assert!(!queue.is_played_through(), "{mode:?}");
+                    let _ = act(&mut queue);
+                }
+                // It stays that way in the next round and after a restart.
+                for _ in 0..count {
+                    let json = serde_json::to_string(&queue).unwrap();
+                    queue = serde_json::from_str(&json).unwrap();
+                    assert!(queue.is_played_through(), "{mode:?}");
+                    let _ = act(&mut queue);
+                }
+                let _ = queue.play(candidates(1..=count), Some(0), playlist(1));
+                assert!(!queue.is_played_through());
+            }
+        }
+    }
+    let mut queue = playing(PlayMode::Sequence, 1..=2, 1);
+    let _ = queue.next(0);
+    assert!(queue.is_last() && !queue.is_played_through());
+    assert_eq!(queue.finished(), Step::Stop);
+    assert!(queue.is_played_through());
+
+    // Repeating a song does not lead to the end of the list.
+    for list in [1..=1, 1..=3] {
+        let last = list.clone().count() - 1;
+        let mut queue = playing(PlayMode::LoopOne, list, last);
+        let _ = queue.finished();
+        assert!(!queue.is_last() && !queue.is_played_through());
+    }
+}
+
+#[test]
+fn songs_that_cannot_be_played_or_were_added_do_not_prolong_a_list() {
+    for mode in [PlayMode::LoopAll, PlayMode::Shuffle] {
+        // Known in advance, and found out while playing.
+        let mut queue = playing(mode, 1..=4, 0);
+        let last = upcoming(&queue)[1..].to_vec();
+        let _ = queue.next(0);
+        assert!(!queue.is_last());
+        queue.update(last.iter().map(|id| judged(*id, BLOCKED)));
+        assert!(queue.is_last(), "{mode:?}");
+        let _ = queue.finished();
+        assert!(queue.is_played_through(), "{mode:?}");
+
+        let mut queue = playing(mode, 1..=4, 0);
+        for _ in 0..3 {
+            let _ = queue.next(0);
+        }
+        let _ = queue.failed();
+        assert!(queue.is_played_through(), "{mode:?}");
+
+        type Add = fn(&mut Queue) -> Step;
+        let adds: [Add; 2] = [
+            |queue| queue.play_next(candidates([11, 12]), playlist(2)),
+            |queue| queue.line_up(candidates([11, 12]), playlist(2)),
+        ];
+        for add in adds {
+            let mut queue = playing(mode, 1..=2, 0);
+            let _ = add(&mut queue);
+            for id in [11, 12, 2] {
+                assert_eq!(queue.next(0), play(id));
+                assert!(!queue.is_played_through());
+            }
+            let _ = add(&mut queue);
+            assert!(queue.is_last(), "{mode:?}");
+            assert_eq!(queue.next(0), play(11));
+            assert!(queue.is_played_through(), "{mode:?}");
+        }
+    }
+}
+
+#[test]
+fn going_back_past_the_beginning_does_not_complete_a_list() {
+    let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
+    assert_eq!(queue.previous(), play(3));
+    line_up(&mut queue, [11]);
+    for id in [11, 1, 2, 3] {
+        assert_eq!(queue.next(0), play(id));
+        assert!(!queue.is_played_through());
+    }
+    assert_eq!(queue.next(0), play(1));
+    assert!(queue.is_played_through());
+    let _ = queue.previous();
+    assert!(queue.is_played_through());
+}
+
 /// The scene is sent to the service.
 #[test]
 fn the_scene_is_that_of_where_a_song_was_added_from() {

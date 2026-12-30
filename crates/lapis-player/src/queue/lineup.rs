@@ -54,6 +54,18 @@ pub(super) struct Note {
     pub alg: Option<Arc<str>>,
 }
 
+/// The progress since the list was started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Round {
+    #[default]
+    First,
+    /// "Previous" led from the beginning of the list to its end. Reaching the
+    /// beginning again does not complete a round.
+    Before,
+    /// The list was played to its end at least once.
+    Over,
+}
+
 /// The list being played, and the position in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Lineup {
@@ -86,6 +98,8 @@ pub(super) struct Lineup {
     /// How many tracks at the end of `rest` belong to the next round.
     #[serde(default)]
     pub later: usize,
+    #[serde(default)]
+    pub round: Round,
     #[serde(with = "save::pairs")]
     pub notes: HashMap<Track, Note>,
 }
@@ -133,6 +147,16 @@ impl Lineup {
 
     fn due(&self) -> impl Iterator<Item = &Track> {
         self.rest.iter().take(self.due_count())
+    }
+
+    /// Whether no playable track is left in this round after the current one.
+    /// Tracks the user added do not count.
+    pub fn is_last(&self, order: Order, blocked: &Blocked) -> bool {
+        let counts = |track: &Track| !self.is_added(track) && !blocked.contains_key(track);
+        match order {
+            Order::Shuffle => !self.due().any(counts),
+            _ => !self.ahead().iter().any(counts),
+        }
     }
 
     /// Called when a track from the line starts and the current one is done.
@@ -235,6 +259,7 @@ impl Lineup {
                 if due == 0 {
                     // The next round has started.
                     self.later = 0;
+                    self.round = Round::Over;
                 } else if at >= due {
                     self.later -= 1;
                 }
