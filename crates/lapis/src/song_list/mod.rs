@@ -207,6 +207,8 @@ pub enum TakingOutRun {
 
 /// Rows that were removed from a list.
 pub struct Gone {
+    /// The [version](SongList::version) of the list they were removed from.
+    version: usize,
     entries: HashSet<u32>,
     /// All rows in their order before the removal.
     before: Arc<[u32]>,
@@ -220,10 +222,32 @@ pub struct Gone {
 
 /// Rows that were moved by dragging.
 pub struct Moved {
+    /// The [version](SongList::version) of the list.
+    version: usize,
     before: Arc<[u32]>,
     /// All songs in their new order, and in the previous one.
     pub songs: Vec<SongId>,
     pub back: Vec<SongId>,
+}
+
+impl Gone {
+    /// Whether the list still exists and has not been reloaded since. Otherwise
+    /// it has to be reloaded again to show later changes.
+    pub fn fits(&self, list: &WeakEntity<SongList>, cx: &App) -> bool {
+        is_version(list, self.version, cx)
+    }
+}
+
+impl Moved {
+    /// Like [`Gone::fits`].
+    pub fn fits(&self, list: &WeakEntity<SongList>, cx: &App) -> bool {
+        is_version(list, self.version, cx)
+    }
+}
+
+fn is_version(list: &WeakEntity<SongList>, version: usize, cx: &App) -> bool {
+    let is_same = list.read_with(cx, |list, _| list.version == version);
+    is_same.unwrap_or(false)
 }
 
 /// Loading state and totals of the songs in a list.
@@ -267,6 +291,9 @@ struct Leaving {
 
 pub struct SongList {
     entries: Arc<[Entry]>,
+    /// Counts how often the list was reloaded. The numbers of the entries are only
+    /// valid for one version.
+    version: usize,
     at: HashMap<Track, u32>,
     /// The original order of the list, without removed entries.
     order: Arc<[u32]>,
@@ -370,6 +397,7 @@ impl SongList {
             at: index(&entries),
             order: (0..entries.len() as u32).collect(),
             entries,
+            version: 0,
             view: Rc::new([]),
             rows: Vec::new(),
             places: Rc::new([]),
@@ -443,6 +471,7 @@ impl SongList {
         self.silence(cx);
         self.order = (0..entries.len() as u32).collect();
         self.entries = entries;
+        self.version += 1;
         self.at = at;
         self.picks_changed(cx);
         self.count(cx);
@@ -533,6 +562,7 @@ impl SongList {
         self.held = held;
         self.order = (0..entries.len() as u32).collect();
         self.entries = entries;
+        self.version += 1;
         self.at = at;
         self.picks_changed(cx);
         self.count(cx);
@@ -922,6 +952,7 @@ impl SongList {
         let before = self.order.clone();
         let title = out.first().and_then(|&entry| self.song(entry, cx));
         let gone = Rc::new(Gone {
+            version: self.version,
             title: title.map(|song| song.title.clone().into()),
             songs: self.ids_of(&out),
             all: self.ids_of(&before),
@@ -989,8 +1020,12 @@ impl SongList {
         cx.notify();
     }
 
-    /// Restores removed rows to their previous positions.
+    /// Restores removed rows to their previous positions, if they still
+    /// [fit](Gone::fits).
     pub fn put_back(&mut self, gone: &Gone, cx: &mut Context<Self>) {
+        if gone.version != self.version {
+            return;
+        }
         self.leaving = None;
         self.order = order::restored(&self.order, &gone.before, &gone.entries).into();
         self.count(cx);
@@ -998,16 +1033,11 @@ impl SongList {
         cx.notify();
     }
 
-    /// Removes restored rows again after undoing the removal failed.
-    pub fn leave_out(&mut self, gone: &Gone, cx: &mut Context<Self>) {
-        let stays = |entry: &u32| !gone.entries.contains(entry);
-        self.order = self.order.iter().copied().filter(stays).collect();
-        self.count(cx);
-        self.arrange(Moves::Slide, cx);
-    }
-
-    /// Reverts a move by dragging.
+    /// Reverts a move by dragging, if it still [fits](Moved::fits).
     pub fn move_back(&mut self, moved: &Moved, cx: &mut Context<Self>) {
+        if moved.version != self.version {
+            return;
+        }
         let none = HashSet::new();
         self.order = order::restored(&self.order, &moved.before, &none).into();
         self.arrange(Moves::Slide, cx);
@@ -1022,6 +1052,7 @@ impl SongList {
         };
         let before = std::mem::replace(&mut self.order, order.into());
         let moved = Moved {
+            version: self.version,
             songs: self.ids(),
             back: self.ids_of(&before),
             before,
@@ -1635,6 +1666,43 @@ mod tests {
         assert!(drag(1));
         assert!(!drag(4));
         list.read_with(cx, |list, _| assert_eq!(list.picked, HashSet::from([4])));
+    }
+
+    #[gpui::test]
+    fn removed_rows_do_not_come_back_to_a_reloaded_list(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let told = Rc::new(RefCell::new(None));
+        let mut spec = ListSpec::new(Source {
+            origin: Origin::Other,
+            name: "some".into(),
+            scene: Scene::Elsewhere,
+        });
+        let tell = told.clone();
+        spec.taking_out = Some(TakingOut {
+            icon: IconName::Trash,
+            label: "",
+            short: "",
+            is_harmless: false,
+            run: TakingOutRun::AtOnce(Rc::new(move |_, gone, _| {
+                *tell.borrow_mut() = Some(gone);
+            })),
+        });
+        let entries = |ids: &[u64]| -> Arc<[Entry]> {
+            let ids = ids.iter().map(|&id| Entry::new(Track::Song(SongId(id))));
+            ids.collect()
+        };
+        let all = entries(&[1, 2, 3]);
+        let list = cx.new(|cx| SongList::new(all.clone(), spec, PageScroll::new(), cx));
+        list.update(cx, |list, cx| list.take_out(HashSet::from([2]), cx));
+        cx.run_until_parked();
+        let gone = told.take().expect("the row was removed");
+        // The first song was removed on another device.
+        list.update(cx, |list, cx| {
+            list.replace(entries(&[2]), cx);
+            list.put_back(&gone, cx);
+            assert_eq!(list.ids(), [SongId(2)]);
+        });
+        cx.read(|cx| assert!(!gone.fits(&list.downgrade(), cx)));
     }
 
     #[gpui::test]

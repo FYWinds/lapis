@@ -58,8 +58,14 @@ impl Shelf {
         change: impl FnOnce(&mut Playlist) -> Change<T>,
     ) -> Change<T> {
         let mut playlist = self.get(id, size, now).ok_or(ErrorKind::NotFound)?;
+        let before = playlist.entries.len();
         let answer = change(&mut playlist)?;
         playlist.updated_at = now;
+        if playlist.entries.len() != before {
+            // Later than the last change, even within the same millisecond.
+            let last = playlist.summary.songs_changed_at;
+            playlist.summary.songs_changed_at = Some(last.map_or(now, |last| now.max(last + 1)));
+        }
         playlist.summary.song_count = Some(playlist.entries.len() as u32);
         self.changed.insert(id, playlist);
         Ok(answer)

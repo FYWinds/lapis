@@ -51,7 +51,7 @@ pub struct Toast {
     description: Option<SharedString>,
     icon: Option<IconName>,
     tone: ToastTone,
-    action: Option<(SharedString, ActionHandler)>,
+    actions: Vec<(SharedString, ActionHandler)>,
 }
 
 impl Toast {
@@ -61,7 +61,7 @@ impl Toast {
             description: None,
             icon: None,
             tone: ToastTone::default(),
-            action: None,
+            actions: Vec::new(),
         }
     }
 
@@ -83,13 +83,13 @@ impl Toast {
         self
     }
 
-    /// A button that runs `handler` and dismisses the toast.
+    /// Adds a button that runs `handler` and dismisses the toast.
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.action = Some((label.into(), Rc::new(handler)));
+        self.actions.push((label.into(), Rc::new(handler)));
         self
     }
 
@@ -138,10 +138,10 @@ pub fn toast(cx: &mut App, toast: Toast) {
 
 /// Like [`toast`], but can be withdrawn, for something that may still fail.
 pub fn show_toast(cx: &mut App, toast: Toast) -> ShownToast {
-    let stay = if toast.action.is_some() {
-        ACTION_TIMEOUT
-    } else {
+    let stay = if toast.actions.is_empty() {
         TIMEOUT
+    } else {
+        ACTION_TIMEOUT
     };
     let mut id = 0;
     update(cx, |queue, now| id = queue.push(toast, stay, now));
@@ -155,6 +155,37 @@ pub fn toast_titles(cx: &App) -> Vec<SharedString> {
     let entries = toasts.iter().flat_map(|toasts| &toasts.queue.entries);
     let shown = entries.filter(|entry| entry.active());
     shown.map(|entry| entry.value.title.clone()).collect()
+}
+
+/// The toasts on screen with increasing numbers, oldest first. For tests.
+#[cfg(feature = "devtools")]
+pub fn toasts(cx: &App) -> Vec<(u64, Toast)> {
+    let toasts = cx.try_global::<Toasts>();
+    let entries = toasts.iter().flat_map(|toasts| &toasts.queue.entries);
+    let shown = entries.filter(|entry| entry.active());
+    shown.map(|entry| (entry.id, entry.value.clone())).collect()
+}
+
+/// The newest toast on screen. For tests.
+#[cfg(feature = "devtools")]
+pub fn last_toast(cx: &App) -> Option<Toast> {
+    toasts(cx).pop().map(|(_, toast)| toast)
+}
+
+#[cfg(feature = "devtools")]
+impl Toast {
+    /// Whether there is an action with this label.
+    pub fn offers(&self, label: &str) -> bool {
+        self.actions.iter().any(|(name, _)| name == label)
+    }
+
+    /// Runs the action with this label. Panics if there is none.
+    #[track_caller]
+    pub fn press(&self, label: &str, window: &mut Window, cx: &mut App) {
+        let mut actions = self.actions.iter();
+        let action = actions.find(|(name, _)| name == label);
+        action.expect("the toast has this action").1(window, cx);
+    }
 }
 
 /// Whether any toast is on screen.
@@ -412,20 +443,24 @@ fn slot(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let action = toast.action.clone().map(|(label, handler)| {
-        let focus = focus_of(&key("toast-action", id), window, cx);
+    let last = toast.actions.len().saturating_sub(1);
+    let actions = toast.actions.iter().cloned().enumerate();
+    let actions = actions.map(|(at, (label, handler))| {
+        let key = ElementId::from((key("toast-action", id), at.to_string()));
+        let focus = focus_of(&key, window, cx);
         let ring = focus_ring(&focus, px(13.), window, cx);
         let theme = cx.theme();
         let hover = theme.hover;
         div()
-            .id(key("toast-action", id))
+            .id(key)
             .relative()
             .track_focus(&focus.tab_stop(true))
             .key_context(PRESSED)
             .flex_none()
             .h(px(26.))
             .px(px(10.))
-            .mr(px(-10.))
+            // Aligns the labels with the text around them.
+            .mr(px(if at == last { -10. } else { -14. }))
             .flex()
             .items_center()
             .rounded(px(13.))
@@ -440,6 +475,7 @@ fn slot(
             .child(label)
             .children(ring)
     });
+    let actions: Vec<_> = actions.collect();
     let theme = cx.theme();
     let icon = toast
         .leading_icon()
@@ -467,7 +503,7 @@ fn slot(
                 .text_color(theme.text_secondary)
                 .child(description)
         }))
-        .children(action);
+        .children(actions);
     let glass = Glass::small(px(19.)).backing(0.35);
     let scale = if stage.active {
         1.

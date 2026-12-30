@@ -2,6 +2,7 @@
 //! podcasts. They are opened, played and pinned the same way everywhere.
 
 pub mod cards;
+pub mod collecting;
 pub mod episodes;
 pub mod people;
 pub mod song_actions;

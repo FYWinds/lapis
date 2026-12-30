@@ -6,12 +6,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{AsyncApp, Context, SharedString, WeakEntity};
-use lapis_model::{Backend, Error, ErrorKind, PlaylistId, Result, SongId, UserId};
+use lapis_model::{Error, ErrorKind, PlaylistId, PlaylistKind, Result, SongId, UserId};
 use lapis_store::Verdict;
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 
 use super::Review;
-use crate::data::library::{SongsChange, check_account, is_unclear};
+use crate::data::library::{Place, SongsChange, is_unclear};
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
 use crate::text::{common, review as text};
@@ -372,15 +372,21 @@ impl Run {
         cx: &mut AsyncApp,
     ) -> Option<Result<HashSet<SongId>>> {
         self.pause(cx).await?;
-        let is_heart = self.is_heart(verdict, cx)?;
-        let user = self.user;
+        let place = Place {
+            user: self.user,
+            id,
+            kind: match self.is_heart(verdict, cx)? {
+                true => PlaylistKind::Liked,
+                false => PlaylistKind::Own,
+            },
+        };
         let read = cx.update(|cx| {
             services(cx).ask(|it| {
                 let backend = it.clone();
-                Box::pin(async move { songs_in(id, is_heart, user, &*backend).await })
+                Box::pin(async move { place.songs(&*backend).await })
             })
         });
-        Some(read.await)
+        Some(read.await.map(|songs| songs.into_iter().collect()))
     }
 
     /// Whether the change is made by unliking the songs.
@@ -421,18 +427,4 @@ impl Run {
         let goes_on = self.with(cx, |review, cx| review.goes_on(cx))?;
         goes_on.then_some(())
     }
-}
-
-async fn songs_in(
-    id: PlaylistId,
-    is_liked: bool,
-    user: UserId,
-    backend: &dyn Backend,
-) -> Result<HashSet<SongId>> {
-    check_account(user, backend).await?;
-    if is_liked {
-        return Ok(backend.liked_songs().await?.into_iter().collect());
-    }
-    let entries = backend.playlist(id).await?.entries;
-    Ok(entries.iter().map(|entry| entry.song).collect())
 }

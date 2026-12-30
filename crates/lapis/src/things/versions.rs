@@ -12,8 +12,7 @@ use gpui::{
 };
 use lapis_find::folded;
 use lapis_model::{
-    Load, Origin, Phase, Playability, PlaylistId, PlaylistKind, Scene, SearchQuery, Song, SongId,
-    Tag, Track, UserId,
+    Load, Origin, Phase, Playability, PlaylistKind, Scene, SearchQuery, Song, SongId, Tag, Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::SongChange;
@@ -24,7 +23,7 @@ use lapis_ui::{
 };
 
 use crate::data::artwork;
-use crate::data::library::{Swap, Swapped};
+use crate::data::library::{Place, Swap, Swapped};
 use crate::pages::files::two_lines;
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -196,14 +195,6 @@ fn length_gap(original: Duration, other: Duration) -> SharedString {
     }
 }
 
-/// A playlist in which songs can be replaced.
-#[derive(Clone, Copy)]
-struct Place {
-    user: UserId,
-    id: PlaylistId,
-    kind: PlaylistKind,
-}
-
 pub struct Versions {
     original: Original,
     /// `None` if the song is not in a playlist of the user.
@@ -266,11 +257,11 @@ impl Versions {
         };
         if let Some(entries) = entries {
             this.reading = cx.spawn(async move |this, cx| {
-                let Ok(Some(entries)) = entries.await else {
+                let Ok(Some(playlist)) = entries.await else {
                     return;
                 };
                 let _ = this.update(cx, |this, cx| {
-                    this.there = entries.iter().map(|entry| entry.song).collect();
+                    this.there = playlist.entries.iter().map(|entry| entry.song).collect();
                     this.chosen = this.chosen.filter(|song| !this.is_there(*song, cx));
                     cx.notify();
                 });
@@ -344,9 +335,7 @@ impl Versions {
         }
         cx.notify();
         let swap = Swap {
-            user: place.user,
-            playlist: place.id,
-            kind: place.kind,
+            place,
             old: self.original.id,
             new: new.id,
             resumes: self.halfway == Some(new.id),
@@ -537,7 +526,7 @@ fn make(swap: Swap, cx: &mut App) -> Task<lapis_model::Result<Swapped>> {
 /// Tells the user that a song was replaced, and offers to undo it.
 fn swapped(swap: Swap, new: &Song, cx: &mut App) {
     let said = Toast::new(text::replaced(&new.title)).icon(IconName::Check);
-    let said = match swap.kind {
+    let said = match swap.place.kind {
         PlaylistKind::Liked => said.description(text::replaced_undo_liked()),
         _ => said,
     };
@@ -632,7 +621,7 @@ impl Render for Versions {
 mod tests {
     use gpui::TestAppContext;
     use lapis_fixtures::Scene;
-    use lapis_model::{ArtistRef, Block, ErrorKind};
+    use lapis_model::{ArtistRef, Block, ErrorKind, PlaylistId};
 
     use super::*;
     use crate::made_up::{self, until};
@@ -694,9 +683,11 @@ mod tests {
     fn swap(kind: PlaylistKind, old: SongId, new: SongId, cx: &TestAppContext) -> Swap {
         let user = cx.read(|cx| services(cx).library.read(cx).user_id());
         Swap {
-            user: user.expect("somebody is signed in"),
-            playlist: id_of(kind),
-            kind,
+            place: Place {
+                user: user.expect("somebody is signed in"),
+                id: id_of(kind),
+                kind,
+            },
             old,
             new,
             resumes: false,

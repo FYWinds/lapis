@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use async_channel::{Receiver, Sender};
 use gpui::{App, Context, SharedString, Task};
 use lapis_model::{Answer, Error, Track};
 
@@ -49,6 +50,8 @@ struct Told {
     /// The state the user wants by now.
     wanted: bool,
     task: Task<()>,
+    /// Closed with this, once there is an answer.
+    answered: (Sender<()>, Receiver<()>),
 }
 
 impl<K> Default for Telling<K> {
@@ -60,6 +63,11 @@ impl<K> Default for Telling<K> {
 impl<K: Copy + Eq + Hash> Telling<K> {
     pub fn contains(&self, key: K) -> bool {
         self.0.contains_key(&key)
+    }
+
+    /// Closes when the request that is being sent has been answered.
+    pub fn answered(&self, key: K) -> Option<Receiver<()>> {
+        Some(self.0.get(&key)?.answered.1.clone())
     }
 
     /// Each key with the state the user wants.
@@ -107,7 +115,12 @@ fn tell<S: Switch>(what: S, on: bool, owner: &mut S::Owner, cx: &mut Context<S::
             }
         });
     });
-    S::telling(owner).0.insert(key, Told { wanted: on, task });
+    let told = Told {
+        wanted: on,
+        task,
+        answered: async_channel::bounded(1),
+    };
+    S::telling(owner).0.insert(key, told);
 }
 
 #[cfg(all(test, feature = "devtools"))]

@@ -1,23 +1,24 @@
 //! Dialogs that can be opened from anywhere: adding songs to a playlist, and
 //! creating, editing and deleting playlists.
 
+mod collect;
 mod edit;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, FontWeight, Global,
-    IntoElement, ParentElement as _, Render, SharedString, Window, div, prelude::*, px,
+    AnyView, App, AppContext as _, Context, Entity, Focusable as _, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Window, div, prelude::*, px,
 };
-use lapis_model::{Error, ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongId};
+use lapis_model::{Playlist, PlaylistId, PlaylistSummary, SongId};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Ground, Grounded,
-    Icon, IconName, InputState, TextField, Toast, toast,
+    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Dialog, IconName, InputState,
+    TextField, Toast, toast,
 };
 
+use self::collect::Collect;
 use self::edit::EditPlaylist;
-use crate::data::artwork;
 use crate::data::library::SongsChange;
 use crate::messages::share::Share;
 use crate::pages::files;
@@ -26,6 +27,7 @@ use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, dialogs};
+use crate::things::collecting;
 use crate::things::versions::Versions;
 use crate::words;
 
@@ -35,9 +37,6 @@ const LONGEST_NAME: usize = 40;
 type Saved = Rc<dyn Fn(PlaylistSummary, &mut App)>;
 
 enum Which {
-    Collect {
-        songs: Vec<SongId>,
-    },
     New {
         name: Entity<InputState>,
         private: bool,
@@ -68,6 +67,7 @@ pub struct Question {
 pub struct Dialogs {
     which: Option<Which>,
     is_open: bool,
+    collect: Option<Entity<Collect>>,
     edit: Option<Entity<EditPlaylist>>,
     share: Option<Entity<Share>>,
     versions: Option<Entity<Versions>>,
@@ -83,18 +83,14 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
     if let Some(Installed(dialogs)) = cx.try_global() {
         return dialogs.clone();
     }
-    let dialogs = cx.new(|cx| {
-        // The dialog lists the playlists from the library.
-        let library = services(cx).library.clone();
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        Dialogs {
-            which: None,
-            is_open: false,
-            edit: None,
-            share: None,
-            versions: None,
-            other: None,
-        }
+    let dialogs = cx.new(|_| Dialogs {
+        which: None,
+        is_open: false,
+        collect: None,
+        edit: None,
+        share: None,
+        versions: None,
+        other: None,
     });
     cx.set_global(Installed(dialogs.clone()));
     dialogs
@@ -122,11 +118,18 @@ pub fn mount(dialog: impl Into<AnyView>, cx: &mut App) {
     });
 }
 
-/// Lets the user choose a playlist to add these songs to.
+/// Lets the user choose the playlists that contain these songs.
 pub fn collect(songs: Vec<SongId>, cx: &mut App) {
-    if !songs.is_empty() && account::locked(Act::Keep, cx).is_none() {
-        open(Which::Collect { songs }, cx);
+    if songs.is_empty() || account::locked(Act::Keep, cx).is_some() {
+        return;
     }
+    navigator::in_window(cx, move |window, cx| {
+        let collect = cx.new(|cx| Collect::new(songs, window, cx));
+        dialogs(cx).update(cx, |this, cx| {
+            this.collect = Some(collect);
+            cx.notify();
+        });
+    });
 }
 
 pub fn new_playlist(cx: &mut App) {
@@ -307,59 +310,6 @@ pub fn drop_share(cx: &mut App) {
     });
 }
 
-/// The result of adding songs to a playlist.
-pub enum Kept {
-    Yes,
-    /// The songs were already in the playlist.
-    Already,
-    No(Error),
-}
-
-/// Adds songs to a playlist and passes the result to `then`.
-pub fn keep(
-    playlist: PlaylistId,
-    songs: Vec<SongId>,
-    cx: &mut App,
-    then: impl FnOnce(Kept, &mut App) + 'static,
-) {
-    let library = services(cx).library.clone();
-    let change = SongsChange::Add(songs);
-    let answer = library.update(cx, |library, cx| library.change_songs(playlist, change, cx));
-    cx.spawn(async move |cx| {
-        let answer = answer.await;
-        cx.update(|cx| {
-            let kept = match answer {
-                Ok(()) => {
-                    library.update(cx, |library, cx| library.tell_songs(playlist, cx));
-                    Kept::Yes
-                }
-                Err(error) if error.kind == ErrorKind::Duplicate => Kept::Already,
-                Err(error) => Kept::No(error),
-            };
-            then(kept, cx);
-        });
-    })
-    .detach();
-}
-
-/// Adds songs to a playlist and shows the result in a toast.
-fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
-    let (id, title) = (playlist.id, playlist.title.clone());
-    keep(id, songs, cx, move |kept, cx| {
-        let said = match kept {
-            Kept::Yes => Toast::new(common::saved_to(title)).icon(IconName::Check),
-            Kept::Already => Toast::new(common::saved_already(title)).icon(IconName::Check),
-            Kept::No(error) => {
-                return toast(cx, words::failed(dialogs::add_failed(), &error));
-            }
-        };
-        let go = move |_: &mut Window, cx: &mut App| {
-            navigator::go(Route::Playlist(id), cx);
-        };
-        toast(cx, said.action(common::see(), go));
-    });
-}
-
 /// Adds songs to the playlist that was just created for them.
 fn save_into(made: PlaylistSummary, songs: Vec<SongId>, saved: Saved, cx: &mut App) {
     let library = services(cx).library.clone();
@@ -390,14 +340,6 @@ impl Dialogs {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.is_open = false;
         cx.notify();
-    }
-
-    fn collected(&mut self, playlist: &PlaylistSummary, cx: &mut Context<Self>) {
-        if let Some(Which::Collect { songs }) = &self.which {
-            let songs = songs.clone();
-            self.close(cx);
-            put_into(playlist, songs, cx);
-        }
     }
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,7 +376,7 @@ impl Dialogs {
                     if let Some(saving) = saving {
                         save_into(made, songs, saving, cx);
                     } else if !songs.is_empty() {
-                        put_into(&made, songs, cx);
+                        collecting::add(&made, songs, cx);
                     }
                 }
                 Err(error) => {
@@ -449,95 +391,16 @@ impl Dialogs {
         })
         .detach();
     }
-
-    /// The list of playlists, with an entry to create a new one.
-    fn choices(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let library = services(cx).library.clone();
-        let playlists: Vec<_> = library.read(cx).own_playlists().cloned().collect();
-        let theme = cx.theme();
-        let (hover, radius) = (theme.hover, theme.radius_md);
-        let small = theme.text_small;
-        let (quiet, softer) = (theme.text_tertiary, theme.text_secondary);
-        let plus = div()
-            .flex_none()
-            .size(px(40.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.radius_sm)
-            .bg(theme.ink(0.08))
-            .child(Icon::new(IconName::Plus).size(px(18.)).color(softer));
-        let row = move |id: gpui::ElementId| {
-            div()
-                .id(id)
-                .h(px(54.))
-                .flex_none()
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .ground(Ground::new(radius).hover(hover))
-                .cursor_pointer()
-        };
-        let new = row("new".into())
-            .child(plus)
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(common::new_playlist()),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                if let Some(Which::Collect { songs }) = &this.which {
-                    make_one("", songs.clone(), None, cx);
-                }
-            }));
-        let playlists: Vec<_> = playlists
-            .into_iter()
-            .map(|playlist| {
-                let id = playlist.id;
-                let cover = artwork::cover(&playlist.artwork, id.0, px(40.), window, cx);
-                let count = playlist.song_count.unwrap_or(0) as usize;
-                let words = div()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(SharedString::from(playlist.title.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_size(small)
-                            .text_color(quiet)
-                            .child(common::songs(count)),
-                    );
-                row(("playlist", id.0).into())
-                    .child(Cover::new(cover, px(40.)))
-                    .child(words)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.collected(&playlist, cx);
-                    }))
-            })
-            .collect();
-        div()
-            .mx(px(-10.))
-            .flex()
-            .flex_col()
-            .child(new)
-            .children(playlists)
-    }
 }
 
 impl Render for Dialogs {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_open = self.is_open;
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
         let layer = div()
             .absolute()
+            .children(self.collect.clone())
             .children(self.edit.clone())
             .children(self.share.clone())
             .children(self.other.clone())
@@ -547,19 +410,6 @@ impl Render for Dialogs {
             return layer;
         };
         match which {
-            Which::Collect { songs } => {
-                let title: SharedString = match songs.len() {
-                    1 => common::save_to_playlist().into(),
-                    count => dialogs::add_songs(count).into(),
-                };
-                layer.child(
-                    Dialog::new("collect", is_open)
-                        .title(title)
-                        .width(px(400.))
-                        .child(self.choices(window, cx))
-                        .on_close(close),
-                )
-            }
             Which::New {
                 name,
                 private,

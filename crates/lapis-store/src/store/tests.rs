@@ -143,6 +143,7 @@ fn accounts_do_not_see_each_other() {
         pins: vec![Pin::Playlist(PlaylistId(1))],
         ..Layout::default()
     }));
+    get(me.note_addition(PlaylistId(1)));
     get(me.cache(CacheKey::new("page"), 7));
     for access in [PLAYABLE, WITHDRAWN, WITHDRAWN] {
         answer(&me, vec![rated(1, &access)], true);
@@ -161,6 +162,7 @@ fn accounts_do_not_see_each_other() {
         assert!(get(profile.song_changes()).is_empty());
         assert!(get(profile.past_queues()).is_empty());
         assert_eq!(get(profile.layout()), Layout::default());
+        assert!(get(profile.additions()).is_empty());
         assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
         // This would be an update if what the other account saw counted here.
         assert!(get(profile.updates(vec![state(1, Some(99), None)])).is_empty());
@@ -184,6 +186,16 @@ fn the_latest_searches_are_kept() {
     assert!(words(&profile).is_empty());
     get(profile.restore_searches(before.clone()));
     assert_eq!(get(profile.searches()), before);
+}
+
+#[test]
+fn the_playlist_added_to_last_comes_first() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    for id in [1, 2, 3, 1] {
+        get(profile.note_addition(PlaylistId(id)));
+    }
+    assert_eq!(get(profile.additions()), [1, 3, 2].map(PlaylistId));
 }
 
 #[test]
@@ -489,6 +501,11 @@ fn a_playlist_is_there_before_the_service_answers() {
     let cached = get(profile.cached_playlist(PlaylistId(1))).unwrap();
     fresh.songs = vec![song(3), song(2)];
     assert_eq!(cached.value, fresh);
+    let entries = get(profile.cached_entries(PlaylistId(1))).unwrap();
+    assert_eq!(
+        (&*entries.entries, entries.songs.len()),
+        (&*fresh.entries, 0)
+    );
 
     get(profile.cache(CacheKey::new("page"), "text"));
     // From a version that stored another type under this key.

@@ -90,6 +90,12 @@ impl Dialog {
         self
     }
 
+    /// Like [`Self::begin_with`], for another element.
+    pub fn begin_at(mut self, focus: &FocusHandle) -> Self {
+        self.first = Some(focus.clone());
+        self
+    }
+
     /// Whether the dialog can be closed without using one of its buttons: with
     /// the close button, a click on the scrim, or Esc. On by default.
     pub fn dismissible(mut self, dismissible: bool) -> Self {

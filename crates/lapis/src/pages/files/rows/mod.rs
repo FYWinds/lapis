@@ -48,7 +48,7 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
                 .on_select(move |_, cx| song_actions::play_next(&next, source.clone(), cx)),
         )
         .separator();
-    let menu = menu.item(song_actions::keep_item(picks, Some(text::unmatched()), cx));
+    let menu = song_actions::keep_items(menu, picks, Some(text::unmatched()), cx);
     match picks {
         [one] => {
             let copy = song_actions::copy_name(common::copy_title(), &one.song.title);
