@@ -485,6 +485,10 @@ impl Sound for Service {
 }
 
 impl Catalog for Service {
+    fn choruses(&self, _: Vec<SongId>) -> Answer<HashMap<SongId, Duration>> {
+        unused()
+    }
+
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
         self.answer(|shop| {
             if shop.offline {

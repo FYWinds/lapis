@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,10 @@ pub trait Catalog: Send + Sync + 'static {
     /// Returns any number of songs in the requested order. Songs that are no
     /// longer in the catalog are omitted.
     fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>>;
+
+    /// Returns where the chorus of each song starts. Songs without this data are
+    /// left out.
+    fn choruses(&self, ids: Vec<SongId>) -> Answer<HashMap<SongId, Duration>>;
 
     fn album(&self, id: AlbumId) -> Answer<Album>;
 

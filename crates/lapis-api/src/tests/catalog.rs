@@ -215,3 +215,26 @@ fn files_get_their_songs_by_place() {
     assert!(ids[4..].iter().copied().eq((1010..1060).map(Some)));
     assert_eq!(bench.service.count(path), 2);
 }
+
+#[test]
+fn the_chorus_is_known_for_the_songs_that_have_one() {
+    let bench = Bench::signed_in();
+    bench.service.on("/api/song/chorus", |request| {
+        let ids = request.params["ids"].as_str().expect("text");
+        let ids: Vec<String> = serde_json::from_str(ids).expect("a list");
+        assert!(ids.len() <= 500, "more are rejected");
+        let chorus: Vec<Value> = ids
+            .iter()
+            .filter(|id| id.ends_with('7'))
+            .map(|id| {
+                json!({"id": id.parse::<u64>().expect("a number"), "startTime": 61_500,
+                             "endTime": 83_000, "ugcLocked": false})
+            })
+            .collect();
+        Say::json(json!({"code": 200, "chorus": chorus, "data": chorus}))
+    });
+    let ids: Vec<SongId> = (1..=1010).map(SongId).collect();
+    let choruses = block_on(bench.api.choruses(ids)).expect("choruses");
+    assert_eq!(choruses.len(), 101);
+    assert_eq!(choruses[&SongId(1007)], Duration::from_millis(61_500));
+}

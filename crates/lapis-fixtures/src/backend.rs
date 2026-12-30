@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     future,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -870,6 +870,17 @@ impl Catalog for FakeBackend {
                 }
                 Ok(songs)
             }
+        })
+    }
+
+    fn choruses(&self, ids: Vec<SongId>) -> Answer<HashMap<SongId, Duration>> {
+        let scene = self.scene();
+        after(150, move || match scene {
+            Scene::Offline => Err(failed(ErrorKind::Offline)),
+            _ => Ok(ids
+                .into_iter()
+                .filter_map(|id| Some((id, catalogue::chorus(id)?)))
+                .collect()),
         })
     }
 

@@ -2,6 +2,7 @@
 
 use super::{
     load::{Found, Load, Stage, Turn, Wish},
+    preview::Preview,
     *,
 };
 use crate::{
@@ -82,13 +83,22 @@ impl Core {
         self.recheck_chapter();
     }
 
-    /// All loads the engine may know about.
+    /// All loads that the engine knows about or may be given.
     fn loads(&mut self) -> impl Iterator<Item = &mut Load> {
         let (load, switch) = match &mut self.now {
             Now::Track { load, switch } => (Some(load), switch.as_mut()),
             _ => (None, None),
         };
-        [load, switch, self.next.as_mut()].into_iter().flatten()
+        let preview = self.preview.as_mut().map(Preview::load_mut);
+        [
+            load,
+            switch,
+            self.next.as_mut(),
+            preview,
+            self.prepared.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     fn wish(&self, track: Track) -> Wish {
@@ -147,6 +157,7 @@ impl Core {
     pub(super) fn start(&mut self, track: Track, from: Duration, by: By) {
         let mut fade = None;
         if by == By::User {
+            self.replace_preview();
             let fades = self.settings.fade.on_skip && self.is_audible();
             fade = fades.then(|| self.crossfade());
             self.start_afresh();
@@ -264,7 +275,7 @@ impl Core {
         }
     }
 
-    fn load_file(&self, number: u64, loader: Loader) -> Task<()> {
+    pub(super) fn load_file(&self, number: u64, loader: Loader) -> Task<()> {
         let download = loader.download.clone();
         let question = loader.question;
         // The engine gets an error from the source once the loaded data has been
@@ -296,7 +307,7 @@ impl Core {
 
     /// Waits for the measured loudness and applies it. `None` if nothing is being
     /// measured, or if the audio is not complete yet.
-    fn await_loudness(&self, sound: &Sound) -> Option<Task<()>> {
+    pub(super) fn await_loudness(&self, sound: &Sound) -> Option<Task<()>> {
         let measuring = match (&sound.measuring, &sound.kind) {
             (Some(measuring), _) => measuring.clone(),
             // The provider of the file has nothing more to offer.
@@ -499,6 +510,7 @@ impl Core {
             audio::Event::Program(program) => {
                 self.other = program.filter(|_| self.listens);
             }
+            audio::Event::Preview(track, event) => self.heard_preview(track, event),
             audio::Event::Finished(_) => {}
         }
     }
@@ -528,19 +540,9 @@ impl Core {
 
     /// `at` is the last audible position.
     fn broken(&mut self, id: TrackId, error: &audio::Error, at: Duration) {
-        // The file may have been damaged on disk. If a cached file has an unknown
-        // format, downloading it again would not help.
-        let is_unknown = matches!(error, audio::Error::Unsupported(_));
-        let bad = |load: &Load| match &load.sound()?.kind {
-            Kind::Cached(entry) if !is_unknown => Some(Bad::Cached(entry.clone())),
-            Kind::File(_) if !matches!(load.wish.track, Track::File(_)) => Some(Bad::File),
-            // The local file has a lower quality but does not need the network.
-            Kind::Download(_) if load.sound()?.over.is_some() => Some(Bad::Online),
-            _ => None,
-        };
         let is_it = |load: &&Load| load.id() == Some(id);
         if let Some(load) = self.load().filter(is_it) {
-            let (track, bad) = (load.wish.track, bad(load));
+            let (track, bad) = (load.wish.track, load.other_source(error));
             self.from = at;
             if bad.is_none() {
                 return self.fail(translate(error));
@@ -551,7 +553,7 @@ impl Core {
             let load = self.open(track, bad);
             self.put_on(load, at, None);
         } else if let Some(next) = self.next.as_ref().filter(is_it) {
-            let (track, bad) = (next.wish.track, bad(next));
+            let (track, bad) = (next.wish.track, next.other_source(error));
             log::warn!("the next track cannot be played: {error}");
             if bad.is_some() {
                 self.next = Some(self.open(track, bad));
@@ -713,7 +715,12 @@ fn progress(position: &Position) -> f64 {
     length.map_or(0.0, |length| position.at.div_duration_f64(length))
 }
 
-fn engine_track(id: TrackId, found: &Found, from: Duration, joins: bool) -> audio::Track {
+pub(super) fn engine_track(
+    id: TrackId,
+    found: &Found,
+    from: Duration,
+    joins: bool,
+) -> audio::Track {
     audio::Track {
         id,
         source: found.sound.source.clone(),
@@ -725,7 +732,7 @@ fn engine_track(id: TrackId, found: &Found, from: Duration, joins: bool) -> audi
 }
 
 /// Extracts the original error that reached the engine through a source.
-fn translate(error: &audio::Error) -> Error {
+pub(super) fn translate(error: &audio::Error) -> Error {
     let audio::Error::Source(source) = error else {
         return Error::new(ErrorKind::Protocol, error.to_string());
     };

@@ -8,6 +8,7 @@ pub mod asked;
 pub mod availability;
 pub mod baking;
 pub mod charts;
+pub mod choruses;
 pub mod collection;
 pub mod days;
 pub mod drive;

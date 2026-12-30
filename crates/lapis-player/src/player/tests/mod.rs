@@ -4,6 +4,7 @@ mod files;
 mod loading;
 mod other_sound;
 mod playing;
+mod previewing;
 mod reporting;
 mod returning;
 mod roaming;

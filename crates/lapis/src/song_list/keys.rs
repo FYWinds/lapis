@@ -5,11 +5,13 @@
 use std::collections::HashSet;
 
 use gpui::{
-    App, Context, Entity, Global, KeyContext, KeyDownEvent, Subscription, WeakEntity, Window,
+    App, Context, Entity, Global, KeyContext, KeyDownEvent, KeyUpEvent, Subscription, WeakEntity,
+    Window,
 };
 
 use super::{SongList, row};
 use crate::app::keys::{FocusSearch, PlayNext, SHELL};
+use crate::playing::preview;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -153,6 +155,10 @@ fn on_page(select_all: bool, cx: &mut App) -> bool {
                 cx.notify();
                 return true;
             }
+            if list.hold.is_some() {
+                list.silence(cx);
+                return true;
+            }
             let is_something = list.is_picking || !list.picked.is_empty();
             if is_something {
                 list.drop_picks(cx);
@@ -162,7 +168,16 @@ fn on_page(select_all: bool, cx: &mut App) -> bool {
     })
 }
 
+/// Plays the song of the row with the cursor while it is held down.
+const PREVIEW: &str = "t";
+
 impl SongList {
+    pub(super) fn key_released(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key == PREVIEW && self.is_held_by_key() {
+            self.release(cx);
+        }
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyDownEvent,
@@ -205,6 +220,15 @@ impl SongList {
                     None => self.picked.clone(),
                 };
                 self.take_out(picked, cx);
+                return cx.stop_propagation();
+            }
+            PREVIEW if !modifiers.modified() => {
+                let entry = self.view.get(at.unwrap_or(0)).copied();
+                let is_possible =
+                    |&entry: &u32| preview::is_possible(self.entries[entry as usize].track);
+                if let Some(entry) = entry.filter(is_possible).filter(|_| !event.is_held) {
+                    self.key_pressed(entry, window, cx);
+                }
                 return cx.stop_propagation();
             }
             "menu" | "apps" => return self.open_menu(at.unwrap_or(0), window, cx),
@@ -252,8 +276,10 @@ impl SongList {
         self.go_to((from + further).min(last), false, window, cx);
     }
 
-    /// Clears the selection because the list is no longer on screen.
+    /// Ends a preview and clears the selection because the list is no longer on
+    /// screen.
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.silence(cx);
         self.takes_focus = false;
         if self.is_picking || !self.picked.is_empty() {
             self.returns = (self.cursor).is_some_and(|cursor| self.picked.contains(&cursor));

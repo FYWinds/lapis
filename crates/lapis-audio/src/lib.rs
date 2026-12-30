@@ -26,8 +26,8 @@ mod time;
 
 pub use decode::{Codec, Format};
 pub use engine::{
-    Crossfade, Engine, Event, Loudness, MAX_CROSSFADE, OutputSettings, Part, Position, State,
-    Stats, Track, TrackId,
+    Crossfade, Engine, Event, Loudness, MAX_CROSSFADE, OutputSettings, Part, Position,
+    PreviewEvent, State, Stats, Track, TrackId,
 };
 pub use error::{Error, Result, Unsupported};
 pub use measure::{Measured, Measurement, measure, probe};

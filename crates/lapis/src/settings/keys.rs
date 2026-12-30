@@ -205,7 +205,7 @@ impl Shows for Content {
         let table = Action::ALL.into_iter().fold(table, |table, action| {
             table.item(self.row(action, &settings, cx))
         });
-        vec![switches, table]
+        vec![switches, table.item(preview())]
     }
 
     fn takes_keys(&self) -> bool {
@@ -217,6 +217,21 @@ impl Shows for Content {
         self.refused = None;
         hotkeys::retry(cx);
     }
+}
+
+/// The key that previews songs in a list. It cannot be changed.
+fn preview() -> Item {
+    Item::row("preview-key", text::preview(), |_, cx| {
+        let column = || div().w(px(COLUMN)).flex().justify_center();
+        let none = column().text_color(cx.theme().text_tertiary).opacity(0.6);
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(column().child(cap("T", cx)))
+            .child(none.child("—"))
+    })
+    .hint(text::preview_hint())
+    .words(text::row_words())
 }
 
 /// The column headers.

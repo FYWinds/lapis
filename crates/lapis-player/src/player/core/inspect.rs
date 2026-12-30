@@ -50,6 +50,17 @@ impl Core {
         )
     }
 
+    /// The source of the preview, with the number of its load.
+    pub fn preview_sound(&self) -> Option<(u64, Sound)> {
+        let load = self.preview.as_ref()?.load();
+        Some((load.number, load.sound()?.clone()))
+    }
+
+    /// What the task that looks for the source does at the end.
+    pub fn deliver_preview(&mut self, (number, sound): (u64, Sound)) {
+        self.sampled(number, Ok((sound, None)));
+    }
+
     /// The known loudness of the current and the next track, in LUFS.
     pub fn loudness(&self) -> Vec<f32> {
         let sounds = self.sound().into_iter();

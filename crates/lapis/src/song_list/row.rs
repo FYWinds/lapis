@@ -14,6 +14,7 @@ use crate::data::artwork;
 use crate::data::own_files::{blocked, on_disk};
 use crate::data::scripts;
 use crate::data::stock::Known;
+use crate::playing::preview;
 use crate::services::services;
 use crate::text::{common, song_list as text};
 use crate::things::song_actions;
@@ -197,7 +198,22 @@ fn of_song(
         row = row.playing(playback.is_playing());
     }
     let play = list.clone();
-    row = row.on_play(move |_, _, cx| play.update(cx, |list, cx| list.play(entry, cx)));
+    row = row.on_play(move |_, _, cx| {
+        play.update(cx, |list, cx| {
+            if !list.ignores_click {
+                list.hold = None;
+                list.play(entry, cx);
+            }
+        });
+    });
+    if preview::is_possible(track) {
+        let hold = list.clone();
+        row = row
+            .previewing(list.read(cx).previews(entry))
+            .on_hold(move |event, window, cx| {
+                hold.update(cx, |list, cx| list.cover_pressed(entry, event, window, cx));
+            });
+    }
     let drawn = Drawn {
         list,
         entry,
@@ -294,6 +310,11 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
 
 impl SongList {
     fn clicked(&mut self, entry: u32, event: &ClickEvent, cx: &mut gpui::Context<Self>) {
+        if self.ignores_click {
+            return;
+        }
+        // Released before the pointer was tracked.
+        self.hold = None;
         let modifiers = event.modifiers();
         self.is_steered = false;
         if modifiers.shift {

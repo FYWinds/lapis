@@ -87,6 +87,7 @@ impl Core {
     /// Stops playback until more songs arrive.
     pub(super) fn wait_for_songs(&mut self, by: By) {
         if by == By::User {
+            self.replace_preview();
             self.reporter.ended(PlayEnd::Skipped);
             self.start_afresh();
             self.unpause();

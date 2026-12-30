@@ -19,8 +19,8 @@ use crate::{
     output::SystemHost,
     programs::Detector,
     render::{
-        Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Pace, Shared, Tuning,
-        Voice, amplitude,
+        Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Pace, PreviewNotice,
+        Shared, Tuning, Voice, amplitude,
     },
     time::{RealTime, Time},
 };
@@ -154,6 +154,22 @@ pub enum Event {
     /// This program has been playing sound for some time, or `None` once all of
     /// them have been quiet for a while. See [`Engine::listen`].
     Program(Option<Program>),
+    /// About the track of [`Engine::play_preview`].
+    Preview(TrackId, PreviewEvent),
+}
+
+#[derive(Debug, Clone)]
+pub enum PreviewEvent {
+    /// The track is audible, for the first time or after it had to wait for data.
+    Playing,
+    /// The track has to wait for data.
+    Loading,
+    /// The track played to its end.
+    Ended,
+    /// The track cannot be played, or not any further.
+    Failed(Error),
+    /// There is no output device, or the selected one was removed.
+    NoOutput,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -202,6 +218,7 @@ struct Status {
     devices: Vec<Device>,
     current: Option<Place>,
     next: Option<Place>,
+    preview: Option<Place>,
     /// The track passed to [`Engine::play`] or [`Engine::load`] that the engine's
     /// thread has not received yet.
     asked: Option<TrackId>,
@@ -249,6 +266,21 @@ impl Status {
                     .map(|current| place(current, current.at))
             })
     }
+
+    fn preview_position(&self, shared: &Shared) -> Option<Position> {
+        let preview = self.preview.as_ref()?;
+        let (serial, heard) = shared.preview_clock().read();
+        let heard = Duration::from_nanos(heard.max(0) as u64);
+        Some(Position {
+            track: preview.track,
+            at: if preview.serial == Some(serial) {
+                preview.at.max(heard)
+            } else {
+                preview.at
+            },
+            duration: preview.duration,
+        })
+    }
 }
 
 pub(crate) enum Message {
@@ -259,6 +291,10 @@ pub(crate) enum Message {
     Resume(Pace),
     Stop,
     Seek(Duration),
+    PlayPreview(Track),
+    SeekPreview(Duration),
+    PausePreview(bool),
+    EndPreview,
     Equalizer(Equalizer),
     Normalize(Option<f32>),
     Loudness(TrackId, Option<Loudness>),
@@ -340,6 +376,7 @@ impl Engine {
                     next: None,
                     received: None,
                     sought: None,
+                    preview: None,
                     leaving: Vec::new(),
                     playing: false,
                     equalizer: Equalizer::default(),
@@ -415,7 +452,8 @@ impl Engine {
         self.send(Message::Resume(Pace::Slow));
     }
 
-    /// Stops playback and unloads all tracks.
+    /// Stops playback and unloads all tracks. A [preview](Self::play_preview)
+    /// continues.
     pub fn stop(&self) {
         self.send(Message::Stop);
     }
@@ -428,6 +466,35 @@ impl Engine {
             status.sought = status.asked.or(current).map(|track| (track, to));
         }
         self.send(Message::Seek(to));
+    }
+
+    /// Previews a track. The others keep their state: once the preview is ready,
+    /// the current track fades out and stops where it is. When the preview ends for
+    /// any reason, the current track fades in again and continues from there. The
+    /// preview has its own events and its own position, and always plays at normal
+    /// speed.
+    pub fn play_preview(&self, track: Track) {
+        self.send(Message::PlayPreview(track));
+    }
+
+    pub fn seek_preview(&self, to: Duration) {
+        self.send(Message::SeekPreview(to));
+    }
+
+    /// Pauses or resumes the preview. While it is paused, the other tracks stay
+    /// silent.
+    pub fn pause_preview(&self, is_paused: bool) {
+        self.send(Message::PausePreview(is_paused));
+    }
+
+    /// Ends the preview without an event.
+    pub fn end_preview(&self) {
+        self.send(Message::EndPreview);
+    }
+
+    /// Returns the position in the previewed track.
+    pub fn preview_position(&self) -> Option<Position> {
+        lock(&self.status).preview_position(&self.shared)
     }
 
     /// Sets the volume as an amplitude from 0 to 1.
@@ -582,6 +649,14 @@ impl Loaded {
     }
 }
 
+/// The track of [`Engine::play_preview`].
+struct Preview {
+    loaded: Loaded,
+    is_paused: bool,
+    /// The other tracks are silent because of it.
+    is_held: bool,
+}
+
 /// An open output with the renderer that feeds it.
 struct Output {
     _stream: Box<dyn Stream>,
@@ -635,6 +710,7 @@ struct Control {
     received: Option<TrackId>,
     /// The last seek that was processed.
     sought: Option<Duration>,
+    preview: Option<Preview>,
     /// Tracks that are still fading out.
     leaving: Vec<Loaded>,
     playing: bool,
@@ -713,6 +789,10 @@ impl Control {
                 self.seek(to);
                 self.sought = Some(to);
             }
+            Message::PlayPreview(track) => self.play_preview(track),
+            Message::SeekPreview(to) => self.seek_preview(to),
+            Message::PausePreview(is_paused) => self.pause_preview(is_paused),
+            Message::EndPreview => self.end_preview(),
             Message::Equalizer(equalizer) => {
                 self.equalizer = equalizer;
                 if let Some(output) = &self.output {
@@ -726,8 +806,9 @@ impl Control {
                 self.adjust(Pace::Quick, |_| true);
             }
             Message::Loudness(track, loudness) => {
-                let loaded = [&mut self.current, &mut self.next];
-                for loaded in loaded.into_iter().flatten() {
+                let loaded = [self.current.as_mut(), self.next.as_mut()];
+                let preview = self.preview.as_mut().map(|preview| &mut preview.loaded);
+                for loaded in loaded.into_iter().chain([preview]).flatten() {
                     if loaded.id == track {
                         loaded.loudness = loudness;
                     }
@@ -784,24 +865,24 @@ impl Control {
     // Tracks.
 
     fn load(&mut self, track: Track, crossfade: Option<Crossfade>) -> Option<Loaded> {
+        let (id, at) = (track.id, track.from);
+        self.open(track, crossfade)
+            .inspect_err(|error| {
+                let (track, error) = (id, error.clone());
+                (self.on_event)(Event::Failed { track, error, at });
+            })
+            .ok()
+    }
+
+    fn open(&mut self, track: Track, crossfade: Option<Crossfade>) -> Result<Loaded, Error> {
         self.last_key += 1;
         let key = self.last_key;
         let orders = self.orders.clone();
         let report = move |event| {
             let _ = orders.send(Message::Deck(key, event));
         };
-        let deck = match Deck::open(track.source, track.part, report) {
-            Ok(deck) => deck,
-            Err(error) => {
-                self.emit(Event::Failed {
-                    track: track.id,
-                    error: error.into(),
-                    at: track.from,
-                });
-                return None;
-            }
-        };
-        Some(Loaded {
+        let deck = Deck::open(track.source, track.part, report)?;
+        Ok(Loaded {
             key,
             id: track.id,
             deck,
@@ -917,11 +998,164 @@ impl Control {
         }
     }
 
+    // The preview.
+
+    fn play_preview(&mut self, track: Track) {
+        self.end_preview();
+        let id = track.id;
+        match self.open(track, None) {
+            Ok(loaded) => {
+                self.preview = Some(Preview {
+                    loaded,
+                    is_paused: false,
+                    is_held: false,
+                });
+            }
+            Err(error) => self.emit(Event::Preview(id, PreviewEvent::Failed(error))),
+        }
+    }
+
+    /// Whether there is a track that is supposed to be audible.
+    fn plays_preview(&self) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|preview| !preview.is_paused)
+    }
+
+    /// Starts a voice for the track at its `at`, once the track is open.
+    fn start_preview(&mut self) {
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|preview| preview.is_paused || preview.loaded.format.is_none())
+        {
+            return;
+        }
+        let had_output = self.output.is_some();
+        if !self.open_output() {
+            // Unless opening it is tried again.
+            if self.timers.retry.is_none() {
+                self.break_off_preview(PreviewEvent::NoOutput);
+            }
+            return;
+        }
+        let Some(mut preview) = self.preview.take() else {
+            return;
+        };
+        preview.loaded.failure = None;
+        preview.loaded.broken = false;
+        let voice = self.voice(&mut preview.loaded, None);
+        self.preview = Some(preview);
+        self.command(Command::Preview(voice));
+        if !had_output && self.playing {
+            // It was waiting for an output as well.
+            self.start_current();
+        }
+    }
+
+    fn seek_preview(&mut self, to: Duration) {
+        let Some(Preview { loaded, .. }) = &mut self.preview else {
+            return;
+        };
+        loaded.at = loaded.duration().map_or(to, |duration| to.min(duration));
+        if loaded.serial.is_some() {
+            loaded.silence();
+            self.start_preview();
+        }
+    }
+
+    fn pause_preview(&mut self, is_paused: bool) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        preview.is_paused = is_paused;
+        if is_paused || preview.loaded.serial.is_some() {
+            self.command(Command::PausePreview(is_paused));
+        } else {
+            self.start_preview();
+        }
+    }
+
+    fn end_preview(&mut self) {
+        if let Some(Preview { loaded, .. }) = self.preview.take() {
+            // It still fades out.
+            self.leaving.extend(Some(loaded).filter(|it| it.flowing));
+            self.command(Command::EndPreview);
+        }
+    }
+
+    fn break_off_preview(&mut self, why: PreviewEvent) {
+        if let Some(preview) = &self.preview {
+            let id = preview.loaded.id;
+            self.end_preview();
+            self.emit(Event::Preview(id, why));
+        }
+    }
+
+    fn preview_deck_event(&mut self, event: DeckEvent) {
+        let Some(Preview { loaded, .. }) = &mut self.preview else {
+            return;
+        };
+        match event {
+            DeckEvent::Opened(format) => {
+                if let Some(duration) = format.duration {
+                    loaded.at = loaded.at.min(duration);
+                }
+                loaded.format = Some(format);
+                self.start_preview();
+            }
+            DeckEvent::Failed { serial, error } => {
+                if serial.is_some() && serial != loaded.serial {
+                    return;
+                }
+                if serial.is_none() || loaded.broken {
+                    self.break_off_preview(PreviewEvent::Failed(error));
+                } else {
+                    // The audio decoded before the error plays to the end first.
+                    loaded.failure = Some(error);
+                }
+            }
+        }
+    }
+
+    fn preview_notice(&mut self, serial: u64, notice: PreviewNotice) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        let loaded = &mut preview.loaded;
+        if loaded.serial != Some(serial) {
+            return;
+        }
+        let id = loaded.id;
+        match notice {
+            PreviewNotice::Flowing => {
+                preview.is_held = true;
+                loaded.flowing = true;
+                self.emit(Event::Preview(id, PreviewEvent::Playing));
+            }
+            PreviewNotice::Starved => {
+                loaded.flowing = false;
+                self.emit(Event::Preview(id, PreviewEvent::Loading));
+            }
+            PreviewNotice::Ended => {
+                self.preview = None;
+                self.emit(Event::Preview(id, PreviewEvent::Ended));
+            }
+            PreviewNotice::Broken => {
+                loaded.broken = true;
+                if let Some(error) = loaded.failure.take() {
+                    self.break_off_preview(PreviewEvent::Failed(error));
+                }
+            }
+        }
+    }
+
     /// Sends the updated gain of the selected tracks to their voices.
     fn adjust(&mut self, pace: Pace, which: impl Fn(&Loaded) -> bool) {
-        let loaded = [&self.current, &self.next];
+        let preview = self.preview.as_ref().map(|preview| &preview.loaded);
+        let loaded = [self.current.as_ref(), self.next.as_ref(), preview];
         let gains = loaded.map(|loaded| {
-            let loaded = loaded.as_ref().filter(|loaded| which(loaded))?;
+            let loaded = loaded.filter(|loaded| which(loaded))?;
             Some((loaded.serial?, self.gain(loaded)))
         });
         for (serial, gain) in gains.into_iter().flatten() {
@@ -942,6 +1176,9 @@ impl Control {
     }
 
     fn deck_event(&mut self, key: u64, event: DeckEvent) {
+        if self.preview.as_ref().is_some_and(|it| it.loaded.key == key) {
+            return self.preview_deck_event(event);
+        }
         let find = |slot: &Option<Loaded>| slot.as_ref().is_some_and(|loaded| loaded.key == key);
         let (is_current, is_next) = (find(&self.current), find(&self.next));
         let Some(loaded) = (if is_current {
@@ -1206,6 +1443,7 @@ impl Control {
                 }
             }
             Notice::Started(serial) if serial > self.last_cut => self.withdraw(serial),
+            Notice::Preview(serial, notice) => self.preview_notice(serial, notice),
             _ => {}
         }
     }
@@ -1357,12 +1595,14 @@ impl Control {
         }
     }
 
-    /// Closes the output and saves the position of the current track.
+    /// Closes the output and saves the positions of the current track and of the
+    /// preview.
     fn close_output(&mut self) {
         // The remaining notices are about voices that will not exist any more,
         // but they may change which track is the current one.
         self.listen();
         let at = lock(&self.status).position(&self.shared);
+        let preview_at = lock(&self.status).preview_position(&self.shared);
         let Some(output) = self.output.take() else {
             return;
         };
@@ -1377,6 +1617,12 @@ impl Control {
         }
         if let Some(next) = &mut self.next {
             next.silence();
+        }
+        if let Some(Preview { loaded, .. }) = &mut self.preview {
+            if let Some(position) = preview_at.filter(|at| at.track == loaded.id) {
+                loaded.at = position.at;
+            }
+            loaded.silence();
         }
         self.emit(Event::Output(None));
     }
@@ -1407,24 +1653,51 @@ impl Control {
             self.timers.retry = Some(self.shared.time().now() + RETRY);
         } else {
             self.timers.retry = None;
+            self.break_off_preview(PreviewEvent::NoOutput);
             self.emit(Event::OutputFailed(error));
         }
+    }
+
+    /// Whether there is something to play, now or once there is an output.
+    fn wants_output(&self) -> bool {
+        self.playing || self.plays_preview()
     }
 
     /// Continues playback after the output was lost.
     fn restore(&mut self) {
         self.list_devices();
-        if !self.playing || self.output.is_some() {
+        if !self.wants_output() || self.output.is_some() {
             return;
         }
         if self.lost_chosen && self.chosen_device().is_none() {
             self.lost_chosen = false;
-            self.playing = false;
             self.timers.retry = None;
-            self.emit(Event::DeviceLost);
+            self.break_off_preview(PreviewEvent::NoOutput);
+            if std::mem::take(&mut self.playing) {
+                self.emit(Event::DeviceLost);
+            }
             return;
         }
-        self.start_current();
+        self.start_all();
+    }
+
+    /// Starts everything again on a new output.
+    fn start_all(&mut self) {
+        if !self.open_output() {
+            // Unless opening it is tried again.
+            if self.timers.retry.is_none() {
+                self.break_off_preview(PreviewEvent::NoOutput);
+            }
+            return;
+        }
+        // Before the current track, which would be heard for a moment otherwise.
+        if self.preview.as_ref().is_some_and(|preview| preview.is_held) {
+            self.command(Command::Hold);
+        }
+        self.start_preview();
+        if self.playing {
+            self.start_current();
+        }
     }
 
     fn list_devices(&mut self) {
@@ -1464,8 +1737,8 @@ impl Control {
     fn reopen_output(&mut self) {
         if self.output.is_some() {
             self.close_output();
-            if self.playing {
-                self.start_current();
+            if self.wants_output() {
+                self.start_all();
             }
         }
     }
@@ -1562,7 +1835,8 @@ impl Control {
             self.check_programs();
         }
         let is_silent = self.current.is_none() && self.leaving.is_empty();
-        let is_idle = self.output.is_some() && (!self.playing || is_silent);
+        let is_idle =
+            self.output.is_some() && !self.plays_preview() && (!self.playing || is_silent);
         if !is_idle {
             self.timers.idle = None;
         } else if idle {
@@ -1578,6 +1852,7 @@ impl Control {
             let mut status = lock(&self.status);
             status.current = self.current.as_ref().map(Loaded::place);
             status.next = self.next.as_ref().map(Loaded::place);
+            status.preview = self.preview.as_ref().map(|preview| preview.loaded.place());
             if let Some(received) = self.received.take()
                 && status.asked == Some(received)
             {

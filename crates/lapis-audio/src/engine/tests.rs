@@ -1148,6 +1148,266 @@ fn other_programs_only_count_on_the_device_of_the_music() {
     assert!(rig.desk.state.lock().unwrap().listened.is_none());
 }
 
+/// Starts a preview. Both it and the current track are decoded as far as possible
+/// before any time passes.
+fn play_preview(rig: &Rig, track: Track) {
+    rig.engine.play_preview(track);
+    rig.time.until_parked(2);
+}
+
+fn until_preview(rig: &Rig, id: TrackId, wanted: fn(&PreviewEvent) -> bool) {
+    rig.until(|event| match event {
+        Event::Preview(track, event) if wanted(event) => {
+            assert_eq!(*track, id);
+            Some(())
+        }
+        _ => None,
+    });
+}
+
+/// A track in which every sample identifies its position, and one that is all
+/// below zero.
+fn ramp_and_other() -> (Vec<f32>, Vec<u8>, Vec<u8>) {
+    let frames = 6 * RATE as usize;
+    let samples: Vec<f32> = (0..frames)
+        .flat_map(|n| [0.1 + 0.8 * n as f32 / frames as f32; 2])
+        .collect();
+    let other = wav(RATE, &vec![-0.5; 6 * RATE as usize]);
+    (samples.clone(), wav(RATE, &samples), other)
+}
+
+/// The frame of the ramp that is heard at the start of `heard`, if it is played
+/// without any fade there.
+fn place_in(ramp: &[f64], heard: &[f64]) -> Option<usize> {
+    let run = heard.first_chunk::<50>()?;
+    let guess = ((run[0] - 0.1) / 0.8 * ramp.len() as f64).round() as usize;
+    let mut around = guess.saturating_sub(4)..guess + 5;
+    around.find(|at| ramp[(*at).min(ramp.len())..].starts_with(run))
+}
+
+#[test]
+fn the_current_track_waits_for_a_preview_and_misses_nothing() {
+    let (ramp, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    rig.run(Duration::from_millis(700));
+
+    // It keeps playing until the other one is ready.
+    let size = other.len();
+    let slow = Memory::partial(other, 0);
+    rig.engine.play_preview(from_source(2, slow.clone()));
+    slow.until_waits(1);
+    let before = rig.engine.position().unwrap().at;
+    rig.run(Duration::from_millis(200));
+    assert!(rig.engine.position().unwrap().at > before);
+
+    slow.arrive(size);
+    rig.time.until_parked(2);
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.run(Duration::from_millis(500));
+    let held = rig.engine.position().unwrap().at;
+    rig.run(Duration::from_millis(1000));
+    assert_eq!(rig.engine.position().unwrap().at, held);
+    let at = rig.engine.preview_position().unwrap().at;
+    assert!(at > Duration::from_millis(1400), "{at:?}");
+    rig.engine.end_preview();
+    rig.run(Duration::from_millis(900));
+    rig.engine.stop();
+
+    let heard = left(&rig.heard());
+    let is_other = |sample: &f64| (sample + 0.5).abs() < 1e-6;
+    let came = heard.iter().position(is_other).unwrap();
+    let left_at = heard.iter().rposition(is_other).unwrap();
+    // The last frame before the fade and the first one after it.
+    let ramp = left(&ramp);
+    let place = |at: usize| place_in(&ramp, &heard[at..]);
+    let last = (0..came).rev().find_map(place).unwrap() + 49;
+    let next = (left_at..heard.len()).find_map(place).unwrap();
+    // The track is also played during both fades, and in the block that the other
+    // one starts in.
+    let faded = RATE as usize * (300 + 500) / 1000;
+    assert!(
+        (faded..faded + 130).contains(&(next - last)),
+        "{last} to {next}"
+    );
+}
+
+#[test]
+fn a_preview_leaves_a_paused_track_alone() {
+    let (_, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    rig.engine.pause();
+    rig.until_state(State::Paused);
+    rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+    let at = rig.engine.position().unwrap().at;
+    rig.desk.state.lock().unwrap().recorded.clear();
+
+    let from = Duration::from_millis(1500);
+    let other_track = Track {
+        from,
+        ..track(2, other)
+    };
+    play_preview(&rig, other_track);
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Ended));
+    rig.run(Duration::from_millis(500));
+    assert!(left(&rig.heard()).iter().all(|sample| *sample <= 0.0));
+    assert_eq!(rig.engine.position().unwrap().at, at);
+}
+
+#[test]
+fn a_preview_moves_to_another_device_and_a_failure_ends_it() {
+    let (_, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE), ("headset", 44_100)]);
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    let size = other.len();
+    let source = Memory::partial(other, size * 2 / 3);
+    rig.engine.play_preview(from_source(2, source.clone()));
+    // It is read ahead of what is decoded.
+    source.until_waits(1);
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.run(Duration::from_millis(500));
+
+    rig.desk.state.lock().unwrap().recorded.clear();
+    rig.change_devices(|devices| {
+        devices.remove(0);
+        devices[0].0.is_default = true;
+    });
+    rig.until_output("headset");
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.run(Duration::from_millis(200));
+    // The current track is not heard in between.
+    assert!(left(&rig.heard()).iter().all(|sample| *sample <= 0.0));
+
+    source.fail();
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Failed(_)));
+    rig.run(Duration::from_millis(700));
+    let recorded = &rig.desk.state.lock().unwrap().recorded;
+    assert!(*recorded.last().unwrap() > 0.0);
+}
+
+#[test]
+fn losing_the_chosen_device_also_ends_a_preview() {
+    let (_, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE), ("headset", RATE)]);
+    rig.engine.select_device(Some(DeviceId("headset".into())));
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    play_preview(&rig, track(2, other));
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.change_devices(|devices| devices.truncate(1));
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::NoOutput));
+    rig.until_state(State::Paused);
+    assert!(rig.engine.preview_position().is_none());
+}
+
+#[test]
+fn a_preview_that_opens_the_output_again_brings_back_the_current_track() {
+    // While the engine is about to try again, and after it has given up.
+    for gives_up in [false, true] {
+        let (_, first, other) = ramp_and_other();
+        let rig = Rig::new(&[("speakers", RATE)]);
+        rig.engine.play(track(1, first), None);
+        rig.until_started(1);
+        rig.run(BRIEF);
+        let size = other.len();
+        let source = Memory::partial(other, 0);
+        rig.engine.play_preview(from_source(2, source.clone()));
+        source.until_waits(1);
+
+        let failures = if gives_up { u32::MAX } else { 1 };
+        rig.desk.panics.store(failures, Ordering::Relaxed);
+        let (_, lost) = rig.desk.state.lock().unwrap().open.take().unwrap();
+        lost();
+        if gives_up {
+            rig.until_state(State::NoOutput);
+            rig.desk.panics.store(0, Ordering::Relaxed);
+        } else {
+            // No time passes here, so it is not tried again yet.
+            until(|| rig.desk.panics.load(Ordering::Relaxed) == 0);
+        }
+        if gives_up {
+            let other = from_source(2, source.clone());
+            rig.engine.play_preview(other);
+        }
+        source.arrive(size);
+        until(|| {
+            rig.events
+                .try_iter()
+                .any(|event| matches!(event, Event::Output(Some(_))))
+        });
+        rig.time.until_parked(2);
+        until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+        rig.run(Duration::from_millis(500));
+        rig.engine.end_preview();
+        rig.run(Duration::from_secs(1));
+        let recorded = &rig.desk.state.lock().unwrap().recorded;
+        assert!(*recorded.last().unwrap() > 0.0, "gives up: {gives_up}");
+    }
+}
+
+#[test]
+fn the_current_track_stays_silent_while_a_paused_preview_moves_to_another_device() {
+    let (_, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE), ("headset", RATE)]);
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    play_preview(&rig, track(2, other));
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.run(Duration::from_millis(500));
+    rig.engine.pause_preview(true);
+    rig.run(Duration::from_millis(100));
+    rig.desk.state.lock().unwrap().recorded.clear();
+    rig.change_devices(|devices| {
+        devices.remove(0);
+        devices[0].0.is_default = true;
+    });
+    rig.until_output("headset");
+    rig.run(Duration::from_millis(500));
+    let is_silent = || {
+        let recorded = &rig.desk.state.lock().unwrap().recorded;
+        recorded.iter().all(|sample| *sample <= 0.0)
+    };
+    assert!(is_silent());
+    rig.engine.pause_preview(false);
+    until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+    rig.run(Duration::from_millis(500));
+    assert!(is_silent());
+    rig.engine.end_preview();
+    rig.run(Duration::from_secs(1));
+    assert!(!is_silent());
+}
+
+#[test]
+fn a_slow_pause_and_start_behind_a_preview_are_not_heard() {
+    let (_, first, other) = ramp_and_other();
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, first), None);
+    rig.until_started(1);
+    let preview = |change: &dyn Fn()| {
+        play_preview(&rig, track(2, other.clone()));
+        until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Playing));
+        rig.run(Duration::from_millis(500));
+        rig.desk.state.lock().unwrap().recorded.clear();
+        change();
+        rig.run(Duration::from_millis(100));
+        rig.engine.end_preview();
+        rig.run(Duration::from_millis(900));
+        let recorded = rig.desk.state.lock().unwrap().recorded.clone();
+        left(&recorded)
+    };
+    let heard = preview(&|| rig.engine.fade_out());
+    assert!(heard.iter().all(|sample| *sample <= 0.0));
+    let heard = preview(&|| rig.engine.fade_in());
+    // It only fades in at the end of the preview.
+    let first = heard.iter().position(|sample| *sample > 0.0).unwrap();
+    assert!(first >= RATE as usize / 10, "{first}");
+    assert!(*heard.last().unwrap() > 0.1);
+}
+
 #[test]
 fn other_programs_are_noticed_after_the_same_device_is_connected_again() {
     let rig = Rig::new(&[("speakers", RATE)]);

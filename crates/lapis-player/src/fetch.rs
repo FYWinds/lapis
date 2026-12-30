@@ -256,6 +256,7 @@ fn loudness(gain: Option<f32>, peak: Option<f32>) -> Option<Loudness> {
     })
 }
 
+#[derive(Clone)]
 pub(crate) struct Fetcher {
     pub backend: Arc<dyn Playback>,
     pub clock: Arc<dyn Clock>,
@@ -333,6 +334,22 @@ impl Fetcher {
             None => log::info!("using the local file of a song: the service timed out"),
         }
         Ok((file, None))
+    }
+
+    /// Like [`open`](Self::open), but accepts any file of the track that can be
+    /// played without the network.
+    pub async fn sample(&self, order: Order, bad: Option<Bad>) -> Result<(Sound, Option<Loader>)> {
+        if bad.is_none() && !matches!(order.track, Track::File(_)) {
+            if let Some(file) = self.on_this_machine(order.track).await {
+                return Ok((file, None));
+            }
+            let Question { request, by } = order.question;
+            let hit = self.disk(move |cache| cache.find_any(request.track, by));
+            if let Some(hit) = hit.await {
+                return Ok((Sound::cached(hit), None));
+            }
+        }
+        self.open(order, bad).await
     }
 
     /// Finds a source for a track of the service, in the cache or online.

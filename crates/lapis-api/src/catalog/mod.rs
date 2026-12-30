@@ -4,7 +4,7 @@ mod identify;
 pub mod lyrics;
 mod pages;
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, Catalog, Cursor, Error, ErrorKind,
@@ -28,6 +28,10 @@ impl Catalog for Api {
 
     fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>> {
         self.run(|client| client.songs(ids))
+    }
+
+    fn choruses(&self, ids: Vec<SongId>) -> Answer<HashMap<SongId, Duration>> {
+        self.run(|client| client.choruses(ids))
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {
@@ -77,6 +81,22 @@ pub struct SongsReply {
 }
 
 const SONGS: &str = "/api/v3/song/detail";
+
+const CHORUSES: &str = "/api/song/chorus";
+
+#[derive(Deserialize)]
+struct ChorusesReply {
+    #[serde(default)]
+    chorus: List<ChorusRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChorusRecord {
+    id: u64,
+    /// In milliseconds.
+    start_time: u64,
+}
 
 /// Privileges of songs that were sent without them.
 #[derive(Default, Deserialize)]
@@ -174,6 +194,18 @@ impl Client {
         let requests = wanted.chunks(SONGS_PER_REQUEST);
         let requests = requests.map(|batch| self.song_batch(batch)).collect();
         batches::collect(&ids, requests, SONG_REQUESTS_AT_ONCE, SONGS, |song| song.id).await
+    }
+
+    async fn choruses(self: Arc<Self>, ids: Vec<SongId>) -> Result<HashMap<SongId, Duration>> {
+        let wanted = batches::distinct(&ids);
+        let mut choruses = HashMap::new();
+        for ids in wanted.chunks(SONGS_PER_REQUEST) {
+            let request = Request::new(CHORUSES, Params::default().with("ids", id_list(ids)));
+            let reply: ChorusesReply = self.ask(&request).await?;
+            let found = reply.chorus.usable(CHORUSES)?.into_iter();
+            choruses.extend(found.map(|it| (SongId(it.id), Duration::from_millis(it.start_time))));
+        }
+        Ok(choruses)
     }
 
     /// Returns the songs, and how many could not be read.

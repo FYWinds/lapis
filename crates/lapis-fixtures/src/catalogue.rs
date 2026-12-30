@@ -264,6 +264,13 @@ pub fn me() -> UserRef {
     }
 }
 
+/// Where the chorus of a song starts. One in seven songs has none.
+pub fn chorus(id: SongId) -> Option<Duration> {
+    let dice = mix(id.0);
+    let song = song(id).filter(|_| !dice.is_multiple_of(7))?;
+    Some(song.duration.mul_f64(0.25 + (dice % 100) as f64 / 400.))
+}
+
 /// `None` for a few ids, as if the songs had been removed.
 pub fn song(id: SongId) -> Option<Song> {
     if let Some(song) = super::albums::song(id) {

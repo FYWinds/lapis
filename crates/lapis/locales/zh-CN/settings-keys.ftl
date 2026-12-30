@@ -17,6 +17,10 @@ settings-keys-how = 点击后按下新的组合键，按退格键清除
 settings-keys-in-app = 应用内
 settings-keys-everywhere = 全局
 
+# The last row of the shortcut table.
+settings-keys-preview = 试听歌曲
+    .hint = 在歌曲列表中按住。此快捷键无法修改
+
 # Shown in a table cell, which is narrow.
 settings-keys-press = 请按下组合键
 settings-keys-not-set = 未设置
