@@ -8,6 +8,9 @@ mod machine;
 mod playback;
 pub mod seams;
 
+#[cfg(test)]
+pub use machine::{Pretend, Releases};
+
 use std::sync::Arc;
 
 use gpui::{App, Global, Window};

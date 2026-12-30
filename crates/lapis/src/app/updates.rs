@@ -1,6 +1,9 @@
 //! Checks for new versions of the program and downloads them when the user asks.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_channel::Receiver;
 use blocking::unblock;
@@ -8,6 +11,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use lapis_store::settings::{IS_PREVIEW, UpdateChannel};
 use lapis_ui::{Toast, ToastTone, toast};
 
+use crate::app::network::Back;
 use crate::data::days;
 use crate::engine::{
     releases::{self, Found, Progress, Release, Trouble},
@@ -17,6 +21,12 @@ use crate::seams;
 use crate::services::services;
 use crate::settings;
 use crate::text::app as text;
+
+/// Interval between automatic checks.
+const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Retry interval while the update server cannot be reached. [`Back`] alone is not
+/// enough, because it is only emitted if the music service was unreachable too.
+const AGAIN: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Default)]
 pub enum Stage {
@@ -48,6 +58,14 @@ pub struct Load {
 pub struct Updates {
     stage: Stage,
     asked_at: Option<i64>,
+    /// When the next automatic check is due. `None` means now.
+    due: Option<Instant>,
+    /// Whether the server could not be reached for the last check.
+    was_offline: bool,
+    /// The setting for automatic checks, as of the last change.
+    is_automatic: bool,
+    /// Waits for the next automatic check.
+    waiting: Option<Task<()>>,
     /// Whether the last check included preview builds.
     with_previews: bool,
     /// Whether to start the new version when this one exits.
@@ -69,17 +87,24 @@ pub fn start(cx: &mut App) {
             settings.system.update_channel = Some(UpdateChannel::Canary);
         });
     }
+    let network = services(cx).network.clone();
     let updates = cx.new(|cx| {
         cx.observe(&settings, |this: &mut Updates, _, cx| {
-            this.follow_channel(cx)
+            this.follow_channel(cx);
+            this.follow_switch(cx);
         })
         .detach();
+        cx.subscribe(&network, |this, _, _: &Back, cx| this.reconnected(cx))
+            .detach();
         Updates {
             with_previews: wants_previews(cx),
             ..Default::default()
         }
     });
     cx.set_global(Installed(updates.clone()));
+    // Timers do not advance while the computer sleeps.
+    cx.on_system_wake(|cx| self::updates(cx).update(cx, Updates::keep_checking))
+        .detach();
     if Home::here().is_some_and(Home::has_failed) {
         log::error!("the new version could not be installed");
         cx.defer(|cx| {
@@ -87,9 +112,7 @@ pub fn start(cx: &mut App) {
             toast(cx, failed.tone(ToastTone::Error));
         });
     }
-    if services(cx).settings.read(cx).system.check_updates {
-        updates.update(cx, |updates, cx| updates.check(cx));
-    }
+    updates.update(cx, Updates::follow_switch);
 }
 
 fn wants_previews(cx: &App) -> bool {
@@ -112,7 +135,7 @@ impl Updates {
         &self.stage
     }
 
-    /// Time of the last check, successful or not.
+    /// Time of the check that the stage is the result of.
     pub fn asked_at(&self) -> Option<i64> {
         self.asked_at
     }
@@ -135,8 +158,53 @@ impl Updates {
         }
     }
 
+    /// Starts or stops the automatic checks if the setting has changed.
+    fn follow_switch(&mut self, cx: &mut Context<Self>) {
+        let is_automatic = services(cx).settings.read(cx).system.check_updates;
+        if self.is_automatic != is_automatic {
+            self.is_automatic = is_automatic;
+            self.keep_checking(cx);
+        }
+    }
+
+    fn reconnected(&mut self, cx: &mut Context<Self>) {
+        if self.was_offline {
+            self.due = None;
+        }
+        self.keep_checking(cx);
+    }
+
+    /// Checks for a new version now if that is due, otherwise once it is. Stops
+    /// after a new version was found.
+    fn keep_checking(&mut self, cx: &mut Context<Self>) {
+        self.waiting = None;
+        let known = match self.stage {
+            Stage::Unasked | Stage::Failed(_) => None,
+            Stage::Nowhere | Stage::Newest => Some(self.stage.clone()),
+            _ => return,
+        };
+        if !self.is_automatic {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let rest = self.due.map(|due| due.saturating_duration_since(now));
+        let Some(rest) = rest.filter(|rest| !rest.is_zero()) else {
+            return self.ask(known, cx);
+        };
+        self.waiting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(rest).await;
+            let _ = this.update(cx, Self::keep_checking);
+        }));
+    }
+
     /// Looks for a new version.
     pub fn check(&mut self, cx: &mut Context<Self>) {
+        self.ask(None, cx);
+    }
+
+    /// Looks for a new version. If that fails, the stage goes back to `known`, or
+    /// shows the error if there is none.
+    fn ask(&mut self, known: Option<Stage>, cx: &mut Context<Self>) {
         let previews = wants_previews(cx);
         self.with_previews = previews;
         let answer = seams::newest_release(cx).or_else(|| {
@@ -150,7 +218,11 @@ impl Updates {
         };
         self.show(Stage::Asking, cx);
         self.work = Some(cx.spawn(async move |this, cx| {
-            let stage = match answer.await {
+            let answer = answer.await;
+            let was_offline = matches!(answer, Err(Trouble::Offline));
+            let known = known.filter(|_| answer.is_err());
+            let is_result = known.is_none();
+            let stage = known.unwrap_or_else(|| match answer {
                 Ok(Found::Nothing) => Stage::Nowhere,
                 Ok(Found::Newest) => Stage::Newest,
                 Ok(Found::New(release)) => {
@@ -162,10 +234,16 @@ impl Updates {
                     }
                 }
                 Err(trouble) => Stage::Failed(trouble),
-            };
+            });
             let _ = this.update(cx, |this, cx| {
-                this.asked_at = Some(days::stamp());
+                let pause = if was_offline { AGAIN } else { EVERY };
+                this.due = Some(cx.background_executor().now() + pause);
+                this.was_offline = was_offline;
+                if is_result {
+                    this.asked_at = Some(days::stamp());
+                }
                 this.show(stage, cx);
+                this.keep_checking(cx);
             });
         }));
     }
@@ -230,4 +308,110 @@ fn load(release: Arc<Release>, cx: &App) -> Option<Load> {
         progress,
         done: cx.background_spawn(done),
     })
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::dev::{Pretend, Releases};
+    use crate::made_up::{self, World};
+
+    const HOUR: Duration = Duration::from_secs(60 * 60);
+    /// Longer than a simulated check takes.
+    const CHECK: Duration = Duration::from_secs(2);
+
+    fn publish(releases: Releases, cx: &mut TestAppContext) {
+        cx.update(|cx| cx.default_global::<Pretend>().releases = Some(releases));
+    }
+
+    /// Starts the program, and counts the checks after the first one.
+    fn start(releases: Releases, cx: &mut TestAppContext) -> (World, Rc<Cell<usize>>) {
+        publish(releases, cx);
+        let world = made_up::start(cx);
+        pass(CHECK, cx);
+        let checks = Rc::new(Cell::new(0));
+        let count = checks.clone();
+        cx.update(|cx| {
+            cx.observe(&updates(cx), move |updates, cx| {
+                let is_asking = matches!(updates.read(cx).stage, Stage::Asking);
+                count.set(count.get() + usize::from(is_asking));
+            })
+            .detach();
+        });
+        (world, checks)
+    }
+
+    fn pass(time: Duration, cx: &mut TestAppContext) {
+        cx.executor().advance_clock(time);
+        cx.run_until_parked();
+    }
+
+    fn stage(cx: &mut TestAppContext) -> Stage {
+        cx.read(|cx| updates(cx).read(cx).stage.clone())
+    }
+
+    #[gpui::test]
+    fn a_new_version_is_found_while_the_program_runs(cx: &mut TestAppContext) {
+        let (_world, checks) = start(Releases::Newest, cx);
+        assert!(matches!(stage(cx), Stage::Newest));
+        publish(Releases::New, cx);
+        pass(5 * HOUR, cx);
+        assert_eq!(checks.get(), 0);
+        pass(HOUR, cx);
+        pass(CHECK, cx);
+        assert!(matches!(stage(cx), Stage::New(..)));
+
+        publish(Releases::Unreachable, cx);
+        pass(12 * HOUR, cx);
+        assert_eq!(checks.get(), 1);
+        assert!(matches!(stage(cx), Stage::New(..)));
+    }
+
+    #[gpui::test]
+    fn a_check_without_a_network_is_repeated(cx: &mut TestAppContext) {
+        let (_world, checks) = start(Releases::Unreachable, cx);
+        assert!(matches!(stage(cx), Stage::Failed(Trouble::Offline)));
+        publish(Releases::Newest, cx);
+        let network = cx.read(|cx| services(cx).network.clone());
+        network.update(cx, |_, cx| cx.emit(Back));
+        pass(CHECK, cx);
+        assert!(matches!(stage(cx), Stage::Newest));
+        // Nothing has failed since.
+        network.update(cx, |_, cx| cx.emit(Back));
+        pass(CHECK, cx);
+        assert_eq!(checks.get(), 1);
+
+        publish(Releases::Unreachable, cx);
+        pass(6 * HOUR, cx);
+        pass(CHECK, cx);
+        assert_eq!(checks.get(), 2);
+        assert!(matches!(stage(cx), Stage::Newest));
+        publish(Releases::New, cx);
+        pass(AGAIN, cx);
+        pass(CHECK, cx);
+        assert!(matches!(stage(cx), Stage::New(..)));
+    }
+
+    #[gpui::test]
+    fn the_setting_applies_at_once(cx: &mut TestAppContext) {
+        let (_world, checks) = start(Releases::Newest, cx);
+        let turn = |is_on, cx: &mut TestAppContext| {
+            cx.update(|cx| settings::change(cx, |it| it.system.check_updates = is_on));
+            made_up::until(cx, "the setting", |cx| {
+                updates(cx).read(cx).is_automatic == is_on
+            });
+        };
+        turn(false, cx);
+        publish(Releases::New, cx);
+        pass(12 * HOUR, cx);
+        assert_eq!(checks.get(), 0);
+        turn(true, cx);
+        pass(CHECK, cx);
+        assert!(matches!(stage(cx), Stage::New(..)));
+    }
 }

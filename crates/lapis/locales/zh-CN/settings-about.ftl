@@ -53,7 +53,7 @@ settings-about-channel = 更新渠道
     .words = 版本 测试版 预览 canary nightly beta stable
 
 settings-about-auto-check = 自动检查更新
-    .hint = 每次启动时检查一次
+    .hint = 启动时检查一次，之后每 6 小时检查一次
     .words = 升级 版本
 
 settings-about-licenses = 开源许可

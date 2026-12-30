@@ -142,10 +142,10 @@ stable release.
 | `….zip`, `lapis.json` for scoop | chosen by the package manager or the user | `%LOCALAPPDATA%\lapis` | the package manager or the user; lapis only shows that a new version is available |
 
 The installer and the portable package are built with
-[Velopack](https://velopack.io). lapis checks for updates at startup, which can be
-turned off, and downloads them only on request. It downloads a delta package when
-possible and the full package otherwise. If an update cannot be applied, the
-current version starts again.
+[Velopack](https://velopack.io). lapis checks for updates at startup and every 6
+hours, which can be turned off, and downloads them only on request. It downloads a
+delta package when possible and the full package otherwise. If an update cannot be
+applied, the current version starts again.
 
 Uninstalling keeps the user data. A portable copy can be moved with its data, but
 the session is encrypted for the Windows user, so moving it to another computer
