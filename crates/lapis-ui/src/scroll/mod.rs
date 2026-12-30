@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, IntoElement, Pixels, ScrollHandle, SharedString, Window, canvas, point,
+    App, Bounds, IntoElement, Pixels, Point, ScrollHandle, SharedString, Window, canvas, point,
     prelude::*, px, size,
 };
 use gpui_base::Easing;
@@ -267,6 +267,20 @@ impl PageScroll {
         Some(Bounds::new(corner, size(px(span.width), px(span.row))))
     }
 
+    /// The part of the window in which rows can be visible: as wide as the
+    /// rows, and between the top bar and the player bar. It continues below the
+    /// last row of a short list, but not under a panel that covers the page.
+    pub fn rows_area(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let span = self.0.rows.get()?;
+        let page = self.0.handle.bounds();
+        let left = page.left() + px(span.left);
+        let right = (left + px(span.width)).min(page.right() - PageRoom::get(cx).covered);
+        Some(Bounds::from_corners(
+            point(left, page.top() + px(TOP_BAR)),
+            point(right, page.bottom() - px(BAR_ROOM)),
+        ))
+    }
+
     /// The gap between two rows that is closest to `y` in the window, as the
     /// number of rows above it.
     pub fn gap_at(&self, y: Pixels) -> Option<usize> {
@@ -305,13 +319,21 @@ impl PageScroll {
         }
     }
 
-    /// Call this for every frame while something is dragged. Scrolls faster the
-    /// closer the pointer is to the end of the page. Returns whether the page
-    /// could scroll.
-    pub fn roll(&self, y: Pixels) -> bool {
-        let y = (y - self.0.handle.bounds().top()).as_f32();
+    /// Call this for every frame while rows are dragged. Scrolls faster the
+    /// closer the pointer is to the end of the page, but not while it is to the
+    /// left or right of the rows. Returns whether the page could scroll.
+    pub fn roll(&self, at: Point<Pixels>, cx: &App) -> bool {
+        let is_beside =
+            (self.rows_area(cx)).is_none_or(|area| at.x < area.left() || at.x >= area.right());
+        let y = (at.y - self.0.handle.bounds().top()).as_f32();
         let (above, below) = (ROLL_TOP - y, y - (self.page_height() - ROLL_BOTTOM));
-        let way = if above > 0. { -above } else { below.max(0.) };
+        let way = if is_beside {
+            0.
+        } else if above > 0. {
+            -above
+        } else {
+            below.max(0.)
+        };
         let (offset, most) = (self.offset().as_f32(), self.most().max(0.));
         if way == 0. || (way < 0. && offset <= 0.) || (way > 0. && offset >= most) {
             self.0.rolled.set(None);
