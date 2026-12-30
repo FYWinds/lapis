@@ -79,6 +79,7 @@ impl Core {
     pub(super) fn set_now(&mut self, now: Now) {
         self.now = now;
         self.jobs.remove(&Errand::Skip);
+        self.recheck_chapter();
     }
 
     /// All loads the engine may know about.
@@ -147,8 +148,7 @@ impl Core {
         if by == By::User {
             let fades = self.settings.fade.on_skip && self.is_audible();
             fade = fades.then(|| self.crossfade());
-            self.paused = false;
-            self.cut_off = None;
+            self.unpause();
         }
         let wish = self.wish(track);
         let fits = |load: &Load| load.fits(wish);
@@ -593,7 +593,7 @@ impl Core {
     /// the timer stops playback first or the next track has a different speed.
     fn plays_alone(&self) -> bool {
         let next = self.next.as_ref();
-        self.timer == Some(Timer::TrackEnd)
+        self.stops_at_end()
             || next.is_some_and(|next| self.speed_of(next.wish.track) != self.speed())
     }
 

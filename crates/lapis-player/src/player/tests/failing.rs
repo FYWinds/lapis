@@ -133,6 +133,21 @@ fn a_song_cut_off_by_the_network_stays_silent_if_the_user_wants_that() {
 }
 
 #[test]
+fn a_song_cut_off_by_the_network_stays_silent_after_the_timer() {
+    let rig = cut_off();
+    rig.player.set_timer_finishes(true);
+    rig.player.stop_in(SHOWN);
+    rig.pass(SHOWN);
+    assert_eq!(rig.player.snapshot().timer, None);
+    let tries = rig.calls().len();
+    go_online(&rig);
+    rig.player.reconnected();
+    rig.settle();
+    rig.until_failed(ErrorKind::Offline);
+    assert_eq!(rig.calls().len(), tries);
+}
+
+#[test]
 fn a_song_cut_off_long_ago_stays_silent() {
     const MINUTE: Duration = Duration::from_secs(60);
     let rig = Rig::with_songs(1..=1);

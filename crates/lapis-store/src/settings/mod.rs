@@ -377,6 +377,8 @@ group! {
     Playback {
         play_next: PlayNext = PlayNext::Next;
         shuffle: Shuffle = Shuffle::Varied;
+        /// Lowers the volume gradually before the sleep timer stops playback.
+        timer_fades: bool = true;
         heartbeat_pick: HeartbeatPick = HeartbeatPick::Replace;
     }
 }
@@ -751,6 +753,8 @@ group! {
         muted: bool = false;
         /// Only for podcasts.
         podcast_speed: f32 = 1.0, within 0.5..=3.0;
+        /// When the sleep timer runs out, the current song still plays to its end.
+        timer_finishes: bool = false;
         main_window: Option<MainWindow> = None;
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
         /// Only the total of all downloads and uploads is shown.

@@ -32,6 +32,7 @@ use self::{
     load::Load,
     playing::{By, Now},
     roam::Disliked,
+    timer::{Chapters, Dimmer},
 };
 use super::{Fade, Heard, Paused, Position, Setback, Settings, Shared, Snapshot, Timer};
 use crate::{
@@ -59,6 +60,7 @@ mod load;
 mod playing;
 mod report;
 mod roam;
+mod timer;
 
 pub(super) struct Core {
     me: Weak<Shared>,
@@ -90,6 +92,9 @@ pub(super) struct Core {
     jobs: HashMap<Errand, Job>,
 
     timer: Option<Timer>,
+    dimmer: Dimmer,
+    /// Of the episode that was played last, if they are known.
+    chapters: Option<Chapters>,
 
     /// The seed songs of the pending request for more roaming songs.
     asked_like: Vec<SongId>,
@@ -115,8 +120,10 @@ enum Errand {
     Tick,
     /// Skips to the next track after a failure.
     Skip,
-    /// Pauses when the timer expires.
+    /// Pauses when the timer expires, or at the end of the chapter.
     Alarm,
+    /// Lowers the volume before the timer expires.
+    Dim,
     /// Requests more songs for roaming.
     Songs,
     /// Requests the songs for heartbeat mode.
@@ -148,6 +155,7 @@ impl Core {
         engine.select_device(settings.device.clone());
         Arc::make_mut(&mut queue).expire_roam(clock.wall());
         let knowledge = Knowledge::new(fetcher.files.clone());
+        let dimmer = Dimmer::new(clock.now());
         Self {
             me,
             executor,
@@ -169,6 +177,8 @@ impl Core {
             cut_off: None,
             jobs: HashMap::new(),
             timer: None,
+            dimmer,
+            chapters: None,
             asked_like: Vec::new(),
             picked: HashMap::new(),
             setback: None,
@@ -219,6 +229,7 @@ impl Core {
                 core.plan();
             });
         }
+        self.follow_timer(snapshot.state == PlayState::Playing);
         if snapshot.state == PlayState::Playing && self.reporter.is_outdated() {
             self.hear();
         }
@@ -533,38 +544,6 @@ impl Core {
         self.plan();
     }
 
-    pub fn set_timer(&mut self, timer: Timer) {
-        self.timer = Some(timer);
-        self.jobs.remove(&Errand::Alarm);
-        self.plan();
-    }
-
-    pub fn stop_in(&mut self, time: Duration) {
-        let Some(at) = self.clock.now().checked_add(time) else {
-            // Too far in the future to ever expire.
-            return self.cancel_timer();
-        };
-        self.set_timer(Timer::At(at));
-        self.later(Errand::Alarm, self.clock.sleep(time), |core, ()| {
-            core.pause();
-            core.cancel_timer();
-        });
-    }
-
-    pub fn cancel_timer(&mut self) {
-        self.timer = None;
-        self.jobs.remove(&Errand::Alarm);
-        self.plan();
-    }
-
-    /// Called when the current track ends. Returns whether the timer was set to
-    /// that, and clears it.
-    fn take_track_end(&mut self) -> bool {
-        self.timer
-            .take_if(|timer| *timer == Timer::TrackEnd)
-            .is_some()
-    }
-
     pub fn pause(&mut self) {
         self.from = self.at();
         self.paused = true;
@@ -580,8 +559,7 @@ impl Core {
             // The engine only looks for a device again when playback starts.
             self.engine.pause();
         }
-        self.paused = false;
-        self.cut_off = None;
+        self.unpause();
         match &mut self.now {
             Now::Track { load, .. } => {
                 // If it is still loading, it starts playing when it is ready.
@@ -612,6 +590,7 @@ impl Core {
 
     pub fn seek(&mut self, to: Duration) {
         self.from = to;
+        self.recheck_chapter();
         if self.load().is_some_and(|load| load.id().is_some()) {
             self.engine.seek(to);
         }
@@ -619,7 +598,7 @@ impl Core {
 
     pub fn set_volume(&mut self, volume: f32) {
         self.settings.volume = volume;
-        self.engine.set_volume(volume);
+        self.apply_volume();
     }
 
     pub fn set_equalizer(&mut self, equalizer: Equalizer) {
@@ -658,6 +637,7 @@ impl Core {
     pub fn set_podcast_speed(&mut self, speed: f32) {
         self.settings.podcast_speed = speed_within_limits(speed);
         self.engine.set_speed(self.speed());
+        self.recheck_chapter();
         self.plan();
     }
 

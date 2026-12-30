@@ -106,6 +106,11 @@ pub struct Settings {
     pub podcast_speed: f32,
     /// Determines what [`Player::play_next`] does.
     pub adding: Adding,
+    /// Lowers the volume gradually before [`Player::stop_in`] pauses playback.
+    pub timer_fades: bool,
+    /// When the time of [`Player::stop_in`] is up, the current track or chapter
+    /// still plays to its end. There is no fade in this case.
+    pub timer_finishes: bool,
     /// Takes effect with the next shuffle round.
     pub shuffling: Shuffling,
     /// Determines what [`Player::play`] does in heartbeat mode.
@@ -123,6 +128,8 @@ impl Default for Settings {
             device: None,
             podcast_speed: 1.0,
             adding: Adding::default(),
+            timer_fades: true,
+            timer_finishes: false,
             shuffling: Shuffling::default(),
             picking: Picking::default(),
         }
@@ -189,6 +196,9 @@ pub enum Timer {
     /// At the end of the current track. The next track becomes current but stays
     /// paused.
     TrackEnd,
+    /// At the end of the current chapter, or of the track if there is none. Used
+    /// after the time is up, see [`Settings::timer_finishes`].
+    ChapterEnd,
     At(Instant),
 }
 
@@ -561,6 +571,13 @@ impl Player {
         self.shared.update(|core| core.set_start(track, start));
     }
 
+    /// Sets where the chapters of an episode start, in order. Only those of the
+    /// current track are needed. Pass an empty list if there are none or they
+    /// cannot be loaded.
+    pub fn set_chapters(&self, track: Track, starts: Vec<Duration>) {
+        self.shared.update(|core| core.set_chapters(track, starts));
+    }
+
     /// Turns on heartbeat mode; see [`Queue::start_heartbeat`]. Returns false if
     /// that is not possible. The current song keeps playing, and the upcoming
     /// tracks change once the recommendations arrive. If there are none, a
@@ -642,6 +659,7 @@ impl Player {
     }
 
     /// Pauses after the given time, whether or not anything is playing until then.
+    /// See also [`Settings::timer_fades`] and [`Settings::timer_finishes`].
     pub fn stop_in(&self, time: Duration) {
         self.shared.update(|core| core.stop_in(time));
     }
@@ -715,6 +733,14 @@ impl Player {
 
     pub fn set_adding(&self, adding: Adding) {
         self.shared.update(|core| core.set_adding(adding));
+    }
+
+    pub fn set_timer_fades(&self, fades: bool) {
+        self.shared.update(|core| core.set_timer_fades(fades));
+    }
+
+    pub fn set_timer_finishes(&self, finishes: bool) {
+        self.shared.update(|core| core.set_timer_finishes(finishes));
     }
 
     pub fn set_shuffling(&self, shuffling: Shuffling) {

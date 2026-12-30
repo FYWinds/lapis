@@ -14,7 +14,7 @@ use lapis_player::Timer;
 use lapis_ui::format::length;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, DropdownMenu, IconButton, IconName,
-    Levels, Menu, MenuItem, Message, Skeleton, motion, tipped,
+    Levels, Menu, Message, Skeleton, motion, tipped,
 };
 
 use super::{Today, Turning};
@@ -23,6 +23,7 @@ use crate::data::{artwork, days};
 use crate::pages::home::data::HomeData;
 use crate::pages::home::item::Play;
 use crate::pages::part::{Stand, again};
+use crate::playing::controls::{sleep_menu, stops_after};
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -35,7 +36,6 @@ const STEP: Duration = Duration::from_millis(420);
 const PILE: usize = 4;
 /// Playlists with more songs than this do not show a total duration.
 const SUMMED: usize = 200;
-const SLEEPS: [u64; 3] = [15, 30, 60];
 
 /// One of the suggestions the tile can show.
 #[derive(Clone)]
@@ -279,40 +279,21 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
     Stand::There(all.collect(), None)
 }
 
-/// When the sleep timer will stop playback, as a time of day.
+/// When the sleep timer will stop playback.
 fn stops(cx: &App) -> Option<String> {
     match services(cx).playback.read(cx).snapshot().timer? {
-        Timer::TrackEnd => Some(text::stops_after_song().to_owned()),
+        timer @ (Timer::TrackEnd | Timer::ChapterEnd) => Some(stops_after(timer, cx).to_owned()),
         Timer::At(at) => {
             let rest = at.saturating_duration_since(Instant::now());
             let then = days::now().checked_add(rest).ok()?.time();
             let time = format_args!("{:02}:{:02}", then.hour(), then.minute());
-            Some(text::stops_at(time))
+            let finishes = services(cx).settings.read(cx).remembered.timer_finishes;
+            Some(if finishes {
+                text::stops_later(time)
+            } else {
+                text::stops_at(time)
+            })
         }
-    }
-}
-
-fn sleep_menu(cx: &App) -> Menu {
-    let timer = services(cx).playback.read(cx).snapshot().timer;
-    let menu = SLEEPS.into_iter().fold(Menu::new(), |menu, minutes| {
-        let time = Duration::from_secs(minutes * 60);
-        menu.item(
-            MenuItem::new(text::stop_in(minutes))
-                .chosen(false)
-                .on_select(move |_, cx| services(cx).engine.player().stop_in(time)),
-        )
-    });
-    let menu = menu.item(
-        MenuItem::new(text::stop_after_song())
-            .chosen(timer == Some(Timer::TrackEnd))
-            .on_select(|_, cx| services(cx).engine.player().stop_after_track()),
-    );
-    match timer {
-        Some(_) => menu.separator().item(
-            MenuItem::new(text::stop_never())
-                .on_select(|_, cx| services(cx).engine.player().cancel_timer()),
-        ),
-        None => menu,
     }
 }
 
@@ -543,7 +524,7 @@ impl Today {
         let timer = self.period.is_night().then(|| {
             let button = IconButton::new("today-timer-button", IconName::Timer)
                 .icon_size(px(17.))
-                .tooltip(text::sleep())
+                .tooltip(common::sleep_timer())
                 .when(is_set, |button| button.color(accent));
             DropdownMenu::new("today-timer", button, |_, cx| sleep_menu(cx))
         });

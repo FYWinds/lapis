@@ -76,3 +76,7 @@ settings-playback-on-skip = 手动切歌时
 settings-playback-keep-albums = 连续播放同一专辑时不重叠
     .hint = 曲目之间无缝衔接
     .words = 淡入淡出 无缝 现场 gapless
+
+settings-playback-timer-fades = 停止前逐渐降低音量
+    .hint = 从定时结束前 30 秒开始，再次播放时恢复原来的音量
+    .words = 定时关闭 睡眠 渐弱 变轻 淡出
