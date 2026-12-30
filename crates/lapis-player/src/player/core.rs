@@ -12,7 +12,7 @@ use std::{
     io, mem,
     ops::Range,
     sync::{Arc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::{Receiver, Sender};
@@ -38,7 +38,7 @@ use crate::{
     Listener, LocalFiles,
     clock::Clock,
     fetch::{Better, Fetcher, Kind, Sound},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Source, Step},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Source, Step},
 };
 
 /// The target of loudness normalization, in LUFS.
@@ -48,6 +48,9 @@ const LOUDNESS: f32 = -16.0;
 const LOUDEST: f32 = 2.0;
 /// How often to check whether the next track should be loaded.
 const TICK: Duration = Duration::from_secs(2);
+/// Playback only resumes by itself if the network is back within this time. After
+/// that, the user may not expect any sound.
+const RESUME_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 #[cfg(test)]
 mod inspect;
@@ -81,6 +84,9 @@ pub(super) struct Core {
     /// The start position of the current track, later its last known position.
     from: Duration,
     paused: bool,
+    /// When playback stopped because the network was lost. Automatic retries keep
+    /// it. Cleared when there is sound again, or when the user takes over.
+    cut_off: Option<Instant>,
     jobs: HashMap<Errand, Job>,
 
     timer: Option<Timer>,
@@ -160,6 +166,7 @@ impl Core {
             next: None,
             from: at,
             paused: true,
+            cut_off: None,
             jobs: HashMap::new(),
             timer: None,
             asked_like: Vec::new(),
@@ -416,6 +423,11 @@ impl Core {
         self.plan();
     }
 
+    pub fn clear(&mut self, section: Section) {
+        self.cut_off = None;
+        self.edit(|queue| queue.clear(section));
+    }
+
     pub fn edit(&mut self, edit: impl FnOnce(&mut Queue)) {
         edit(self.queue());
         self.plan();
@@ -483,6 +495,7 @@ impl Core {
         let user = |listener: Option<Listener>| listener.map(|listener| listener.user);
         if user(listener) != user(self.listener) {
             self.reporter.forget_account();
+            self.cut_off = None;
         }
         if listener == self.listener {
             return;
@@ -545,6 +558,7 @@ impl Core {
             self.engine.pause();
         }
         self.paused = false;
+        self.cut_off = None;
         match &mut self.now {
             Now::Track { load, .. } => {
                 // If it is still loading, it starts playing when it is ready.
@@ -560,6 +574,16 @@ impl Core {
                     self.obey(step, By::Itself);
                 }
             }
+        }
+    }
+
+    pub fn reconnected(&mut self) {
+        let Some(at) = self.cut_off.filter(|_| !self.paused) else {
+            return;
+        };
+        if self.clock.now().saturating_duration_since(at) < RESUME_WITHIN {
+            self.resume();
+            self.cut_off = Some(at);
         }
     }
 

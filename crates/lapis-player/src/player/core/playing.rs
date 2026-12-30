@@ -148,6 +148,7 @@ impl Core {
             let fades = self.settings.fade.on_skip && self.is_audible();
             fade = fades.then(|| self.crossfade());
             self.paused = false;
+            self.cut_off = None;
         }
         let wish = self.wish(track);
         let fits = |load: &Load| load.fits(wish);
@@ -438,6 +439,7 @@ impl Core {
             error.kind,
             ErrorKind::Offline | ErrorKind::SignedOut | ErrorKind::Verification
         );
+        self.note_loss(&error);
         let held = match mem::replace(&mut self.now, Now::Idle) {
             Now::Track { load, .. } if holds && load.sound().is_some() => Some(load),
             _ => None,
@@ -453,6 +455,14 @@ impl Core {
                 step => core.obey(step, By::Itself),
             }
         });
+    }
+
+    /// Call this with the error that stopped playback.
+    pub(super) fn note_loss(&mut self, error: &Error) {
+        self.cut_off = match error.kind {
+            ErrorKind::Offline => self.cut_off.or_else(|| Some(self.clock.now())),
+            _ => None,
+        };
     }
 
     // Engine events.
@@ -495,6 +505,7 @@ impl Core {
         };
         if given.id == id {
             given.turn = Turn::Started;
+            self.cut_off = None;
             self.tell_better();
             self.hear();
             self.plan();

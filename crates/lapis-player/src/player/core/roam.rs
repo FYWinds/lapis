@@ -51,10 +51,13 @@ impl Core {
             Step::Restock => self.ask_for_songs(),
             Step::Stop => {
                 let error = error.unwrap_or_else(nothing);
-                if let Now::OutOfSongs { failed } = &mut self.now {
+                if self.is_out_of_songs() {
                     // There is nothing else to play, so this is a playback error
                     // and not a setback.
-                    *failed = Some(error);
+                    self.note_loss(&error);
+                    self.set_now(Now::OutOfSongs {
+                        failed: Some(error),
+                    });
                 } else {
                     self.set_back(SetbackKind::Roam, error);
                 }
@@ -77,6 +80,7 @@ impl Core {
         if by == By::User {
             self.reporter.ended(PlayEnd::Skipped);
             self.paused = false;
+            self.cut_off = None;
         }
         self.close();
         self.from = Duration::ZERO;

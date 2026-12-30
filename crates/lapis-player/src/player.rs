@@ -156,10 +156,12 @@ impl Default for Fade {
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     /// After [`ErrorKind::NoOutput`], playback resumes automatically when a
-    /// device appears. Running out of songs while roaming is also reported as a
-    /// failure; [`Player::resume`] then requests songs again.
+    /// device appears; after [`ErrorKind::Offline`], see [`Player::reconnected`].
+    /// Running out of songs while roaming is also reported as a failure;
+    /// [`Player::resume`] then requests songs again.
     ///
     /// [`ErrorKind::NoOutput`]: lapis_model::ErrorKind::NoOutput
+    /// [`ErrorKind::Offline`]: lapis_model::ErrorKind::Offline
     pub state: PlayState,
     /// The current track, the upcoming ones and the play mode. A queue in a
     /// snapshot never changes: the player replaces it with a new one instead.
@@ -468,6 +470,13 @@ impl Player {
         self.shared.update(Core::resume);
     }
 
+    /// Call this when the network is back. If the loss of the network stopped
+    /// playback less than ten minutes ago, it resumes at the same position, unless
+    /// the user has paused, cleared the queue or switched accounts since.
+    pub fn reconnected(&self) {
+        self.shared.update(Core::reconnected);
+    }
+
     pub fn seek(&self, to: Duration) {
         self.shared.update(|core| core.seek(to));
         // The snapshot does not change, but watchers that track the position need
@@ -497,8 +506,7 @@ impl Player {
 
     /// See [`Queue::clear`].
     pub fn clear(&self, section: Section) {
-        self.shared
-            .update(|core| core.edit(|queue| queue.clear(section)));
+        self.shared.update(|core| core.clear(section));
     }
 
     /// See [`Queue::set_mode`].
