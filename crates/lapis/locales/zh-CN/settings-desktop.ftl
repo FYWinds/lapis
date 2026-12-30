@@ -61,4 +61,4 @@ settings-desktop-place = 位置
 # the first is: We lit the paper lanterns by the shore. The second one is shown
 # vertically.
 settings-desktop-sample-across = 我们在岸边点亮纸灯笼
-settings-desktop-sample-down = { settings-player-sample-first }
+settings-desktop-sample-down = { settings-lyrics-sample-first }

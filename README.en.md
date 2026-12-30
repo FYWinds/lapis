@@ -63,7 +63,7 @@ Both update from within the app. The installer is not code signed, so SmartScree
 
 The newer NetEase Cloud Music API requires signed requests. This repository does not include an implementation. Without a signing service, lapis uses the older API; sign-in and playback are not affected.
 
-To use the newer API, deploy a signing service compatible with [`lapis-signer-api`](crates/lapis-signer-api), then enter its address or select a local extension in Settings → 签名服务.
+To use the newer API, deploy a signing service compatible with [`lapis-signer-api`](crates/lapis-signer-api), then enter its address or select a local extension in Settings → 网络 → 签名服务.
 
 ## Building from source
 

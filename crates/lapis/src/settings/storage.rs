@@ -15,7 +15,7 @@ use lapis_ui::{ActiveTheme, Button, Icon, IconName, SelectOption, Toast, toast};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button, value};
-use super::{Shows, is_open};
+use super::{Shows, is_open, quality};
 use crate::app::outside;
 use crate::dialogs::{Question, ask};
 use crate::engine::Cached;
@@ -50,13 +50,13 @@ pub struct Content {
     asking: Task<()>,
     finding: Task<()>,
     looking: Option<Task<()>>,
-    _following: (Task<()>, Subscription),
+    _following: (Task<()>, [Subscription; 2]),
 }
 
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let services = services(cx);
-        let settings = services.settings.clone();
+        let (settings, library) = (services.settings.clone(), services.library.clone());
         let mut watch = services.engine.downloads().watch();
         let following = cx.spawn(async move |this, cx| {
             // While the settings are closed, nothing is updated. `entered` catches
@@ -68,12 +68,16 @@ impl Content {
             };
             while watch.changed().await && this.update(cx, follow).is_ok() {}
         });
-        let watching = cx.observe(&settings, |this, _, cx| {
-            let limits = limits(cx);
-            if std::mem::replace(&mut this.limits, limits) != limits {
-                this.measure(cx);
-            }
-        });
+        let watching = [
+            cx.observe(&settings, |this, _, cx| {
+                let limits = limits(cx);
+                if std::mem::replace(&mut this.limits, limits) != limits {
+                    this.measure(cx);
+                }
+            }),
+            // The available qualities depend on the membership.
+            cx.observe(&library, |_, _, cx| cx.notify()),
+        ];
         Self {
             space: None,
             cached: None,
@@ -633,6 +637,13 @@ impl Shows for Content {
         )
         .hint(text::pictures_limit_hint())
         .words(text::pictures_limit_words());
+        let playlists = Item::switch(
+            "keep-playlists",
+            text::keep_playlists(),
+            setting!(service.keep_playlists),
+        )
+        .hint(text::keep_playlists_hint())
+        .words(text::keep_playlists_words());
         let (is_clearing, stayed) = (self.is_clearing, self.stayed);
         let this = cx.weak_entity();
         let clean = Item::row("clear-cache", text::clear(), move |_, cx| {
@@ -675,6 +686,7 @@ impl Shows for Content {
         downloads.items.extend(self.others(cx));
         vec![
             Group::new().item(used),
+            Group::titled(common::quality()).item(quality::downloads(cx)),
             downloads
                 .item(names)
                 .item(subfolders)
@@ -685,7 +697,8 @@ impl Shows for Content {
             Group::titled(text::cache())
                 .item(songs)
                 .item(pictures)
-                .item(clean),
+                .item(clean)
+                .item(playlists),
         ]
     }
 }

@@ -103,7 +103,6 @@ common-plays = 播放 { $count } 次
 common-quoted = 「{ $name }」
 
 # Other shared text, sorted by id.
-common-account = 账号
 common-added-at = 添加时间
 common-align-center = 居中
 common-align-left = 居左

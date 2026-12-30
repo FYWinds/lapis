@@ -121,11 +121,8 @@ impl Shows for Content {
             Some(count) => text::history_hint(count),
         })
         .words(text::history_words());
-        let mut told = Group::new().item(reports);
+        let mut told = Group::titled(text::title()).item(reports);
         told.items.extend(discord);
-        vec![
-            told.item(telemetry).item(device),
-            Group::new().item(searches),
-        ]
+        vec![told.item(telemetry).item(device).item(searches)]
     }
 }

@@ -17,7 +17,7 @@ use lapis_ui::format::Calendar;
 use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, InputState, Spinner, TextField};
 
 use super::Shows;
-use super::item::{Group, Item, setting};
+use super::item::{Group, Item};
 use super::parts::{self, button};
 use crate::app::outside::{self, Wanted};
 use crate::data::days;
@@ -460,6 +460,8 @@ fn field(
 }
 
 impl Shows for Content {
+    /// The items do not name their settings, so that resetting the section or all
+    /// settings does not disconnect the signing service.
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let (card, this) = (self.card(cx), cx.weak_entity());
         let state = Item::block("signing-state", text::state(), move |_, cx| {
@@ -476,8 +478,7 @@ impl Shows for Content {
             let note = (!is_bad).then(|| text::url_note().into());
             field(text::url(), input, note, cx)
         })
-        .words(text::url_words())
-        .of(setting!(signing.url));
+        .words(text::url_words());
 
         let (input, is_shown) = (self.token.clone(), self.is_token_shown);
         let is_lost = self.saved.token.is_unreadable() && !self.is_token_changed(cx);
@@ -510,8 +511,7 @@ impl Shows for Content {
                 .child(see);
             field(text::token(), line, None, cx)
         })
-        .words(text::token_words())
-        .of(setting!(signing.token));
+        .words(text::token_words());
 
         let file = self.saved.extension.clone();
         let has_file = file.is_some();
@@ -558,7 +558,7 @@ impl Shows for Content {
         .words(text::extension_words());
 
         vec![
-            Group::new().item(state),
+            Group::titled(text::title()).item(state),
             Group::new().item(url).item(token),
             Group::new().item(extension),
         ]

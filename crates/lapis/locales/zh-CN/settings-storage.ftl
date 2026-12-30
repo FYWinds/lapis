@@ -18,6 +18,12 @@ settings-storage-place-gone = 该位置未连接
 settings-storage-group-downloads = 下载
 settings-storage-cache = 缓存
 
+# Download quality.
+settings-storage-quality = 下载
+    .hint-no-member = 未开通会员，按极高音质下载
+    .hint-no-svip = 未开通 SVIP，按极高音质下载
+    .words = 音质 下载音质 无损 码率 会员 VIP
+
 # The folder path is shown below.
 settings-storage-folder = 下载位置
     .change = 更改
@@ -101,3 +107,7 @@ settings-storage-clear = 清理缓存
     .ask-yes = 清理
     .done = 已释放 { $size }
     .words = 删除 清空 释放空间
+
+settings-storage-keep-playlists = 预先缓存歌单
+    .hint = 启动后在后台缓存喜欢的、创建的和固定在侧栏的歌单，离线时也能打开。关闭后与官方客户端一致。
+    .words = 提前 离线 预取 后台 存 官方客户端 差异

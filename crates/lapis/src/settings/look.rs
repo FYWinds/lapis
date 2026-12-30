@@ -1,24 +1,45 @@
-//! Appearance: colors, the logo, sizes, motion and the home page.
+//! Appearance: colors, the logo, sizes, the home page, the player page and
+//! animations.
 
-use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, relative};
-use lapis_store::settings::{
-    Accent, AppIcon, Appearance, Home, IconColor, Motion, SongRows, TextSize, Theme,
+use gpui::{
+    App, Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_ui::{ActiveTheme, ColorScheme, IconName, Logo, Select, SelectOption};
+use lapis_store::settings::{
+    Accent, AppIcon, Appearance, Backdrop, Home, IconColor, ModeAnimation, Motion, PageStyle,
+    SongRows, TextSize, Theme,
+};
+use lapis_ui::{ActiveTheme, ColorScheme, IconName, Logo, MorphIcon, Select, SelectOption};
 
 use super::color_picker::{ColorEvent, ColorPicker};
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
 use crate::app::{looks, scale};
+use crate::player::{self, Door};
+use crate::playing::controls;
+use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{navigator, sidebar};
-use crate::text::{common, settings_look as text};
+use crate::text::{Say, common, settings_look as text};
+
+const ANIMATIONS: [(ModeAnimation, Say); 3] = [
+    (ModeAnimation::Replace, text::mode_animation_replace),
+    (ModeAnimation::Blur, text::mode_animation_blur),
+    (ModeAnimation::Draw, text::mode_animation_draw),
+];
+const MODES: [IconName; 4] = [
+    IconName::Repeat,
+    IconName::RepeatOne,
+    IconName::Shuffle,
+    IconName::ListOrdered,
+];
 
 pub struct Content {
     /// For the custom color of the logo.
     picker: Entity<ColorPicker>,
+    /// How many times the sample icon of each animation has changed.
+    turns: [usize; ANIMATIONS.len()],
 }
 
 impl Content {
@@ -39,7 +60,14 @@ impl Content {
                 .update(cx, |picker, cx| picker.show(color, window, cx));
         })
         .detach();
-        Self { picker }
+        let playback = services(cx).playback.clone();
+        // The previews of the player page show the cover of the current track.
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
+        Self {
+            picker,
+            turns: [0; ANIMATIONS.len()],
+        }
     }
 }
 
@@ -161,15 +189,136 @@ impl Shows for Content {
         vec![
             Group::new().item(themes),
             colours,
-            Group::new()
-                .item(size)
-                .item(whole_scale(cx))
-                .item(rows)
-                .item(motion)
+            Group::new().item(size).item(whole_scale(cx)).item(rows),
+            Group::titled(text::home_and_sidebar())
+                .tools(look)
+                .item(homes)
                 .item(sidebar),
-            Group::titled(text::home()).tools(look).item(homes),
+            self.player(cx),
+            Group::titled(text::animations())
+                .item(motion)
+                .item(self.modes(cx)),
         ]
     }
+}
+
+impl Content {
+    fn player(&self, cx: &App) -> Group {
+        let style = parts::now(cx).now_playing.style;
+        let styles = Item::block("page-style", text::page_style(), move |window, cx| {
+            let choices = PageStyle::ALL
+                .iter()
+                .map(|&style| Picture::new(style, style_name(style), art::page(style, cx)));
+            let choices: Vec<_> = choices.collect();
+            let field = setting!(now_playing.style);
+            pictures("page-style", Framing::Framed, choices, field, window, cx)
+        })
+        .words(text::page_style_words())
+        .of(setting!(now_playing.style));
+        let look = quiet_button(
+            "see-page",
+            text::page_style_see(),
+            IconName::Maximize,
+            |_, cx| {
+                if services(cx).playback.read(cx).track().is_some() {
+                    close(cx);
+                    player::open(Door::Bar, cx);
+                }
+            },
+        )
+        .disabled(services(cx).playback.read(cx).track().is_none());
+
+        let backdrops = Item::segments(
+            "page-backdrop",
+            text::backdrop(),
+            setting!(now_playing.backdrop),
+            &[
+                (Backdrop::Clouds, text::backdrop_clouds()),
+                (Backdrop::Mesh, text::backdrop_mesh()),
+            ],
+        )
+        .hint(text::backdrop_hint())
+        .dim(style != PageStyle::Lyrics)
+        .words(text::backdrop_words());
+
+        Group::titled(text::player())
+            .tools(look)
+            .item(styles)
+            .item(backdrops)
+    }
+
+    /// The animation of the play mode button.
+    fn modes(&self, cx: &mut Context<Self>) -> Item {
+        let animation = parts::now(cx).now_playing.mode_animation;
+        let (turns, this) = (self.turns, cx.weak_entity());
+        Item::block(
+            "mode-animation",
+            text::mode_animation(),
+            move |window, cx| {
+                let turn = move |index: usize, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.turns[index] += 1;
+                        cx.notify();
+                    });
+                };
+                let theme = cx.theme();
+                let (back, color) = (theme.ink(0.04), theme.text);
+                let choices: Vec<_> = ANIMATIONS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (animation, name))| {
+                        let icon = MODES[turns[index] % MODES.len()];
+                        let icon = MorphIcon::new(("mode-sample", index), icon, px(26.), color)
+                            .style(controls::morph(*animation));
+                        let art = div()
+                            .h(px(72.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(back)
+                            .child(icon);
+                        let turn = turn.clone();
+                        Picture::new(*animation, name(), art).on_enter(move |_, cx| turn(index, cx))
+                    })
+                    .collect();
+                let act = move |chosen: ModeAnimation, _: &mut Window, cx: &mut App| {
+                    if let Some(at) = ANIMATIONS.iter().position(|it| it.0 == chosen) {
+                        turn(at, cx);
+                    }
+                    parts::change(cx, |settings| settings.now_playing.mode_animation = chosen);
+                };
+                let pictures = parts::pictures_that(
+                    "mode-animation",
+                    Framing::Framed,
+                    choices,
+                    animation,
+                    act,
+                    window,
+                    cx,
+                );
+                labeled(text::mode_animation(), "", pictures, cx)
+            },
+        )
+        .words(text::mode_animation_words())
+        .of(setting!(now_playing.mode_animation))
+    }
+}
+
+/// Adds the label and the hint of a block above its pictures.
+fn labeled(label: &'static str, hint: &'static str, pictures: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .child(div().font_weight(FontWeight::MEDIUM).child(label))
+        .when(!hint.is_empty(), |block| {
+            let hint = div()
+                .mt(px(2.))
+                .line_height(relative(1.45))
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(hint);
+            block.child(hint)
+        })
+        .child(div().mt(px(10.)).child(pictures))
 }
 
 /// Shows the scale that is in use, because the chosen one may be too large for
@@ -219,16 +368,7 @@ fn icons() -> Item {
     Item::block("app-icon", text::icon(), move |window, cx| {
         let field = setting!(appearance.icon);
         let pictures = pictures("app-icon", Framing::Bare, choices, field, window, cx);
-        let theme = cx.theme();
-        let hint = div()
-            .line_height(relative(1.45))
-            .text_size(theme.text_small)
-            .text_color(theme.text_tertiary)
-            .child(text::icon_hint());
-        div()
-            .child(div().font_weight(FontWeight::MEDIUM).child(text::icon()))
-            .child(hint.mt(px(2.)).mb(px(10.)))
-            .child(pictures)
+        labeled(text::icon(), text::icon_hint(), pictures, cx)
     })
     .hint(text::icon_hint())
     .words(text::icon_words())
@@ -255,5 +395,13 @@ pub fn home_name(home: Home) -> &'static str {
         Home::Cover => text::home_cover(),
         Home::Today => text::home_today(),
         Home::Shelves => text::home_shelves(),
+    }
+}
+
+pub fn style_name(style: PageStyle) -> &'static str {
+    match style {
+        PageStyle::Split => text::page_style_split(),
+        PageStyle::Lyrics => text::page_style_lyrics(),
+        PageStyle::Cover => text::page_style_cover(),
     }
 }

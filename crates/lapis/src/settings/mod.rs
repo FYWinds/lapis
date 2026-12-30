@@ -18,10 +18,14 @@ mod fade_art;
 mod item;
 mod keys;
 mod look;
+mod lyrics;
+mod network;
 mod parts;
-mod player;
+mod playback;
 mod privacy;
+mod proxy;
 mod put_back;
+mod quality;
 mod search;
 mod signing;
 mod sound;
@@ -45,12 +49,13 @@ use lapis_ui::{
 
 pub use self::equalizer::name as equalizer_name;
 use self::item::Group;
-pub use self::look::home_name;
+pub use self::look::{home_name, style_name};
 pub use self::parts::{change, now};
-pub use self::player::style_name;
 use self::put_back::{reset_all, usual};
+pub use self::quality::{
+    detail as quality_detail, downloads as download_quality, online as online_quality,
+};
 use self::search::Hit;
-pub use self::sound::{detail as quality_detail, qualities};
 use crate::services::services;
 use crate::shell::{installed, navigator};
 use crate::text::{common, settings as text};
@@ -121,23 +126,23 @@ macro_rules! sections {
 
 sections! {
     Look: look, "look", text::section_look, Palette;
-    Player: player, "player", text::section_player, Disc;
+    Lyrics: lyrics, "lyrics", common::lyrics, MicVocal;
     Desktop: desktop, "desktop", common::desktop_lyrics, Captions;
+    Playback: playback, "playback", text::section_playback, Play;
     Sound: sound, "sound", text::section_sound, Headphones;
     Equalizer: equalizer, "equalizer", common::equalizer, Sliders;
     Storage: storage, "storage", text::section_storage, HardDrive;
     Keys: keys, "keys", text::section_keys, Keyboard;
     System: system, "system", text::section_system, Monitor;
-    Privacy: privacy, "privacy", text::section_privacy, Shield;
-    Account: account, "account", common::account, CircleUser;
-    Signing: signing, "signing", text::section_signing, Plug;
+    Network: network, "network", text::section_network, Globe;
+    Account: account, "account", text::section_account, CircleUser;
     About: about, "about", text::section_about, Info;
 }
 
 impl Section {
     /// Whether there is a divider above this section in the list.
     fn begins(self) -> bool {
-        matches!(self, Self::Sound | Self::Keys | Self::Account)
+        matches!(self, Self::Playback | Self::Keys | Self::Account)
     }
 }
 
@@ -617,7 +622,7 @@ impl SettingsLayer {
                 .small()
                 .variant(ButtonVariant::Ghost)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    if let Some((_, back)) = this.put_back(|it| it == section, window, cx) {
+                    if let Some((_, back)) = this.put_back(Some(section), window, cx) {
                         back.offer(text::section_reset(section.name()), cx);
                     }
                 }))

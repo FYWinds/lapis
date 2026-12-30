@@ -1,5 +1,5 @@
-//! The app version, available updates and the licenses of third-party
-//! projects.
+//! The app version, available updates, the licenses of third-party projects, and
+//! starting over with the settings.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -19,12 +19,13 @@ use lapis_ui::{
 
 use super::item::{Field, Group, Item, setting};
 use super::parts::{self, busy, button};
-use super::{Shows, turned};
+use super::{Shows, reset_all, turned};
 use crate::app::outside;
 use crate::app::updates::{Stage, updates};
 use crate::engine::changes::Section;
 use crate::engine::releases::{Package, Release, Trouble};
 use crate::engine::setup::is_from_source;
+use crate::onboarding;
 use crate::seams;
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
@@ -651,6 +652,18 @@ impl Shows for Content {
         )
         .hint(text::developer_hint())
         .words(text::developer_words());
+        let onboarding = Item::row("onboarding", text::onboarding(), |_, _| {
+            button("onboarding", text::onboarding_start(), |_, cx| {
+                onboarding::open_again(cx)
+            })
+        })
+        .hint(text::onboarding_hint())
+        .words(text::onboarding_words());
+        let everything = Item::row("reset-all", text::everything(), |_, _| {
+            button("reset-all", text::everything_reset(), |_, cx| reset_all(cx))
+        })
+        .hint(text::everything_hint())
+        .words(text::everything_words());
         vec![
             channel
                 .into_iter()
@@ -660,6 +673,7 @@ impl Shows for Content {
                 .item(source)
                 .item(logs)
                 .item(developer),
+            Group::new().item(onboarding).item(everything),
         ]
     }
 
