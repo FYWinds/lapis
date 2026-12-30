@@ -38,7 +38,7 @@ use crate::{
     Listener, LocalFiles,
     clock::Clock,
     fetch::{Better, Fetcher, Kind, Sound},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Source, Step},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Shuffling, Source, Step},
 };
 
 /// The target of loudness normalization, in LUFS.
@@ -199,6 +199,7 @@ impl Core {
     /// Must be called after every change. Returns true if watchers need to be
     /// notified.
     pub fn settle(&mut self) -> bool {
+        self.arrange();
         let sounds = self.engine_state == State::Playing && !self.paused;
         self.reporter.follow(sounds, self.queue.mode());
         // Watchers compare queues by pointer, and redraw and save the whole queue
@@ -400,9 +401,30 @@ impl Core {
         let list = list.map(|candidate| knowledge.judge(candidate));
         let origin = source.origin;
         let step = Arc::make_mut(&mut self.queue).play(list, start, source)?;
+        let step = self.arrange().map_or(step, Step::Play);
         self.reporter.list_started(origin, start.is_some());
         self.obey(step, By::User);
         Ok(())
+    }
+
+    /// Must be called after every change that can start a shuffle round, before
+    /// its order is used. Returns the new current track if a list was started at
+    /// a random one.
+    pub(super) fn arrange(&mut self) -> Option<Track> {
+        if !self.queue.is_drawn() {
+            return None;
+        }
+        let queue = Arc::make_mut(&mut self.queue);
+        match self.settings.shuffling {
+            Shuffling::Varied => {
+                let (knowledge, now) = (&self.knowledge, self.clock.wall());
+                queue.arrange(|tracks| knowledge.about(tracks, now))
+            }
+            Shuffling::Random => {
+                queue.keep_drawn();
+                None
+            }
+        }
     }
 
     pub fn step(&mut self, step: impl FnOnce(&mut Queue) -> Step) {
@@ -617,6 +639,16 @@ impl Core {
 
     pub fn set_adding(&mut self, adding: Adding) {
         self.settings.adding = adding;
+    }
+
+    pub fn set_shuffling(&mut self, shuffling: Shuffling) {
+        self.settings.shuffling = shuffling;
+    }
+
+    pub fn recall_heard(&mut self, heard: impl IntoIterator<Item = (Track, i64)>) {
+        for (track, at) in heard {
+            self.knowledge.hear(track, at);
+        }
     }
 
     pub fn set_picking(&mut self, picking: Picking) {

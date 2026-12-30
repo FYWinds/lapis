@@ -17,6 +17,7 @@ mod line;
 mod lineup;
 mod roam;
 mod save;
+mod shuffle;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -32,10 +33,12 @@ use lapis_model::{Block, Pick, PlayMode, Playability, PodcastId, Scene, SongId, 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use roam::Roam;
+pub(crate) use shuffle::About;
+pub use shuffle::{Artists, Credits, RECENT};
 pub use track::{Candidate, Entry, Source};
 
 use line::{Added, Line};
-use lineup::{Blocked, Lineup, Note, Order, Round};
+use lineup::{Blocked, Drawn, Lineup, Note, Order, Round};
 use roam::{Stopover, Waiting};
 
 /// How many played tracks are remembered for "previous".
@@ -105,6 +108,17 @@ pub enum Adding {
     /// Append tracks to the line, most recently added last; see
     /// [`Queue::line_up`].
     Line,
+}
+
+/// How [`PlayMode::Shuffle`] orders a list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Shuffling {
+    /// Recently heard tracks tend to come last, and songs by the same artist and
+    /// versions of the same song are kept apart.
+    #[default]
+    Varied,
+    /// Every order is equally likely.
+    Random,
 }
 
 /// What picking a track from a list does in heartbeat mode. Starting a whole list
@@ -428,6 +442,11 @@ impl Queue {
         self.roaming
     }
 
+    /// Whether [`Queue::arrange`] or [`Queue::keep_drawn`] has to be called.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.lineup.drawn != Drawn::Nothing
+    }
+
     pub fn roam(&self) -> &Roam {
         &self.roam
     }
@@ -478,6 +497,9 @@ impl Queue {
             return Err(wrong.map_or(Refused::Empty, Refused::Blocked));
         };
         let step = self.start(tracks, first, Arc::new(source));
+        if start.is_none() && self.flow() == Order::Shuffle {
+            self.lineup.drawn = Drawn::All;
+        }
         self.lineup.whole = start.is_none();
         self.lineup.picked = start.map(|_| first);
         self.lineup.origin = origin.into();
@@ -835,6 +857,38 @@ impl Queue {
 
 /// Play modes.
 impl Queue {
+    /// Improves the order of a shuffle round that was just drawn, see
+    /// [`Shuffling::Varied`]. Returns the new current track if the list was
+    /// started without picking one. `about` returns what is known about the given
+    /// tracks, in the same order.
+    pub(crate) fn arrange(&mut self, about: impl FnOnce(&[Track]) -> Vec<About>) -> Option<Track> {
+        let drawn = mem::take(&mut self.lineup.drawn);
+        let lineup = &mut self.lineup;
+        let current = match drawn {
+            Drawn::Nothing => return None,
+            Drawn::Rest => None,
+            Drawn::All => lineup.current(),
+        };
+        let before = match current {
+            Some(current) => {
+                lineup.rest.push_front(current);
+                None
+            }
+            None => self.track(),
+        };
+        let rest = self.lineup.rest.make_contiguous();
+        shuffle::arrange(rest, before, about, &mut self.rng);
+        current?;
+        let first = self.lineup.rest.pop_front()?;
+        self.lineup.at = self.lineup.position(first)?;
+        Some(first)
+    }
+
+    /// Keeps the order of a shuffle round that was just drawn.
+    pub(crate) fn keep_drawn(&mut self) {
+        self.lineup.drawn = Drawn::Nothing;
+    }
+
     /// Changes the play mode, continuing from the current track. Turns off
     /// heartbeat mode: the previous queue is restored after the current track.
     ///

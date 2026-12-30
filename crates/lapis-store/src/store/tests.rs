@@ -260,6 +260,30 @@ fn a_list_from_an_earlier_version_was_not_shuffled() {
 }
 
 #[test]
+fn plays_from_earlier_versions_are_kept() {
+    for steps in 1..SCHEMA.steps.len() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Schema {
+            steps: &SCHEMA.steps[..steps],
+            ..SCHEMA
+        };
+        let database = Database::open(dir.path().join("lapis.db"), [old]);
+        get(database.run(|file| {
+            file.execute_batch("INSERT INTO plays VALUES (1, 1700000000000, 5, 60000, 1)")
+        }));
+        drop(database);
+        let profile = open(&dir).profile(ME);
+        let file = Track::File(FileId(5));
+        get(profile.add_play(file, secs(60), secs(200)));
+        let always = Duration::from_millis(profile.now() as u64);
+        let mut played = get(profile.last_played(always));
+        played.sort_by_key(|(_, at)| *at);
+        let tracks: Vec<_> = played.iter().map(|(track, _)| *track).collect();
+        assert_eq!(tracks, [Track::Song(SongId(5)), file], "from step {steps}");
+    }
+}
+
+#[test]
 fn listening_adds_up() {
     let setup = setup();
     let profile = setup.store.profile(ME);
@@ -293,6 +317,35 @@ fn listening_adds_up() {
     assert_eq!(
         get(profile.most_played(day(1)..day(2), 9)),
         [plays(2, 2, 70), plays(3, 1, 10)]
+    );
+}
+
+#[test]
+fn the_last_play_of_each_song_and_file_is_known() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let start = setup.time.load(Ordering::Relaxed);
+    let play = |track| get(profile.add_play(track, secs(5), secs(200)));
+    let song = |id| Track::Song(SongId(id));
+    play(song(1));
+    setup.pass(24 * HOUR);
+    for track in [
+        song(2),
+        Track::File(FileId(2)),
+        Track::Episode(EpisodeId(3)),
+        song(2),
+    ] {
+        play(track);
+        setup.pass(HOUR);
+    }
+    let mut played = get(profile.last_played(secs(20 * 60 * 60)));
+    played.sort_by_key(|(_, at)| *at);
+    let hours = played.iter().map(|(_, at)| (at - start) / HOUR);
+    assert_eq!(hours.collect::<Vec<_>>(), [25, 27]);
+    let tracks = played.iter().map(|(track, _)| *track);
+    assert_eq!(
+        tracks.collect::<Vec<_>>(),
+        [Track::File(FileId(2)), song(2)]
     );
 }
 

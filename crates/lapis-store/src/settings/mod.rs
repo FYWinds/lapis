@@ -376,7 +376,19 @@ choice! {
 group! {
     Playback {
         play_next: PlayNext = PlayNext::Next;
+        shuffle: Shuffle = Shuffle::Varied;
         heartbeat_pick: HeartbeatPick = HeartbeatPick::Replace;
+    }
+}
+
+choice! {
+    /// How a list is shuffled.
+    Shuffle {
+        /// Songs heard in the last few days tend to come last, and songs by the
+        /// same artist are kept apart.
+        Varied = "varied",
+        /// Every order is equally likely.
+        Random = "random",
     }
 }
 

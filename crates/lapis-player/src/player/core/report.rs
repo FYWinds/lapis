@@ -284,6 +284,7 @@ impl Core {
             focused: self.reporter.window.focused,
             mini: self.reporter.window.mini,
         });
+        self.knowledge.hear(track, self.clock.wall());
         if let Some(playlist) = self.reporter.started(track, duration, report) {
             self.count_play(playlist);
         }

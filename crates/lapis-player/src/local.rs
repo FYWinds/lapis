@@ -4,6 +4,8 @@ use async_channel::Receiver;
 use lapis_audio::{ByteSource, Loudness, Part};
 use lapis_model::{FileId, Quality, Result, SongId, Track};
 
+use crate::queue::Credits;
+
 /// Gives the player access to local files: downloads and the user's own music.
 pub trait LocalFiles: Send + Sync + 'static {
     /// Opens a file of the music library. Called each time the file is about to
@@ -23,6 +25,14 @@ pub trait LocalFiles: Send + Sync + 'static {
     /// back to the service. It also asks the service if the user wants a better
     /// quality.
     fn open_file(&self, track: Track) -> Result<LocalFile>;
+
+    /// The credits of files of the music library, in the same order, and the
+    /// catalog songs that match them. `None` for unknown files. Must return
+    /// immediately and must not call the player: it is called with all files of a
+    /// list.
+    fn credits(&self, _files: &[FileId]) -> Vec<Option<(Credits, Option<SongId>)>> {
+        Vec::new()
+    }
 
     /// The loudness of a track's file, if already known. Minus infinity for a
     /// silent file. `None` for a part of a file, because every part is assumed to

@@ -23,6 +23,14 @@ settings-playback-play-next = { common-play-next }
     .hint-line = 按添加顺序播放，结束后回到原列表
     .words = 队列 插队 排队 加到队列 接下来
 
+# How 随机播放 orders a list. Each option has its own hint.
+settings-playback-shuffle = 随机方式
+    .varied = 减少重复
+    .random = 完全随机
+    .hint-varied = 最近几天听过的歌排在后面，同一歌手的歌尽量隔开
+    .hint-random = 所有歌曲的顺序完全随机
+    .words = 随机播放 重复 打乱 洗牌 歌手 版本 shuffle
+
 # What clicking a song in a list does in 心动模式. Each option has its own hint.
 settings-playback-heartbeat-pick = 心动模式中播放歌曲
     .replace = 替换播放列表

@@ -66,6 +66,7 @@ impl Engine {
                 self.open_uploads(account.user.id);
                 *lock(&self.account) = Some(account);
                 self.recall_episodes().await;
+                self.recall_heard().await;
                 self.hold_transfers();
                 Changed::Account {
                     session_left: false,
@@ -136,6 +137,7 @@ impl Engine {
         self.close_uploads();
         *lock(&self.account) = None;
         self.recall_episodes().await;
+        self.recall_heard().await;
         self.hold_transfers();
     }
 

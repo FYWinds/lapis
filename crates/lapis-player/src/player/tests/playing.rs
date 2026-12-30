@@ -345,3 +345,35 @@ fn a_song_that_loads_while_paused_stays_silent() {
     rig.until("the engine to have the song", Core::engine_is_paused);
     assert!(rig.desk.heard().is_empty());
 }
+
+#[test]
+fn a_shuffled_list_starts_with_songs_that_were_not_heard_lately() {
+    let rig = Rig::with_songs(1..=40);
+    let list = || (1..=40).map(|id| SongId(id).into());
+    let order = || -> Vec<u64> {
+        let queue = rig.player.snapshot().queue;
+        let tracks = queue.current().into_iter().chain(queue.upcoming());
+        tracks.map(|entry| number(entry.track)).collect()
+    };
+    let hour_ago = 1_700_000_000_000 - 60 * 60 * 1000;
+    let heard = (1..=20).map(|id| (track(id), hour_ago));
+    rig.player.recall_heard(heard);
+    rig.player.set_mode(PlayMode::Shuffle);
+    rig.player.play(list(), None, source()).unwrap();
+    let first = order();
+    assert!(first[..20].iter().all(|song| *song > 20), "{first:?}");
+
+    // The current song also counts as heard.
+    rig.until_playing();
+    rig.pass(Duration::from_secs(1));
+    rig.player.play(list(), None, source()).unwrap();
+    let second = order();
+    assert_ne!(first, second);
+    assert!(!second[..20].contains(&first[0]), "{second:?}");
+
+    rig.player.set_shuffling(Shuffling::Random);
+    assert_eq!(order(), second);
+    rig.player.play(list(), None, source()).unwrap();
+    let random = order();
+    assert!(random[..20].iter().any(|song| *song <= 20), "{random:?}");
+}

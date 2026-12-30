@@ -554,6 +554,7 @@ impl Core {
 
     /// Makes sure that the right next track is loaded in time.
     pub(super) fn plan(&mut self) {
+        self.arrange();
         let wish = self.queue.following().map(|track| self.wish(track));
         if let Some(mut old) = self.next.take_if(|next| Some(next.wish) != wish)
             && old.take_back()

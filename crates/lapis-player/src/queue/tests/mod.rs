@@ -1,6 +1,7 @@
 mod roaming;
 mod rules;
 mod saving;
+mod shuffling;
 mod walk;
 
 use lapis_model::{EpisodeId, Origin, PlaylistId, PodcastId};

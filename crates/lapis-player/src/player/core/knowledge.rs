@@ -1,13 +1,17 @@
 //! Known details of tracks from all sources.
 
 use super::*;
+use crate::queue::{About, Artists, Credits};
 
 pub(super) struct Knowledge {
     details: HashMap<Track, Detail>,
+    /// When tracks were last heard, in milliseconds since the epoch.
+    heard: HashMap<Track, i64>,
     files: Option<Arc<dyn LocalFiles>>,
 }
 
 pub(super) struct Detail {
+    credits: Credits,
     pub album: AlbumRef,
     pub duration: Duration,
     /// The catalog value in LUFS.
@@ -22,12 +26,17 @@ impl Knowledge {
     pub fn new(files: Option<Arc<dyn LocalFiles>>) -> Self {
         Self {
             details: HashMap::new(),
+            heard: HashMap::new(),
             files,
         }
     }
 
     pub fn learn(&mut self, track: Track, song: &Song) {
         let detail = Detail {
+            credits: Credits {
+                title: song.title.clone(),
+                artists: Artists::Catalog(song.artists.clone()),
+            },
             album: song.album.clone(),
             duration: song.duration,
             loudness: song.loudness.map(|loudness| f32::from(loudness) / 100.0),
@@ -53,6 +62,37 @@ impl Knowledge {
             candidate.play = self.detail(track).map(|detail| detail.play);
         }
         candidate
+    }
+
+    /// A track that is unknown here was last heard at `at`.
+    pub fn hear(&mut self, track: Track, at: i64) {
+        let known = self.heard.entry(track).or_insert(at);
+        *known = at.max(*known);
+    }
+
+    /// What matters for the shuffled order, for each of the tracks. A file that
+    /// matches a catalog song is heard as that song.
+    pub fn about(&self, tracks: &[Track], now: i64) -> Vec<About> {
+        let ids = tracks.iter().filter_map(|track| match track {
+            Track::File(id) => Some(*id),
+            Track::Song(_) | Track::Episode(_) => None,
+        });
+        let files = self.files.as_ref();
+        let files = files.map(|files| files.credits(&ids.collect::<Vec<_>>()));
+        let mut files = files.into_iter().flatten();
+        let ago = |at: &i64| Duration::from_millis(now.saturating_sub(*at).max(0) as u64);
+        let about = tracks.iter().map(|track| {
+            let (credits, song) = match track {
+                Track::File(_) => files.next().flatten().unzip(),
+                _ => (self.detail(*track).map(|it| it.credits.clone()), None),
+            };
+            let heard_as = song.flatten().map_or(*track, Track::Song);
+            About {
+                heard: self.heard.get(&heard_as).map(ago),
+                credits,
+            }
+        });
+        about.collect()
     }
 
     /// The track to request from the service: the stand-in with the same
@@ -81,5 +121,6 @@ impl Knowledge {
 
     pub fn forget(&mut self) {
         self.details.clear();
+        self.heard.clear();
     }
 }
