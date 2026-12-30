@@ -20,7 +20,7 @@
 </picture>
 
 > [!NOTE]
-> lapis 仍在早期开发阶段，目前只发布 Canary 版本。
+> lapis 仍在早期开发阶段。除了正式版，每次改动后还会发布 Canary 版本。
 
 ## 功能
 
