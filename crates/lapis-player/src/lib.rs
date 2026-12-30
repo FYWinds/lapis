@@ -22,11 +22,11 @@ pub use cache::{CacheConfig, Listener};
 pub use fetch::{Better, Stream};
 pub use lapis_audio::{
     ByteSource, Curve, Device, DeviceId, Equalizer, Host, Loudness, OutputError, OutputSettings,
-    Part,
+    Part, Program,
 };
 pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{
-    Config, Fade, Heard, OnBetter, OnDevice, OnHeard, Paused, Player, Position, Setback,
-    SetbackKind, Settings, Snapshot, Timer, Window,
+    Config, Fade, Heard, OnBetter, OnDevice, OnHeard, OtherSound, Paused, Player, Position,
+    Setback, SetbackKind, Settings, Snapshot, Timer, Window,
 };

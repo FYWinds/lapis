@@ -79,6 +79,7 @@ impl Core {
     pub(super) fn wait_for_songs(&mut self, by: By) {
         if by == By::User {
             self.reporter.ended(PlayEnd::Skipped);
+            self.start_afresh();
             self.unpause();
         }
         self.close();

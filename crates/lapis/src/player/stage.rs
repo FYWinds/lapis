@@ -15,8 +15,8 @@ use lapis_model::PlayState;
 use lapis_store::settings::PageStyle;
 use lapis_ui::{
     ActiveTheme, BarState, CoverArt, CoverSwap, DropdownMenu, FloatRegion, Glass, Icon, IconName,
-    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, Wording, at_most, format, line_width,
-    motion, swap, tipped,
+    Links, PlayDisc, SeekBar, Swapped, Theme, Wording, at_most, format, line_width, motion, swap,
+    tipped,
 };
 
 use super::{
@@ -329,7 +329,7 @@ impl Stage {
         swap("page-words", &words, window, cx)
     }
 
-    /// The artists and the album, or the playback error if there is one.
+    /// The artists and the album, or what [`now::status_line`] says instead.
     fn by(&self, words: &Words, cx: &App) -> Div {
         let ink = cx.theme().ink(0.68);
         let is_large = self.style == PageStyle::Cover;
@@ -342,8 +342,8 @@ impl Stage {
                 line.text_color(cx.theme().text)
                     .font_weight(FontWeight::SEMIBOLD)
             });
-        if let Some(trouble) = now::trouble(cx) {
-            return line.child(TroubleLine(trouble));
+        if let Some(status) = now::status_line(cx) {
+            return line.child(status);
         }
         line.child(
             div()
@@ -742,12 +742,9 @@ impl Stage {
                         .mt(px(em * 0.3))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.ink(0.68))
-                        .child(match now::trouble(cx) {
-                            Some(trouble) => TroubleLine(trouble).into_any_element(),
-                            None => {
-                                Links::new("hero-by", words.value.by.clone()).into_any_element()
-                            }
-                        }),
+                        .child(now::status_line(cx).unwrap_or_else(|| {
+                            Links::new("hero-by", words.value.by.clone()).into_any_element()
+                        })),
                 )
                 .children(from.map(|from| {
                     line(em * 0.4)

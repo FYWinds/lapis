@@ -18,6 +18,7 @@ use blocking::unblock;
 use futures_lite::future::{self, block_on};
 use lapis_audio::{
     self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError, OutputSettings,
+    Program,
 };
 use lapis_disk::{Signal, Watch};
 use lapis_model::{
@@ -126,6 +127,21 @@ pub struct Settings {
     pub shuffling: Shuffling,
     /// Determines what [`Player::play`] does in heartbeat mode.
     pub picking: Picking,
+    pub other_sound: OtherSound,
+    /// The programs that `other_sound` does not apply to, by their
+    /// [file name](Program::file).
+    pub ignored_programs: Arc<[Arc<str>]>,
+}
+
+/// What to do while another program plays sound. Short sounds do not count, and
+/// neither do those that were already playing when the user started the music.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OtherSound {
+    /// Nothing. The player does not listen to other programs at all.
+    #[default]
+    Ignore,
+    Lower,
+    Pause,
 }
 
 impl Default for Settings {
@@ -143,6 +159,8 @@ impl Default for Settings {
             timer_finishes: false,
             shuffling: Shuffling::default(),
             picking: Picking::default(),
+            other_sound: OtherSound::default(),
+            ignored_programs: Arc::default(),
         }
     }
 }
@@ -199,6 +217,9 @@ pub struct Snapshot {
     /// on it.
     pub speed: f32,
     pub timer: Option<Timer>,
+    /// The program that the music is currently lowered or paused for, depending
+    /// on [`Settings::other_sound`].
+    pub makes_way_for: Option<Program>,
 }
 
 /// When playback pauses automatically.
@@ -262,6 +283,7 @@ impl PartialEq for Snapshot {
             && self.setback == other.setback
             && self.stream == other.stream
             && self.timer == other.timer
+            && self.makes_way_for == other.makes_way_for
             && self.settings == other.settings
             && self.devices == other.devices
             && self.output == other.output
@@ -765,6 +787,16 @@ impl Player {
 
     pub fn set_picking(&self, picking: Picking) {
         self.shared.update(|core| core.set_picking(picking));
+    }
+
+    pub fn set_other_sound(&self, other_sound: OtherSound) {
+        self.shared.update(|core| core.set_other_sound(other_sound));
+    }
+
+    /// Sets [`Settings::ignored_programs`]. If the music is lowered or paused for
+    /// one of them, that ends.
+    pub fn set_ignored_programs(&self, files: Arc<[Arc<str>]>) {
+        self.shared.update(|core| core.set_ignored_programs(files));
     }
 
     /// Sets the speed for the current and future episodes; see

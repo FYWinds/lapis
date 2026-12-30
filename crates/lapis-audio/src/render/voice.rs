@@ -109,6 +109,8 @@ enum Flow {
 pub(super) struct Lengths {
     /// A fade that only has to prevent a click.
     pub edge: u32,
+    /// A fade that is meant to be heard.
+    pub slow_edge: u32,
     /// A volume change, short enough to follow a slider.
     pub volume: u32,
     /// A change of the loudness normalization gain, long enough not to be

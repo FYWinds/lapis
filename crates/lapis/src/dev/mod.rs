@@ -249,12 +249,13 @@ fn report(window: &mut Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     let downloads = services.engine.downloads().state();
     format!(
-        "gpu={}\ntrack={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
+        "gpu={}\ntrack={} state={:?} for={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
          line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
          downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\nwindow={:?} at={:?} pixels={}\n{}\n{}",
         gpu.map_or_else(|| "none".to_owned(), |gpu| gpu.device_name),
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
+        snapshot.makes_way_for.as_ref().map(|program| &program.name),
         position.at.as_secs_f32(),
         playback.mode(),
         queue.mode(),

@@ -46,8 +46,9 @@ pub(crate) enum Command {
     Withdraw(u64),
     /// Sets what comes after the current voice.
     Next(Option<Next>),
-    Pause,
-    Resume,
+    /// With `Pace::Slow`, the music fades out and in.
+    Pause(Pace),
+    Resume(Pace),
     Equalizer(Tuning),
     /// Sets the maximum output amplitude.
     Ceiling(f32),
@@ -59,7 +60,7 @@ pub(crate) enum Command {
     },
 }
 
-/// How fast the gain of an audible voice changes.
+/// How fast the volume of something audible changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pace {
     /// The user changed a setting.
@@ -163,6 +164,7 @@ impl Renderer {
             limiter: Limiter::new(rate, ceiling),
             lengths: Lengths {
                 edge: rate / 100,
+                slow_edge: rate,
                 volume: rate / 50,
                 gain: rate / 10,
                 slow_gain: 2 * rate,
@@ -456,8 +458,15 @@ impl Renderer {
                     let old = std::mem::replace(&mut self.next, next);
                     retire(&mut self.lines.retired, old.map(|next| next.voice));
                 }
-                Command::Pause => self.transport.go(0.0, self.lengths.edge),
-                Command::Resume => self.transport.go(1.0, self.lengths.edge),
+                Command::Pause(pace) => self.transport.go(0.0, self.transport_length(pace)),
+                Command::Resume(pace) => {
+                    if pace == Pace::Slow && self.current.is_none() {
+                        // The output was closed during the pause, and this is a
+                        // new renderer.
+                        self.transport = Ramp::at(0.0);
+                    }
+                    self.transport.go(1.0, self.transport_length(pace));
+                }
                 Command::Equalizer(tuning) => self.filters.set(&tuning),
                 Command::Ceiling(ceiling) => self.limiter.set_ceiling(ceiling),
                 Command::Gain { serial, gain, pace } => {
@@ -473,6 +482,13 @@ impl Renderer {
                     }
                 }
             }
+        }
+    }
+
+    fn transport_length(&self, pace: Pace) -> u32 {
+        match pace {
+            Pace::Quick => self.lengths.edge,
+            Pace::Slow => self.lengths.slow_edge,
         }
     }
 

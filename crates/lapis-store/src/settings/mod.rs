@@ -382,6 +382,29 @@ group! {
         /// Lowers the volume gradually before the sleep timer stops playback.
         timer_fades: bool = true;
         heartbeat_pick: HeartbeatPick = HeartbeatPick::Replace;
+        /// What happens while another program plays sound.
+        other_sound: OtherSound = OtherSound::Ignore;
+        /// The programs that `other_sound` does not apply to.
+        ignored_programs: Vec<IgnoredProgram> = Vec::new();
+    }
+}
+
+choice! {
+    OtherSound {
+        /// Does not even listen to other programs.
+        Ignore = "ignore",
+        /// Lowers the music, independently of the volume.
+        Lower = "lower",
+        Pause = "pause",
+    }
+}
+
+record! {
+    IgnoredProgram {
+        /// The name of the executable, without its folder.
+        file: Arc<str>,
+        /// Shown in the settings.
+        name: Arc<str>,
     }
 }
 

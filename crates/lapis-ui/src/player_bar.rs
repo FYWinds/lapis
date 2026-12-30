@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent,
+    AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent,
     Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Task, Window, black, canvas, div,
     prelude::*, px, white,
 };
@@ -75,6 +75,17 @@ pub struct Trouble {
     pub icon: IconName,
     pub text: SharedString,
     pub retry: Act,
+}
+
+/// Something about the playback that is not an error, and what can be done about
+/// it.
+#[derive(Clone)]
+pub struct Remark {
+    pub icon: IconName,
+    pub text: SharedString,
+    pub action: SharedString,
+    pub tooltip: SharedString,
+    pub act: Act,
 }
 
 /// A name with an optional link.
@@ -163,6 +174,8 @@ pub struct NowPlaying {
     pub artists: Rc<[Link]>,
     pub progress: Progress,
     pub state: BarState,
+    /// Shown instead of the artists.
+    pub remark: Option<Remark>,
     /// Shown after the title: a [`QualityMark`](crate::QualityMark) and a
     /// [`LikeButton`](crate::LikeButton).
     pub marks: Vec<AnyElement>,
@@ -447,31 +460,67 @@ pub struct TroubleLine(pub Trouble);
 
 impl RenderOnce for TroubleLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        let (accent, hover, radius) = (theme.accent, theme.accent_hover, theme.radius_xs);
         let Trouble { icon, text, retry } = self.0;
-        let id = ElementId::from("retry");
-        let again = gpui_base::Button::new(id.clone())
-            .flex_none()
-            .cursor_pointer()
-            .line_height(window.line_height())
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(accent)
-            .hover(move |style| style.text_color(hover).underline())
-            .child(text::retry());
-        let (ink, danger) = (theme.text, theme.danger);
-        let again = Manner::of(move |_, window, cx| retry(window, cx))
-            .apply(&id, again, None, radius, window, cx);
-        div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(5.))
-            .text_color(ink)
-            .child(Icon::new(icon).size(px(13.)).color(danger))
-            .child(div().min_w_0().truncate().child(text))
-            .child(div().flex_none().ml(px(3.)).child(again))
+        let (ink, danger) = (cx.theme().text, cx.theme().danger);
+        let again = Manner::of(move |_, window, cx| retry(window, cx));
+        let again = text_action("retry", text::retry().into(), again, window, cx);
+        status(Icon::new(icon).color(danger), text, again).text_color(ink)
     }
+}
+
+/// A [`Remark`] in one line, in the color of the surrounding text.
+#[derive(IntoElement)]
+pub struct RemarkLine(pub Remark);
+
+impl RenderOnce for RemarkLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Remark {
+            icon,
+            text,
+            action,
+            tooltip,
+            act,
+        } = self.0;
+        let manner = Manner {
+            tooltip: Some(tooltip),
+            ..Manner::of(move |_, window, cx| act(window, cx))
+        };
+        let action = text_action("remark-action", action, manner, window, cx);
+        status(Icon::new(icon), text, action)
+    }
+}
+
+fn status(icon: Icon, text: SharedString, action: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(5.))
+        .child(icon.size(px(13.)))
+        .child(div().min_w_0().truncate().child(text))
+        .child(div().flex_none().ml(px(3.)).child(action))
+}
+
+/// A button that is only a word, for the end of a line.
+fn text_action(
+    id: &'static str,
+    label: SharedString,
+    manner: Manner,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let (accent, hover, radius) = (theme.accent, theme.accent_hover, theme.radius_xs);
+    let id = ElementId::from(id);
+    let button = gpui_base::Button::new(id.clone())
+        .flex_none()
+        .cursor_pointer()
+        .line_height(window.line_height())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(accent)
+        .hover(move |style| style.text_color(hover).underline())
+        .child(label);
+    manner.apply(&id, button, None, radius, window, cx)
 }
 
 /// The cover, the title and the artists.
@@ -509,9 +558,10 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
         .flex_none()
         .when(now.is_away, |cover| cover.invisible())
         .child(tipped("open-player-tip", text::open_player(), cover));
-    let second = match now.state {
-        BarState::Failed(trouble) => TroubleLine(trouble).into_any_element(),
-        BarState::Sounding | BarState::Loading => Links::new("artists", artists).into_any_element(),
+    let second = match (now.state, now.remark) {
+        (BarState::Failed(trouble), _) => TroubleLine(trouble).into_any_element(),
+        (_, Some(remark)) => RemarkLine(remark).into_any_element(),
+        (_, None) => Links::new("artists", artists).into_any_element(),
     };
     div()
         .min_w_0()

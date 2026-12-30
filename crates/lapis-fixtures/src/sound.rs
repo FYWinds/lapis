@@ -11,7 +11,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError, Stream};
+use lapis_audio::{Device, DeviceId, Host, Listener, MakeRenderer, OutputError, Program, Stream};
 use lapis_disk::{Signal, Watch};
 
 /// Samples per second in a file.
@@ -46,7 +46,7 @@ pub fn part(size: u64, range: Range<u64>) -> Bytes {
 }
 
 /// Outputs that consume samples at playback speed and discard them. One of them
-/// can be unplugged.
+/// can be unplugged, and another program can play sound on all of them.
 #[derive(Clone, Default)]
 pub struct Silence(Arc<Mutex<Outputs>>);
 
@@ -56,6 +56,9 @@ struct Outputs {
     played: Arc<Signal>,
     is_unplugged: bool,
     changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The name of the other program that plays sound.
+    program: Option<&'static str>,
+    program_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Silence {
@@ -82,6 +85,39 @@ impl Silence {
         if let Some(changed) = changed {
             changed();
         }
+    }
+
+    pub fn program(&self) -> Option<&'static str> {
+        self.outputs().program
+    }
+
+    /// Makes another program with this name play sound without a pause.
+    pub fn set_program(&self, name: Option<&'static str>) {
+        let changed = {
+            let mut outputs = self.outputs();
+            outputs.program = name;
+            outputs.program_changed.clone()
+        };
+        if let Some(changed) = changed {
+            changed();
+        }
+    }
+}
+
+impl Listener for Silence {
+    fn set_device(&mut self, _: Option<&DeviceId>) -> bool {
+        true
+    }
+
+    fn poll(&mut self, heard: &mut dyn FnMut(&Program)) -> bool {
+        let program = self.program();
+        if let Some(name) = program {
+            heard(&Program {
+                file: format!("{name}.exe").into(),
+                name: name.into(),
+            });
+        }
+        program.is_some()
     }
 }
 
@@ -142,5 +178,10 @@ impl Host for Silence {
             }
         });
         Ok(Box::new(Running(running)))
+    }
+
+    fn listener(&mut self, changed: Box<dyn Fn() + Send + Sync>) -> Option<Box<dyn Listener>> {
+        self.outputs().program_changed = Some(changed.into());
+        Some(Box::new(self.clone()))
     }
 }

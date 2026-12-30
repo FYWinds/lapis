@@ -1,9 +1,10 @@
-### Settings, 播放: streaming quality, the queue and crossfade. `.hint` is shown
+### Settings, 播放: streaming quality, the queue, other programs and crossfade. `.hint` is shown
 ### below the name of an item. `.words` are hidden keywords for the settings search.
 ### Other attributes are options.
 
-# Card title.
+# Card titles.
 settings-playback-group-fades = 淡入淡出
+settings-playback-group-other-programs = 其他程序
 
 # Streaming quality. 极高 is the best quality without a membership. The first two
 # hints are for accounts that cannot use the selected quality.
@@ -40,6 +41,23 @@ settings-playback-heartbeat-pick = 心动模式中播放歌曲
     .hint-cut-in = 立即播放这首歌，之后继续播放心动推荐
     .hint-restart = 播放这首歌，并根据它重新推荐
     .words = 推荐 队列 退出 种子
+
+# What to do while another program plays sound. Each option has its own hint.
+settings-playback-other-sound = 其他程序出声时
+    .ignore = 不处理
+    .lower = 降低音量
+    .hint-ignore = 看视频或通话时照常播放音乐
+    .hint-lower = 看视频或通话时降低音量，结束后恢复。短提示音不会触发
+    .hint-pause = 看视频或通话时暂停，结束后继续播放。短提示音不会触发
+    .words = 视频 会议 通话 语音 游戏 让路 避让 压低 自动暂停 忽略 ducking
+
+# The programs that this does not apply to. They are listed below.
+settings-playback-ignored = 忽略的程序
+    .none = 暂无
+    .count = { $count } 个
+    .hint = 这些程序出声时照常播放音乐
+    .hint-none = 可以在播放条和托盘菜单中添加正在出声的程序
+    .words = 排除 例外 白名单 游戏
 
 # Labels in the crossfade diagram.
 settings-playback-drawing-this = 这一首

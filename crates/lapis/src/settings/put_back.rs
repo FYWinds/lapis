@@ -127,7 +127,7 @@ impl SettingsLayer {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::TestAppContext;
-    use lapis_store::settings::Proxy;
+    use lapis_store::settings::{IgnoredProgram, OtherSound, Proxy};
 
     use super::*;
     use crate::{made_up, services::services};
@@ -263,6 +263,33 @@ mod tests {
                     assert_eq!(sound(settings), (40, true, 6.), "{only:?}");
                 });
             });
+        }
+    }
+
+    /// They are only shown while they have an effect.
+    #[gpui::test]
+    fn ignored_programs_are_reset_even_while_they_are_hidden(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (layer, cx) = cx.add_window_view(SettingsLayer::new);
+        for (other_sound, items) in [(OtherSound::Ignore, 1), (OtherSound::Lower, 2)] {
+            for only in [None, Some(Section::Playback)] {
+                cx.update(|_, cx| {
+                    parts::change(cx, |settings| {
+                        settings.playback.other_sound = other_sound;
+                        settings.playback.ignored_programs = vec![IgnoredProgram {
+                            file: "game.exe".into(),
+                            name: "Game".into(),
+                        }];
+                    });
+                });
+                let count = layer.update_in(cx, |layer, window, cx| {
+                    layer.open(None, window, cx);
+                    layer.put_back(only, window, cx).map(|(count, _)| count)
+                });
+                assert_eq!(count, Some(items));
+                let now = cx.read(|cx| parts::now(cx).playback.clone());
+                assert_eq!(now, usual().playback);
+            }
         }
     }
 }

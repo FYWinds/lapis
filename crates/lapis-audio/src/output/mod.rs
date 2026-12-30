@@ -5,8 +5,8 @@ mod system;
 
 use std::sync::Arc;
 
-pub(crate) use self::system::SystemHost;
-use crate::Renderer;
+pub(crate) use self::{endpoints::take, system::SystemHost};
+use crate::{Listener, Renderer};
 
 /// Permanent identifier of an output. A device always keeps the same one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -51,6 +51,17 @@ pub trait Host {
         renderer: MakeRenderer<'_>,
         lost: Box<dyn Fn() + Send>,
     ) -> Result<Box<dyn Stream>, OutputError>;
+
+    /// Returns a listener for the other programs that play sound, or `None` if
+    /// that is not supported. It must call `changed`, from any thread, whenever
+    /// it has to be polled again.
+    fn listener(&mut self, _changed: Box<dyn Fn() + Send + Sync>) -> Option<Box<dyn Listener>> {
+        None
+    }
+
+    /// Sets whether the volume is lowered here during calls, so that the system
+    /// must not do it as well. Applies to outputs that are opened later.
+    fn set_own_ducking(&mut self, _is_own: bool) {}
 }
 
 /// An open output. Dropping it closes it.

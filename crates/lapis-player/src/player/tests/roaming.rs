@@ -358,3 +358,28 @@ fn picking_a_song_in_heartbeat_mode_does_what_the_setting_says() {
     pick(Picking::CutIn, None);
     assert_ne!(mode(), PlayMode::Heartbeat);
 }
+
+#[test]
+fn asking_for_another_song_ends_the_pause_for_a_program() {
+    let rig = Rig::roaming();
+    rig.player.set_other_sound(OtherSound::Pause);
+    let second = Duration::from_secs(1);
+    // There are no more songs than these. While some are requested, nothing can
+    // be skipped.
+    for song in 2..=3 {
+        rig.pass(second);
+        rig.player.next();
+        rig.until_song(song);
+        rig.answer(failure(ErrorKind::Offline));
+        rig.settle();
+    }
+    rig.until_playing();
+    rig.pause_for("video");
+    rig.pass(second);
+    rig.player.next();
+    rig.check(PlayState::Loading, None);
+    rig.answer(picks(4..=6));
+    rig.until_song(4);
+    rig.until_playing();
+    rig.check(PlayState::Playing, None);
+}

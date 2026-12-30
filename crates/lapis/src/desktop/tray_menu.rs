@@ -39,11 +39,15 @@ const TRANSPORT: f32 = 52.;
 const VOLUME: f32 = 44.;
 const LINE: f32 = 9.;
 const ROW: f32 = 32.;
+/// The height of the message that names the other program.
+const REMARK: f32 = 26.;
 /// Gap between the menu and the taskbar.
 const GAP: f32 = 6.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
+    /// Ignore the program that the music is lowered or paused for.
+    Ignore,
     Lyrics,
     Lock,
     Mini,
@@ -52,32 +56,33 @@ enum Item {
     Quit,
 }
 
-fn items(cx: &App) -> &'static [Item] {
+fn items(cx: &App) -> Vec<Item> {
+    const ALL: [Item; 7] = [
+        Item::Ignore,
+        Item::Lyrics,
+        Item::Lock,
+        Item::Mini,
+        Item::Open,
+        Item::Settings,
+        Item::Quit,
+    ];
     let lyrics = &services(cx).settings.read(cx).desktop_lyrics;
-    // The lock item is only useful while the floating lyrics are shown.
-    if lyrics.shown && lyrics.style == LyricsStyle::Floating {
-        &[
-            Item::Lyrics,
-            Item::Lock,
-            Item::Mini,
-            Item::Open,
-            Item::Settings,
-            Item::Quit,
-        ]
-    } else {
-        &[
-            Item::Lyrics,
-            Item::Mini,
-            Item::Open,
-            Item::Settings,
-            Item::Quit,
-        ]
-    }
+    let is_there = |item: &Item| match item {
+        Item::Ignore => now::making_way(cx).is_some(),
+        // Only useful while the floating lyrics are shown.
+        Item::Lock => lyrics.shown && lyrics.style == LyricsStyle::Floating,
+        _ => true,
+    };
+    ALL.into_iter().filter(is_there).collect()
 }
 
 /// `drawn` converts a nominal length to the length it is drawn with.
 fn height(drawn: impl Fn(f32) -> f32, cx: &App) -> f32 {
-    let rows = items(cx).len() as f32 * drawn(ROW);
+    let items = items(cx);
+    let mut rows = items.len() as f32 * drawn(ROW);
+    if items.contains(&Item::Ignore) {
+        rows += drawn(REMARK) + drawn(LINE);
+    }
     drawn(2. * EDGE) + drawn(HEAD) + drawn(TRANSPORT) + drawn(VOLUME) + 2. * drawn(LINE) + rows
 }
 
@@ -180,7 +185,10 @@ impl TrayMenu {
             )
         };
         let mut watching = vec![
-            cx.observe(&playback, |_, _, cx| cx.notify()),
+            cx.observe_in(&playback, window, |_, _, window, cx| {
+                fit(drawn_size(window, cx).height, window, cx);
+                cx.notify();
+            }),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&artwork, |_, _, cx| cx.notify()),
@@ -207,6 +215,12 @@ impl TrayMenu {
 
     fn choose(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         match item {
+            Item::Ignore => {
+                if let Some((program, _)) = now::making_way(cx) {
+                    now::ignore(&program.clone(), cx);
+                }
+                return;
+            }
             Item::Lyrics => {
                 transport::toggle_desktop_lyrics(cx);
                 return;
@@ -481,6 +495,7 @@ impl TrayMenu {
     fn row(&self, item: Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let lyrics = &services(cx).settings.read(cx).desktop_lyrics;
         let (id, icon, label, switch) = match item {
+            Item::Ignore => ("ignore", IconName::Ban, common::ignore_program(), None),
             Item::Lyrics => {
                 let label = common::desktop_lyrics();
                 ("lyrics", IconName::Captions, label, Some(lyrics.shown))
@@ -552,6 +567,21 @@ fn fit(height: gpui::Pixels, window: &Window, cx: &App) {
     });
 }
 
+/// Says that the music is lowered or paused for another program.
+fn remark(cx: &App) -> Option<AnyElement> {
+    let (_, said) = now::making_way(cx)?;
+    let theme = cx.theme();
+    let remark = div()
+        .h(px(REMARK))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .text_size(theme.text_small)
+        .text_color(theme.text_secondary)
+        .child(div().min_w_0().truncate().child(said));
+    Some(remark.into_any_element())
+}
+
 fn line(cx: &App) -> AnyElement {
     div()
         .h(px(LINE))
@@ -566,11 +596,16 @@ impl Render for TrayMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let head = self.head(window, cx).into_any_element();
         let mut rows = vec![line(cx)];
-        for &item in items(cx) {
-            if item == Item::Open {
-                rows.push(line(cx));
+        for item in items(cx) {
+            match item {
+                Item::Ignore => rows.extend(remark(cx)),
+                Item::Open => rows.push(line(cx)),
+                _ => {}
             }
             rows.push(self.row(item, cx).into_any_element());
+            if item == Item::Ignore {
+                rows.push(line(cx));
+            }
         }
         let theme = cx.theme();
         div()

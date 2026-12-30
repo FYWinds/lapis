@@ -18,6 +18,7 @@ mod engine;
 mod error;
 mod measure;
 mod output;
+mod programs;
 mod render;
 mod resample;
 mod source;
@@ -31,6 +32,7 @@ pub use engine::{
 pub use error::{Error, Result, Unsupported};
 pub use measure::{Measured, Measurement, measure, probe};
 pub use output::{Device, DeviceId, Host, MakeRenderer, OutputError, Stream};
+pub use programs::{Listener, Program};
 pub use render::{
     BAND_FREQUENCIES, BANDS, Curve, Equalizer, MAX_BAND_GAIN, MAX_SPEED, MIN_SPEED, Renderer,
 };

@@ -5,7 +5,7 @@ use std::{
 
 use super::*;
 use crate::{
-    MakeRenderer, Unsupported,
+    Listener, MakeRenderer, Program, Unsupported,
     decode::Decoder,
     resample::Resampler,
     source::{Interrupt, SourceReader},
@@ -39,6 +39,13 @@ struct DeskState {
     recorded: Vec<f32>,
     /// The length of `recorded` when the device was opened.
     opened_at: usize,
+    /// The other programs with a running stream, by device.
+    programs: Vec<(&'static str, &'static str)>,
+    /// Set while the engine listens to them.
+    listened: Option<Box<dyn Fn() + Send + Sync>>,
+    polls: u32,
+    /// How often a device was disconnected and connected again.
+    reconnected: u32,
 }
 
 struct DeskHost(Arc<Desk>);
@@ -94,6 +101,53 @@ impl Host for DeskHost {
         state.opened_at = state.recorded.len();
         state.renderer = Some((rate, renderer(rate)));
         Ok(Box::new(DeskStream(self.0.clone())))
+    }
+
+    fn listener(&mut self, changed: Box<dyn Fn() + Send + Sync>) -> Option<Box<dyn Listener>> {
+        self.0.state.lock().unwrap().listened = Some(changed);
+        Some(Box::new(DeskListener {
+            desk: self.0.clone(),
+            place: None,
+        }))
+    }
+}
+
+struct DeskListener {
+    desk: Arc<Desk>,
+    /// The device, and the value of `reconnected` at that time.
+    place: Option<(DeviceId, u32)>,
+}
+
+impl Listener for DeskListener {
+    fn set_device(&mut self, device: Option<&DeviceId>) -> bool {
+        let reconnected = self.desk.state.lock().unwrap().reconnected;
+        self.place = device.map(|device| (device.clone(), reconnected));
+        true
+    }
+
+    fn poll(&mut self, heard: &mut dyn FnMut(&Program)) -> bool {
+        let mut state = self.desk.state.lock().unwrap();
+        state.polls += 1;
+        let here = self.place.as_ref();
+        // Windows reports nothing about a device after it was disconnected.
+        let here = here.filter(|(_, reconnected)| *reconnected == state.reconnected);
+        let mut is_running = false;
+        for (device, name) in &state.programs {
+            if here.is_some_and(|(here, _)| &*here.0 == *device) {
+                is_running = true;
+                heard(&Program {
+                    file: (*name).into(),
+                    name: (*name).into(),
+                });
+            }
+        }
+        is_running
+    }
+}
+
+impl Drop for DeskListener {
+    fn drop(&mut self) {
+        self.desk.state.lock().unwrap().listened = None;
     }
 }
 
@@ -291,6 +345,25 @@ impl Rig {
             lost();
         }
         state.changed.as_ref().unwrap()();
+    }
+
+    /// Starts and stops the streams of other programs.
+    fn set_programs(&self, programs: &[(&'static str, &'static str)]) {
+        let mut state = self.desk.state.lock().unwrap();
+        state.programs = programs.to_vec();
+        if let Some(changed) = &state.listened {
+            changed();
+        }
+    }
+
+    fn until_program(&self, name: Option<&str>) {
+        self.until(|event| match event {
+            Event::Program(program) => {
+                assert_eq!(program.as_ref().map(|program| &*program.name), name);
+                Some(())
+            }
+            _ => None,
+        });
     }
 
     /// Creates a track whose source can run out of data.
@@ -940,4 +1013,130 @@ fn a_fast_track_does_not_run_dry() {
         let line = format!("{level} after {index} hundredths");
         assert!((level - 0.5).abs() < 0.05, "{line}");
     }
+}
+
+#[test]
+fn a_fade_out_and_back_in_makes_no_click_and_loses_nothing() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, sound(TONE, 0.5, 5000)), None);
+    rig.until_started(1);
+    rig.run(Duration::from_millis(300));
+    let of_part = |part: &[f32]| rms(&left(part)) * 2f64.sqrt() / 0.5;
+    // For a short time, and until the output is closed.
+    for closes in [false, true] {
+        let start = rig.desk.state.lock().unwrap().recorded.len();
+        rig.engine.fade_out();
+        if closes {
+            rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+        } else {
+            rig.run(Duration::from_millis(1500));
+        }
+        let half = start + RATE as usize;
+        let recorded = rig.desk.state.lock().unwrap().recorded.clone();
+        let level = of_part(&recorded[half - 2400..half + 2400]);
+        assert!((0.4..0.6).contains(&level), "{level}");
+        assert!(
+            recorded[half + 2 * RATE as usize..]
+                .iter()
+                .all(|it| *it == 0.0)
+        );
+
+        let start = recorded.len();
+        rig.engine.fade_in();
+        rig.run(Duration::from_millis(1200));
+        let recorded = rig.desk.state.lock().unwrap().recorded.clone();
+        let half = start + RATE as usize;
+        let level = of_part(&recorded[half - 2400..half + 2400]);
+        assert!((0.35..0.65).contains(&level), "{level}");
+    }
+    rig.until_finished(1);
+    let recorded = rig.heard();
+    check_smooth(&recorded);
+    let silent = |frame: &&[f32; 2]| frame.iter().all(|it| *it == 0.0);
+    let gaps = recorded.as_chunks::<2>().0.chunk_by(|a, b| a == b);
+    let gaps = gaps.filter(|gap| gap.len() > 480 && gap.iter().all(|it| silent(&it)));
+    let played = recorded.len() / 2 - gaps.map(<[_]>::len).sum::<usize>();
+    // What was in the limiter when the output was closed is played again.
+    let whole = 5 * RATE as usize;
+    assert!(played.abs_diff(whole) < 300, "{played} of {whole}");
+}
+
+#[test]
+fn other_programs_only_count_on_the_device_of_the_music() {
+    let rig = Rig::new(&[("speakers", RATE), ("headset", RATE)]);
+    rig.engine.play(track(1, sound(TONE, 0.5, 60_000)), None);
+    rig.until_started(1);
+    rig.set_programs(&[("speakers", "video"), ("headset", "game")]);
+    rig.run(Duration::from_secs(1));
+    assert_eq!(rig.desk.state.lock().unwrap().polls, 0);
+
+    rig.engine.listen(true);
+    rig.until_program(Some("video"));
+    rig.engine.select_device(Some(DeviceId("headset".into())));
+    rig.until_program(Some("game"));
+    rig.set_programs(&[]);
+    rig.until_program(None);
+
+    // Without a stream there is nothing to poll.
+    let polls = || rig.desk.state.lock().unwrap().polls;
+    let before = polls();
+    rig.run(Duration::from_secs(5));
+    assert_eq!(polls(), before);
+
+    // While the music is paused, there is no output, but it still listens.
+    rig.engine.fade_out();
+    rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+    rig.set_programs(&[("headset", "game")]);
+    rig.until_program(Some("game"));
+    rig.engine.listen(false);
+    rig.until_program(None);
+    assert!(rig.desk.state.lock().unwrap().listened.is_none());
+}
+
+#[test]
+fn other_programs_are_noticed_after_the_same_device_is_connected_again() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.listen(true);
+    rig.engine.play(track(1, sound(TONE, 0.5, 60_000)), None);
+    rig.until_started(1);
+    let check = || {
+        rig.set_programs(&[("speakers", "video")]);
+        rig.until_program(Some("video"));
+        rig.set_programs(&[]);
+        rig.until_program(None);
+    };
+    check();
+    // So fast that the list of devices does not change.
+    let reconnect = || {
+        let mut state = rig.desk.state.lock().unwrap();
+        state.reconnected += 1;
+        if let Some((_, lost)) = state.open.take() {
+            lost();
+        }
+        state.changed.as_ref().unwrap()();
+    };
+    rig.run(BRIEF);
+    reconnect();
+    rig.until_output("speakers");
+    check();
+    // No time passes by itself without an output.
+    let until_idle = || {
+        while let Some(due) = rig.time.settle(&rig.engine.orders) {
+            rig.time.pass(due.saturating_duration_since(rig.time.now()));
+        }
+    };
+    // After a while.
+    let mut unplugged = Vec::new();
+    rig.change_devices(|devices| unplugged.append(devices));
+    until_idle();
+    rig.desk.state.lock().unwrap().reconnected += 1;
+    rig.change_devices(|devices| devices.append(&mut unplugged));
+    rig.until_output("speakers");
+    check();
+    // While the music is paused, no output is open that could be lost.
+    rig.engine.fade_out();
+    rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+    reconnect();
+    until_idle();
+    check();
 }

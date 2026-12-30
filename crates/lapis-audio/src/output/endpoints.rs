@@ -114,7 +114,7 @@ fn name(device: &IMMDevice) -> Result<String> {
 /// # Safety
 ///
 /// `text` must be a string from the COM allocator that is not used afterwards.
-unsafe fn take(text: PWSTR) -> String {
+pub(crate) unsafe fn take(text: PWSTR) -> String {
     // SAFETY: guaranteed by the caller.
     unsafe {
         let copy = String::from_utf16_lossy(text.as_wide());

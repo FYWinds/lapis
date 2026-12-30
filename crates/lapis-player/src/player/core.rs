@@ -19,7 +19,7 @@ use async_channel::{Receiver, Sender};
 use async_executor::{Executor, Task};
 use lapis_audio::{
     self as audio, ByteSource, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, Loudness,
-    MAX_SPEED, MIN_SPEED, State, TrackId,
+    MAX_SPEED, MIN_SPEED, Program, State, TrackId,
 };
 use lapis_model::{
     AlbumRef, Error, ErrorKind, Media, MediaRequest, Origin, PlayEnd, PlayReport, PlayState,
@@ -28,13 +28,17 @@ use lapis_model::{
 
 pub(super) use self::report::Reporter;
 use self::{
+    dimmer::Dimmer,
     knowledge::Knowledge,
     load::Load,
+    other_sound::Way,
     playing::{By, Now},
     roam::Disliked,
-    timer::{Chapters, Dimmer},
+    timer::Chapters,
 };
-use super::{Fade, Heard, Paused, Position, Setback, Settings, Shared, Snapshot, Timer};
+use super::{
+    Fade, Heard, OtherSound, Paused, Position, Setback, Settings, Shared, Snapshot, Timer,
+};
 use crate::{
     Listener, LocalFiles,
     clock::Clock,
@@ -52,11 +56,16 @@ const TICK: Duration = Duration::from_secs(2);
 /// Playback only resumes by itself if the network is back within this time. After
 /// that, the user may not expect any sound.
 const RESUME_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How long a pause for another program can last before the music no longer
+/// resumes by itself, for the same reason.
+pub(super) const MAKE_WAY_FOR: Duration = Duration::from_secs(2 * 60 * 60);
 
+mod dimmer;
 #[cfg(test)]
 mod inspect;
 mod knowledge;
 mod load;
+mod other_sound;
 mod playing;
 mod report;
 mod roam;
@@ -92,9 +101,18 @@ pub(super) struct Core {
     jobs: HashMap<Errand, Job>,
 
     timer: Option<Timer>,
-    dimmer: Dimmer,
+    /// Whether the time was up, and only the rest of the track or chapter plays.
+    is_time_up: bool,
     /// Of the episode that was played last, if they are known.
     chapters: Option<Chapters>,
+
+    /// Whether the engine listens to other programs.
+    listens: bool,
+    /// The program that has been playing sound for a while.
+    other: Option<Program>,
+    /// What is done to the music for it at the moment.
+    way: Option<Way>,
+    dimmer: Dimmer,
 
     /// The seed songs of the pending request for more roaming songs.
     asked_like: Vec<SongId>,
@@ -122,7 +140,9 @@ enum Errand {
     Skip,
     /// Pauses when the timer expires, or at the end of the chapter.
     Alarm,
-    /// Lowers the volume before the timer expires.
+    /// Stops waiting for another program to be quiet.
+    GiveUp,
+    /// Changes the volume gradually.
     Dim,
     /// Requests more songs for roaming.
     Songs,
@@ -153,6 +173,10 @@ impl Core {
         engine.set_equalizer(settings.equalizer);
         engine.set_normalization(settings.normalize.then_some(LOUDNESS));
         engine.select_device(settings.device.clone());
+        if settings.other_sound != OtherSound::Ignore {
+            engine.set_own_ducking(true);
+        }
+        engine.ignore_programs(settings.ignored_programs.clone());
         Arc::make_mut(&mut queue).expire_roam(clock.wall());
         let knowledge = Knowledge::new(fetcher.files.clone());
         let dimmer = Dimmer::new(clock.now());
@@ -177,8 +201,12 @@ impl Core {
             cut_off: None,
             jobs: HashMap::new(),
             timer: None,
-            dimmer,
+            is_time_up: false,
             chapters: None,
+            listens: false,
+            other: None,
+            way: None,
+            dimmer,
             asked_like: Vec::new(),
             picked: HashMap::new(),
             setback: None,
@@ -210,6 +238,7 @@ impl Core {
     /// notified.
     pub fn settle(&mut self) -> bool {
         self.arrange();
+        self.mind_other_sound();
         let sounds = self.engine_state == State::Playing && !self.paused;
         self.reporter.follow(sounds, self.queue.mode());
         // Watchers compare queues by pointer, and redraw and save the whole queue
@@ -229,7 +258,8 @@ impl Core {
                 core.plan();
             });
         }
-        self.follow_timer(snapshot.state == PlayState::Playing);
+        self.await_chapter_end(snapshot.state == PlayState::Playing);
+        self.fade();
         if snapshot.state == PlayState::Playing && self.reporter.is_outdated() {
             self.hear();
         }
@@ -270,6 +300,7 @@ impl Core {
             output: self.output.clone(),
             speed: self.speed(),
             timer: self.timer,
+            makes_way_for: self.other.clone().filter(|_| self.way.is_some()),
         }
     }
 
@@ -460,6 +491,7 @@ impl Core {
     pub fn clear(&mut self, section: Section) {
         self.cut_off = None;
         self.edit(|queue| queue.clear(section));
+        self.stay_paused();
     }
 
     pub fn edit(&mut self, edit: impl FnOnce(&mut Queue)) {
@@ -516,6 +548,7 @@ impl Core {
         self.fetcher.recent.clear();
         self.from = new.at;
         self.paused = true;
+        self.stay_paused();
         self.timer = None;
         self.jobs.clear();
         self.picked.clear();
@@ -545,6 +578,7 @@ impl Core {
     }
 
     pub fn pause(&mut self) {
+        self.stay_paused();
         self.from = self.at();
         self.paused = true;
         self.jobs.remove(&Errand::Skip);
@@ -552,6 +586,21 @@ impl Core {
     }
 
     pub fn resume(&mut self) {
+        self.start_afresh();
+        self.play_on(Engine::resume);
+    }
+
+    /// Must be called before the user starts the music. Neither another program
+    /// nor the sleep timer keep it low.
+    fn start_afresh(&mut self) {
+        if self.paused {
+            self.accept_other_sound();
+            self.restart_fade();
+        }
+    }
+
+    /// Resumes playback with this method of the engine if the track is loaded.
+    fn play_on(&mut self, resume: fn(&Engine)) {
         let Some(track) = self.track() else {
             return;
         };
@@ -564,7 +613,7 @@ impl Core {
             Now::Track { load, .. } => {
                 // If it is still loading, it starts playing when it is ready.
                 if load.id().is_some() {
-                    self.engine.resume();
+                    resume(&self.engine);
                 }
             }
             Now::Idle | Now::Failed { .. } => self.start(track, self.from, By::Itself),

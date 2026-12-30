@@ -13,7 +13,8 @@ use lapis_files::DownloadSettings;
 use lapis_model::Answer;
 use lapis_player::queue::{Adding, Picking, Shuffling};
 use lapis_player::{
-    Curve, DeviceId, Equalizer, Fade, OnDevice, OutputSettings, Settings as PlayerSettings,
+    Curve, DeviceId, Equalizer, Fade, OnDevice, OtherSound, OutputSettings,
+    Settings as PlayerSettings,
 };
 use lapis_store::{
     Preferences, Settings,
@@ -170,6 +171,14 @@ pub fn player(settings: &Settings) -> PlayerSettings {
             settings::HeartbeatPick::CutIn => Picking::CutIn,
             settings::HeartbeatPick::Restart => Picking::Restart,
         },
+        other_sound: match settings.playback.other_sound {
+            settings::OtherSound::Ignore => OtherSound::Ignore,
+            settings::OtherSound::Lower => OtherSound::Lower,
+            settings::OtherSound::Pause => OtherSound::Pause,
+        },
+        ignored_programs: (settings.playback.ignored_programs.iter())
+            .map(|program| program.file.clone())
+            .collect(),
     }
 }
 
@@ -347,6 +356,12 @@ impl Engine {
         }
         if before.picking != now.picking {
             player.set_picking(now.picking);
+        }
+        if before.other_sound != now.other_sound {
+            player.set_other_sound(now.other_sound);
+        }
+        if before.ignored_programs != now.ignored_programs {
+            player.set_ignored_programs(now.ignored_programs.clone());
         }
     }
 

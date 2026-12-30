@@ -4,16 +4,25 @@ use cpal::{
 };
 
 use super::{Device, DeviceId, Host, MakeRenderer, OutputError, Stream, endpoints::Endpoints};
+use crate::{
+    Listener,
+    programs::{SystemListener, set_own_ducking},
+};
 
 /// The audio outputs of this computer, shared with other programs.
 pub(crate) struct SystemHost {
     endpoints: Endpoints,
+    /// `None` until it is set, which leaves the default of the system.
+    has_own_ducking: Option<bool>,
 }
 
 impl SystemHost {
     pub fn new() -> Result<Self, OutputError> {
         let endpoints = Endpoints::new().map_err(|error| failure(&error))?;
-        Ok(Self { endpoints })
+        Ok(Self {
+            endpoints,
+            has_own_ducking: None,
+        })
     }
 }
 
@@ -42,6 +51,7 @@ impl Host for SystemHost {
         // The default device is also opened by its id. Otherwise cpal would
         // switch devices on its own, but the engine decides which one to use.
         let id = cpal::DeviceId::new(HostId::Wasapi, &*device.0);
+        let place = device;
         let device = cpal::default_host()
             .device_by_id(&id)
             .ok_or_else(|| OutputError("the device was not found".into()))?;
@@ -82,8 +92,27 @@ impl Host for SystemHost {
         let stream = device
             .build_output_stream(config, render, failed, None)
             .map_err(|error| failure(&error))?;
+        if let Some(is_own) = self.has_own_ducking
+            && let Err(error) = set_own_ducking(place, is_own)
+        {
+            log::warn!("cannot change what Windows does during calls: {error}");
+        }
         stream.play().map_err(|error| failure(&error))?;
         Ok(Box::new(stream))
+    }
+
+    fn listener(&mut self, changed: Box<dyn Fn() + Send + Sync>) -> Option<Box<dyn Listener>> {
+        match SystemListener::new(changed) {
+            Ok(listener) => Some(Box::new(listener)),
+            Err(error) => {
+                log::warn!("cannot listen to other programs: {error}");
+                None
+            }
+        }
+    }
+
+    fn set_own_ducking(&mut self, is_own: bool) {
+        self.has_own_ducking = Some(is_own);
     }
 }
 

@@ -122,6 +122,7 @@ impl Core {
                 self.close();
                 self.from = Duration::ZERO;
                 self.paused = true;
+                self.stay_paused();
                 return;
             }
         };
@@ -133,7 +134,7 @@ impl Core {
         self.start(track, self.start_of(track), by);
     }
 
-    fn is_audible(&self) -> bool {
+    pub(super) fn is_audible(&self) -> bool {
         !self.paused && self.engine_state == State::Playing
     }
 
@@ -148,6 +149,7 @@ impl Core {
         if by == By::User {
             let fades = self.settings.fade.on_skip && self.is_audible();
             fade = fades.then(|| self.crossfade());
+            self.start_afresh();
             self.unpause();
         }
         let wish = self.wish(track);
@@ -405,6 +407,7 @@ impl Core {
         self.reporter.ended(PlayEnd::Finished);
         if self.take_track_end() {
             self.paused = true;
+            self.stay_paused();
         }
         let step = self.queue().finished();
         self.obey(step, By::Itself);
@@ -481,13 +484,19 @@ impl Core {
             audio::Event::Started(track) => self.started(track),
             audio::Event::Finished(track) if self.is_current(track) => self.finished(),
             audio::Event::Failed { track, error, at } => self.broken(track, &error, at),
-            audio::Event::Devices => self.devices = self.engine.devices().into(),
+            audio::Event::Devices => {
+                self.devices = self.engine.devices().into();
+                self.check_paused_device();
+            }
             audio::Event::Output(device) => self.output = device,
             audio::Event::DeviceLost => {
                 self.from = self.at();
                 self.paused = true;
             }
             audio::Event::OutputFailed(error) => log::warn!("{error}"),
+            audio::Event::Program(program) => {
+                self.other = program.filter(|_| self.listens);
+            }
             audio::Event::Finished(_) => {}
         }
     }

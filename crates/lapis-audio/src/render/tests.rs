@@ -290,14 +290,14 @@ fn nothing_the_user_does_makes_a_click_or_loses_sound() {
     let voice = bench.voice(1, &whole, 0);
     bench.send(Command::Cut(Some(voice)));
     let mut out = bench.play(4800 + TOP);
-    bench.send(Command::Pause);
+    bench.send(Command::Pause(Pace::Quick));
     out.extend(bench.play(4800));
     assert!(out[out.len() - 2000..].iter().all(|&sample| sample == 0.0));
     // Frames that were not heard were not consumed either.
     let played = bench.renderer.current.as_ref().unwrap().played();
     assert_eq!(played as usize, 4800 + TOP + edge);
 
-    bench.send(Command::Resume);
+    bench.send(Command::Resume(Pace::Quick));
     out.extend(bench.play(4800));
     bench.renderer.shared.set_volume(0.1);
     out.extend(bench.play(4800));

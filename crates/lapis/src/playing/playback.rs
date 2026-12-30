@@ -59,9 +59,10 @@ impl From<Option<Arc<Song>>> for Details {
     }
 }
 
-/// Emitted when the track, its details, its source or the roaming state
-/// changes, and when playback starts or stops. Views that do not show the
-/// position can use this instead of the notification every second.
+/// Emitted when the track, its details, its source, the roaming state or the
+/// program that the music is lowered or paused for changes, and when playback
+/// starts or stops. Views that do not show the position can use this instead of
+/// the notification every second.
 pub struct Turned;
 
 /// Follows the player. Notifies when anything about it changes, and once a
@@ -188,6 +189,7 @@ impl Playback {
             output: None,
             speed: 1.,
             timer: None,
+            makes_way_for: None,
         };
         Self {
             pretends: Some(Pretended {
@@ -279,6 +281,7 @@ impl Playback {
         let is_other = track(now) != track(&before);
         let (moves, moved) = (is_moving(&now.state), is_moving(&before.state));
         let turned = is_other || moves != moved;
+        let makes_way = now.makes_way_for != before.makes_way_for;
         let is_elsewhere =
             now.queue.source() != before.queue.source() || now.queue.roam() != before.queue.roam();
         if (now.state == PlayState::Playing) != (before.state == PlayState::Playing) {
@@ -313,7 +316,7 @@ impl Playback {
         if moves && std::mem::take(&mut self.is_new) {
             self.begin(cx);
         }
-        if turned || is_elsewhere {
+        if turned || is_elsewhere || makes_way {
             cx.emit(Turned);
         }
         cx.notify();
