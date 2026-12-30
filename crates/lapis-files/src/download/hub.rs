@@ -22,7 +22,7 @@ use super::{
     Added, DownloadSettings, DownloadsConfig, DownloadsState, Loaded, Upgrade,
     found::{FOUND, Found},
     job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState},
-    mover::{self, MoveState, Mover, SharedTally},
+    mover::{self, MoveState, Mover, SharedTally, Step},
     transfer::{self, Parts},
 };
 use crate::{
@@ -931,6 +931,11 @@ impl Hub {
             let Some((_, is_there, is_away)) = there else {
                 continue;
             };
+            // During a move, the list can show a copy that has just been deleted
+            // again. The move itself notices if the file is gone.
+            if matches!(file.moving, Some(Step::To(_))) {
+                continue;
+            }
             let missing = !is_there;
             if missing && !is_away && file.is_found() && file.moving.is_none() {
                 lost.push(file.id);
