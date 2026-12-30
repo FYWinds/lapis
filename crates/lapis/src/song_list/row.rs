@@ -295,6 +295,7 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
 impl SongList {
     fn clicked(&mut self, entry: u32, event: &ClickEvent, cx: &mut gpui::Context<Self>) {
         let modifiers = event.modifiers();
+        self.is_steered = false;
         if modifiers.shift {
             self.pick_to(entry, cx);
         } else if self.is_picking || modifiers.secondary(cx) {

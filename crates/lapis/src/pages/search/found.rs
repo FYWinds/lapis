@@ -67,6 +67,15 @@ impl Found {
             _ => None,
         }
     }
+
+    pub fn listings(&mut self) -> [(Tab, &mut Listing); 4] {
+        [
+            (Tab::All, &mut self.first_songs),
+            (Tab::Songs, &mut self.song_list),
+            (Tab::Lyrics, &mut self.lyric_list),
+            (Tab::Episodes, &mut self.episode_list),
+        ]
+    }
 }
 
 impl SearchPage {

@@ -40,6 +40,7 @@ use crate::services::services;
 use crate::settings::{self, SettingsLayer};
 use crate::shell::parts::Parts;
 use crate::shell::route::Route;
+use crate::song_list;
 
 static META: ComponentMeta = component_meta!("Shell");
 
@@ -210,6 +211,13 @@ impl Render for Shell {
             .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
             // Elements closer to the focus handle the key first.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if matches!(&*key.key, "up" | "down")
+                    && !key.modifiers.modified()
+                    && song_list::enter(key.key == "down", window, cx)
+                {
+                    return cx.stop_propagation();
+                }
                 let page = &this.parts.player;
                 let messages = &this.messages;
                 if event.keystroke.key == "escape"

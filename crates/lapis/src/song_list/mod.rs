@@ -34,7 +34,7 @@ use lapis_ui::{
 };
 
 use self::drag::Drag;
-pub use self::keys::is_elsewhere;
+pub use self::keys::{arrived, come_back, enter, is_elsewhere};
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
 pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
@@ -298,6 +298,12 @@ pub struct SongList {
     /// The start of a range selection, and the row with the keyboard cursor.
     anchor: Option<u32>,
     cursor: Option<u32>,
+    /// The cursor was moved with the keyboard, not by a click.
+    is_steered: bool,
+    /// The cursor was on a selected song when the user left the page.
+    returns: bool,
+    /// Take the focus the next time the list is drawn.
+    takes_focus: bool,
     leaving: Option<Leaving>,
     /// The row whose song is being replaced, or was replaced last.
     exchange: Option<Exchange>,
@@ -379,6 +385,9 @@ impl SongList {
             has_bar: false,
             anchor: None,
             cursor: None,
+            is_steered: false,
+            returns: false,
+            takes_focus: false,
             leaving: None,
             exchange: None,
             coming: None,
@@ -1186,7 +1195,7 @@ impl SongList {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.is_shown != shown {
             self.is_shown = shown;
-            self.drop_picks(cx);
+            self.leave(cx);
         }
     }
 
@@ -1297,8 +1306,8 @@ impl SongList {
         {
             self.following = Some(cx.observe(&navigator, |this, navigator, cx| {
                 let is_here = navigator.read(cx).current().scroll == this.scroll;
-                if !is_here && (this.is_picking || !this.picked.is_empty()) {
-                    this.drop_picks(cx);
+                if !is_here {
+                    this.leave(cx);
                 }
             }));
         }
@@ -1396,8 +1405,12 @@ impl Render for SongList {
         if self.is_stale && !self.scroll.is_dragged() {
             self.arrange_soon(Moves::Jump, cx);
         }
+        self.drawn_again(window, cx);
         let status = self.status_line(window, cx);
-        let list = div().id("song-list").children(status);
+        let list = div()
+            .id("song-list")
+            .on_action(cx.listener(Self::play_next))
+            .children(status);
         if self.view.is_empty() {
             return list.child(self.nothing_found());
         }
