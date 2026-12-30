@@ -57,6 +57,16 @@ search-for-words = 搜索「{ $words }」
 search-open-directly = 直接打开
 search-offline = 没有网络，无法搜索线上歌曲
 
+# The user's own music that matches, above the suggestions. `.all` opens the results
+# page, where `.tab` is the name of the tab with all of them and `.nothing` is shown
+# if there are none. `.things` is the heading above the ones that are not songs.
+search-own = 我的音乐
+    .all = 查看全部 { $count } 项
+    .tab = 我的
+    .things = 歌单、专辑和歌手
+    .nothing = 我的音乐中没有「{ $words }」
+    .place = 所在位置
+
 # A link to a page or a song, typed into the field or copied. $kind is the name of
 # a kind of page, e.g. "歌单".
 search-open-link = 打开{ $kind }

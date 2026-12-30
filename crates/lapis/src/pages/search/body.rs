@@ -38,7 +38,7 @@ const ROWS: usize = 6;
 /// The number of popular searches to suggest when nothing was found.
 const TRY: usize = 5;
 /// The height of the tabs. Messages are centered in the space below them.
-const TABS_HEIGHT: f32 = 66.;
+pub(super) const TABS_HEIGHT: f32 = 66.;
 
 impl SearchPage {
     pub(super) fn trouble(&self, error: &Error, cx: &Context<Self>) -> AnyElement {
@@ -56,6 +56,9 @@ impl SearchPage {
         let Some(found) = self.found.get(&self.shown) else {
             return div().into_any_element();
         };
+        if self.tab == Tab::Own {
+            return self.own(found, window, cx);
+        }
         if let Phase::Failed(error) = found.overview.phase() {
             return self.trouble(error, cx);
         }
@@ -193,7 +196,7 @@ impl SearchPage {
     pub(super) fn kind(&self, found: &Found, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let tab = self.tab;
         let content = match tab {
-            Tab::All => None,
+            Tab::All | Tab::Own => None,
             Tab::Songs | Tab::Lyrics | Tab::Episodes => {
                 let songs = found.listing(tab).and_then(Listing::songs);
                 songs.map(|songs| songs.clone().into_any_element())
@@ -323,7 +326,7 @@ impl SearchPage {
                     .child(shelf(CardShape::Square));
                 div().child(top).child(playlists)
             }
-            Tab::Songs => {
+            Tab::Songs | Tab::Own => {
                 let columns = vec![Index, Cover, Title, Album, Like, Duration];
                 div().child(table(12, columns))
             }

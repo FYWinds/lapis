@@ -28,7 +28,7 @@ use gpui::{
 };
 use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, ListHeader, MenuTrigger, Wording};
 
-pub use self::cloud::CloudPage;
+pub use self::cloud::{CloudPage, source as cloud_source};
 pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;

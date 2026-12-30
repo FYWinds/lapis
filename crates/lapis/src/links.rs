@@ -5,8 +5,8 @@ use std::sync::Arc;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use gpui::{App, Global};
 use lapis_model::{
-    AlbumId, Answer, ArtistId, Artwork, Episode, EpisodeId, Origin, PlaylistId, PodcastId, Scene,
-    Song, SongId, UserId,
+    AlbumId, Answer, ArtistId, Artwork, Episode, EpisodeId, Origin, Playability, PlaylistId,
+    PodcastId, Scene, Song, SongId, Track, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::{Toast, toast};
@@ -14,7 +14,8 @@ use serde::Deserialize;
 
 use crate::services::{Services, services};
 use crate::shell::{navigator, route::Route};
-use crate::text::search as text;
+use crate::text::{search as text, things as things_text};
+use crate::things::song_actions::Pick;
 use crate::things::{self, Kind, Summary, Thing, episodes};
 use crate::words;
 
@@ -187,14 +188,20 @@ pub fn open(link: Link, cx: &mut App) {
 
 /// Loads a song and plays it now, before the rest of the queue.
 pub fn play_song(id: SongId, cx: &mut App) {
-    play_loaded(song(id, cx), play, cx);
+    play_loaded(song(id, cx), play, text::link_not_opened(), cx);
+}
+
+/// Like [`play_song`], for a song that is not from a link.
+pub fn play_song_from(id: SongId, source: Source, cx: &mut App) {
+    let play = move |song, cx: &mut App| play_from(&Pick::from(song), source, cx);
+    play_loaded(song(id, cx), play, things_text::play_failed(), cx);
 }
 
 /// Like [`play_song`], for an episode.
 pub fn play_episode_with(id: EpisodeId, cx: &mut App) {
     let episode = services(cx).ask(|it| it.episode(id));
     let episode = async move { episode.await.map(Some) };
-    play_loaded(Box::pin(episode), play_episode, cx);
+    play_loaded(Box::pin(episode), play_episode, text::link_not_opened(), cx);
 }
 
 /// Requests a song. `None` in the answer means that it doesn't exist.
@@ -216,6 +223,7 @@ pub fn open_waiting(cx: &mut App) {
 fn play_loaded<T: 'static>(
     item: Answer<Option<T>>,
     play: impl FnOnce(T, &mut App) + 'static,
+    failure: &'static str,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx| {
@@ -223,22 +231,37 @@ fn play_loaded<T: 'static>(
         cx.update(|cx| match item {
             Ok(Some(item)) => play(item, cx),
             Ok(None) => toast(cx, Toast::new(text::no_such_song())),
-            Err(error) => toast(cx, words::failed(text::link_not_opened(), &error)),
+            Err(error) => toast(cx, words::failed(failure, &error)),
         });
     })
     .detach();
 }
 
-/// Plays a song now and then continues with the queue.
+/// Plays the song of a link now and then continues with the queue.
 pub fn play(song: Arc<Song>, cx: &mut App) {
     let source = Source {
         origin: Origin::Other,
         name: text::link().into(),
         scene: Scene::Elsewhere,
     };
-    let songs = services(cx).songs.clone();
-    songs.update(cx, |songs, cx| songs.add([song.clone()], cx));
-    cut_in(Candidate::from(&*song), source, cx);
+    play_from(&Pick::from(song), source, cx);
+}
+
+/// Like [`play`], for a song or a local file from anywhere.
+pub fn play_from(pick: &Pick, source: Source, cx: &mut App) {
+    if let Track::Song(_) = pick.track {
+        let songs = services(cx).songs.clone();
+        songs.update(cx, |songs, cx| songs.add([pick.song.clone()], cx));
+    }
+    let candidate = match pick.is_playable(cx) {
+        // The service may not allow it, but there is a local file.
+        true => Candidate {
+            play: Some(Playability::Playable),
+            ..pick.candidate()
+        },
+        false => pick.candidate(),
+    };
+    cut_in(candidate, source, cx);
 }
 
 fn play_episode(episode: Episode, cx: &mut App) {

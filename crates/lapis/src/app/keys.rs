@@ -49,6 +49,8 @@ pub const SHELL: &str = "Shell";
 /// shell.
 pub const WINDOW: &str = "Window";
 
+/// Key context around the search field in the top bar.
+pub const SEARCH: &str = "Search";
 /// Key context of a song list, set by its table.
 const SONG_LIST: &str = "SongList";
 
@@ -109,6 +111,11 @@ pub fn bind(settings: Arc<Settings>, cx: &mut App) {
             KeyBinding::new("right", LeapOn, Some(SHELL)),
             // Inside the shell, so it comes before a shortcut with these keys.
             KeyBinding::new("ctrl-enter", PlayNext, Some(SONG_LIST)),
+            KeyBinding::new(
+                "ctrl-enter",
+                PlayNext,
+                Some(&format!("{SEARCH} > {}", focus::INPUT)),
+            ),
             // The number pad sends the same keys. On many layouts plus is
             // Shift and equals; this makes it work without Shift.
             KeyBinding::new("ctrl-=", ScaleUp, Some(WINDOW)),

@@ -8,6 +8,7 @@ mod body;
 mod episodes;
 mod found;
 mod lists;
+mod own;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -32,10 +33,12 @@ use lapis_ui::{
 pub use self::episodes::Episodes;
 use self::found::Found;
 use super::common;
+use super::listing::Listing;
 use crate::app::keys::FocusSearch;
 use crate::playing::playback::Turned;
 use crate::search::{self, Term};
 use crate::services::services;
+use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list;
@@ -53,6 +56,8 @@ const STALE: f32 = 0.4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     All,
+    /// The user's own music.
+    Own,
     Songs,
     Playlists,
     Albums,
@@ -63,8 +68,9 @@ enum Tab {
     Users,
 }
 
-const TABS: [Tab; 9] = [
+const TABS: [Tab; 10] = [
     Tab::All,
+    Tab::Own,
     Tab::Songs,
     Tab::Playlists,
     Tab::Albums,
@@ -79,6 +85,7 @@ impl Tab {
     fn name(self) -> &'static str {
         match self {
             Self::All => text::search::mixed(),
+            Self::Own => text::search::own_tab(),
             Self::Songs => text::common::song(),
             Self::Playlists => text::common::playlist(),
             Self::Albums => text::common::album(),
@@ -95,7 +102,7 @@ impl Tab {
         let count = thousands(total as usize);
         match self {
             // These tabs have no total.
-            Self::All | Self::Lyrics => count,
+            Self::All | Self::Own | Self::Lyrics => count,
             Self::Songs => text::common::songs(count),
             Self::Playlists => text::search::playlist_count(count),
             Self::Albums => text::search::album_count(count),
@@ -120,7 +127,7 @@ impl Tab {
 
     fn total(self, all: &SearchOverview) -> Option<u32> {
         match self {
-            Self::All | Self::Lyrics => None,
+            Self::All | Self::Own | Self::Lyrics => None,
             Self::Songs => all.songs.total,
             Self::Playlists => all.playlists.total,
             Self::Albums => all.albums.total,
@@ -166,6 +173,14 @@ pub fn open(term: Term, cx: &mut App) -> Entity<SearchPage> {
     let page = cx.new(|cx| SearchPage::new(term, user, cx));
     cx.set_global(Open(page.downgrade()));
     page
+}
+
+/// Shows the results in the user's own music, if the page is open.
+pub fn show_own(cx: &mut App) {
+    let open = cx.try_global::<Open>().and_then(|open| open.0.upgrade());
+    if let Some(page) = open {
+        page.update(cx, |page, cx| page.turn_to(Tab::Own, cx));
+    }
 }
 
 fn me(cx: &App) -> Option<UserId> {
@@ -219,6 +234,10 @@ impl SearchPage {
         }
         self.term = term;
         let is_asked_anew = search::take_asked(term);
+        if is_asked_anew && self.tab == Tab::Own {
+            // A new search is for everything.
+            self.tab = Tab::All;
+        }
         let back_to = self.found.get(&term).and_then(|found| found.left_at);
         if let Some((tab, offset)) = back_to.filter(|_| !is_asked_anew) {
             self.shown = term;
@@ -240,6 +259,7 @@ impl SearchPage {
         if !self.found.contains_key(&term) {
             let found = self.begin(term, cx);
             self.found.insert(term, found);
+            self.find_own(term, cx);
         }
         self.ask(term, cx);
         self.want(self.tab, cx);
@@ -327,6 +347,9 @@ impl SearchPage {
         let Some(found) = self.found.get(&term) else {
             return false;
         };
+        if self.tab == Tab::Own {
+            return found.own.is_some();
+        }
         match found.overview.phase() {
             Phase::Failed(_) => return true,
             Phase::Ready => {}
@@ -343,7 +366,7 @@ impl SearchPage {
         }
         if self.shows_playing
             && let Some(found) = self.found.get(&self.shown)
-            && let Some(songs) = found.song_list.songs()
+            && let Some(songs) = found.listing(self.tab).and_then(Listing::songs)
         {
             self.shows_playing = false;
             songs.read(cx).show_playing(cx);
@@ -390,14 +413,24 @@ impl SearchPage {
 
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_narrow = page_width(window, cx) < px(NARROW);
+        let has_own = account::is_signed_in(cx);
+        let tabs = (TABS.into_iter()).filter(|tab| *tab != Tab::Own || has_own);
         let row = Tabs::new("tabs", self.tab)
-            .items(TABS.map(|tab| (tab, tab.name())))
+            .items(tabs.map(|tab| (tab, tab.name())))
             .divider(true)
             .tight(is_narrow)
             .on_change({
                 let this = cx.entity();
                 move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
+        let own = self.found.get(&self.shown).and_then(|found| {
+            let things = found.own.as_ref()?.len();
+            Some(things + found.own_list.len(cx)).filter(|count| *count > 0)
+        });
+        let row = match own {
+            Some(count) => row.count(Tab::Own, thousands(count)),
+            None => row,
+        };
         let row = match self.tools(is_narrow, cx) {
             Some(tools) => row.tools(tools),
             None => row,
@@ -455,7 +488,7 @@ impl SearchPage {
 
     /// The notice that the service corrected the search terms.
     fn correction(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let found = self.found.get(&self.shown)?;
+        let found = (self.found.get(&self.shown)).filter(|_| self.tab != Tab::Own)?;
         let correction = found.overview.value()?.corrected.clone()?;
         let theme = cx.theme();
         let original = correction.original.clone();
@@ -533,7 +566,14 @@ impl Page for SearchPage {
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
-            this.turn_to(Tab::Songs, cx);
+            // Both lists are the same source for the player.
+            let is_own = (this.found.get(&this.term)).is_some_and(|found| {
+                let has = |list: &Listing| {
+                    (list.songs()).is_some_and(|songs| songs.read(cx).has_playing(cx))
+                };
+                has(&found.own_list) && !has(&found.song_list)
+            });
+            this.turn_to(if is_own { Tab::Own } else { Tab::Songs }, cx);
             this.shows_playing = true;
             this.settle(cx);
         });
@@ -583,13 +623,10 @@ impl Render for SearchPage {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::{TestAppContext, VisualTestContext};
-    use lapis_store::settings::Motion;
 
     use super::*;
-    use crate::app::debug_panel;
     use crate::made_up::{self, until};
     use crate::player;
-    use crate::shell::Shell;
     use crate::song_list::SongList;
 
     fn page(cx: &App) -> Entity<SearchPage> {
@@ -611,21 +648,7 @@ mod tests {
     #[gpui::test]
     fn arrow_keys_go_from_the_field_to_the_results_and_back(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
-        cx.update(|cx| {
-            let preferences = services(cx).engine.preferences();
-            preferences.update(|settings| {
-                settings.remembered.welcomed = true;
-                settings.appearance.motion = Motion::Reduced;
-            });
-        });
-        until(cx, "the settings", |cx| {
-            services(cx).settings.read(cx).remembered.welcomed
-        });
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            debug_panel::attach(window, cx);
-            Shell::new(Route::Collection, window, cx)
-        });
-        cx.run_until_parked();
+        let cx = made_up::shell(cx);
 
         // The second press comes before the results.
         cx.simulate_keystrokes("ctrl-k");
@@ -638,12 +661,11 @@ mod tests {
 
         // These keys also open the player page.
         cx.simulate_keystrokes("ctrl-enter");
-        cx.run_until_parked();
-        cx.read(|cx| {
-            assert!(!player::is_open(cx));
+        until(cx, "the song in the queue", |cx| {
             let queue = &services(cx).playback.read(cx).snapshot().queue;
-            assert!(queue.source().is_some());
+            queue.source().is_some()
         });
+        assert!(!cx.read(player::is_open));
 
         // Going back restores the selection.
         cx.update(|_, cx| navigator::go(Route::Cloud, cx));

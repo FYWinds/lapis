@@ -30,6 +30,17 @@ pub struct Pick {
     pub podcast: Option<PodcastId>,
 }
 
+/// A song from the catalog.
+impl From<Arc<Song>> for Pick {
+    fn from(song: Arc<Song>) -> Self {
+        Self {
+            track: Track::Song(song.id),
+            song,
+            podcast: None,
+        }
+    }
+}
+
 impl Pick {
     /// The song's ID in the catalog, if it is there.
     pub fn id(&self) -> Option<SongId> {

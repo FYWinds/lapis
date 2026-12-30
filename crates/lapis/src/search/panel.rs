@@ -1,6 +1,7 @@
 //! The panel below the search field. It shows the search history and trending
-//! searches, and suggestions while the user types. The field always keeps the
-//! focus, so all keyboard input for the panel goes through it.
+//! searches. While the user types, it shows their own music that matches, and
+//! suggestions from the service. The field always keeps the focus, so all keyboard
+//! input for the panel goes through it.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -28,6 +29,8 @@ use lapis_ui::{
 };
 
 use super::History;
+use super::own::{self, Few, Match, OwnSong, Reading};
+use crate::app::keys::{PlayNext, SEARCH};
 use crate::data::own_files::blocked;
 use crate::data::{artwork, scripts};
 use crate::links::{self, Link};
@@ -52,6 +55,7 @@ const PAUSE: Duration = Duration::from_millis(150);
 /// Trending searches change slowly.
 const HOT_STAYS: Duration = Duration::from_secs(10 * 60);
 const HOT: usize = 12;
+const OWN: usize = 4;
 const WORDS: usize = 6;
 const DIRECT: usize = 4;
 /// If more than `FAR` characters precede the first hit, the beginning is cut
@@ -70,6 +74,9 @@ enum Item {
     Hot(Arc<str>),
     Word(Arc<str>),
     Open(Route),
+    Song(OwnSong),
+    /// Everything that was found in the user's own music.
+    AllOwn,
 }
 
 impl Item {
@@ -78,7 +85,7 @@ impl Item {
         match self {
             Self::Past(past) => Some(&past.words),
             Self::Hot(words) | Self::Word(words) => Some(words),
-            Self::Link(_) | Self::Open(_) => None,
+            Self::Link(_) | Self::Open(_) | Self::Song(_) | Self::AllOwn => None,
         }
     }
 
@@ -131,6 +138,37 @@ enum Found {
     Failed,
 }
 
+/// What was found in the user's own music.
+struct Own {
+    query: Rc<Query>,
+    found: Few,
+}
+
+impl Own {
+    fn items(&self) -> impl Iterator<Item = Item> {
+        let items = self.found.items.iter().map(|found| match found {
+            Match::Song(song) => Item::Song(song.clone()),
+            Match::Thing(found) => Item::Open(thing(found).kind.route()),
+        });
+        items.chain(self.has_more().then_some(Item::AllOwn))
+    }
+
+    fn has_more(&self) -> bool {
+        self.found.count > self.found.items.len()
+    }
+
+    /// The number of items.
+    fn len(&self) -> usize {
+        self.found.items.len() + usize::from(self.has_more())
+    }
+
+    fn has(&self, other: &BestMatch) -> bool {
+        let kind = thing(other).kind;
+        let mut items = self.found.items.iter();
+        items.any(|it| matches!(it, Match::Thing(found) if thing(found).kind == kind))
+    }
+}
+
 pub struct SearchPanel {
     field: Entity<InputState>,
     /// What the user typed. Moving through the items puts their words into the
@@ -148,6 +186,16 @@ pub struct SearchPanel {
     /// `None` while the user hasn't typed anything.
     found: Option<Found>,
     linked: Option<Linked>,
+    /// `None` if nothing was found.
+    own: Option<Own>,
+    /// The words that were last searched for in the user's own music.
+    own_words: Arc<str>,
+    /// The running search. While there is one, the suggestions wait in `coming`,
+    /// because its results go above them.
+    finding: Option<Task<()>>,
+    coming: Option<Found>,
+    /// Kept only while the panel is open.
+    reading: Option<Rc<Reading>>,
     /// The last link that was opened from the clipboard. It is no longer offered.
     used: Option<Link>,
     items: Vec<Item>,
@@ -176,6 +224,8 @@ impl SearchPanel {
             InputEvent::Focus | InputEvent::Blur | InputEvent::PressEnter { .. } => {}
         })
         .detach();
+        cx.observe_in(field, window, |this, _, window, cx| this.look(window, cx))
+            .detach();
         cx.observe_in(navigator, window, |this, navigator, window, cx| {
             let turns = navigator.read(cx).turns();
             if std::mem::replace(&mut this.turns, turns) != turns {
@@ -200,6 +250,11 @@ impl SearchPanel {
             hot_since: None,
             found: None,
             linked: None,
+            own: None,
+            own_words: "".into(),
+            finding: None,
+            coming: None,
+            reading: None,
             used: None,
             items: Vec::new(),
             at: None,
@@ -261,8 +316,15 @@ impl SearchPanel {
             }
         };
         let (left, right) = (sideways(false), sideways(true));
+        let next = this.clone();
         div()
             .relative()
+            .key_context(SEARCH)
+            .capture_action(move |_: &PlayNext, window, cx| {
+                if next.update(cx, |this, cx| this.play_next(window, cx)) {
+                    cx.stop_propagation();
+                }
+            })
             .capture_key_down(move |event, window, cx| {
                 keys.update(cx, |this, cx| this.key(event, window, cx));
             })
@@ -316,6 +378,8 @@ impl SearchPanel {
         self.typed = self.field.read(cx).value();
         self.touched = false;
         self.found = None;
+        self.forget_own();
+        self.reading = own::read(cx);
         self.look_for_link(cx);
         self.ask_for_hot(cx);
         self.open(window, cx);
@@ -345,6 +409,7 @@ impl SearchPanel {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choose(None, window, cx);
+        self.reading = None;
         window.defer(cx, |window, cx| {
             if has_suggestions(&ID.into(), window, cx) {
                 close_menu(window, cx);
@@ -364,6 +429,7 @@ impl SearchPanel {
         self.close(window, cx);
         self.at = None;
         self.linked = None;
+        self.forget_own();
         self.asking[1] = Task::ready(());
         let page = navigator::installed(cx).map(|it| it.read(cx).current().route);
         let words = match page {
@@ -389,8 +455,7 @@ impl SearchPanel {
             return;
         }
         let words = field.value();
-        let chosen = self.at.and_then(|at| self.items.get(at)?.words());
-        if words == self.typed || chosen.is_some_and(|it| **it == *words) {
+        if words == self.typed || self.has_chosen(&words) {
             return;
         }
         self.typed = words;
@@ -399,6 +464,28 @@ impl SearchPanel {
         self.ask(true, cx);
         self.open(window, cx);
         cx.notify();
+    }
+
+    /// Whether the field shows the words of the selected item.
+    fn has_chosen(&self, words: &str) -> bool {
+        let chosen = self.at.and_then(|at| self.items.get(at)?.words());
+        chosen.is_some_and(|it| **it == *words)
+    }
+
+    /// Searches the user's own music for the text of the field, even while an
+    /// input method composes it, because pinyin already finds something.
+    fn look(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let field = self.field.read(cx);
+        if !field.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let words = super::typed(field).filter(|words| {
+            let is_typed = self.touched || *words != self.typed;
+            is_typed && !self.has_chosen(words)
+        });
+        if let Some(words) = words {
+            self.find_own(&words, cx);
+        }
     }
 
     // Loading.
@@ -427,9 +514,72 @@ impl SearchPanel {
         cx.notify();
     }
 
+    fn forget_own(&mut self) {
+        self.own = None;
+        self.own_words = "".into();
+        self.finding = None;
+        self.coming = None;
+    }
+
+    /// Searches the user's own music. The previous results stay visible in the
+    /// meantime.
+    fn find_own(&mut self, words: &str, cx: &mut Context<Self>) {
+        let words = words.trim();
+        if *words == *self.own_words {
+            return;
+        }
+        self.own_words = words.into();
+        if self.reading.is_none() {
+            self.reading = own::read(cx);
+        }
+        let is_wanted = !words.is_empty() && Link::find(words).is_none();
+        let Some(reading) = self.reading.clone().filter(|_| is_wanted) else {
+            self.finding = None;
+            return self.found_own(None, cx);
+        };
+        let found = reading.few(Query::new(words), OWN, cx);
+        self.finding = Some(cx.spawn(async move |this, cx| {
+            let (query, found) = found.await;
+            let _ = this.update(cx, |this, cx| {
+                // This is the running task. Dropping it would cancel it.
+                this.finding.take().into_iter().for_each(Task::detach);
+                let own = Own {
+                    query: Rc::new(query),
+                    found,
+                };
+                this.found_own(Some(own).filter(|own| own.found.count > 0), cx);
+            });
+        }));
+    }
+
+    fn found_own(&mut self, own: Option<Own>, cx: &mut Context<Self>) {
+        self.own = own;
+        self.at = None;
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        if let Some(found) = self.coming.take() {
+            self.show(found);
+        }
+        self.collect(cx);
+        cx.notify();
+    }
+
+    /// Shows the suggestions below what is already there.
+    fn show(&mut self, mut found: Found) {
+        if let (Found::Suggestions { found, .. }, Some(own)) = (&mut found, &self.own) {
+            found.direct.retain(|it| !own.has(it));
+        }
+        self.found = Some(found);
+        let before = self.before();
+        self.at = self.at.filter(|at| *at < before);
+        if self.own.is_none() {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     /// Requests suggestions. The previous ones stay visible in the meantime.
     fn ask(&mut self, waits: bool, cx: &mut Context<Self>) {
         let words: Arc<str> = self.typed.trim().into();
+        self.coming = None;
         self.look_for_link(cx);
         if words.is_empty() || self.has_only_link() {
             self.found = None;
@@ -448,7 +598,7 @@ impl SearchPanel {
             };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.found = Some(match answer {
+                let found = match answer {
                     Ok(found) => Found::Suggestions {
                         query: Rc::new(Query::new(&words)),
                         typed: words,
@@ -458,10 +608,13 @@ impl SearchPanel {
                         log::debug!("no suggestions: {error}");
                         Found::Failed
                     }
-                });
-                this.at = None;
+                };
+                if this.finding.is_some() {
+                    this.coming = Some(found);
+                    return;
+                }
+                this.show(found);
                 this.collect(cx);
-                this.scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             });
         });
@@ -542,9 +695,19 @@ impl SearchPanel {
         Some(Item::Link(linked.link))
     }
 
+    /// The number of items for the link.
+    fn links(&self) -> usize {
+        usize::from(self.linked_item().is_some())
+    }
+
     /// The number of items before those of the search.
     fn before(&self) -> usize {
-        usize::from(matches!(self.items.first(), Some(Item::Link(_))))
+        self.links() + self.own.as_ref().map_or(0, Own::len)
+    }
+
+    /// Whether the search history and the trending searches are shown.
+    fn is_idle(&self) -> bool {
+        self.found.is_none() && self.own.is_none()
     }
 
     /// Where the search history is in the items.
@@ -559,6 +722,7 @@ impl SearchPanel {
         let linked = self.linked_item();
         let items = match &self.found {
             _ if self.has_only_link() => Vec::new(),
+            None if self.own.is_some() => Vec::new(),
             None => {
                 let past = self.past(cx).iter().cloned().map(Item::Past);
                 let hot = self.hot.value().into_iter().flatten().take(HOT);
@@ -578,7 +742,8 @@ impl SearchPanel {
                 items
             }
         };
-        self.items = linked.into_iter().chain(items).collect();
+        let own = self.own.iter().flat_map(Own::items);
+        self.items = linked.into_iter().chain(own).chain(items).collect();
         self.at = self.at.filter(|at| *at < self.items.len());
         self.places
             .borrow_mut()
@@ -766,10 +931,26 @@ impl SearchPanel {
                 navigator::go(*route, cx);
                 self.leave(window, cx);
             }
+            Item::Song(song) => {
+                song.play(cx);
+                self.leave(window, cx);
+            }
+            Item::AllOwn => super::open_own(SearchQuery::new(self.own_words.clone()), cx),
             Item::Past(PastSearch { words, .. }) | Item::Hot(words) | Item::Word(words) => {
                 super::open(SearchQuery::new(words.clone()), cx);
             }
         }
+    }
+
+    /// Adds the selected song to the queue. The panel stays open for more.
+    /// Returns whether a song is selected.
+    fn play_next(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let at = self.at.filter(|_| self.is_open(window, cx));
+        let Some(Item::Song(song)) = at.and_then(|at| self.items.get(at)) else {
+            return false;
+        };
+        song.clone().play_next(cx);
+        true
     }
 
     fn forget(
@@ -857,11 +1038,24 @@ impl SearchPanel {
                 (Link::Song(_), None) => return None,
             });
         }
-        let Some(Found::Suggestions { query, found, .. }) = &self.found else {
-            return Some(text::search::in_local().into());
+        if let Item::Song(own) = item {
+            let details = format!("{}，{}", names(&own.song.artists), own.place());
+            return Some(text::search::suggestion(&own.song.title, details).into());
+        }
+        let own = self.own.as_ref().filter(|_| at < self.before());
+        let (query, found) = if let Some(own) = own {
+            match own.found.items.get(at - self.links()) {
+                Some(Match::Thing(found)) => (&own.query, found),
+                _ => return Some(text::search::own_all(own.found.count).into()),
+            }
+        } else {
+            let Some(Found::Suggestions { query, found, .. }) = &self.found else {
+                return Some(text::search::in_local().into());
+            };
+            let words = self.before() + found.words.len().min(WORDS);
+            (query, found.direct.get(at.checked_sub(words)?)?)
         };
-        let words = self.before() + found.words.len().min(WORDS);
-        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, query, cx);
+        let (name, details, _) = describe(found, query, cx);
         Some(text::search::suggestion(name.text(), details.text()).into())
     }
 
@@ -1161,17 +1355,18 @@ impl SearchPanel {
         let (name, details, is_round) = describe(found, query, cx);
         let name_hits = query.hits(name.text());
         let name = marked(name, name_hits, cx).into_any_element();
-        let leads = Icon::new(IconName::ChevronRight);
+        let leads = small_icon(IconName::ChevronRight, cx).into_any_element();
+        let details = details.into_any_element();
         self.picture_row(at, (art, is_round), (name, details), leads, cx)
     }
 
-    /// A row with a picture and two lines of text. `icon` shows what a click does.
+    /// A row with a picture, two lines of text and something at the end.
     fn picture_row(
         &self,
         at: usize,
         (art, is_round): (CoverArt, bool),
-        (name, details): (AnyElement, Wording),
-        icon: Icon,
+        (name, details): (AnyElement, AnyElement),
+        end: AnyElement,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -1195,7 +1390,7 @@ impl SearchPanel {
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
                     .child(div().truncate().text_size(theme.text_small).child(details)),
             )
-            .child(icon.size(px(15.)).color(theme.text_tertiary));
+            .child(end);
         self.item(at, row, cx)
     }
 
@@ -1276,14 +1471,84 @@ impl SearchPanel {
             }
             None => (IconName::Play, artists.into()),
         };
-        let icon = Icon::new(icon);
-        self.picture_row(
-            0,
-            (art, false),
-            (title.into_any_element(), details),
-            icon,
+        let names = (title.into_any_element(), details.into_any_element());
+        let icon = small_icon(icon, cx).into_any_element();
+        self.picture_row(0, (art, false), names, icon, cx)
+    }
+
+    /// The rows for the user's own music.
+    fn own(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let own = self.own.as_ref()?;
+        let (items, query) = (&own.found.items, own.query.clone());
+        let rows: Vec<_> = (self.links()..)
+            .zip(items)
+            .map(|(at, found)| match found {
+                Match::Song(song) => {
+                    (self.own_song(at, song, &query, window, cx)).into_any_element()
+                }
+                Match::Thing(found) => {
+                    (self.direct(at, (&query, found), window, cx)).into_any_element()
+                }
+            })
+            .collect();
+        let all = own.has_more().then(|| {
+            let words = text::search::own_all(own.found.count).into_any_element();
+            let at = self.links() + items.len();
+            self.line(at, IconName::ListMusic, words, cx)
+        });
+        let block = div()
+            .when(self.found.is_some(), |own| own.mb(px(8.)))
+            .child(heading(text::search::own(), None, cx))
+            .children(rows)
+            .children(all);
+        Some(block.into_any_element())
+    }
+
+    fn own_song(
+        &self,
+        at: usize,
+        own: &OwnSong,
+        query: &Query,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let song = &own.song;
+        let album = &song.album;
+        let art = artwork::cover(&album.artwork, artwork::seed(album), px(40.), window, cx);
+        let title = marked(song_marks::title(song, cx), query.hits(&song.title), cx);
+        let artists = names(&song.artists);
+        let is_found = |text: &str| !query.hits(text).is_empty();
+        let is_seen = is_found(&song.title) || is_found(&artists);
+        let details = if !is_seen && is_found(&album.name) {
+            // Otherwise it would not be clear why the song is here.
+            format!("{artists} · {}", album.name).into()
+        } else {
+            artists
+        };
+        let hits = query.hits(&details);
+        let details = marked(
+            Wording::new(details, scripts::song(song, cx).artists),
+            hits,
             cx,
-        )
+        );
+        let theme = cx.theme();
+        let place = div()
+            .flex_none()
+            .max_w(px(130.))
+            .truncate()
+            .text_size(theme.text_small)
+            .text_color(theme.text_tertiary)
+            .child(own.place());
+        let is_blocked = blocked(own.track, song, cx).is_some();
+        let end = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(place)
+            .children(is_blocked.then(|| small_icon(IconName::Ban, cx)));
+        let names = (title.into_any_element(), details.into_any_element());
+        self.picture_row(at, (art, false), names, end.into_any_element(), cx)
     }
 
     fn suggested(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1341,10 +1606,13 @@ impl Render for SearchPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = window.viewport_size().height - px(TOP_BAR + BAR_ROOM);
         let linked = self.linked(window, cx);
+        let own = self.own(window, cx);
         let content = if self.has_only_link() {
             div().into_any_element()
         } else if self.found.is_some() {
             self.suggested(window, cx)
+        } else if !self.is_idle() {
+            div().into_any_element()
         } else {
             let past = self.chips(window, cx);
             let is_below = past.is_some();
@@ -1378,6 +1646,7 @@ impl Render for SearchPanel {
                 }
             }))
             .children(linked)
+            .children(own)
             .child(content)
     }
 }
@@ -1454,6 +1723,12 @@ fn nearby(word: &Suggestion) -> (String, Vec<std::ops::Range<usize>>) {
     (format!("{DOTS}{}", &words[cut..]), hits)
 }
 
+fn small_icon(icon: IconName, cx: &App) -> Icon {
+    Icon::new(icon)
+        .size(px(15.))
+        .color(cx.theme().text_tertiary)
+}
+
 fn thing(found: &BestMatch) -> Thing {
     match found {
         BestMatch::Artist(artist) => Thing::from(artist),
@@ -1464,7 +1739,7 @@ fn thing(found: &BestMatch) -> Thing {
 }
 
 /// Returns its name, its details, and whether its picture is round.
-fn describe(found: &BestMatch, query: &Query, cx: &App) -> (Wording, Wording, bool) {
+pub fn describe(found: &BestMatch, query: &Query, cx: &App) -> (Wording, Wording, bool) {
     match found {
         BestMatch::Artist(artist) => {
             // If only the alternative name matches, show both.
@@ -1525,9 +1800,68 @@ mod tests {
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
+    use futures_lite::future::block_on;
     use gpui::{TestAppContext, VisualTestContext};
+    use lapis_model::{Playability, PlaylistId, SongId, TrackEntry};
 
     use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn suggestions_do_not_disturb_the_own_songs_above_them(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let cx = made_up::shell(cx);
+        made_up::until(cx, "the playlists", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlist(PlaylistId(2)).is_some()
+        });
+        let (answer, profile) = cx.read(|cx| {
+            let services = services(cx);
+            let answer = services.ask(|it| it.playlist(PlaylistId(2)));
+            (answer, services.engine.profile())
+        });
+        // Only this song has the title, whatever else is loaded.
+        let mut playlist = block_on(answer).unwrap();
+        playlist.songs = lapis_fixtures::picks(SongId(9_000_000), 1).songs;
+        let song = &mut playlist.songs[0];
+        song.title = "Quartz Zeppelin".into();
+        song.access.play = Playability::Playable;
+        let song = song.clone();
+        let entry = TrackEntry {
+            song: song.id,
+            ..playlist.entries[0]
+        };
+        playlist.entries = [entry].into();
+        block_on(profile.cache_playlist(playlist)).unwrap();
+        let panel = cx.read(|cx| {
+            let super::super::Panel(panel) = cx.global();
+            panel.clone()
+        });
+
+        cx.simulate_keystrokes("ctrl-k");
+        cx.run_until_parked();
+        cx.simulate_input(&song.title);
+        made_up::until(cx, "the own songs", |cx| panel.read(cx).own.is_some());
+        cx.simulate_keystrokes("down");
+        let chosen = |cx: &App| {
+            let panel = panel.read(cx);
+            panel.at.and_then(|at| panel.items.get(at)).cloned()
+        };
+        let is_song = |cx: &App| matches!(chosen(cx), Some(Item::Song(own)) if own.track == Track::Song(song.id));
+        assert!(cx.read(is_song));
+
+        assert!(cx.read(|cx| panel.read(cx).found.is_none()));
+        cx.executor().advance_clock(PAUSE);
+        made_up::until(cx, "the suggestions", |cx| panel.read(cx).found.is_some());
+        assert!(cx.read(is_song));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let playing = |cx: &App| services(cx).playback.read(cx).track();
+        made_up::until(cx, "the song", |cx| {
+            playing(cx) == Some(Track::Song(song.id))
+        });
+        assert!(cx.read(|cx| panel.read(cx).reading.is_none()));
+    }
 
     /// Closes like the panel and counts how often it did.
     struct Beside(usize);

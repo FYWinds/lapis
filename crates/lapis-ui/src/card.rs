@@ -45,6 +45,8 @@ pub struct Card {
     /// Set if the current track is from this item; `true` unless it is paused.
     playing: Option<bool>,
     loading: Option<usize>,
+    /// Whether the cover of a row card is a circle.
+    round: bool,
     /// Height of a row card, if it differs from the one its cover gives it.
     height: Option<Pixels>,
     on_open: Option<ClickHandler>,
@@ -74,6 +76,7 @@ impl Card {
             fresh: false,
             playing: None,
             loading: None,
+            round: false,
             height: None,
             on_open: None,
             on_play: None,
@@ -98,6 +101,12 @@ impl Card {
             CardShape::Row => px(60.),
             _ => width,
         }
+    }
+
+    /// Shows the cover of a row card as a circle, for artists.
+    pub fn round(mut self) -> Self {
+        self.round = true;
+        self
     }
 
     /// Sets the height of a row card, for rows that share the available height.
@@ -273,6 +282,7 @@ impl RenderOnce for Card {
         let side = Self::cover_size(self.shape, self.width);
         let radius = match self.shape {
             CardShape::Round => side / 2.,
+            CardShape::Row if self.round => side / 2.,
             CardShape::Row => cx.theme().radius_md,
             _ => cx.theme().radius_lg,
         };
