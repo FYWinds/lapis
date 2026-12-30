@@ -25,7 +25,9 @@ use crate::data::{
     ahead,
     arrangement::Arrangement,
     artwork::ArtworkCache,
+    availability::SongChanges,
     collection::{self, Collection},
+    drive::Drive,
     library::Library,
     listened::Listened,
     messages::Inbox,
@@ -80,6 +82,9 @@ pub struct Services {
     /// The songs and episodes loaded so far.
     pub songs: Entity<Songs>,
     pub episodes: Entity<Episodes>,
+    /// Songs of the account that became unavailable or available again.
+    pub song_changes: Entity<SongChanges>,
+    pub drive: Entity<Drive>,
     /// The episodes the account likes.
     pub thumbs: Entity<Thumbs>,
     /// See [`Engine::file_of`].
@@ -154,6 +159,8 @@ impl Services {
             charts: cx.new(|_| charts),
             songs: cx.new(|_| songs),
             episodes: cx.new(|_| Episodes::new()),
+            song_changes: cx.new(|_| SongChanges::new()),
+            drive: cx.new(|_| Drive::default()),
             thumbs: cx.new(|_| Thumbs::default()),
             own_files: cx.new(|_| OwnFiles),
             listened: cx.new(|_| Listened::default()),
@@ -230,6 +237,8 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         charts: cx.new(|_| Charts::default()),
         songs: cx.new(|_| Songs::new()),
         episodes: cx.new(|_| Episodes::new()),
+        song_changes: cx.new(|_| SongChanges::new()),
+        drive: cx.new(|_| Drive::default()),
         thumbs: cx.new(|_| Thumbs::default()),
         own_files,
         listened: cx.new(|_| Listened::default()),
@@ -256,6 +265,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     let settings = services.settings.clone();
     let inbox = services.inbox.clone();
     let listened = services.listened.clone();
+    let song_changes = services.song_changes.clone();
     cx.set_global(services);
 
     keep_records(&engine, cx);
@@ -295,6 +305,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
+    song_changes.update(cx, SongChanges::follow);
     collection::watch(cx);
     charts.update(cx, Charts::recall);
     ahead::start(cx);
@@ -351,10 +362,14 @@ pub fn reload(cx: &mut App) {
     let listened = services.listened.clone();
     let searches = services.searches.clone();
     let lyrics = services.lyrics.clone();
+    let song_changes = services.song_changes.clone();
+    let drive = services.drive.clone();
     roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
     songs.update(cx, Songs::clear);
+    song_changes.update(cx, SongChanges::restart);
+    drive.update(cx, |drive, _| drive.clear());
     episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);
     listened.update(cx, Listened::clear);

@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use gpui::{Context, Task};
 use lapis_model::{
-    Artwork, Backend, NewPlaylist, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
-    PlaylistSummary, Result, SongId,
+    Artwork, Backend, Error, ErrorKind, NewPlaylist, Playlist, PlaylistEdit, PlaylistId,
+    PlaylistKind, PlaylistSummary, Result, SongId, UserId,
 };
 
 use super::{Library, LibraryEvent};
 use crate::services::services;
+use crate::text::data as text;
 
 /// A change to the songs of a playlist.
 #[derive(Debug, Clone)]
@@ -47,6 +48,142 @@ impl SongsChange {
                 backend.add_to_playlist(id, songs).await?;
                 backend.order_playlist(id, order).await
             }
+        }
+    }
+}
+
+/// A song in a playlist of the account that makes room for another one.
+#[derive(Debug, Clone, Copy)]
+pub struct Swap {
+    /// Nothing is changed any more once another account is signed in.
+    pub user: UserId,
+    pub playlist: PlaylistId,
+    pub kind: PlaylistKind,
+    pub old: SongId,
+    pub new: SongId,
+    /// Whether this continues an attempt that ended [`Halfway`](Swapped::Halfway).
+    pub resumes: bool,
+}
+
+/// The result of [`Library::swap_song`], unless the playlist is unchanged.
+#[derive(Debug)]
+pub enum Swapped {
+    Yes,
+    /// The old song is still there, and the new one may be there as well.
+    Halfway(Error),
+}
+
+/// Whether a change may have been made although it failed.
+fn is_unclear(error: &Error) -> bool {
+    use ErrorKind::*;
+    matches!(error.kind, Offline | Server | Protocol | Closed)
+}
+
+impl Swap {
+    /// The old song stays until the new one is in its place, so that a failure
+    /// cannot lose both. After an unclear failure, the playlist is read again.
+    async fn make(self, backend: &dyn Backend) -> Result<Swapped> {
+        let Self { old, new, .. } = self;
+        let mut there = self.songs(backend).await?;
+        let is_added = there.contains(&new);
+        if is_added && !self.resumes {
+            let detail = "the playlist already contains the song";
+            return Err(Error::new(ErrorKind::Duplicate, detail));
+        }
+        if !there.contains(&old) {
+            if is_added {
+                return Ok(Swapped::Yes);
+            }
+            let detail = "the song to replace is no longer in the playlist";
+            return Err(Error::new(ErrorKind::Outdated, detail));
+        }
+        if !is_added {
+            if let Err(error) = self.add(backend).await {
+                if !is_unclear(&error) {
+                    return Err(error);
+                }
+                match self.songs(backend).await {
+                    Ok(now) if now.contains(&new) => {}
+                    Ok(_) => return Err(error),
+                    Err(_) => return Ok(Swapped::Halfway(error)),
+                }
+            }
+            there.insert(0, new);
+        }
+        if self.kind != PlaylistKind::Liked {
+            let mut order = there.clone();
+            order.retain(|song| *song != new);
+            let at = order.iter().position(|song| *song == old);
+            order.insert(at.unwrap_or(0), new);
+            if order != there
+                && let Err(error) = self.order(&order, backend).await
+            {
+                let now = match is_unclear(&error) {
+                    true => self.songs(backend).await.ok(),
+                    false => None,
+                };
+                if now != Some(order) {
+                    return self.take_back(error, backend).await;
+                }
+            }
+        }
+        match self.remove(old, backend).await {
+            Ok(()) => Ok(Swapped::Yes),
+            Err(error) => Ok(Swapped::Halfway(error)),
+        }
+    }
+
+    /// Removes the new song after it could not be put in its place.
+    async fn take_back(self, error: Error, backend: &dyn Backend) -> Result<Swapped> {
+        match self.remove(self.new, backend).await {
+            Ok(()) => Err(error),
+            Err(_) => Ok(Swapped::Halfway(error)),
+        }
+    }
+
+    async fn check_account(&self, backend: &dyn Backend) -> Result<()> {
+        let account = backend.account().await?;
+        if account.is_some_and(|account| account.user.id == self.user) {
+            return Ok(());
+        }
+        let detail = "another account is signed in, or none";
+        Err(Error::new(ErrorKind::SignedOut, detail).with_notice(text::account_changed()))
+    }
+
+    async fn songs(&self, backend: &dyn Backend) -> Result<Vec<SongId>> {
+        self.check_account(backend).await?;
+        let entries = backend.playlist(self.playlist).await?.entries;
+        Ok(entries.iter().map(|entry| entry.song).collect())
+    }
+
+    async fn add(&self, backend: &dyn Backend) -> Result<()> {
+        self.check_account(backend).await?;
+        match self.kind {
+            PlaylistKind::Liked => backend.set_liked(self.new, true).await,
+            _ => backend.add_to_playlist(self.playlist, vec![self.new]).await,
+        }
+    }
+
+    async fn order(&self, order: &[SongId], backend: &dyn Backend) -> Result<()> {
+        self.check_account(backend).await?;
+        backend.order_playlist(self.playlist, order.to_vec()).await
+    }
+
+    async fn remove(&self, song: SongId, backend: &dyn Backend) -> Result<()> {
+        self.check_account(backend).await?;
+        let removed = match self.kind {
+            PlaylistKind::Liked => backend.set_liked(song, false).await,
+            _ => {
+                let songs = vec![song];
+                backend.remove_from_playlist(self.playlist, songs).await
+            }
+        };
+        match removed {
+            Err(error) if is_unclear(&error) => match self.songs(backend).await {
+                Ok(now) if !now.contains(&song) => Ok(()),
+                _ => Err(error),
+            },
+            removed => removed,
         }
     }
 }
@@ -127,6 +264,51 @@ impl Library {
             if answer.is_err() {
                 this.count(id, -more, cx);
             }
+        };
+        self.ask(answer, then, cx)
+    }
+
+    /// Replaces a song in a playlist of the account. The new one takes the same
+    /// position, except among the liked songs: the service always puts new ones at
+    /// the top. The page of the playlist is told about it.
+    pub fn swap_song(&mut self, swap: Swap, cx: &mut Context<Self>) -> Task<Result<Swapped>> {
+        let Swap { old, new, .. } = swap;
+        let (id, is_liked) = (swap.playlist, swap.kind == PlaylistKind::Liked);
+        if is_liked && self.user_id() == Some(swap.user) {
+            // A like that is still being sent is not in the answer of the service.
+            if !swap.resumes && (self.is_liked(new) || self.is_telling(new)) {
+                let detail = "the song is already liked";
+                return Task::ready(Err(Error::new(ErrorKind::Duplicate, detail)));
+            }
+            self.liked.insert(new);
+            cx.notify();
+        }
+        let turn = self.turns.entry(id).or_default().clone();
+        let answer = services(cx).ask(|it| {
+            let backend = it.clone();
+            Box::pin(async move {
+                let _turn = turn.lock().await;
+                swap.make(&*backend).await
+            })
+        });
+        let then = move |this: &mut Self, answer: &Result<Swapped>, cx: &mut Context<Self>| {
+            let is_done = matches!(answer, Ok(Swapped::Yes));
+            if is_liked {
+                let (stays, goes) = if is_done { (new, old) } else { (old, new) };
+                this.liked.insert(stays);
+                this.liked.remove(&goes);
+                // Replaces a request from before the change, whose answer would be
+                // out of date, and finds out what an unclear failure has done.
+                this.asking[1] = this.ask_for_liked(cx);
+                cx.notify();
+            }
+            match answer {
+                Ok(Swapped::Yes) if swap.resumes => this.count(id, -1, cx),
+                Ok(Swapped::Halfway(_)) if !swap.resumes => this.count(id, 1, cx),
+                _ => {}
+            }
+            // Even a failure can mean that the playlist was changed elsewhere.
+            cx.emit(LibraryEvent::Songs(id));
         };
         self.ask(answer, then, cx)
     }

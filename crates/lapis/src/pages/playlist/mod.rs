@@ -1,5 +1,6 @@
 //! The playlist page, with songs, comments and details.
 
+mod changes;
 mod often;
 
 use std::collections::{HashMap, HashSet};
@@ -14,7 +15,7 @@ use gpui::{
 use lapis_model::{
     ErrorKind, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup, Thread,
 };
-use lapis_store::{CacheKey, Pin};
+use lapis_store::{CacheKey, Pin, SongChange};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu,
@@ -23,6 +24,7 @@ use lapis_ui::{
     show_toast, toast,
 };
 
+use self::changes::ChangesDialog;
 use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
@@ -30,7 +32,7 @@ use crate::comments::Comments;
 use crate::data::asked::{Answered, Asked};
 use crate::data::library::{LibraryEvent, SongsChange};
 use crate::data::scripts;
-use crate::data::{ahead, arrangement, artwork};
+use crate::data::{ahead, arrangement, artwork, availability};
 use crate::messages::share::{self, Parcel};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
@@ -81,6 +83,9 @@ pub struct PlaylistPage {
     turned: Option<Instant>,
     /// Songs that were unliked on this page and can be restored.
     unliked: HashMap<SongId, (Rc<Gone>, ShownToast)>,
+    /// Songs that became unavailable or available again, for the account's own
+    /// playlists.
+    changes: Rc<[SongChange]>,
     scroll: PageScroll,
 }
 
@@ -96,6 +101,9 @@ impl PlaylistPage {
         cx.subscribe(&library, Self::library_changed).detach();
         // The subscribe button shows whether the playlist is in the library.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let changes = services(cx).song_changes.clone();
+        cx.observe(&changes, |this, _, cx| this.find_changes(cx))
+            .detach();
         let scroll = PageScroll::new();
         Self {
             id,
@@ -109,6 +117,7 @@ impl PlaylistPage {
             tab: Tab::Songs,
             turned: None,
             unliked: HashMap::new(),
+            changes: Rc::new([]),
             scroll,
         }
     }
@@ -176,11 +185,32 @@ impl PlaylistPage {
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.add(playlist.songs.clone(), cx));
         let is_same = before.is_some_and(|before| before.entries == playlist.entries);
+        if !is_same {
+            if is_mine(playlist.summary.kind) {
+                availability::watch(&playlist.entries, &services(cx).engine.profile());
+            }
+            self.find_changes(cx);
+        }
         if !is_same || self.listing.songs().is_none() {
             let entries = playlist.entries.iter().map(Entry::from).collect();
             self.listing
                 .show(entries, |cx| Self::spec(playlist, cx), cx);
         }
+    }
+
+    /// Finds the changed songs that are in this playlist.
+    fn find_changes(&mut self, cx: &mut Context<Self>) {
+        let playlist = self.playlist.as_ref();
+        let Some(playlist) = playlist.filter(|it| is_mine(it.summary.kind)) else {
+            return;
+        };
+        let all = services(cx).song_changes.read(cx).all();
+        let changed: HashSet<SongId> = all.iter().map(|change| change.song).collect();
+        let songs = playlist.entries.iter().map(|entry| entry.song);
+        let here: HashSet<SongId> = songs.filter(|song| changed.contains(song)).collect();
+        let changes = all.iter().filter(|change| here.contains(&change.song));
+        self.changes = changes.cloned().collect();
+        cx.notify();
     }
 
     /// The available song actions depend on who owns the playlist.
@@ -508,8 +538,7 @@ impl PlaylistPage {
             header = header.fact(text::common::plays(format::count(summary.play_count)));
         }
 
-        let is_mine = matches!(summary.kind, PlaylistKind::Liked | PlaylistKind::Own);
-        let subscribe = (!is_mine).then(|| {
+        let subscribe = (!is_mine(summary.kind)).then(|| {
             let (label, icon) = if self.is_subscribed(cx) {
                 (text::common::saved(), IconName::Check)
             } else {
@@ -819,6 +848,28 @@ impl PlaylistPage {
         facts.draw(window, cx)
     }
 
+    /// The line about songs that became unavailable or available again.
+    fn changes_notice(
+        &self,
+        playlist: &Playlist,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if self.changes.is_empty() {
+            return None;
+        }
+        let (page, source) = (cx.entity(), playback::source(&playlist.summary));
+        let songs: Vec<SongId> = self.changes.iter().map(|change| change.song).collect();
+        let open = move |_: &mut Window, cx: &mut App| {
+            let dialog = cx.new(|cx| ChangesDialog::new(&page, source.clone(), cx));
+            dialogs::mount(dialog, cx);
+        };
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            let changes = services(cx).song_changes.clone();
+            changes.update(cx, |changes, cx| changes.dismiss(songs.clone(), cx));
+        };
+        Some(changes::notice(&self.changes, open, dismiss))
+    }
+
     /// The content of the selected tab.
     fn body(
         &mut self,
@@ -828,7 +879,10 @@ impl PlaylistPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = match self.tab {
-            Tab::Songs => div().children(self.picked_tags(cx)).child(songs),
+            Tab::Songs => div()
+                .children(self.changes_notice(playlist, cx))
+                .children(self.picked_tags(cx))
+                .child(songs),
             Tab::Comments => {
                 let (thread, room) = (Thread::Playlist(self.id), page_width(window, cx));
                 common::comments(&mut self.comments, thread, room, window, cx)
@@ -842,6 +896,11 @@ impl PlaylistPage {
         };
         common::come(body, self.turned, window, cx)
     }
+}
+
+/// Whether the playlist belongs to the account, including the liked songs.
+fn is_mine(kind: PlaylistKind) -> bool {
+    matches!(kind, PlaylistKind::Liked | PlaylistKind::Own)
 }
 
 /// The title of the removed song, if it is the only one and its title is known.

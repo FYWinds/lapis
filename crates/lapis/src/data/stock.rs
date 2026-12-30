@@ -27,6 +27,9 @@ pub trait Item: Clone + Send + Sync + 'static {
     fn lasts(&self) -> Duration;
     /// Passes new items on to other components.
     fn tell(_: &[Arc<Self>], _: &App) {}
+    /// Called with every answer of the service. `profile` belongs to the account
+    /// that asked for `ids`.
+    fn answered(_ids: &[Self::Id], _items: &[Arc<Self>], _profile: &Profile, _: &mut App) {}
 }
 
 /// Items that are only scrolled past are not requested: they must still be
@@ -107,6 +110,15 @@ impl<T: Item> Stock<T> {
         T::tell(&items, cx);
         self.keep(items);
         cx.notify();
+    }
+
+    /// Updates the items that are already loaded, and ignores the others.
+    pub fn renew(&mut self, items: &[Arc<T>], cx: &mut Context<Self>) {
+        let known = items.iter().filter(|item| self.item(item.id()).is_some());
+        let known: Vec<_> = known.cloned().collect();
+        if !known.is_empty() {
+            self.add(known, cx);
+        }
     }
 
     fn keep(&mut self, items: Vec<Arc<T>>) {
@@ -305,6 +317,7 @@ impl<T: Item> Stock<T> {
         let answer = answer.map(shared);
         if let Ok(items) = &answer {
             T::tell(items, cx);
+            T::answered(ids, items, profile, cx);
         }
         if let Some(after) = self.settle(ids, answer) {
             self.try_later(after, cx);

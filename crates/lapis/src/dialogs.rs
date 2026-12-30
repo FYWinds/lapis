@@ -26,6 +26,7 @@ use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::text::{common, dialogs};
+use crate::things::versions::Versions;
 use crate::words;
 
 /// Maximum length of a playlist name, in characters.
@@ -69,6 +70,7 @@ pub struct Dialogs {
     is_open: bool,
     edit: Option<Entity<EditPlaylist>>,
     share: Option<Entity<Share>>,
+    versions: Option<Entity<Versions>>,
     /// A dialog owned by a page.
     other: Option<AnyView>,
 }
@@ -90,6 +92,7 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
             is_open: false,
             edit: None,
             share: None,
+            versions: None,
             other: None,
         }
     });
@@ -287,7 +290,16 @@ pub fn show_share(share: Entity<Share>, cx: &mut App) {
     });
 }
 
-/// Removes that dialog with everything in it. Call when the account changes.
+/// Shows the dialog with other versions of a song, on top of the dialog of a
+/// page.
+pub fn show_versions(versions: Entity<Versions>, cx: &mut App) {
+    dialogs(cx).update(cx, |this, cx| {
+        this.versions = Some(versions);
+        cx.notify();
+    });
+}
+
+/// Removes the share dialog with everything in it. Call when the account changes.
 pub fn drop_share(cx: &mut App) {
     dialogs(cx).update(cx, |this, cx| {
         this.share = None;
@@ -529,6 +541,7 @@ impl Render for Dialogs {
             .children(self.edit.clone())
             .children(self.share.clone())
             .children(self.other.clone())
+            .children(self.versions.clone())
             .child(files::dialogs::layer(cx));
         let Some(which) = &self.which else {
             return layer;

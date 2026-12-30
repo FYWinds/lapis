@@ -11,6 +11,7 @@ use lapis_player::queue::Candidate;
 
 use lapis_store::{Cached, Profile, Reply};
 
+use crate::data::availability;
 use crate::data::stock::{Item, Known, Stock};
 use crate::services::services;
 use crate::text::data as text;
@@ -50,6 +51,10 @@ impl Item for Song {
     fn tell(songs: &[Arc<Self>], cx: &App) {
         let player = services(cx).engine.player();
         player.learn(songs.iter().map(|song| &**song));
+    }
+
+    fn answered(ids: &[SongId], songs: &[Arc<Self>], profile: &Profile, cx: &mut App) {
+        availability::compare(ids.to_vec(), songs.to_vec(), profile, cx);
     }
 }
 

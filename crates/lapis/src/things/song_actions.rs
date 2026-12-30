@@ -17,7 +17,8 @@ use crate::services::services;
 use crate::shell::account::needs_account;
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::text::{common, song_actions as text};
+use crate::text::{common, song_actions as text, versions as versions_text};
+use crate::things::versions;
 use crate::{dialogs, player, words};
 
 /// A track selected from a list.
@@ -375,9 +376,21 @@ pub fn menu(picks: Vec<Pick>, source: Source, play: impl Fn(&mut App) + 'static,
             .on_select(move |_, cx| play(cx)),
     );
     let next = MenuItem::new(label).icon(icon).disabled(blocked);
+    let origin = source.origin;
     let menu = menu.item({
         let picks = picks.clone();
         next.on_select(move |_, cx| play_next(&picks, source.clone(), cx))
     });
+    let menu = match &*picks {
+        [one] if blocked && one.id().is_some() => {
+            let song = one.song.clone();
+            menu.item(
+                MenuItem::new(versions_text::find())
+                    .icon(IconName::Search)
+                    .on_select(move |_, cx| versions::find((&*song).into(), origin, cx)),
+            )
+        }
+        _ => menu,
+    };
     about(menu.separator(), &picks, cx)
 }

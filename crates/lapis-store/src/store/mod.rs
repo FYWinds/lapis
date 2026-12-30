@@ -1,5 +1,7 @@
-//! History, playback positions, the seen state of the collection, and the cache.
+//! History, playback positions, the seen state of the collection, the availability
+//! of songs, and the cache.
 
+mod availability;
 mod cache;
 mod layout;
 mod listening;
@@ -19,6 +21,7 @@ use std::{
 use lapis_model::UserId;
 use rusqlite::Connection;
 
+pub use availability::{Asker, Availability, SongChange};
 pub use cache::{CacheKey, Cached};
 pub use layout::{HomeShelf, HomeTile, Layout, Pin, ShelfPlace, SidebarSection};
 pub use listening::SongPlays;
@@ -39,6 +42,7 @@ pub const SCHEMA: Schema = Schema {
         },
         // The ID of a file that is not a song of the service.
         |file| file.execute_batch("ALTER TABLE plays ADD COLUMN file INTEGER"),
+        |file| file.execute_batch(include_str!("availability.sql")),
     ],
 };
 

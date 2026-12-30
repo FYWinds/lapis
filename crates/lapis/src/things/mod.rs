@@ -8,6 +8,7 @@ pub mod song_actions;
 pub mod song_marks;
 pub mod song_rows;
 pub mod tag_picker;
+pub mod versions;
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -411,6 +411,10 @@ impl CloudPage {
         songs.update(cx, |songs, cx| {
             songs.add(files.iter().map(|file| file.song.clone()), cx);
         });
+        if !self.is_old {
+            let drive = services(cx).drive.clone();
+            drive.update(cx, |drive, _| drive.renew(files.clone(), self.next.clone()));
+        }
         let ids = files.iter().map(|file| (file.song.id, file.clone()));
         *self.known.borrow_mut() = ids.collect();
         let all: Arc<[Entry]> = files.iter().map(|file| entry(file)).collect();
