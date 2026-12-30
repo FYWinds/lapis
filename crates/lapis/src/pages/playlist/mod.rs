@@ -28,6 +28,7 @@ use self::changes::ChangesDialog;
 use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
+use super::review;
 use crate::comments::Comments;
 use crate::data::asked::{Answered, Asked};
 use crate::data::library::{LibraryEvent, SongsChange};
@@ -224,6 +225,7 @@ impl PlaylistPage {
                     icon: IconName::Trash,
                     label: text::playlist::remove_songs(),
                     short: text::common::remove(),
+                    is_harmless: false,
                     run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = removing.update(cx, |page, cx| page.remove(list, gone, cx));
                     })),
@@ -237,6 +239,7 @@ impl PlaylistPage {
                     icon: IconName::HeartOff,
                     label: text::common::unlike(),
                     short: text::common::unlike(),
+                    is_harmless: false,
                     run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = page.update(cx, |page, cx| page.unlike(list, gone, cx));
                     })),
@@ -465,6 +468,11 @@ impl PlaylistPage {
             _ => Pin::Playlist(id),
         };
         let name = SharedString::from(title.clone());
+        let menu = if review::is_possible(playlist.summary.kind) {
+            menu.item(review::item(id).disabled(is_empty)).separator()
+        } else {
+            menu
+        };
         let menu = menu.item(arrangement::pin_item(pin, name, cx));
         let menu = share
             .into_iter()

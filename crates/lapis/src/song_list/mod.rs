@@ -190,6 +190,8 @@ pub struct TakingOut {
     /// The label in the menu of a row, and the shorter one on the batch bar.
     pub label: &'static str,
     pub short: &'static str,
+    /// Whether it only undoes something, so that it need not stand out.
+    pub is_harmless: bool,
     pub run: TakingOutRun,
 }
 
@@ -1634,6 +1636,7 @@ mod tests {
             icon: IconName::Trash,
             label: "",
             short: "",
+            is_harmless: false,
             run: TakingOutRun::AtOnce(Rc::new(move |_, gone, _| {
                 tell.borrow_mut().push(gone.songs.clone());
             })),

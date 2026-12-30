@@ -17,6 +17,7 @@ mod pieces;
 mod playlist;
 mod podcasts;
 mod recent;
+pub mod review;
 mod roam;
 mod search;
 
@@ -50,6 +51,7 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         Route::Charts => page(route, charts::ChartsPage::new, cx),
         Route::Chart(id) => page(route, |cx| chart::ChartPage::new(id, window, cx), cx),
         Route::Playlist(id) => page(route, |cx| playlist::PlaylistPage::new(id, window, cx), cx),
+        Route::Review(id) => page(route, |cx| review::ReviewPage::new(id, cx), cx),
         Route::Podcasts => page(route, podcasts::FrontPage::new, cx),
         Route::PodcastUpdates => page(route, podcasts::UpdatesPage::new, cx),
         Route::PodcastCategory(number) => {

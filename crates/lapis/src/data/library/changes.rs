@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use async_lock::Mutex;
 use gpui::{Context, Task};
 use lapis_model::{
     Artwork, Backend, Error, ErrorKind, NewPlaylist, Playlist, PlaylistEdit, PlaylistId,
@@ -20,6 +21,8 @@ pub enum SongsChange {
     /// Adds songs at the top.
     Add(Vec<SongId>),
     Remove(Vec<SongId>),
+    /// Removes songs from the liked ones, one request for each.
+    Unlike(Vec<SongId>),
     /// Adds removed songs again and restores the previous order of all songs.
     Restore {
         songs: Vec<SongId>,
@@ -34,7 +37,7 @@ impl SongsChange {
     fn more(&self) -> i64 {
         match self {
             Self::Add(songs) | Self::Restore { songs, .. } => songs.len() as i64,
-            Self::Remove(songs) => -(songs.len() as i64),
+            Self::Remove(songs) | Self::Unlike(songs) => -(songs.len() as i64),
             Self::Order(_) => 0,
         }
     }
@@ -43,6 +46,12 @@ impl SongsChange {
         match self {
             Self::Add(songs) => backend.add_to_playlist(id, songs).await,
             Self::Remove(songs) => backend.remove_from_playlist(id, songs).await,
+            Self::Unlike(songs) => {
+                for song in songs {
+                    backend.set_liked(song, false).await?;
+                }
+                Ok(())
+            }
             Self::Order(order) => backend.order_playlist(id, order).await,
             Self::Restore { songs, order } => {
                 backend.add_to_playlist(id, songs).await?;
@@ -73,8 +82,18 @@ pub enum Swapped {
     Halfway(Error),
 }
 
+/// Fails unless this account is signed in.
+pub async fn check_account(user: UserId, backend: &dyn Backend) -> Result<()> {
+    let account = backend.account().await?;
+    if account.is_some_and(|account| account.user.id == user) {
+        return Ok(());
+    }
+    let detail = "another account is signed in, or none";
+    Err(Error::new(ErrorKind::SignedOut, detail).with_notice(text::account_changed()))
+}
+
 /// Whether a change may have been made although it failed.
-fn is_unclear(error: &Error) -> bool {
+pub fn is_unclear(error: &Error) -> bool {
     use ErrorKind::*;
     matches!(error.kind, Offline | Server | Protocol | Closed)
 }
@@ -142,12 +161,7 @@ impl Swap {
     }
 
     async fn check_account(&self, backend: &dyn Backend) -> Result<()> {
-        let account = backend.account().await?;
-        if account.is_some_and(|account| account.user.id == self.user) {
-            return Ok(());
-        }
-        let detail = "another account is signed in, or none";
-        Err(Error::new(ErrorKind::SignedOut, detail).with_notice(text::account_changed()))
+        check_account(self.user, backend).await
     }
 
     async fn songs(&self, backend: &dyn Backend) -> Result<Vec<SongId>> {
@@ -214,7 +228,8 @@ impl Library {
         }
     }
 
-    fn count(&mut self, id: PlaylistId, more: i64, cx: &mut Context<Self>) {
+    /// Changes the number of songs shown for a playlist.
+    pub fn count(&mut self, id: PlaylistId, more: i64, cx: &mut Context<Self>) {
         let add = |playlist: &mut PlaylistSummary| {
             let count = playlist.song_count.map(i64::from);
             playlist.song_count = count.map(|count| (count + more).max(0) as u32);
@@ -242,6 +257,11 @@ impl Library {
         })
     }
 
+    /// Whoever holds the lock may change the playlist.
+    pub fn turn(&mut self, id: PlaylistId) -> Arc<Mutex<()>> {
+        self.turns.entry(id).or_default().clone()
+    }
+
     /// Changes to the same playlist reach the service in the order they were
     /// made. The task has to be kept.
     pub fn change_songs(
@@ -252,7 +272,7 @@ impl Library {
     ) -> Task<Result<()>> {
         let more = change.more();
         self.count(id, more, cx);
-        let turn = self.turns.entry(id).or_default().clone();
+        let turn = self.turn(id);
         let answer = services(cx).ask(|it| {
             let backend = it.clone();
             Box::pin(async move {
@@ -266,6 +286,25 @@ impl Library {
             }
         };
         self.ask(answer, then, cx)
+    }
+
+    /// Changes a playlist if this account is still signed in by then. Nothing is
+    /// shown until the caller does so, who has to hold the [`turn`](Self::turn).
+    pub fn change_songs_of(
+        &mut self,
+        user: UserId,
+        id: PlaylistId,
+        change: SongsChange,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let answer = services(cx).ask(|it| {
+            let backend = it.clone();
+            Box::pin(async move {
+                check_account(user, &*backend).await?;
+                change.make(id, &*backend).await
+            })
+        });
+        cx.spawn(async move |_, _| answer.await)
     }
 
     /// Replaces a song in a playlist of the account. The new one takes the same
@@ -283,7 +322,7 @@ impl Library {
             self.liked.insert(new);
             cx.notify();
         }
-        let turn = self.turns.entry(id).or_default().clone();
+        let turn = self.turn(id);
         let answer = services(cx).ask(|it| {
             let backend = it.clone();
             Box::pin(async move {
@@ -311,6 +350,16 @@ impl Library {
             cx.emit(LibraryEvent::Songs(id));
         };
         self.ask(answer, then, cx)
+    }
+
+    /// Removes the hearts of songs that turned out not to be liked any more.
+    pub fn forget_liked(&mut self, songs: &[SongId], cx: &mut Context<Self>) {
+        for song in songs {
+            if !self.telling.contains(*song) {
+                self.liked.remove(song);
+            }
+        }
+        cx.notify();
     }
 
     /// Tells the page of a playlist about its new details.

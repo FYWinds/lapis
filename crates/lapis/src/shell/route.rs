@@ -32,6 +32,8 @@ pub enum Route {
     /// The search results for a term.
     Search(Term),
     Playlist(PlaylistId),
+    /// The songs of one of the account's playlists, one at a time.
+    Review(PlaylistId),
     /// A playlist whose order is a ranking.
     Chart(PlaylistId),
     Album(AlbumId),
@@ -95,7 +97,7 @@ impl Route {
             Self::Roam => (IconName::Radio, common::roaming()),
             Self::Charts | Self::Chart(_) => (IconName::Chart, common::charts()),
             Self::Search(_) => (IconName::Search, common::search()),
-            Self::Playlist(_) => (IconName::ListMusic, common::playlist()),
+            Self::Playlist(_) | Self::Review(_) => (IconName::ListMusic, common::playlist()),
             Self::Album(_) => (IconName::Disc, common::album()),
             Self::Artist(_) | Self::ArtistAlbums(_) => (IconName::MicVocal, common::artist()),
             Self::Podcast(_) | Self::FreeEpisodes(_) => (IconName::Podcast, common::podcast()),
@@ -122,6 +124,7 @@ impl Route {
             | Self::EpisodeChart => Some(Self::Podcasts),
             Self::Downloads | Self::LocalPart(_) => Some(Self::Local),
             Self::ArtistAlbums(id) => Some(Self::Artist(id)),
+            Self::Review(id) => Some(Self::Playlist(id)),
             _ => None,
         }
     }
@@ -153,6 +156,7 @@ impl Route {
     pub fn id(self) -> String {
         match self {
             Self::Playlist(id) => format!("playlist/{id}"),
+            Self::Review(id) => format!("review/{id}"),
             Self::Chart(id) => format!("chart/{id}"),
             Self::Album(id) => format!("album/{id}"),
             Self::Artist(id) => format!("artist/{id}"),
@@ -184,6 +188,7 @@ impl Route {
         let number = number.parse().ok()?;
         Some(match kind {
             "playlist" => Self::Playlist(PlaylistId(number)),
+            "review" => Self::Review(PlaylistId(number)),
             "chart" => Self::Chart(PlaylistId(number)),
             "album" => Self::Album(AlbumId(number)),
             "artist" => Self::Artist(ArtistId(number)),

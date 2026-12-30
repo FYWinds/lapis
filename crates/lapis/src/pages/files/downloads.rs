@@ -81,6 +81,7 @@ fn spec(tab: Tab) -> ListSpec {
         icon: IconName::Trash,
         label: files_downloads::delete(),
         short: common::delete(),
+        is_harmless: false,
         run: TakingOutRun::Asks(Rc::new(|picks: Vec<Pick>, cx| {
             let files = DownloadKind::files(&picks, cx);
             delete_downloads(files, cx);

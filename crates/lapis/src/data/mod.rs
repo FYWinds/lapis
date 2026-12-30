@@ -16,6 +16,7 @@ pub mod library;
 pub mod listened;
 pub mod messages;
 pub mod own_files;
+pub mod reviews;
 pub mod scripts;
 pub mod songs;
 pub mod stock;

@@ -25,6 +25,9 @@ pub struct Layout {
     /// Tiles of the "today" home page: two large, three wide and two small ones.
     #[serde(deserialize_with = "tiles")]
     pub tiles: [HomeTile; 7],
+    /// The playlists that songs can be added to while reviewing another one.
+    /// `None` until the user has chosen some.
+    pub targets: Option<Vec<PlaylistId>>,
 }
 
 /// An item in the sidebar.
@@ -136,6 +139,7 @@ impl Default for Layout {
             folded: Vec::new(),
             shelves: all_shelves(Vec::new()),
             tiles: TILES,
+            targets: None,
         }
     }
 }

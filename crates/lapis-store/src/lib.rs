@@ -27,5 +27,5 @@ pub use store::{
     Asker, Availability, CacheKey, Cached, Collected, CollectedState, EpisodeProgress, HomeShelf,
     HomeTile, Layout, ListFace, ListProgress, ListSpot, PastQueue, PastSearch, Pin, Profile,
     QueueSummary, SCHEMA, SavedQueue, ShelfPlace, SidebarSection, SongChange, SongPlays, Store,
-    UnfinishedEpisode, Update,
+    UnfinishedEpisode, Update, Verdict,
 };

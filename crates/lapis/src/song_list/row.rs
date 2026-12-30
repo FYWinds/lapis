@@ -292,9 +292,12 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     let menu = match taking_out {
         Some(taking_out) => {
             let list = list.clone();
-            let take = MenuItem::new(taking_out.label)
-                .icon(taking_out.icon)
-                .danger();
+            let take = MenuItem::new(taking_out.label).icon(taking_out.icon);
+            let take = if taking_out.is_harmless {
+                take
+            } else {
+                take.danger()
+            };
             let take = take.on_select(move |_, cx| list.update(cx, |list, cx| list.take_picks(cx)));
             menu.item(take).separator()
         }

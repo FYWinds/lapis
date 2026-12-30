@@ -148,6 +148,15 @@ pub fn show_toast(cx: &mut App, toast: Toast) -> ShownToast {
     ShownToast(id)
 }
 
+/// The titles of the toasts on screen, oldest first. For tests.
+#[cfg(feature = "devtools")]
+pub fn toast_titles(cx: &App) -> Vec<SharedString> {
+    let toasts = cx.try_global::<Toasts>();
+    let entries = toasts.iter().flat_map(|toasts| &toasts.queue.entries);
+    let shown = entries.filter(|entry| entry.active());
+    shown.map(|entry| entry.value.title.clone()).collect()
+}
+
 /// Whether any toast is on screen.
 pub(crate) fn has_toasts(cx: &App) -> bool {
     cx.try_global::<Toasts>()

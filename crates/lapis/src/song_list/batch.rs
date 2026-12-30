@@ -112,9 +112,13 @@ pub(super) fn bar(
         .collect();
     let take_out = taking_out.map(|taking_out| {
         let list = list.clone();
-        CapsuleButton::new("batch-take", taking_out.icon, taking_out.short)
-            .danger()
-            .disabled(is_idle)
+        let take = CapsuleButton::new("batch-take", taking_out.icon, taking_out.short);
+        let take = if taking_out.is_harmless {
+            take
+        } else {
+            take.danger()
+        };
+        take.disabled(is_idle)
             .on_click(move |_, _, cx| list.update(cx, |list, cx| list.take_picks(cx)))
     });
     let close = list.clone();
