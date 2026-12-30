@@ -32,7 +32,12 @@ use crate::{Database, Reply, Schema};
 /// The tables of [`Store`].
 pub const SCHEMA: Schema = Schema {
     name: "store",
-    steps: &[|file| file.execute_batch(include_str!("schema.sql"))],
+    steps: &[
+        |file| file.execute_batch(include_str!("schema.sql")),
+        |file| {
+            file.execute_batch("ALTER TABLE lists ADD COLUMN shuffled INTEGER NOT NULL DEFAULT 0")
+        },
+    ],
 };
 
 /// Content that can be loaded from the service again has its own file. It makes up

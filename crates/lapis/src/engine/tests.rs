@@ -150,6 +150,21 @@ fn everything_is_saved_before_windows_ends_the_process() -> Outcome {
 }
 
 #[test]
+fn the_progress_through_a_shuffled_list_is_that_of_the_round() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    engine.player().set_mode(PlayMode::Shuffle);
+    let track = play(&engine, &backend)?;
+    engine.keep_position();
+    let lists = block_on(engine.profile().lists(5))?;
+    let spot = lists.first().ok_or("no list")?.spot;
+    assert_eq!((spot.index, spot.count, spot.shuffled), (0, 6, true));
+    assert_eq!(spot.track, track);
+    Ok(())
+}
+
+#[test]
 fn an_episode_goes_on_where_it_was_left() -> Outcome {
     const LEFT: Duration = Duration::from_secs(120);
     let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {

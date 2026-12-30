@@ -413,6 +413,9 @@ impl Walk {
         if let Some(Past::List(track)) = queue.behind() {
             assert!(self.list.contains(&track));
         }
+        if let Some(place) = queue.place() {
+            assert!(place.index < place.count);
+        }
 
         // The tracks are played exactly in the order shown.
         let mut ahead = queue.clone();

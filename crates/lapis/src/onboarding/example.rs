@@ -282,6 +282,7 @@ fn past(songs: &[Song], playlists: &[PlaylistSummary]) -> HomePast {
             track: Track::Song(songs[index].id),
             index: index as u32,
             count: 24,
+            shuffled: false,
             position: Duration::from_secs(80),
         },
         at: now - (2 * at as i64 + 1) * 3 * HOUR,

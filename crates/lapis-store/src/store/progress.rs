@@ -56,9 +56,11 @@ pub struct UnfinishedEpisode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListSpot {
     pub track: Track,
-    /// Index of the track in the list, starting at zero.
+    /// Index of the track in the list, or in the playback order if `shuffled` is
+    /// set, starting at zero.
     pub index: u32,
     pub count: u32,
+    pub shuffled: bool,
     /// Position in the track.
     pub position: Duration,
 }
@@ -215,7 +217,7 @@ impl Profile {
                 .optional()?
                 .is_none();
             change
-                .prepare_cached("REPLACE INTO lists VALUES (?, ?, ?, ?, ?, ?, ?)")?
+                .prepare_cached("REPLACE INTO lists VALUES (?, ?, ?, ?, ?, ?, ?, ?)")?
                 .execute(params![
                     owner,
                     json(&origin)?,
@@ -224,6 +226,7 @@ impl Profile {
                     spot.count,
                     millis(spot.position),
                     at,
+                    spot.shuffled,
                 ])?;
             if new {
                 change.execute(
@@ -256,7 +259,7 @@ impl Profile {
         }
         let lists = self.run(move |file, owner| {
             let mut query = file.prepare_cached(
-                "SELECT origin, track, number, count, position, at FROM lists
+                "SELECT origin, track, number, count, position, at, shuffled FROM lists
                  WHERE owner = ? ORDER BY at DESC",
             )?;
             let rows = query.query_map([owner], |row| {
@@ -267,6 +270,7 @@ impl Profile {
                         track: from_json(row, 1)?,
                         index: row.get(2)?,
                         count: row.get(3)?,
+                        shuffled: row.get(6)?,
                         position: duration(row.get(4)?),
                     },
                     at: row.get(5)?,

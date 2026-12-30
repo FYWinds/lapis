@@ -22,8 +22,10 @@ pub enum What {
     List {
         thing: Thing,
         track: Track,
-        /// Position of the track in the list, starting at one.
+        /// Position of the track in the list, or in the playback order if
+        /// `shuffled` is set, starting at one.
         number: u32,
+        shuffled: bool,
     },
     Episode(Arc<Episode>),
 }
@@ -68,6 +70,7 @@ fn list(list: &ListProgress, cx: &App) -> Option<Left> {
             },
             track: spot.track,
             number: spot.index + 1,
+            shuffled: spot.shuffled,
         },
         moment: spot.position,
         part: ((spot.index as f32 + within.min(1.)) / spot.count.max(1) as f32).min(1.),
@@ -117,6 +120,11 @@ impl Left {
     /// Short text for the position where playback stopped.
     pub fn short(&self) -> String {
         match &self.what {
+            What::List {
+                number,
+                shuffled: true,
+                ..
+            } => text::left_at_shuffled(number),
             What::List { number, .. } => text::left_at(number),
             What::Episode(episode) => {
                 let rest = episode.duration.saturating_sub(self.moment);
@@ -128,12 +136,18 @@ impl Left {
     /// Longer version of [`Self::short`], for a separate line.
     pub fn note(&self, cx: &App) -> String {
         match &self.what {
-            What::List { track, number, .. } => {
+            What::List {
+                track,
+                number,
+                shuffled,
+                ..
+            } => {
                 let song = match track {
                     Track::Song(id) => services(cx).songs.read(cx).song(*id),
                     _ => None,
                 };
                 match song {
+                    Some(song) if *shuffled => text::left_at_song_shuffled(number, &song.title),
                     Some(song) => text::left_at_song(number, &song.title),
                     None => self.short(),
                 }

@@ -131,6 +131,17 @@ pub enum Section {
     List,
 }
 
+/// The position of the current track in the list passed to [`Queue::play`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// Starts at 0.
+    pub index: u32,
+    pub count: u32,
+    /// If set, `index` is the position in the current shuffle round, and `count`
+    /// the number of tracks in it. Otherwise they refer to the list itself.
+    pub shuffled: bool,
+}
+
 /// Whether the track being left was audible. "Previous" only returns to audible
 /// tracks, and a track that is alone in the queue only repeats if it was
 /// audible.
@@ -257,13 +268,13 @@ impl Queue {
         self.line.current.is_some()
     }
 
-    /// The index of the current track in the list passed to [`Queue::play`],
-    /// starting at 0, and the length of that list. Both include tracks that
-    /// cannot be played or have since been removed. For a track that occurs more
-    /// than once, returns the first index. `None` for tracks that were not in the
-    /// list: those added by the user, and those from heartbeat mode and roaming.
-    pub fn place(&self) -> Option<(u32, u32)> {
-        self.lineup.place()
+    /// The position of the current track in the list passed to [`Queue::play`].
+    /// Tracks that cannot be played or have since been removed count, except when
+    /// shuffled. For a track that occurs more than once, returns the first index.
+    /// `None` for tracks that were not in the list: those added by the user, and
+    /// those from heartbeat mode and roaming.
+    pub fn place(&self) -> Option<Place> {
+        self.lineup.place(self.flow(), &self.blocked)
     }
 
     /// The tracks waiting in the line, in playback order. They play after the
@@ -809,7 +820,8 @@ impl Queue {
         self.end_heartbeat();
         if order != self.order {
             self.order = order;
-            self.lineup.rest.clear();
+            let flow = self.flow();
+            self.lineup.start_round(flow, &mut self.rng);
         }
         self.settle();
     }
@@ -1178,6 +1190,8 @@ impl Queue {
             ..Lineup::default()
         };
         self.lineup.go(first);
+        let flow = self.flow();
+        self.lineup.start_round(flow, &mut self.rng);
         self.settle();
         Step::Play(first)
     }
