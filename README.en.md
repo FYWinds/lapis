@@ -20,7 +20,7 @@ A third-party NetEase Cloud Music client for Windows, written in Rust with [gpui
 </picture>
 
 > [!NOTE]
-> lapis is in early development. Only Canary builds are available, and the interface is in Chinese only.
+> lapis is in early development. Besides stable releases, a Canary build is published after every change. The interface is in Chinese only.
 
 ## Features
 
