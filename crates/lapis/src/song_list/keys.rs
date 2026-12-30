@@ -147,7 +147,10 @@ impl SongList {
         // The column headers are inside this element too. If one of them kept
         // the focus, it would still look focused, and Enter would sort.
         self.focus.focus(window, cx);
-        self.scroll.show_row(to, cx);
+        // Deferred because the change of the selection may show the batch bar,
+        // which `PageRoom` only knows about after this update.
+        let scroll = self.scroll.clone();
+        cx.defer(move |cx| scroll.show_row(to, cx));
     }
 
     fn open_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -220,7 +223,7 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext};
     use lapis_model::{Origin, Scene, SongId};
     use lapis_player::queue::Source;
-    use lapis_ui::{PageFrame, PageScroll};
+    use lapis_ui::{PageFrame, PageScroll, metrics};
 
     use super::super::{Entry, ListSpec};
     use super::*;
@@ -237,10 +240,12 @@ mod tests {
         }
     }
 
-    #[gpui::test]
-    fn the_rows_take_the_keys_from_the_names_of_the_columns(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let songs = lapis_fixtures::picks(SongId(100_000), 6).songs;
+    /// Opens a focused list of this many songs.
+    fn open(
+        count: u64,
+        cx: &mut TestAppContext,
+    ) -> (gpui::Entity<SongList>, &mut gpui::VisualTestContext) {
+        let songs = lapis_fixtures::picks(SongId(100_000), count).songs;
         let entries: Arc<[Entry]> = songs
             .into_iter()
             .map(|song| Arc::new(song).into())
@@ -259,6 +264,13 @@ mod tests {
         });
         let list = page.read_with(cx, |page, _| page.0.clone());
         cx.run_until_parked();
+        (list, cx)
+    }
+
+    #[gpui::test]
+    fn the_rows_take_the_keys_from_the_names_of_the_columns(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (list, cx) = open(6, cx);
         // The first column header is the next tab stop after the rows.
         list.update_in(cx, |_, window, cx| window.focus_next(cx));
         let is_on_rows = |cx: &mut gpui::VisualTestContext| {
@@ -269,5 +281,34 @@ mod tests {
         assert!(is_on_rows(cx));
         assert_eq!(list.read_with(cx, |list, _| list.picked.len()), 1);
         assert!(list.read_with(cx, |list, _| list.sorting.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_batch_bar_does_not_cover_the_row_with_the_cursor(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (list, cx) = open(20, cx);
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(600.)));
+        // The top edge of the bar.
+        let limit = gpui::px(600. - metrics::BAR_ROOM - 16. - metrics::BATCH_BAR);
+        let bottom = |cx: &mut gpui::VisualTestContext| {
+            list.read_with(cx, |list, _| {
+                let row = list.row_of(list.cursor.unwrap()).unwrap();
+                list.scroll.row_bounds(row).unwrap().bottom()
+            })
+        };
+        cx.simulate_keystrokes("down");
+        for row in 1..20 {
+            cx.simulate_keystrokes("shift-down");
+            assert!(bottom(cx) <= limit, "row {row}");
+        }
+        // The bar only appears with the second selected row.
+        cx.simulate_keystrokes("end up shift-down");
+        assert!(bottom(cx) <= limit);
+
+        // The rows must not move under the pointer when the bar disappears.
+        let before = bottom(cx);
+        list.update(cx, |list, cx| list.drop_picks(cx));
+        cx.run_until_parked();
+        assert_eq!(bottom(cx), before);
     }
 }

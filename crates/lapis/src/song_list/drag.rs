@@ -81,6 +81,8 @@ impl SongList {
                 HashSet::from([drag.entry])
             };
             self.picked = drag.rows.clone();
+            self.picks_changed(cx);
+            return self.dragged(to, cx);
         }
         drag.gap = gap;
         cx.notify();

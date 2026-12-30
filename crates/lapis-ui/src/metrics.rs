@@ -17,6 +17,10 @@ pub const PAGE_LEFT: f32 = FLOAT_GAP + SIDEBAR;
 pub const PLAYER_BAR: f32 = 64.;
 /// Space the player bar takes up at the bottom of the window, with its gap.
 pub const BAR_ROOM: f32 = PLAYER_BAR + FLOAT_GAP;
+/// Height of the bar with the actions for several selected rows.
+pub const BATCH_BAR: f32 = 44.;
+/// Space that bar takes up at the end of a page, with its gap.
+pub const BATCH_ROOM: f32 = BATCH_BAR + FLOAT_GAP;
 /// From a page's left edge to its content. Lists extend [`LIST_OUTSET`]
 /// further out, so the text inside their rows lines up with it.
 pub const GUTTER: f32 = 28.;

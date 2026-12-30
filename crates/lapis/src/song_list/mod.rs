@@ -1473,7 +1473,7 @@ impl Render for SongList {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::TestAppContext;
+    use gpui::{Modifiers, MouseButton, TestAppContext, point, size};
     use lapis_model::{Origin, Scene};
     use lapis_ui::PageFrame;
 
@@ -1483,10 +1483,12 @@ mod tests {
     struct Alone(Entity<SongList>);
 
     impl Render for Alone {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let list = self.0.read(cx);
-            PageFrame::new("alone", &list.scroll)
-                .guide(list.guide(cx))
+            let frame = PageFrame::new("alone", &list.scroll).guide(list.guide(cx));
+            SongList::above(&self.0, window, cx)
+                .into_iter()
+                .fold(frame, PageFrame::above)
                 .child(self.0.clone())
         }
     }
@@ -1533,6 +1535,46 @@ mod tests {
             let first = list.scroll.first_row().expect("the page should scroll");
             assert!((first..first + list.scroll.rows_in_view(cx)).contains(&row));
         });
+    }
+
+    #[gpui::test]
+    fn dragging_a_row_that_is_not_selected_closes_the_batch_bar(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let mut spec = ListSpec::new(Source {
+            origin: Origin::Other,
+            name: "some".into(),
+            scene: Scene::Elsewhere,
+        });
+        spec.on_order = Some(Rc::new(|_, _, _| {}));
+        let songs = lapis_fixtures::picks(SongId(100_000), 5).songs;
+        let entries: Arc<[Entry]> = (songs.into_iter())
+            .map(|song| Arc::new(song).into())
+            .collect();
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            Alone(cx.new(|cx| SongList::new(entries, spec, PageScroll::new(), cx)))
+        });
+        let list = page.read_with(cx, |page, _| page.0.clone());
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        list.update(cx, |list, cx| {
+            list.pick_only(0, cx);
+            list.pick_to(2, cx);
+        });
+        cx.run_until_parked();
+
+        // Drags a row a little and returns whether the bar still takes up space.
+        let mut drag = |row: usize| {
+            let at = list.read_with(cx, |list, _| list.scroll.row_bounds(row).unwrap().center());
+            let (to, left) = (at + point(px(0.), px(10.)), MouseButton::Left);
+            cx.simulate_mouse_down(at, left, Modifiers::default());
+            cx.simulate_mouse_move(to, left, Modifiers::default());
+            let has_room = cx.read(|cx| PageRoom::get(cx).batch);
+            list.update(cx, |list, _| list.drag = None);
+            cx.simulate_mouse_up(to, left, Modifiers::default());
+            has_room
+        };
+        assert!(drag(1));
+        assert!(!drag(4));
+        list.read_with(cx, |list, _| assert_eq!(list.picked, HashSet::from([4])));
     }
 
     #[gpui::test]

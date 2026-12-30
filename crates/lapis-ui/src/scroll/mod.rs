@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 
-use crate::metrics::{BAR_ROOM, FLOAT_GAP, TOP_BAR};
+use crate::metrics::{BAR_ROOM, BATCH_ROOM, FLOAT_GAP, TOP_BAR};
 use crate::rows::Headings;
 use crate::{PageRoom, Rgb, motion};
 
@@ -27,6 +27,9 @@ pub use short::short_bar;
 
 /// Distance from the end of the scroll bar to the bottom of the window.
 const BOTTOM: f32 = BAR_ROOM + FLOAT_GAP;
+/// Distance from the end of a page's content to the bottom of the window, when
+/// it is scrolled all the way down.
+const END: f32 = BAR_ROOM + 16.;
 /// Dragging something closer than this to an end of the page scrolls the page.
 const ROLL_TOP: f32 = 100.;
 const ROLL_BOTTOM: f32 = 120.;
@@ -44,6 +47,14 @@ const LIGHT: Duration = Duration::from_millis(1300);
 /// Height at the bottom of a page that the player bar and the lyric island cover.
 fn covered(cx: &App) -> f32 {
     BOTTOM + PageRoom::get(cx).island.as_f32()
+}
+
+/// The same for the rows of a list, which the bar for several selected rows can
+/// cover as well.
+fn covered_rows(cx: &App) -> f32 {
+    let room = PageRoom::get(cx);
+    let bars = if room.batch { END + BATCH_ROOM } else { BOTTOM };
+    bars + room.island.as_f32()
 }
 
 /// A position in a long list where dragging stops, such as a month or a letter.
@@ -113,6 +124,8 @@ struct Inner {
     /// A row to reveal as soon as there are rows.
     sought: Cell<Option<usize>>,
     look: Cell<Look>,
+    /// Extra space at the end of the page for the bar for several selected rows.
+    batch_foot: Cell<f32>,
     /// When dragging something to an end of the page last scrolled it.
     rolled: Cell<Option<Instant>>,
     bar: RefCell<bar::Bar>,
@@ -301,7 +314,24 @@ impl PageScroll {
 
     /// Height of the visible part of the page below the head of the list.
     fn rows_room(&self, span: RowSpan, cx: &App) -> f32 {
-        self.page_height() - TOP_BAR - span.head - covered(cx)
+        self.page_height() - TOP_BAR - span.head - covered_rows(cx)
+    }
+
+    /// Returns the space to add at the end of the page, so that the last row can
+    /// be scrolled clear of the bar for several selected rows. When the bar
+    /// disappears, the space stays until it is scrolled out of view. Otherwise
+    /// the rows would move under the pointer, between the clicks of a double
+    /// click for example.
+    fn batch_foot(&self, cx: &App) -> f32 {
+        let foot = if PageRoom::get(cx).batch {
+            BATCH_ROOM
+        } else {
+            let before = self.0.batch_foot.get();
+            let end = self.most() - before;
+            (self.offset().as_f32() - end).clamp(0., before)
+        };
+        self.0.batch_foot.set(foot);
+        foot
     }
 
     /// Scrolls just far enough to show all of a row.
@@ -315,7 +345,9 @@ impl PageScroll {
         let to = offset.clamp(lowest.min(highest), highest);
         if to != offset {
             self.0.glide.set(None);
-            self.set(to.clamp(0., self.most().max(0.)));
+            // The next layout limits this to the end of the page, which can be
+            // farther down than in the last one.
+            self.set(to.max(0.));
         }
     }
 
