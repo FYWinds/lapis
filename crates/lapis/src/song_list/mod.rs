@@ -236,6 +236,19 @@ impl Gone {
     pub fn fits(&self, list: &WeakEntity<SongList>, cx: &App) -> bool {
         is_version(list, self.version, cx)
     }
+
+    /// Songs from a list that is no longer there.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn elsewhere(songs: Vec<SongId>, all: Vec<SongId>) -> Self {
+        Self {
+            version: 0,
+            entries: HashSet::new(),
+            before: Arc::default(),
+            songs,
+            all,
+            title: None,
+        }
+    }
 }
 
 impl Moved {
@@ -447,6 +460,9 @@ impl SongList {
                     if this.has_bar {
                         PageRoom::update(cx, |room| room.batch = false);
                     }
+                    if let Some(drag) = &this.drag {
+                        drag::rest_sidebar(drag, cx);
+                    }
                 }),
             ],
         };
@@ -467,7 +483,8 @@ impl SongList {
         self.picked = self.picked.iter().filter_map(moved).collect();
         self.anchor = self.anchor.as_ref().and_then(moved);
         self.cursor = self.cursor.as_ref().and_then(moved);
-        (self.leaving, self.slide, self.drag) = (None, None, None);
+        (self.leaving, self.slide) = (None, None);
+        self.end_drag(cx);
         self.silence(cx);
         self.order = (0..entries.len() as u32).collect();
         self.entries = entries;
@@ -555,7 +572,7 @@ impl SongList {
         (self.leaving, self.slide) = (None, None);
         // New rows at the end do not disturb a drag or a preview.
         if !grows {
-            self.drag = None;
+            self.end_drag(cx);
             self.silence(cx);
         }
         self.rows = rows;
@@ -941,20 +958,29 @@ impl SongList {
         let Some(taking_out) = self.spec.taking_out.clone().filter(|_| !out.is_empty()) else {
             return;
         };
-        let entries: HashSet<u32> = out.iter().copied().collect();
         let run = match taking_out.run {
             TakingOutRun::AtOnce(run) => run,
             TakingOutRun::Asks(ask) => {
+                let entries = out.iter().copied().collect();
                 let picks = self.picks_of(&entries, cx).collect();
                 return cx.defer(move |cx| ask(picks, cx));
             }
         };
+        let gone = self.fade_out(&out, cx);
+        let this = cx.entity().downgrade();
+        // Deferred because the callback reads this list.
+        cx.defer(move |cx| run(this, gone, cx));
+    }
+
+    /// Removes rows from the list. They are in the order they have on screen.
+    fn fade_out(&mut self, out: &[u32], cx: &mut Context<Self>) -> Rc<Gone> {
+        let entries: HashSet<u32> = out.iter().copied().collect();
         let before = self.order.clone();
         let title = out.first().and_then(|&entry| self.song(entry, cx));
         let gone = Rc::new(Gone {
             version: self.version,
             title: title.map(|song| song.title.clone().into()),
-            songs: self.ids_of(&out),
+            songs: self.ids_of(out),
             all: self.ids_of(&before),
             entries,
             before,
@@ -984,9 +1010,7 @@ impl SongList {
             then,
         });
         cx.notify();
-        let this = cx.entity().downgrade();
-        // Deferred because the callback reads this list.
-        cx.defer(move |cx| run(this, gone, cx));
+        gone
     }
 
     /// Replaces the entry of a track. The row keeps its position.
@@ -1264,6 +1288,7 @@ impl SongList {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.is_shown != shown {
             self.is_shown = shown;
+            self.end_drag(cx);
             self.silence(cx);
             self.takes_focus = false;
             if self.is_picking || !self.picked.is_empty() {
@@ -1485,6 +1510,10 @@ impl Render for SongList {
             .id("song-list")
             .on_action(cx.listener(Self::play_next))
             .on_key_up(cx.listener(|this, event, _, cx| this.key_released(event, cx)))
+            .when(self.drag.is_some(), |list| {
+                // Shift changes what happens to the dragged songs.
+                list.on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
+            })
             .children(status);
         if self.view.is_empty() {
             return list.child(self.nothing_found());
@@ -1659,7 +1688,7 @@ mod tests {
             cx.simulate_mouse_down(at, left, Modifiers::default());
             cx.simulate_mouse_move(to, left, Modifiers::default());
             let has_room = cx.read(|cx| PageRoom::get(cx).batch);
-            list.update(cx, |list, _| list.drag = None);
+            list.update(cx, |list, cx| list.end_drag(cx));
             cx.simulate_mouse_up(to, left, Modifiers::default());
             has_room
         };

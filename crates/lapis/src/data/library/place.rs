@@ -2,10 +2,15 @@
 //! from the service, because the user may have changed it on another device.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use lapis_model::{Backend, Error, ErrorKind, PlaylistId, PlaylistKind, Result, SongId, UserId};
 
 use crate::text::data as text;
+
+/// The time between the requests of a long series, so that the service does not
+/// reject them.
+pub const PAUSE: Duration = Duration::from_millis(800);
 
 /// A playlist of the account, including the liked songs.
 #[derive(Debug, Clone, Copy)]
@@ -41,7 +46,7 @@ impl From<NotMade> for Error {
 type Made = std::result::Result<(), NotMade>;
 
 /// The result of adding songs.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Added {
     /// Those that were not in the playlist before.
     pub songs: Vec<SongId>,
@@ -61,6 +66,28 @@ pub struct Removed {
     pub before: Vec<SongId>,
     /// Like [`Added::doubt`]. The songs may have been removed.
     pub doubt: Option<Error>,
+}
+
+/// The result of liking or unliking several songs, which can stop halfway.
+#[derive(Debug)]
+pub struct Series {
+    /// Those that were changed.
+    pub songs: Vec<SongId>,
+    /// Those that may have been changed although the requests failed.
+    pub unclear: Vec<SongId>,
+    /// How many should have been changed and were not.
+    pub left: usize,
+    /// Why the first of them was not. `None` if the user stopped it.
+    pub error: Option<Error>,
+}
+
+/// Whether the requests after a failed one would fail as well.
+pub fn stops(error: &Error) -> bool {
+    use ErrorKind::*;
+    matches!(
+        error.kind,
+        Offline | SignedOut | Verification | PhoneNeeded | Limit | Closed
+    )
 }
 
 /// Whether a change may have been made although it failed.

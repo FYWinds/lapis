@@ -44,11 +44,7 @@ impl From<Arc<Song>> for Pick {
 impl Pick {
     /// The song's ID in the catalog, if it is there.
     pub fn id(&self) -> Option<SongId> {
-        match self.track {
-            Track::Song(id) => (!self.song.is_only_in_cloud()).then_some(id),
-            Track::File(_) => (self.song.id.0 != 0).then_some(self.song.id),
-            Track::Episode(_) => None,
-        }
+        catalog_id(self.track, &self.song)
     }
 
     pub fn candidate(&self) -> Candidate {
@@ -61,6 +57,15 @@ impl Pick {
 
     pub fn is_playable(&self, cx: &App) -> bool {
         blocked(self.track, &self.song, cx).is_none()
+    }
+}
+
+/// The ID of a track in the catalog, if it is there.
+pub fn catalog_id(track: Track, song: &Song) -> Option<SongId> {
+    match track {
+        Track::Song(id) => (!song.is_only_in_cloud()).then_some(id),
+        Track::File(_) => (song.id.0 != 0).then_some(song.id),
+        Track::Episode(_) => None,
     }
 }
 

@@ -10,6 +10,10 @@ song-list-times = { $count } 次
 # Shown at the pointer while rows are dragged to another position.
 song-list-dragged-songs = { $count } 首歌
 
+# Shown at the pointer while rows are dragged over a playlist in the sidebar.
+song-list-drop-to-add = 添加到「{ $playlist }」
+song-list-drop-to-move = 移到「{ $playlist }」
+
 # Shown next to the scroll bar while it is dragged. $month is a number.
 song-list-month = { $year } 年 { $month } 月
 

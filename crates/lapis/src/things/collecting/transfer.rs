@@ -7,10 +7,10 @@ use std::rc::Rc;
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AsyncApp, Context, Global, SharedString, Task};
-use lapis_model::{Error, PlaylistId, Result, SongId, UserId};
+use lapis_model::{Error, PlaylistId, PlaylistKind, Result, SongId, UserId};
 
-use super::name;
-use crate::data::library::{Added, Library, LibraryEvent, Removed, account_changed};
+use super::{name, set_liked};
+use crate::data::library::{Added, Library, LibraryEvent, Removed, Series, account_changed};
 use crate::services::services;
 
 /// Something that was changed in a playlist.
@@ -66,8 +66,11 @@ pub struct Outcome {
     pub made: Vec<Change>,
     /// These may have been made. The service has not answered.
     pub unsure: Vec<Change>,
-    /// The playlists that could not be changed, and why.
+    /// The playlists that could not be changed, and why. There is no error if the
+    /// user stopped it.
     pub failed: Vec<(PlaylistId, Option<Error>)>,
+    /// How many songs of a long series were not added.
+    pub missing: usize,
     /// What was not taken out.
     pub left: Vec<Part>,
     /// Nothing was taken out, because not all songs are in their places.
@@ -94,6 +97,12 @@ impl Put {
 
     async fn run(&self, user: Option<UserId>, out: &mut Outcome, cx: &mut AsyncApp) {
         match self {
+            Self::Add(id, songs) if is_liked_list(*id, cx) => {
+                match set_liked(*id, songs.clone(), true, user, cx).await {
+                    Ok(series) => out.add_liked(*id, series),
+                    Err(error) => out.fail(*id, error),
+                }
+            }
             Self::Add(id, songs) => {
                 let songs = songs.clone();
                 let add = |it: &mut Library, cx: &mut Context<_>| it.add_songs(*id, songs, cx);
@@ -125,6 +134,17 @@ impl Outcome {
                 self.unsure.push(change);
                 self.fail(id, error);
             }
+        }
+    }
+
+    fn add_liked(&mut self, id: PlaylistId, series: Series) {
+        self.made.push(Change::Added(id, series.songs));
+        if !series.unclear.is_empty() {
+            self.unsure.push(Change::Added(id, series.unclear));
+        }
+        if series.left > 0 {
+            self.missing = series.left;
+            self.failed.push((id, series.error));
         }
     }
 }
@@ -245,7 +265,7 @@ impl Transfer {
     }
 }
 
-/// Takes songs out of a playlist.
+/// Takes songs out of a playlist, or unlikes them.
 async fn take(
     id: PlaylistId,
     songs: &[SongId],
@@ -254,6 +274,22 @@ async fn take(
     cx: &mut AsyncApp,
 ) {
     let all = songs.to_vec();
+    if is_liked_list(id, cx) {
+        match set_liked(id, all, false, user, cx).await {
+            Ok(series) if series.left == 0 => {}
+            Ok(series) => {
+                let gone: HashSet<_> = series.songs.into_iter().collect();
+                let left = songs.iter().filter(|song| !gone.contains(song));
+                out.left.push((id, left.copied().collect()));
+                out.failed.push((id, series.error));
+            }
+            Err(error) => {
+                out.left.push((id, songs.to_vec()));
+                out.fail(id, error);
+            }
+        }
+        return;
+    }
     let remove = |it: &mut Library, cx: &mut Context<_>| it.remove_songs(id, all, cx);
     match ask(user, remove, cx).await {
         Ok(Removed {
@@ -276,6 +312,13 @@ async fn take(
             out.fail(id, error);
         }
     }
+}
+
+fn is_liked_list(id: PlaylistId, cx: &AsyncApp) -> bool {
+    cx.update(|cx| {
+        let playlist = services(cx).library.read(cx).playlist(id);
+        playlist.is_some_and(|it| it.kind == PlaylistKind::Liked)
+    })
 }
 
 /// Asks the library to change something, unless another account is signed in.

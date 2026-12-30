@@ -148,8 +148,7 @@ fn on_page(select_all: bool, cx: &mut App) -> bool {
                 list.pick_all(cx);
                 return true;
             }
-            if list.drag.take().is_some() {
-                cx.notify();
+            if list.end_drag(cx).is_some() {
                 return true;
             }
             if list.hold.is_some() {
@@ -280,9 +279,10 @@ impl SongList {
         true
     }
 
-    /// Ends a preview and clears the selection because the user goes to another
-    /// page. The selection is remembered for when they come back.
+    /// Ends a drag or a preview and clears the selection because the user goes to
+    /// another page. The selection is remembered for when they come back.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
+        self.end_drag(cx);
         self.silence(cx);
         self.takes_focus = false;
         if self.is_picking || !self.picked.is_empty() {

@@ -65,7 +65,7 @@ impl SongList {
             cx.background_executor().timer(DELAY).await;
             let _ = this.update(cx, |this, cx| {
                 // Nothing can be dragged from now on.
-                this.drag = None;
+                this.end_drag(cx);
                 this.preview(cx);
             });
         });

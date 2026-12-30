@@ -22,7 +22,7 @@ mod place;
 
 pub use changes::{SongsChange, Swap, Swapped};
 use contents::Contents;
-pub use place::{Added, Place, Removed, account_changed, is_unclear};
+pub use place::{Added, PAUSE, Place, Removed, Series, account_changed, is_unclear, stops};
 
 /// Likes that fail within this time are reported to the user only once.
 const TOGETHER: Duration = Duration::from_millis(1500);
