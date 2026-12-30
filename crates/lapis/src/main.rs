@@ -44,6 +44,9 @@ use engine::{Engine, Ground, Source, Taken, instance, setup};
 
 /// By then everything needed to show the first page has been created.
 const STARTED: Duration = Duration::from_secs(10);
+/// Time limit for saving when the Windows session ends. Windows considers a program
+/// hung after five seconds.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 fn main() {
     setup::answer_updater(desktop::forget);
@@ -92,11 +95,23 @@ fn main() {
         .with_assets(lapis_ui::Assets)
         .run(move |cx: &mut App| {
             // Closing the engine can exceed the time limit for quit handlers, so
-            // it is done below, after the window has closed.
+            // it is done below, after the window has closed. When the Windows
+            // session ends, gpui exits the process without returning from `run`,
+            // so everything has to be saved here.
             cx.on_app_quit(move |cx| {
-                left.set(services::engine(cx));
+                let engine = services::engine(cx);
+                let is_last_chance = desktop::is_session_ending(cx);
+                left.set(engine.clone());
                 leaves.set(updates::is_leaving(cx));
-                async {}
+                // This runs after all quit handlers were called, some of which
+                // change settings. It blocks, so gpui's time limit does not
+                // interrupt it.
+                async move {
+                    if let Some(engine) = engine.filter(|_| is_last_chance) {
+                        log::info!("the Windows session ends");
+                        Engine::save_within(engine, PATIENCE);
+                    }
+                }
             })
             .detach();
             start(ground, source, rings, cx);

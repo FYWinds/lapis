@@ -123,6 +123,33 @@ fn everything_is_there_at_the_next_start() -> Outcome {
 }
 
 #[test]
+fn everything_is_saved_before_windows_ends_the_process() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let track = play(&engine, &backend)?;
+    engine
+        .preferences()
+        .update(|settings| settings.remembered.volume = 40);
+    let at = engine.player().position().at;
+    Engine::save_within(engine.clone(), Duration::from_secs(20));
+
+    // The files as they are now. The engine is never closed in that case.
+    let left = tempfile::tempdir()?;
+    let data = left.path().join("data");
+    std::fs::create_dir(&data)?;
+    for file in ["lapis.db", "settings.toml"] {
+        std::fs::copy(engine.dir().join(file), data.join(file))?;
+    }
+    let engine = open(left.path(), &backend)?;
+    assert_eq!(current(&engine), Some(track));
+    assert!(engine.player().position().at.as_millis() >= at.as_millis());
+    assert_eq!(engine.player().snapshot().settings.volume, 0.4);
+    assert!(heard(&engine.profile())? > 0);
+    Ok(())
+}
+
+#[test]
 fn an_episode_goes_on_where_it_was_left() -> Outcome {
     const LEFT: Duration = Duration::from_secs(120);
     let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {

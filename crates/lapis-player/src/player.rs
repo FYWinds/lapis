@@ -484,6 +484,13 @@ impl Player {
         self.shared.signal.notify();
     }
 
+    /// Stops playback and calls [`OnHeard`] for the current track. Only for use
+    /// before the program exits, because nothing is reported to the service after
+    /// this.
+    pub fn close(&self) {
+        self.shared.update(Core::quit);
+    }
+
     // Editing the queue.
 
     /// Adds tracks according to [`Settings::adding`]: after the current track
@@ -715,7 +722,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.shared.update(Core::quit);
+        self.close();
         self.running.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

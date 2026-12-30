@@ -23,8 +23,8 @@ use windows::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
                 GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SPI_SETWORKAREA,
                 SetForegroundWindow, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_NCCREATE, WM_SETTINGCHANGE,
-                WNDCLASSW, WS_POPUP,
+                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_NCCREATE,
+                WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
             },
         },
     },
@@ -63,6 +63,8 @@ struct State {
     tray: RefCell<Option<(Icon, String)>>,
     /// Whether the system has accepted the icon.
     is_there: Cell<bool>,
+    /// Whether the user is signing out or shutting down the computer.
+    is_ending: Cell<bool>,
     /// Message ID that announces a new taskbar. Explorer has restarted and has
     /// lost the icon.
     taskbar_created: u32,
@@ -75,6 +77,7 @@ impl SystemWindow {
                 events,
                 tray: RefCell::new(None),
                 is_there: Cell::new(false),
+                is_ending: Cell::new(false),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             });
             let class = WNDCLASSW {
@@ -131,6 +134,10 @@ impl SystemWindow {
 
     pub fn has_icon(&self) -> bool {
         self.state.is_there.get()
+    }
+
+    pub fn is_session_ending(&self) -> bool {
+        self.state.is_ending.get()
     }
 
     /// Shows a silent notification from the icon.
@@ -248,6 +255,17 @@ impl State {
     fn handle(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         let low = |value: usize| (value & 0xffff) as u16;
         let event = match message {
+            // Sent to all windows before `WM_ENDSESSION`. gpui may exit the process
+            // before `WM_ENDSESSION` gets here.
+            WM_QUERYENDSESSION => {
+                self.is_ending.set(true);
+                return false;
+            }
+            // Zero if the shutdown was canceled.
+            WM_ENDSESSION => {
+                self.is_ending.set(wparam.0 != 0);
+                return false;
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED => SystemEvent::Screens,
             WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => SystemEvent::Screens,
             WM_SETTINGCHANGE => SystemEvent::Look,
@@ -294,6 +312,27 @@ pub fn menu_place(icon: RECT, size: POINT, gap: i32, work: RECT) -> POINT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_the_session_is_known_until_it_is_called_off() {
+        let state = State {
+            events: async_channel::unbounded().0,
+            tray: RefCell::new(None),
+            is_there: Cell::new(false),
+            is_ending: Cell::new(false),
+            taskbar_created: 0,
+        };
+        let told = |message, wparam| {
+            let is_answered = state.handle(HWND::default(), message, WPARAM(wparam), LPARAM(0));
+            // Only the default answer lets the session end.
+            assert!(!is_answered);
+            state.is_ending.get()
+        };
+        assert!(told(WM_QUERYENDSESSION, 0));
+        assert!(!told(WM_ENDSESSION, 0));
+        assert!(told(WM_QUERYENDSESSION, 0));
+        assert!(told(WM_ENDSESSION, 1));
+    }
 
     #[test]
     fn long_tips_are_cut_between_characters() {

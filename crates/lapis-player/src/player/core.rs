@@ -184,6 +184,7 @@ impl Core {
     /// track is not reported, because the service does not expect that on exit.
     pub fn quit(&mut self) {
         self.reporter.close();
+        self.from = self.at();
         self.close();
     }
 

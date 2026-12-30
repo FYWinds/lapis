@@ -28,7 +28,7 @@ mod tests;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     thread,
     time::Duration,
 };
@@ -458,17 +458,41 @@ impl Engine {
         Ok((engine, told))
     }
 
+    /// Saves everything, and stops playback so that the current track is added to
+    /// the listening history. Stops waiting after `limit`. Use this if the process
+    /// ends before [`Self::close`] can run.
+    pub fn save_within(engine: Arc<Self>, limit: Duration) {
+        let (done, is_done) = mpsc::channel();
+        thread::spawn(move || {
+            engine.keep_all();
+            engine.player.close();
+            engine.flush();
+            // Fails if the limit has passed.
+            let _ = done.send(());
+        });
+        if is_done.recv_timeout(limit).is_err() {
+            log::error!("the last changes may be lost: saving takes too long");
+        }
+    }
+
+    fn flush(&self) {
+        // Both are written at the same time.
+        let records = self.store.database().flush();
+        let settings = self.preferences().flush();
+        if let Err(error) = block_on(records) {
+            log::error!("the last database changes are lost: {error}");
+        }
+        if let Err(error) = block_on(settings) {
+            log::error!("the last settings changes are lost: {error}");
+        }
+    }
+
     /// Saves everything and shuts the engine down in the right order. If another
     /// reference keeps it alive for too long, only the latest plays are lost. Do
     /// not call on the UI thread while there is still a window.
     pub fn close(engine: Arc<Self>) {
         engine.keep_all();
-        if let Err(error) = block_on(engine.store.database().flush()) {
-            log::error!("the last database changes are lost: {error}");
-        }
-        if let Err(error) = block_on(engine.preferences().flush()) {
-            log::error!("the last settings changes are lost: {error}");
-        }
+        engine.flush();
         // A background task may still be using it.
         for _ in 0..100 {
             if Arc::strong_count(&engine) == 1 {
