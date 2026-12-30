@@ -1,6 +1,8 @@
 //! Input controls: text fields and the slider. Each renders a state entity
 //! that its owner creates and keeps.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     MouseButton, RenderOnce, SharedString, Window, div, prelude::*, px, relative,
@@ -394,8 +396,11 @@ pub struct Slider {
     state: Entity<SliderState>,
     large: bool,
     marks: Vec<f32>,
+    on_hold: Option<HoldHandler>,
     usage: ComponentUse,
 }
+
+pub(crate) type HoldHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 impl Slider {
     #[track_caller]
@@ -404,6 +409,7 @@ impl Slider {
             state: state.clone(),
             large: false,
             marks: Vec::new(),
+            on_hold: None,
             usage: ComponentUse::new(&SLIDER),
         }
     }
@@ -417,6 +423,18 @@ impl Slider {
     /// Draws tick marks at these values.
     pub fn marks(mut self, marks: impl IntoIterator<Item = f32>) -> Self {
         self.marks = marks.into_iter().collect();
+        self
+    }
+
+    /// Called with `true` when the mouse button is pressed on the slider, even if
+    /// that does not change the value yet, and with `false` when it is released
+    /// anywhere.
+    pub fn on_hold(self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.held_by(Some(Rc::new(handler)))
+    }
+
+    pub(crate) fn held_by(mut self, handler: Option<HoldHandler>) -> Self {
+        self.on_hold = handler;
         self
     }
 }
@@ -504,6 +522,26 @@ impl RenderOnce for Slider {
         self.usage
             .props(|| format!("fraction={fraction:.2}"))
             // Reserves the arrow keys for the slider while it has the focus.
-            .tag(div().w_full().key_context(STEERED).child(slider))
+            .tag(
+                div()
+                    .w_full()
+                    .key_context(STEERED)
+                    .when_some(self.on_hold, |around, on_hold| {
+                        let (up, out) = (on_hold.clone(), on_hold.clone());
+                        around
+                            .capture_any_mouse_down(move |event, window, cx| {
+                                if event.button == MouseButton::Left {
+                                    on_hold(true, window, cx);
+                                }
+                            })
+                            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                                up(false, window, cx);
+                            })
+                            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                                out(false, window, cx);
+                            })
+                    })
+                    .child(slider),
+            )
     }
 }

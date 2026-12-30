@@ -5,7 +5,7 @@ settings-equalizer-curve = { common-equalizer }
     .words = EQ 低音 高音 频段 音效 dB
 
 # The current state. The first one is also the tooltip of the equalizer button in
-# the player, the second one is shown above the curve.
+# the player, the second one is shown above the curve and in app-output-changed.
 settings-equalizer-off = 关
 settings-equalizer-turned-off = 已关闭
 settings-equalizer-own = 自定义

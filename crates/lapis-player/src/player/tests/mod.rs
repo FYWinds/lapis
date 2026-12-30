@@ -9,7 +9,7 @@ mod timer;
 
 use std::{cell::Cell, collections::VecDeque};
 
-use lapis_audio::Engine;
+use lapis_audio::{Engine, OutputSettings};
 use lapis_model::{
     Access, AlbumId, AlbumRef, Artwork, ErrorKind, Origin, PlaylistId, Scene, SongId,
 };
@@ -40,6 +40,7 @@ struct Setup {
     cache: Option<CacheConfig>,
     files: Option<Arc<dyn LocalFiles>>,
     on_better: Option<OnBetter>,
+    on_device: Option<OnDevice>,
     queue: Paused,
     settings: Settings,
     devices: Vec<&'static str>,
@@ -53,6 +54,7 @@ impl Default for Setup {
             cache: None,
             files: None,
             on_better: None,
+            on_device: None,
             queue: Queue::new(1).into(),
             // The tests identify songs by their level.
             settings: Settings {
@@ -85,13 +87,14 @@ impl Setup {
             files: self.files,
             on_better: self.on_better,
             on_heard: Some(Box::new(move |heard| told.lock().unwrap().push(heard))),
+            on_device: self.on_device,
             queue: self.queue,
             settings: self.settings,
         };
         let host = DeskHost(desk.clone());
         let handle = Arc::new(ClockHandle(clock.clone()));
-        let player = Player::build(config, handle, |on_event| {
-            Engine::with_host(move || Ok(host), on_event)
+        let player = Player::build(config, handle, |on_device, on_event| {
+            Engine::with_host(move || Ok(host), on_device, on_event)
         });
         let player = player.unwrap();
         let (executor, shared) = (player.executor.clone(), Arc::downgrade(&player.shared));

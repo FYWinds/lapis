@@ -666,6 +666,8 @@ pub struct Desk {
 pub struct Heard {
     /// The left channel. Long silences are shortened.
     pub samples: Vec<f32>,
+    /// The length of `samples` when the current device was opened.
+    pub opened_at: usize,
     /// The number of non-silent frames played, and the maximum allowed.
     pub count: u64,
     pub allowed: u64,
@@ -786,6 +788,9 @@ impl Host for DeskHost {
         lost: Box<dyn Fn() + Send>,
     ) -> Result<Box<dyn audio::Stream>, OutputError> {
         self.0.state.lock().unwrap().lost = Some(lost);
+        self.0
+            .sound
+            .change(|sound| sound.opened_at = sound.samples.len());
         let mut renderer = renderer(RATE);
         let stop = Arc::new(AtomicBool::new(false));
         let (desk, stopped) = (self.0.clone(), stop.clone());

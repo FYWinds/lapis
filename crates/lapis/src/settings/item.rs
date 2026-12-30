@@ -14,6 +14,11 @@ use super::parts;
 pub trait Setting {
     fn differs(&self, one: &Settings, other: &Settings) -> bool;
     fn copy(&self, from: &Settings, to: &mut Settings);
+
+    /// Undoes a reset. `before` are the settings before it.
+    fn undo(&self, before: &Settings, to: &mut Settings) {
+        self.copy(before, to);
+    }
 }
 
 /// A single value in the settings. Created with [`setting!`].

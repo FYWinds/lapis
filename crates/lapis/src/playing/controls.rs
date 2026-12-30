@@ -1,7 +1,12 @@
 //! The player buttons, shared by every view that shows the current track.
 //! Podcasts and roaming replace some of the buttons used for songs.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Window,
@@ -16,7 +21,7 @@ use lapis_store::{
 use lapis_ui::{
     ActiveTheme, BarButton, ContextMenu, DropdownMenu, FloatRegion, IconName, Menu, MenuItem,
     MenuTrigger, ModeButton, MorphStyle, Popover, Segmented, Slider, SliderState, Toast,
-    VolumeButton, format, toast,
+    VolumeButton, format, refresh_menu, toast,
 };
 
 use crate::playing::now;
@@ -94,48 +99,78 @@ fn is_episode(cx: &App) -> bool {
 }
 
 /// A volume slider. Shortcuts and menus can change the volume too, so it stays
-/// in sync with the settings for as long as the subscriptions are kept.
-pub fn volume_slider<V: 'static>(
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> (Entity<SliderState>, [Subscription; 2]) {
-    let settings = services(cx).settings.clone();
-    let level = |settings: &Settings| f32::from(settings.remembered.volume);
-    let at = level(settings.read(cx));
-    let slider = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(at));
-    let follows = {
-        let slider = slider.clone();
-        cx.observe_in(&settings, window, move |_, settings, window, cx| {
-            let level = level(settings.read(cx));
-            slider.update(cx, |state, cx| {
-                if state.value().end().round() != level {
-                    state.set_value(level, window, cx);
+/// in sync with the settings.
+pub struct VolumeSlider {
+    /// From 0 to 100, as in the settings.
+    pub state: Entity<SliderState>,
+    /// The settings when the mouse button was pressed on the slider, until it is
+    /// released.
+    held: Rc<RefCell<Option<Arc<Settings>>>>,
+    _watching: [Subscription; 2],
+}
+
+impl VolumeSlider {
+    pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
+        let settings = services(cx).settings.clone();
+        let level = |settings: &Settings| f32::from(settings.remembered.volume);
+        let at = level(settings.read(cx));
+        let state = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(at));
+        let held: Rc<RefCell<Option<Arc<Settings>>>> = Rc::default();
+        let follows = {
+            let state = state.clone();
+            cx.observe_in(&settings, window, move |_, settings, window, cx| {
+                let level = level(settings.read(cx));
+                state.update(cx, |state, cx| {
+                    if state.value().end().round() != level {
+                        state.set_value(level, window, cx);
+                    }
+                });
+            })
+        };
+        let moves = {
+            let held = held.clone();
+            cx.observe_in(&state, window, move |_, state, window, cx| {
+                let percent = state.read(cx).value().end().round() as u8;
+                if settings.read(cx).remembered.volume != percent {
+                    let held = held.borrow();
+                    settings::change(cx, |settings| {
+                        // If the output device changes during a drag, the pointer is
+                        // still where the volume of the previous one was.
+                        if (held.as_ref()).is_none_or(|before| settings.has_sound_of(before)) {
+                            settings.remembered.volume = percent;
+                            settings.remembered.muted = false;
+                        }
+                    });
+                    let level = level(settings.read(cx));
+                    if level != f32::from(percent) {
+                        state.update(cx, |state, cx| state.set_value(level, window, cx));
+                    }
                 }
-            });
-        })
-    };
-    let moves = cx.observe(&slider, |_, slider, cx| {
-        let percent = slider.read(cx).value().end().round() as u8;
-        if services(cx).settings.read(cx).remembered.volume != percent {
-            settings::change(cx, |settings| {
-                settings.remembered.volume = percent;
-                settings.remembered.muted = false;
-            });
+                cx.notify();
+            })
+        };
+        Self {
+            state,
+            held,
+            _watching: [follows, moves],
         }
-        cx.notify();
-    });
-    (slider, [follows, moves])
+    }
+
+    /// The handler for `on_hold` of the slider.
+    pub fn on_hold(&self) -> impl Fn(bool, &mut Window, &mut App) + 'static {
+        let held = self.held.clone();
+        move |is_held, _, cx| *held.borrow_mut() = is_held.then(|| settings::now(cx))
+    }
 }
 
 /// The state of the buttons. Views that show them must observe it.
 pub struct Controls {
-    /// From 0 to 100, as in the settings.
-    volume: Entity<SliderState>,
+    volume: VolumeSlider,
     /// The playback speed of podcasts.
     speed: Entity<SliderState>,
     /// The dislike reasons for the current song, while roaming.
     reasons: Option<(SongId, Reasons)>,
-    _watching: [Subscription; 5],
+    _watching: [Subscription; 3],
 }
 
 impl Controls {
@@ -144,7 +179,6 @@ impl Controls {
             let services = services(cx);
             (services.playback.clone(), services.settings.clone())
         };
-        let (volume, [volume_follows, volume_moves]) = volume_slider(window, cx);
         let speed = settings.read(cx).remembered.podcast_speed;
         let speed = cx.new(|_| {
             SliderState::new()
@@ -158,6 +192,9 @@ impl Controls {
                 cx.observe(&playback, |this, _, cx| this.ask(cx)),
                 // Shortcuts and menus can change the speed too.
                 cx.observe_in(&settings, window, |this, settings, window, cx| {
+                    // An open sound menu shows the equalizer, which changes with the
+                    // output device.
+                    refresh_menu(window, cx);
                     let speed = settings.read(cx).remembered.podcast_speed;
                     this.speed.update(cx, |state, cx| {
                         if (state.value().end() - speed).abs() > 0.001 {
@@ -165,14 +202,12 @@ impl Controls {
                         }
                     });
                 }),
-                volume_follows,
-                volume_moves,
                 cx.observe(&speed, |_, speed, cx| {
                     transport::set_speed(speed.read(cx).value().end(), cx);
                     cx.notify();
                 }),
             ],
-            volume,
+            volume: VolumeSlider::new(window, cx),
             speed,
             reasons: None,
         };
@@ -196,7 +231,7 @@ impl Controls {
         let is_muted = |cx: &App| services(cx).settings.read(cx).remembered.muted;
         let button = VolumeButton::new(
             fit.id("volume"),
-            &self.volume,
+            &self.volume.state,
             &fit.region,
             is_muted,
             |muted, _, cx| {
@@ -204,7 +239,8 @@ impl Controls {
             },
         )
         .size(fit.button)
-        .icon_size(fit.icon);
+        .icon_size(fit.icon)
+        .on_hold(self.volume.on_hold());
         match fit.color {
             Some(color) => button.color(color),
             None => button,
@@ -627,3 +663,108 @@ fn sound_menu(cx: &App) -> Menu {
 
 /// The crossfade duration set when the menu turns crossfade on, in seconds.
 const FADE: u8 = 6;
+
+#[cfg(all(test, feature = "devtools"))]
+pub mod tests {
+    use gpui::{Modifiers, MouseButton, Point, Render, TestAppContext, VisualTestContext, point};
+    use lapis_store::settings::Motion;
+    use lapis_ui::FloatLayer;
+
+    use super::*;
+    use crate::made_up;
+
+    /// Drags a volume slider, whose middle is at `at`, while the output device
+    /// changes. The new device has to keep its volume.
+    pub fn drag_across_devices(at: Point<Pixels>, cx: &mut VisualTestContext) {
+        let volume =
+            |cx: &VisualTestContext| cx.read(|cx| services(cx).settings.read(cx).remembered.volume);
+        let switch = |device: &str, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                settings::change(cx, |settings| settings.use_output(&device.into()));
+            });
+            cx.run_until_parked();
+        };
+        made_up::until(cx, "the output device", |cx| {
+            let settings = services(cx).engine.preferences().get();
+            settings.remembered.output.is_some()
+        });
+        switch("headphones", cx);
+        cx.update(|_, cx| settings::change(cx, |settings| settings.remembered.volume = 10));
+        let none = Modifiers::none();
+        let left = Some(MouseButton::Left);
+        // In the first round, the pointer moves before the device changes. In the
+        // second one, it only holds the thumb.
+        for moves in [true, false] {
+            switch("speakers", cx);
+            cx.simulate_click(at, none);
+            let chosen = volume(cx);
+            assert!((30..70).contains(&chosen), "missed the slider: {chosen}");
+            cx.simulate_mouse_down(at, MouseButton::Left, none);
+            if moves {
+                cx.simulate_mouse_move(at + point(px(10.), px(0.)), left, none);
+                cx.simulate_mouse_move(at + point(px(20.), px(0.)), left, none);
+                assert!(volume(cx) > chosen);
+            }
+            switch("headphones", cx);
+            assert_eq!(volume(cx), 10);
+            for step in 1..4 {
+                let to = at + point(px(20. + 5. * step as f32), px(0.));
+                cx.simulate_mouse_move(to, left, none);
+                assert_eq!(volume(cx), 10);
+            }
+            cx.simulate_mouse_up(at, MouseButton::Left, none);
+            assert_eq!(volume(cx), 10);
+        }
+        // The next drag works again.
+        cx.simulate_click(at, none);
+        assert!(volume(cx) > 30);
+    }
+
+    struct Bar {
+        controls: Entity<Controls>,
+        region: FloatRegion,
+    }
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let button = self
+                .controls
+                .read(cx)
+                .volume(&Fit::bar("test", &self.region));
+            let bar = div().relative().child(self.region.measure()).child(button);
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .items_center()
+                .child(bar)
+                .child(FloatLayer::new())
+        }
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_the_output_device_changes(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (_bar, cx) = cx.add_window_view(|window, cx| Bar {
+            controls: cx.new(|cx| Controls::new(window, cx)),
+            region: FloatRegion::new(),
+        });
+        // Otherwise the strip still grows while the test clicks on it.
+        cx.update(|_, cx| {
+            settings::change(cx, |settings| settings.appearance.motion = Motion::Reduced);
+        });
+        cx.run_until_parked();
+        let size = cx.update(|window, _| window.viewport_size());
+        let button = point(size.width / 2., size.height - px(16.));
+        cx.simulate_click(button, Modifiers::none());
+        cx.run_until_parked();
+        let strip = cx.debug_bounds("volume-strip").expect("the strip is open");
+        // The slider is between the mute button and the number.
+        let at = point(
+            strip.left() + px(8. + 32. + 8. + 6. + 75.),
+            strip.center().y,
+        );
+        drag_across_devices(at, cx);
+    }
+}

@@ -5,11 +5,14 @@ use std::sync::Arc;
 use gpui::{App, Context, Window};
 use lapis_model::PlayState;
 use lapis_player::Device;
-use lapis_store::settings::{Output, VolumeCurve};
+use lapis_store::{
+    Settings,
+    settings::{Output, VolumeCurve},
+};
 use lapis_ui::SelectOption;
 
 use super::Shows;
-use super::item::{Group, Item, setting};
+use super::item::{Field, Group, Item, Setting, setting};
 use super::parts::{self, value};
 use crate::services::services;
 use crate::text::{common, settings_sound as text};
@@ -46,6 +49,23 @@ impl Outputs {
             Some(other) => text::output_lost_replaced(name, other),
             None => text::output_lost(name),
         })
+    }
+}
+
+/// The switch for one sound per device. It also changes the current sound.
+struct PerDevice;
+
+impl Setting for PerDevice {
+    fn differs(&self, one: &Settings, other: &Settings) -> bool {
+        one.sound.per_device != other.sound.per_device
+    }
+
+    fn copy(&self, from: &Settings, to: &mut Settings) {
+        to.set_per_device(from.sound.per_device);
+    }
+
+    fn undo(&self, before: &Settings, to: &mut Settings) {
+        to.undo_per_device(before);
     }
 }
 
@@ -122,6 +142,16 @@ impl Shows for Content {
             )
         })
         .words(text::unplugged_words());
+        let per_device = Item::row("per-device", text::per_device(), |_, cx| {
+            let field = Field {
+                get: |settings| &settings.sound.per_device,
+                set: Settings::set_per_device,
+            };
+            parts::switch("per-device", field, cx)
+        })
+        .hint(text::per_device_hint())
+        .words(text::per_device_words())
+        .of(PerDevice);
         let normalize = Item::switch("normalize", text::normalize(), setting!(sound.normalize))
             .hint(text::normalize_hint())
             .words(text::normalize_words());
@@ -138,9 +168,12 @@ impl Shows for Content {
         .words(text::volume_curve_words());
 
         vec![
+            // A reset is undone in this order, and `PerDevice` has to come before the
+            // volume curve.
             Group::titled(text::group_output())
                 .item(self.output(sound.output))
-                .item(unplugged),
+                .item(unplugged)
+                .item(per_device),
             Group::titled(text::group_volume())
                 .item(normalize)
                 .item(volume),

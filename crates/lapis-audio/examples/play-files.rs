@@ -93,10 +93,10 @@ fn main() {
     }
 
     let (sender, events) = std::sync::mpsc::channel();
-    let engine = Engine::new(move |event| {
+    let on_event = move |event| {
         let _ = sender.send(event);
-    })
-    .unwrap_or_else(|error| {
+    };
+    let engine = Engine::new(|_| None, on_event).unwrap_or_else(|error| {
         eprintln!("{error}");
         exit(1)
     });

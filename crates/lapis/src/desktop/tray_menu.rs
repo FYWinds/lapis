@@ -2,14 +2,14 @@
 //! closes as soon as it loses the focus.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    AnyElement, App, Context, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
     ScrollDelta, ScrollEvent, Subscription, Window, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_base::Root;
 use lapis_store::settings::{LyricsStyle, MiniView};
 use lapis_ui::{
     ActiveTheme, BarButton, Cover, CoverArt, Ground, Grounded, Icon, IconName, ItemSwitch, Slider,
-    SliderState, format,
+    format,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -23,7 +23,7 @@ use super::{
 use crate::app::scale;
 use crate::data::artwork;
 use crate::playing::{
-    controls::volume_slider,
+    controls::VolumeSlider,
     now::{self, Now},
     playback::Playback,
     transport::{self, Back, Buttons, VOLUME_STEP},
@@ -160,7 +160,7 @@ fn close(window: &Window, cx: &mut App) {
 }
 
 struct TrayMenu {
-    volume: Entity<SliderState>,
+    volume: VolumeSlider,
     focus: FocusHandle,
     /// The row selected with the keyboard.
     selected: Option<Item>,
@@ -179,7 +179,6 @@ impl TrayMenu {
                 services.artwork.clone(),
             )
         };
-        let (volume, volume_watching) = volume_slider(window, cx);
         let mut watching = vec![
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
@@ -191,7 +190,6 @@ impl TrayMenu {
                 cx.notify();
             }),
         ];
-        watching.extend(volume_watching);
         watching.push(cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
                 close(window, cx);
@@ -200,7 +198,7 @@ impl TrayMenu {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
-            volume,
+            volume: VolumeSlider::new(window, cx),
             focus,
             selected: None,
             _watching: watching,
@@ -462,7 +460,11 @@ impl TrayMenu {
                         None
                     }),
             )
-            .child(div().flex_1().child(Slider::new(&self.volume)))
+            .child(
+                div()
+                    .flex_1()
+                    .child(Slider::new(&self.volume.state).on_hold(self.volume.on_hold())),
+            )
             .child(
                 div()
                     .flex_none()
@@ -608,7 +610,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext, point};
 
     use super::*;
-    use crate::made_up;
+    use crate::{made_up, playing::controls::tests::drag_across_devices};
 
     #[gpui::test]
     fn the_arrows_find_the_rows_after_the_volume_was_clicked(cx: &mut TestAppContext) {
@@ -627,5 +629,14 @@ mod tests {
         assert_eq!(cx.read(volume), clicked);
         cx.simulate_keystrokes("left");
         assert_eq!(cx.read(volume), clicked - VOLUME_STEP as u8);
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_the_output_device_changes(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (_menu, cx) = cx.add_window_view(TrayMenu::new);
+        cx.simulate_resize(size(px(WIDTH), px(450.)));
+        let down = EDGE + HEAD + TRANSPORT + VOLUME / 2.;
+        drag_across_devices(point(px(150.), px(down)), cx);
     }
 }

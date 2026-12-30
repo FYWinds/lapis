@@ -48,7 +48,9 @@ use lapis_model::{
 use lapis_player::{
     Better, CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
 };
-use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Schema, Store};
+use lapis_store::{
+    Database, Opened, Preferences, Profile, SCHEMA, Schema, Store, settings::Equalizer,
+};
 
 #[cfg(any(test, feature = "devtools"))]
 use lapis_fixtures::FakeBackend;
@@ -165,7 +167,7 @@ impl Ground {
 }
 
 /// Something to tell the user that is not a response to their action.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
     /// The file was damaged. This backup is the only copy of what could not be
     /// parsed.
@@ -176,6 +178,15 @@ pub enum Notice {
     RecordsUnusable,
     /// Nothing can be loaded because the configured proxy is invalid.
     BadProxy,
+    /// Another output device is used, and its sound differs from that of the
+    /// previous one.
+    OutputChanged {
+        device: Arc<str>,
+        /// In percent. `None` if it is the same as before.
+        volume: Option<u8>,
+        /// Likewise.
+        equalizer: Option<Equalizer>,
+    },
 }
 
 /// All known files: the user's own and the downloaded ones.
@@ -203,7 +214,7 @@ pub struct Engine {
     /// profile it is saved in change together.
     kept: Mutex<Option<Arc<Queue>>>,
     line: Arc<Line>,
-    applied: Mutex<Applied>,
+    applied: Arc<Mutex<Applied>>,
     files: Arc<Files>,
     /// The options last passed to `local`.
     library_options: Mutex<LibraryOptions>,
@@ -401,6 +412,12 @@ impl Engine {
             meter: meter.clone(),
         });
         let (better, has_better) = async_channel::unbounded();
+        let applied = Arc::new(Mutex::new(Applied {
+            settings: settings.clone(),
+            output_changed: false,
+            backup,
+            display_scale,
+        }));
 
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
@@ -416,6 +433,11 @@ impl Engine {
                 let _ = better.try_send(song);
             })),
             on_heard: Some(note_plays(profile.clone())),
+            on_device: Some(settings::follow_output(
+                ground.preferences.clone(),
+                applied.clone(),
+                notices.clone(),
+            )),
             queue,
             settings: settings::player(&settings),
         };
@@ -435,11 +457,7 @@ impl Engine {
             connection,
             pictures: Arc::new(pictures),
             profile,
-            applied: Mutex::new(Applied {
-                settings,
-                backup,
-                display_scale,
-            }),
+            applied,
             files,
             library_options: Mutex::new(library_options),
             better: has_better,

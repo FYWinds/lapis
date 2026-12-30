@@ -108,6 +108,14 @@ pub struct Crossfade {
     pub curve: Curve,
 }
 
+/// The settings that can differ between output devices.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutputSettings {
+    /// See [`Engine::set_volume`].
+    pub volume: f32,
+    pub equalizer: Equalizer,
+}
+
 #[derive(Debug, Clone)]
 pub enum Event {
     State(State),
@@ -256,22 +264,31 @@ pub(crate) enum Message {
 impl Engine {
     /// Creates an engine that plays on the audio devices of this computer.
     ///
-    /// `on_event` is called on the engine's own thread and must not block.
-    pub fn new(on_event: impl FnMut(Event) + Send + 'static) -> Result<Self, OutputError> {
-        Self::with_host(SystemHost::new, on_event)
+    /// `on_device` is called with the first device and with every other one that
+    /// replaces it, even while nothing plays. It returns the settings for the
+    /// device, which apply before anything is heard there, or `None` to keep the
+    /// current ones. Both callbacks run on the engine's own thread and must not
+    /// block.
+    pub fn new(
+        on_device: impl FnMut(&Device) -> Option<OutputSettings> + Send + 'static,
+        on_event: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, OutputError> {
+        Self::with_host(SystemHost::new, on_device, on_event)
     }
 
     /// `host` is called on the engine's thread, and the host stays there.
     pub fn with_host<H: Host + 'static>(
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        on_device: impl FnMut(&Device) -> Option<OutputSettings> + Send + 'static,
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, OutputError> {
-        Self::with_time(Arc::new(RealTime), host, on_event)
+        Self::with_time(Arc::new(RealTime), host, on_device, on_event)
     }
 
     fn with_time<H: Host + 'static>(
         time: Arc<dyn Time>,
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        on_device: impl FnMut(&Device) -> Option<OutputSettings> + Send + 'static,
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, OutputError> {
         let (orders, inbox) = channel();
@@ -291,12 +308,14 @@ impl Engine {
                 };
                 let mut control = Control {
                     host: Box::new(host),
+                    on_device: Box::new(on_device),
                     on_event: Box::new(on_event),
                     orders,
                     shared,
                     status,
                     devices: Vec::new(),
                     chosen: None,
+                    set_up: None,
                     output: None,
                     outputs: 0,
                     lost_chosen: false,
@@ -374,6 +393,12 @@ impl Engine {
     pub fn set_volume(&self, volume: f32) {
         let volume = if volume.is_nan() { 0.0 } else { volume };
         self.shared.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    /// Multiplies the volume by a factor from 0 to 1. Unlike the volume, it stays
+    /// the same when another device is used.
+    pub fn set_dimming(&self, level: f32) {
+        self.shared.set_dimming(level.clamp(0.0, 1.0));
     }
 
     /// Sets the playback speed from [`MIN_SPEED`] to [`MAX_SPEED`] without
@@ -518,8 +543,11 @@ struct Timers {
     retry: Option<Instant>,
 }
 
+type OnDevice = Box<dyn FnMut(&Device) -> Option<OutputSettings>>;
+
 struct Control {
     host: Box<dyn Host>,
+    on_device: OnDevice,
     on_event: Box<dyn FnMut(Event)>,
     orders: Sender<Message>,
     shared: Arc<Shared>,
@@ -527,6 +555,8 @@ struct Control {
     devices: Vec<Device>,
     /// The device the user selected, whether or not it is available.
     chosen: Option<DeviceId>,
+    /// The device that `on_device` was last called with.
+    set_up: Option<DeviceId>,
     output: Option<Output>,
     outputs: u64,
     /// The output that was lost was on the selected device.
@@ -1116,12 +1146,30 @@ impl Control {
         self.devices.iter().find(|device| &device.id == chosen)
     }
 
+    /// Applies the settings for the device to play on, if it has changed. Must
+    /// not be called while the output for the previous device is open.
+    fn set_up_device(&mut self) {
+        let Some(device) = self.wanted() else {
+            return;
+        };
+        if self.set_up.as_ref() == Some(&device.id) {
+            return;
+        }
+        let device = device.clone();
+        if let Some(settings) = (self.on_device)(&device) {
+            self.shared.set_volume(settings.volume.clamp(0.0, 1.0));
+            self.equalizer = settings.equalizer;
+        }
+        self.set_up = Some(device.id);
+    }
+
     /// Opens an output if there is none. Returns false if that is not possible
     /// right now.
     fn open_output(&mut self) -> bool {
         if self.output.is_some() {
             return true;
         }
+        self.set_up_device();
         let Some(device) = self.wanted().cloned() else {
             self.timers.retry = None;
             return false;
@@ -1272,21 +1320,24 @@ impl Control {
 
     /// Switches to another device if the current one is no longer the right one.
     fn follow_devices(&mut self) {
-        let Some(output) = &self.output else {
-            if self.playing {
-                self.retries = 0;
-                self.restore();
+        if let Some(output) = &self.output {
+            let device = &output.device.id;
+            if !self.devices.iter().any(|there| &there.id == device) {
+                self.output_lost();
+            } else if self.wanted().is_some_and(|wanted| &wanted.id != device) {
+                self.close_output();
+                if self.playing {
+                    self.start_current();
+                }
             }
-            return;
-        };
-        let device = &output.device.id;
-        if !self.devices.iter().any(|there| &there.id == device) {
-            self.output_lost();
-        } else if self.wanted().is_some_and(|wanted| &wanted.id != device) {
-            self.close_output();
-            if self.playing {
-                self.start_current();
-            }
+        } else if self.playing {
+            self.retries = 0;
+            self.restore();
+        }
+        if self.output.is_none() {
+            // Nothing plays, but the volume that the user sees and changes is
+            // already the one of the new device.
+            self.set_up_device();
         }
     }
 

@@ -137,6 +137,7 @@ fn run(options: &Options) -> Outcome<()> {
         files: None,
         on_better: None,
         on_heard: None,
+        on_device: None,
         queue: Queue::new(seed()).into(),
         settings: Settings {
             volume: options.volume,

@@ -598,7 +598,7 @@ impl Core {
 
     pub fn set_volume(&mut self, volume: f32) {
         self.settings.volume = volume;
-        self.apply_volume();
+        self.engine.set_volume(volume);
     }
 
     pub fn set_equalizer(&mut self, equalizer: Equalizer) {
