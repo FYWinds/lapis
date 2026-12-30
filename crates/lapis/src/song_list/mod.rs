@@ -518,11 +518,17 @@ impl SongList {
                 rows[new as usize] = row;
             }
         }
+        let grows = entries.len() >= self.entries.len()
+            && (self.entries.iter().zip(&*entries)).all(|(old, new)| old.track == new.track);
         // Show the old rows until the new ones are sorted.
         self.view = self.view.iter().filter_map(moved).collect();
         (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
-        (self.leaving, self.slide, self.drag) = (None, None, None);
-        self.silence(cx);
+        (self.leaving, self.slide) = (None, None);
+        // New rows at the end do not disturb a drag or a preview.
+        if !grows {
+            self.drag = None;
+            self.silence(cx);
+        }
         self.rows = rows;
         self.held = held;
         self.order = (0..entries.len() as u32).collect();
@@ -1035,10 +1041,6 @@ impl SongList {
         self.row_with(services(cx).playback.read(cx).track()?)
     }
 
-    pub fn has_playing(&self, cx: &App) -> bool {
-        self.playing_row(cx).is_some()
-    }
-
     /// The scroll bar labels and the current row, for the page frame.
     pub fn guide(&self, cx: &App) -> ListGuide {
         ListGuide {
@@ -1194,6 +1196,15 @@ impl SongList {
         cx.notify();
     }
 
+    /// Whether the user is doing something with the rows.
+    pub fn is_in_use(&self) -> bool {
+        self.is_picking
+            || self.returns
+            || self.drag.is_some()
+            || self.hold.is_some()
+            || !self.picked.is_empty()
+    }
+
     pub fn is_picking(&self) -> bool {
         self.is_picking
     }
@@ -1222,7 +1233,11 @@ impl SongList {
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.is_shown != shown {
             self.is_shown = shown;
-            self.leave(cx);
+            self.silence(cx);
+            self.takes_focus = false;
+            if self.is_picking || !self.picked.is_empty() {
+                self.drop_picks(cx);
+            }
         }
     }
 

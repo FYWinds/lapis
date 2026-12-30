@@ -188,7 +188,7 @@ impl PastQueues {
 fn name(about: &QueueSummary, cx: &App) -> Wording {
     let (kind, name) = now::source_name(about.origin, &about.name, cx);
     match about.origin {
-        Origin::Search => format!("{kind}{}", name.text()).into(),
+        Origin::Search | Origin::OwnSearch => format!("{kind}{}", name.text()).into(),
         _ => name,
     }
 }

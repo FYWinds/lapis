@@ -96,8 +96,7 @@ pub fn enter(down: bool, window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     if let Some(list) = here(cx).filter(|list| !list.read(cx).view.is_empty()) {
-        list.update(cx, |list, cx| list.enter(0, window, cx));
-        return true;
+        return list.update(cx, |list, cx| list.enter(0, window, cx));
     }
     let steer = navigator::installed(cx).map(|it| it.read(cx).current().steer.clone());
     if steer.is_some_and(|steer| steer(down, window, cx)) {
@@ -134,11 +133,9 @@ pub fn arrived(window: &Window, cx: &mut App) {
 /// Selects the song again that was selected when the user left the page. Call
 /// this when the user has gone back to it.
 pub fn come_back(window: &mut Window, cx: &mut App) {
-    if is_covered(window, cx) {
-        return;
-    }
     if let Some(list) = here(cx) {
-        list.update(cx, SongList::come_back);
+        let selects = !is_covered(window, cx);
+        list.update(cx, |list, cx| list.come_back(selects, cx));
     }
 }
 
@@ -209,6 +206,8 @@ impl SongList {
                         self.toggle_pick(entry, cx);
                     } else {
                         self.play(entry, cx);
+                        // The song stays selected while the next ones play.
+                        self.is_steered = false;
                     }
                 }
                 return cx.stop_propagation();
@@ -265,20 +264,25 @@ impl SongList {
     }
 
     /// Selects the row `further` below the cursor, or below the first visible row
-    /// if the cursor is out of sight, so that the page does not jump.
-    fn enter(&mut self, further: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// if the cursor is out of sight, so that the page does not jump. Does nothing
+    /// and returns false if the user has scrolled past the list.
+    fn enter(&mut self, further: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let first = self.scroll.first_whole_row();
+        if first >= self.view.len() {
+            return false;
+        }
         let seen = first..first + self.scroll.rows_in_view(cx);
         let cursor = self.cursor.and_then(|cursor| self.row_of(cursor));
         let from = cursor.filter(|row| seen.contains(row)).unwrap_or(first);
         self.takes_focus = true;
         let last = self.view.len().saturating_sub(1);
         self.go_to((from + further).min(last), false, window, cx);
+        true
     }
 
-    /// Ends a preview and clears the selection because the list is no longer on
-    /// screen.
-    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+    /// Ends a preview and clears the selection because the user goes to another
+    /// page. The selection is remembered for when they come back.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.silence(cx);
         self.takes_focus = false;
         if self.is_picking || !self.picked.is_empty() {
@@ -287,9 +291,10 @@ impl SongList {
         }
     }
 
-    fn come_back(&mut self, cx: &mut Context<Self>) {
+    fn come_back(&mut self, selects: bool, cx: &mut Context<Self>) {
         let cursor = self.cursor.filter(|cursor| self.row_of(*cursor).is_some());
         if std::mem::take(&mut self.returns)
+            && selects
             && let Some(cursor) = cursor
         {
             self.pick_only(cursor, cx);
@@ -314,11 +319,13 @@ impl SongList {
     }
 
     /// Adds the selected songs to the queue. The same key opens the player page,
-    /// and still does after a click or on the current track.
+    /// and still does after a click, after playing a song from the list and when
+    /// only the current track is selected.
     pub(super) fn play_next(&mut self, _: &PlayNext, _: &mut Window, cx: &mut Context<Self>) {
         let cursor = self.cursor.filter(|_| self.is_steered);
         let track = cursor.map(|cursor| self.entries[cursor as usize].track);
-        if track.is_none() || track == services(cx).playback.read(cx).track() {
+        let is_current = track == services(cx).playback.read(cx).track();
+        if track.is_none() || (is_current && self.picked.len() < 2) {
             return cx.propagate();
         }
         let picks = if self.picked.is_empty() {
@@ -416,14 +423,19 @@ mod tests {
     use super::*;
     use crate::made_up;
 
-    /// A page that contains only a list.
-    struct Alone(gpui::Entity<SongList>);
+    /// A page that contains only a list. Counts how often the shortcut of the
+    /// player page gets there.
+    struct Alone(gpui::Entity<SongList>, usize);
 
     impl gpui::Render for Alone {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
-            use gpui::ParentElement as _;
+            use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
             let scroll = self.0.read(cx).scroll.clone();
-            PageFrame::new("alone", &scroll).child(self.0.clone())
+            let page = PageFrame::new("alone", &scroll)
+                .child(self.0.clone())
+                .child(gpui::div().h(gpui::px(2000.)));
+            let count = cx.listener(|this, _: &PlayNext, _, _| this.1 += 1);
+            gpui::div().size_full().on_action(count).child(page)
         }
     }
 
@@ -447,7 +459,7 @@ mod tests {
             let list = cx.new(|cx| SongList::new(entries, spec, PageScroll::new(), cx));
             let focus = list.read(cx).focus.clone();
             focus.focus(window, cx);
-            Alone(list)
+            Alone(list, 0)
         });
         let list = page.read_with(cx, |page, _| page.0.clone());
         cx.run_until_parked();
@@ -497,5 +509,70 @@ mod tests {
         list.update(cx, |list, cx| list.drop_picks(cx));
         cx.run_until_parked();
         assert_eq!(bottom(cx), before);
+    }
+
+    #[gpui::test]
+    fn the_player_page_opens_again_after_a_song_was_played(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (list, cx) = open(20, cx);
+        let page = cx.update(|window, _| window.root::<Alone>().flatten().unwrap());
+        let track = |cx: &gpui::App| services(cx).playback.read(cx).track();
+        let opened = |cx: &mut gpui::VisualTestContext| {
+            cx.dispatch_action(PlayNext);
+            page.update(cx, |page, _| std::mem::take(&mut page.1)) == 1
+        };
+        cx.simulate_keystrokes("down enter");
+        made_up::until(cx, "the song", |cx| track(cx).is_some());
+        assert!(opened(cx));
+        let first = cx.read(track);
+        cx.read(|cx| services(cx).engine.player().next());
+        made_up::until(cx, "the next song", |cx| track(cx) != first);
+        assert!(opened(cx));
+
+        // Several songs are added even if the cursor is on the current one.
+        let current = cx.read(track).unwrap();
+        list.update_in(cx, |list, window, cx| {
+            let row = list.row_with(current).unwrap();
+            list.go_to(row - 1, false, window, cx);
+            list.go_to(row, true, window, cx);
+        });
+        assert!(!opened(cx));
+        cx.simulate_keystrokes("up down");
+        assert!(opened(cx));
+    }
+
+    #[gpui::test]
+    fn a_list_out_of_sight_leaves_the_page_where_it_is(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (list, cx) = open(5, cx);
+        let scroll = list.read_with(cx, |list, _| list.scroll.clone());
+        scroll.jump(gpui::px(900.));
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(!list.update_in(cx, |list, window, cx| list.enter(0, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(scroll.offset(), gpui::px(900.));
+    }
+
+    #[gpui::test]
+    fn only_the_selection_when_leaving_the_page_comes_back(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (list, cx) = open(5, cx);
+        let come_back = |cx: &mut gpui::VisualTestContext| {
+            list.update(cx, |list, cx| {
+                list.leave(cx);
+                list.come_back(true, cx);
+                list.picked.len()
+            })
+        };
+        cx.simulate_keystrokes("down");
+        assert_eq!(come_back(cx), 1);
+        // Another tab clears it for good.
+        list.update(cx, |list, cx| {
+            list.set_shown(false, cx);
+            list.set_shown(true, cx);
+        });
+        assert_eq!(come_back(cx), 0);
     }
 }

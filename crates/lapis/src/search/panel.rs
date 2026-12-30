@@ -461,7 +461,7 @@ impl SearchPanel {
         self.typed = words;
         self.touched = true;
         self.at = None;
-        self.ask(true, cx);
+        self.ask(true, window, cx);
         self.open(window, cx);
         cx.notify();
     }
@@ -474,7 +474,7 @@ impl SearchPanel {
 
     /// Searches the user's own music for the text of the field, even while an
     /// input method composes it, because pinyin already finds something.
-    fn look(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = self.field.read(cx);
         if !field.focus_handle(cx).is_focused(window) {
             return;
@@ -484,7 +484,7 @@ impl SearchPanel {
             is_typed && !self.has_chosen(words)
         });
         if let Some(words) = words {
-            self.find_own(&words, cx);
+            self.find_own(&words, window, cx);
         }
     }
 
@@ -523,61 +523,70 @@ impl SearchPanel {
 
     /// Searches the user's own music. The previous results stay visible in the
     /// meantime.
-    fn find_own(&mut self, words: &str, cx: &mut Context<Self>) {
+    fn find_own(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         let words = words.trim();
         if *words == *self.own_words {
             return;
         }
         self.own_words = words.into();
-        if self.reading.is_none() {
-            self.reading = own::read(cx);
-        }
+        self.reading = own::read(cx);
         let is_wanted = !words.is_empty() && Link::find(words).is_none();
         let Some(reading) = self.reading.clone().filter(|_| is_wanted) else {
             self.finding = None;
-            return self.found_own(None, cx);
+            return self.found_own(None, window, cx);
         };
         let found = reading.few(Query::new(words), OWN, cx);
-        self.finding = Some(cx.spawn(async move |this, cx| {
+        self.finding = Some(cx.spawn_in(window, async move |this, cx| {
             let (query, found) = found.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 // This is the running task. Dropping it would cancel it.
                 this.finding.take().into_iter().for_each(Task::detach);
                 let own = Own {
                     query: Rc::new(query),
                     found,
                 };
-                this.found_own(Some(own).filter(|own| own.found.count > 0), cx);
+                this.found_own(Some(own).filter(|own| own.found.count > 0), window, cx);
             });
         }));
     }
 
-    fn found_own(&mut self, own: Option<Own>, cx: &mut Context<Self>) {
+    fn found_own(&mut self, own: Option<Own>, window: &mut Window, cx: &mut Context<Self>) {
+        self.unselect(window, cx);
         self.own = own;
-        self.at = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         if let Some(found) = self.coming.take() {
-            self.show(found);
+            self.show(found, window, cx);
         }
         self.collect(cx);
         cx.notify();
     }
 
     /// Shows the suggestions below what is already there.
-    fn show(&mut self, mut found: Found) {
+    fn show(&mut self, mut found: Found, window: &mut Window, cx: &mut Context<Self>) {
         if let (Found::Suggestions { found, .. }, Some(own)) = (&mut found, &self.own) {
             found.direct.retain(|it| !own.has(it));
         }
-        self.found = Some(found);
         let before = self.before();
-        self.at = self.at.filter(|at| *at < before);
+        if self.at.is_some_and(|at| at >= before) {
+            self.unselect(window, cx);
+        }
+        self.found = Some(found);
         if self.own.is_none() {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
     }
 
+    /// Clears the selection because other items replace the selected one. The field
+    /// goes back to what the user typed, which is what Enter searches for.
+    fn unselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_chosen(&self.field.read(cx).value()) {
+            self.write(self.typed.clone(), window, cx);
+        }
+        self.at = None;
+    }
+
     /// Requests suggestions. The previous ones stay visible in the meantime.
-    fn ask(&mut self, waits: bool, cx: &mut Context<Self>) {
+    fn ask(&mut self, waits: bool, window: &mut Window, cx: &mut Context<Self>) {
         let words: Arc<str> = self.typed.trim().into();
         self.coming = None;
         self.look_for_link(cx);
@@ -587,7 +596,7 @@ impl SearchPanel {
             self.collect(cx);
             return;
         }
-        self.asking[1] = cx.spawn(async move |this, cx| {
+        self.asking[1] = cx.spawn_in(window, async move |this, cx| {
             if waits {
                 cx.background_executor().timer(PAUSE).await;
             }
@@ -597,7 +606,7 @@ impl SearchPanel {
                 return;
             };
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let found = match answer {
                     Ok(found) => Found::Suggestions {
                         query: Rc::new(Query::new(&words)),
@@ -613,7 +622,7 @@ impl SearchPanel {
                     this.coming = Some(found);
                     return;
                 }
-                this.show(found);
+                this.show(found, window, cx);
                 this.collect(cx);
                 cx.notify();
             });
@@ -1280,7 +1289,7 @@ impl SearchPanel {
                 (IconName::CircleAlert, text::search::hot_not_loaded())
             };
             return self
-                .trouble(icon, said, |this, cx| this.ask_for_hot(cx), cx)
+                .trouble(icon, said, |this, _, cx| this.ask_for_hot(cx), cx)
                 .into_any_element();
         }
         const LENGTHS: [f32; 5] = [0.62, 0.44, 0.7, 0.52, 0.36];
@@ -1300,7 +1309,7 @@ impl SearchPanel {
         &self,
         icon: IconName,
         said: &'static str,
-        retry: fn(&mut Self, &mut Context<Self>),
+        retry: fn(&mut Self, &mut Window, &mut Context<Self>),
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -1308,7 +1317,7 @@ impl SearchPanel {
             .small_button("retry", text::common::retry(), cx)
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text)
-            .on_click(cx.listener(move |this, _, _, cx| retry(this, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| retry(this, window, cx)));
         div()
             .h(px(40.))
             .px(px(10.))
@@ -1430,7 +1439,9 @@ impl SearchPanel {
                 } else {
                     (IconName::CircleAlert, text::search::song_not_loaded())
                 };
-                let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
+                let again = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.ask(false, window, cx);
+                };
                 self.trouble(icon, said, again, cx).into_any_element()
             }
             (_, Phase::Ready, None) if is_alone => div()
@@ -1560,7 +1571,9 @@ impl SearchPanel {
             }) => (typed.clone(), query.clone(), found.clone()),
             _ => {
                 let local = text::search::in_local().into_any_element();
-                let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
+                let again = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.ask(false, window, cx);
+                };
                 return div()
                     .child(self.trouble(IconName::WifiOff, text::search::offline(), again, cx))
                     .child(self.line(self.before(), IconName::HardDrive, local, cx))
@@ -1861,6 +1874,29 @@ mod window_tests {
             playing(cx) == Some(Track::Song(song.id))
         });
         assert!(cx.read(|cx| panel.read(cx).reading.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_field_shows_what_enter_searches_for(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let cx = made_up::shell(cx);
+        let history = cx.read(|cx| services(cx).searches.clone());
+        history.update(cx, |history, cx| history.add("quartz", cx));
+        let panel = cx.read(|cx| {
+            let super::super::Panel(panel) = cx.global();
+            panel.clone()
+        });
+        let field = |cx: &App| panel.read(cx).field.read(cx).value();
+        cx.simulate_keystrokes("ctrl-k");
+        cx.run_until_parked();
+        cx.simulate_input("zzxq");
+        made_up::until(cx, "the own music", |cx| panel.read(cx).finding.is_none());
+        cx.simulate_keystrokes("down");
+        assert_eq!(cx.read(field), "quartz");
+        // The suggestions replace the search history.
+        cx.executor().advance_clock(PAUSE);
+        made_up::until(cx, "the suggestions", |cx| panel.read(cx).found.is_some());
+        assert_eq!(cx.read(field), "zzxq");
     }
 
     /// Closes like the panel and counts how often it did.

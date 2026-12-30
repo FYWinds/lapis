@@ -2,13 +2,16 @@
 //! playlists, in files and in the cloud drive, and the playlists, albums and
 //! artists they have collected. Only data on this computer is used.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use async_lock::OnceCell;
-use gpui::{App, AppContext as _, AsyncApp, BackgroundExecutor, Global, SharedString, Task};
+use gpui::{
+    App, AppContext as _, AsyncApp, BackgroundExecutor, Global, SharedString, Subscription, Task,
+};
 use lapis_files::{Downloaded, FileState, Item, Songs as LocalSongs};
 use lapis_find::{Found, Query};
 use lapis_model::{
@@ -18,6 +21,7 @@ use lapis_player::queue::Source;
 use lapis_store::{CacheKey, Profile, Reply};
 
 use crate::app::memory;
+use crate::data::library::LibraryEvent;
 use crate::data::own_files::blocked;
 use crate::links;
 use crate::pages::files;
@@ -276,8 +280,11 @@ fn hash_of(song: &Song) -> u64 {
 pub struct Reading {
     index: Arc<OnceCell<Index>>,
     era: usize,
+    /// The music has changed since.
+    is_old: Rc<Cell<bool>>,
     executor: BackgroundExecutor,
     _task: Task<()>,
+    _watching: [Subscription; 4],
 }
 
 impl Drop for Reading {
@@ -296,12 +303,53 @@ struct Shared(Weak<Reading>);
 
 impl Global for Shared {}
 
-/// Starts to read the index, unless something else already uses it. `None` while
-/// signed out.
+/// Calls `changed` whenever there may be other music to find.
+pub fn watch(cx: &mut App, changed: impl Fn(&mut App) + Clone + 'static) -> [Subscription; 4] {
+    let (library, collection, own_files) = {
+        let services = services(cx);
+        (
+            services.library.clone(),
+            services.collection.clone(),
+            services.own_files.clone(),
+        )
+    };
+    let on_library = changed.clone();
+    let on_kept = changed.clone();
+    let on_collection = changed.clone();
+    let mut before = files(cx);
+    [
+        cx.observe(&library, move |_, cx| on_library(cx)),
+        cx.subscribe(&library, move |_, event, cx| {
+            if matches!(event, LibraryEvent::Kept) {
+                on_kept(cx);
+            }
+        }),
+        cx.observe(&collection, move |_, cx| on_collection(cx)),
+        // This also notifies about the progress of downloads.
+        cx.observe(&own_files, move |_, cx| {
+            let now = files(cx);
+            let is_same = Arc::ptr_eq(&before.0, &now.0) && Arc::ptr_eq(&before.1, &now.1);
+            if !is_same {
+                before = now;
+                changed(cx);
+            }
+        }),
+    ]
+}
+
+/// The finished downloads and the local library.
+fn files(cx: &App) -> (Arc<[Arc<Downloaded>]>, Arc<LocalSongs>) {
+    let engine = &services(cx).engine;
+    let downloads = engine.downloads().state().files().clone();
+    (downloads, engine.local().state().songs.clone())
+}
+
+/// Starts to read the index, unless something else already uses it and it is up
+/// to date. `None` while signed out.
 pub fn read(cx: &mut App) -> Option<Rc<Reading>> {
     let era = services(cx).era();
     let shared = cx.try_global::<Shared>().and_then(|it| it.0.upgrade());
-    if let Some(reading) = shared.filter(|it| it.era == era) {
+    if let Some(reading) = shared.filter(|it| it.era == era && !it.is_old.get()) {
         return Some(reading);
     }
     let sources = Sources::of(cx)?;
@@ -312,11 +360,15 @@ pub fn read(cx: &mut App) -> Option<Rc<Reading>> {
         // Nothing else sets it.
         let _ = cell.set(read).await;
     });
+    let is_old = Rc::new(Cell::new(false));
+    let ages = is_old.clone();
     let reading = Rc::new(Reading {
         index,
         era,
+        is_old,
         executor: cx.background_executor().clone(),
         _task: task,
+        _watching: watch(cx, move |_| ages.set(true)),
     });
     cx.set_global(Shared(Rc::downgrade(&reading)));
     Some(reading)
@@ -368,14 +420,15 @@ impl Sources {
         let (library, engine) = (services.library.read(cx), &services.engine);
         let collection = services.collection.read(cx);
         library.user()?;
+        let (downloads, local) = files(cx);
         Some(Self {
             profile: engine.profile(),
             playlists: library.playlists().value().cloned(),
             albums: collection.shelf().items().value().cloned(),
             artists: collection.shelf().items().value().cloned(),
             liked: library.liked().collect(),
-            downloads: engine.downloads().state().files().clone(),
-            local: engine.local().state().songs.clone(),
+            downloads,
+            local,
         })
     }
 

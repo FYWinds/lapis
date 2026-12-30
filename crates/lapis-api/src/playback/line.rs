@@ -192,7 +192,7 @@ fn source(
         (_, Origin::PastDaily(_)) => ("historyRecommend", first(), whole("dailyRecommend")),
         (_, Origin::StyleDaily) => ("styleRecommend", first(), whole("dailyRecommend")),
         (_, Origin::Daily) | (Scene::Daily, _) => ("dailySongRecommend", none(), "track"),
-        (Scene::Search, _) | (_, Origin::Search) => ("search", none(), "track"),
+        (Scene::Search, _) | (_, Origin::Search | Origin::OwnSearch) => ("search", none(), "track"),
         (Scene::Liked, _) => {
             let id = liked.map_or_else(none, |id| id.to_string());
             ("likeMusic", id, "track")

@@ -2,13 +2,14 @@
 //! deletions are shown at once and reverted if the service rejects them; the
 //! others are shown once it has accepted them. The caller reports errors.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_lock::Mutex;
 use gpui::{Context, Task};
 use lapis_model::{
-    Artwork, Backend, Error, ErrorKind, NewPlaylist, Playlist, PlaylistEdit, PlaylistId,
-    PlaylistKind, PlaylistSummary, Result, SongId, UserId,
+    Artwork, Backend, Error, ErrorKind, LastRank, NewPlaylist, Playlist, PlaylistEdit, PlaylistId,
+    PlaylistKind, PlaylistSummary, Result, SongId, TrackEntry, UserId,
 };
 
 use super::{Library, LibraryEvent};
@@ -39,6 +40,30 @@ impl SongsChange {
             Self::Add(songs) | Self::Restore { songs, .. } => songs.len() as i64,
             Self::Remove(songs) | Self::Unlike(songs) => -(songs.len() as i64),
             Self::Order(_) => 0,
+        }
+    }
+
+    fn apply(&self, entries: &mut Vec<TrackEntry>) {
+        if let Self::Add(songs) | Self::Restore { songs, .. } = self {
+            let there: HashSet<SongId> = entries.iter().map(|entry| entry.song).collect();
+            let new = songs.iter().filter(|song| !there.contains(song));
+            let new = new.map(|&song| TrackEntry {
+                song,
+                added_at: None,
+                last_rank: LastRank::default(),
+            });
+            entries.splice(0..0, new);
+        }
+        match self {
+            Self::Add(_) => {}
+            Self::Remove(songs) | Self::Unlike(songs) => {
+                let gone: HashSet<&SongId> = songs.iter().collect();
+                entries.retain(|entry| !gone.contains(&entry.song));
+            }
+            Self::Order(order) | Self::Restore { order, .. } => {
+                let places: HashMap<&SongId, usize> = order.iter().zip(0..).collect();
+                entries.sort_by_key(|entry| places.get(&entry.song));
+            }
         }
     }
 
@@ -273,6 +298,7 @@ impl Library {
         let more = change.more();
         self.count(id, more, cx);
         let turn = self.turn(id);
+        let made = change.clone();
         let answer = services(cx).ask(|it| {
             let backend = it.clone();
             Box::pin(async move {
@@ -282,8 +308,9 @@ impl Library {
         });
         let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
             if answer.is_err() {
-                this.count(id, -more, cx);
+                return this.count(id, -more, cx);
             }
+            this.change_kept(id, move |entries| made.apply(entries), cx);
         };
         self.ask(answer, then, cx)
     }
@@ -297,6 +324,7 @@ impl Library {
         change: SongsChange,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
+        let made = change.clone();
         let answer = services(cx).ask(|it| {
             let backend = it.clone();
             Box::pin(async move {
@@ -304,7 +332,38 @@ impl Library {
                 change.make(id, &*backend).await
             })
         });
-        cx.spawn(async move |_, _| answer.await)
+        let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if answer.is_ok() {
+                this.change_kept(id, move |entries| made.apply(entries), cx);
+            }
+        };
+        self.ask(answer, then, cx)
+    }
+
+    /// Makes a change to the cached playlist as well, so that the songs can be
+    /// found before the playlist is requested again.
+    fn change_kept(
+        &self,
+        id: PlaylistId,
+        change: impl FnOnce(&mut Vec<TrackEntry>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let profile = services(cx).engine.profile();
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(kept)) = profile.cached_playlist(id).await else {
+                return;
+            };
+            let mut playlist = kept.value;
+            let mut entries = playlist.entries.to_vec();
+            change(&mut entries);
+            playlist.entries = entries.into();
+            // These are in the cache already.
+            playlist.songs.clear();
+            if profile.cache_playlist(playlist).await.is_ok() {
+                let _ = this.update(cx, |_, cx| cx.emit(LibraryEvent::Kept));
+            }
+        })
+        .detach();
     }
 
     /// Replaces a song in a playlist of the account. The new one takes the same
@@ -345,6 +404,14 @@ impl Library {
                 Ok(Swapped::Yes) if swap.resumes => this.count(id, -1, cx),
                 Ok(Swapped::Halfway(_)) if !swap.resumes => this.count(id, 1, cx),
                 _ => {}
+            }
+            if is_done {
+                let replace = move |entries: &mut Vec<TrackEntry>| {
+                    entries.retain(|entry| entry.song != new);
+                    let old = entries.iter_mut().find(|entry| entry.song == old);
+                    old.into_iter().for_each(|entry| entry.song = new);
+                };
+                this.change_kept(id, replace, cx);
             }
             // Even a failure can mean that the playlist was changed elsewhere.
             cx.emit(LibraryEvent::Songs(id));

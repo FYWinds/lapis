@@ -168,6 +168,7 @@ impl Reporter {
             | Origin::Recent
             | Origin::Cloud => true,
             Origin::Search
+            | Origin::OwnSearch
             | Origin::Local
             | Origin::LocalPart(_)
             | Origin::Downloads

@@ -11,7 +11,7 @@ use lapis_model::{
 use super::super::listing::Listing;
 use super::super::pieces::{AnyPieces, Pieces};
 use super::episodes::Episodes;
-use super::own::Things;
+use super::own::Own;
 use super::{SearchPage, Tab, source};
 use crate::search::Term;
 use crate::services::services;
@@ -22,9 +22,8 @@ type Question<T> = fn(&dyn Backend, SearchQuery, Option<Cursor>) -> Answer<Items
 pub(super) struct Found {
     pub overview: Load<Arc<SearchOverview>>,
     pub first_songs: Listing,
-    /// Matches in the user's own music that are not songs. `None` until it has
-    /// been searched.
-    pub own: Option<Things>,
+    /// The matches in the user's own music. `None` until it has been searched.
+    pub own: Option<Own>,
     pub own_list: Listing,
     pub finding_own: Task<()>,
     pub songs: Entity<Pieces<Song>>,
