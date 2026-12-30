@@ -23,6 +23,7 @@ pub(super) struct Drag {
     at: Point<Pixels>,
     /// The dragged rows. Empty until the pointer has moved far enough.
     rows: HashSet<u32>,
+    /// `None` until the pointer has moved, and while it is outside the list.
     gap: Option<usize>,
 }
 
@@ -54,7 +55,17 @@ impl SongList {
         }
     }
 
+    /// The drop position with the pointer at `at`. `None` outside the list,
+    /// where releasing the button cancels the drag.
+    fn gap_under(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
+        if !self.scroll.rows_area(cx)?.contains(&at) {
+            return None;
+        }
+        self.scroll.gap_at(at.y)
+    }
+
     fn dragged(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
+        let gap = self.gap_under(to, cx);
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -71,7 +82,7 @@ impl SongList {
             };
             self.picked = drag.rows.clone();
         }
-        drag.gap = self.scroll.gap_at(to.y);
+        drag.gap = gap;
         cx.notify();
     }
 
@@ -124,14 +135,13 @@ pub(super) fn layer(
     let (at, count) = (drag.at, drag.rows.len());
     let song = this.song(drag.entry, cx).cloned();
     let scroll = this.scroll.clone();
-    if scroll.roll(at.y) {
+    if scroll.roll(at, cx) {
         // Scrolling changes the drop position even if the pointer is still.
         let list = list.clone();
         window.on_next_frame(move |_, cx| {
             list.update(cx, |list, cx| {
-                if let Some(drag) = &mut list.drag {
-                    drag.gap = list.scroll.gap_at(drag.at.y);
-                    cx.notify();
+                if let Some(at) = list.drag.as_ref().map(|drag| drag.at) {
+                    list.dragged(at, cx);
                 }
             });
         });
@@ -182,4 +192,105 @@ pub(super) fn layer(
         .child(chip);
     // Above the shell's bars too, because the pointer can be anywhere.
     Some(deferred(layer).with_priority(1).into_any_element())
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
+    use lapis_model::{Origin, Scene, SongId};
+    use lapis_player::queue::Source;
+    use lapis_ui::{PageFrame, PageRoom, PageScroll};
+
+    use super::super::{Entry, ListSpec};
+    use super::*;
+    use crate::made_up;
+
+    struct Page(Entity<SongList>);
+
+    impl gpui::Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let list = self.0.read(cx);
+            let frame = PageFrame::new("page", &list.scroll).guide(list.guide(cx));
+            SongList::above(&self.0, window, cx)
+                .into_iter()
+                .fold(frame, PageFrame::above)
+                .child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn rows_only_move_when_dropped_in_the_list(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let songs = lapis_fixtures::picks(SongId(100_000), 5).songs;
+        let entries: Arc<[Entry]> = (songs.into_iter())
+            .map(|song| Arc::new(song).into())
+            .collect();
+        let mut spec = ListSpec::new(Source {
+            origin: Origin::Other,
+            name: "some".into(),
+            scene: Scene::Elsewhere,
+        });
+        spec.on_order = Some(Rc::new(|_, _, _| {}));
+        let (page, cx) = cx.add_window_view(|_, cx| {
+            Page(cx.new(|cx| SongList::new(entries, spec, PageScroll::new(), cx)))
+        });
+        let list = page.read_with(cx, |page, _| page.0.clone());
+        cx.simulate_resize(size(px(1200.), px(800.)));
+        cx.run_until_parked();
+
+        // Drags the first row there and returns the drop position that was
+        // shown, and the order after the button was released.
+        let drag = |to: Point<Pixels>, cx: &mut VisualTestContext| {
+            let first = list.read_with(cx, |list, _| list.scroll.row_bounds(0).unwrap());
+            let (left, none) = (MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_down(first.center(), left, none);
+            // Passes over the list on its way.
+            cx.simulate_mouse_move(first.center() + point(px(0.), px(100.)), left, none);
+            cx.simulate_mouse_move(to, left, none);
+            let gap = list.read_with(cx, |list, _| list.drag.as_ref().unwrap().gap());
+            cx.simulate_mouse_up(to, left, none);
+            let order = list.update(cx, |list, cx| {
+                let order = std::mem::replace(&mut list.order, (0..5).collect());
+                list.arrange(super::super::Moves::Jump, cx);
+                order
+            });
+            cx.run_until_parked();
+            (gap, order.to_vec())
+        };
+        let same = (None, vec![0, 1, 2, 3, 4]);
+        let middle = point(px(700.), px(300.));
+        assert_eq!(drag(point(px(100.), middle.y), cx), same, "sidebar");
+        assert_eq!(
+            drag(point(px(-50.), middle.y), cx),
+            same,
+            "left of the window"
+        );
+        assert_eq!(
+            drag(point(px(1250.), middle.y), cx),
+            same,
+            "right of the window"
+        );
+        assert_eq!(drag(point(middle.x, px(770.)), cx), same, "player bar");
+        assert_eq!(
+            drag(point(middle.x, px(850.)), cx),
+            same,
+            "below the window"
+        );
+        let last = (Some(5), vec![1, 2, 3, 4, 0]);
+        assert_eq!(
+            drag(point(middle.x, px(700.)), cx),
+            last,
+            "below the last row"
+        );
+        assert_eq!(drag(point(px(1100.), px(700.)), cx), last);
+
+        // In a narrow window, the side panel covers part of the rows.
+        page.update(cx, |_, cx| {
+            PageRoom::update(cx, |room| room.covered = px(300.));
+        });
+        assert_eq!(drag(point(px(1100.), px(700.)), cx), same, "side panel");
+    }
 }
