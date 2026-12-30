@@ -3,11 +3,11 @@
 mod history;
 mod panel;
 
-use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use gpui::{App, Entity, Global, Window};
+use gpui::{App, Entity, Global, SharedString, Window};
 use lapis_model::SearchQuery;
+use lapis_ui::InputState;
 
 pub use self::history::History;
 pub use self::panel::SearchPanel;
@@ -99,58 +99,12 @@ pub fn take_asked(term: Term) -> bool {
     asked.take() == Some(term)
 }
 
-/// Finds the words in a text, ignoring case and character width. Each word is
-/// matched separately.
-pub fn hits(text: &str, words: &str) -> Vec<Range<usize>> {
-    let words: Vec<Vec<char>> = words
-        .split_whitespace()
-        .map(|word| word.chars().map(plain).collect())
-        .collect();
-    let letters: Vec<(usize, char)> = text
-        .char_indices()
-        .map(|(at, letter)| (at, plain(letter)))
-        .collect();
-    let mut hits: Vec<Range<usize>> = Vec::new();
-    let mut place = 0;
-    while place < letters.len() {
-        let rest = &letters[place..];
-        let begins = |word: &&Vec<char>| {
-            word.len() <= rest.len() && word.iter().zip(rest).all(|(one, (_, other))| one == other)
-        };
-        let longest = words.iter().filter(begins).map(Vec::len).max();
-        match longest {
-            Some(length) if length > 0 => {
-                let end = rest.get(length).map_or(text.len(), |(at, _)| *at);
-                hits.push(rest[0].0..end);
-                place += length;
-            }
-            _ => place += 1,
-        }
-    }
-    hits
-}
-
-/// Folds a letter to lower case and normal width.
-fn plain(letter: char) -> char {
-    let letter = match letter {
-        '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(letter) - 0xfee0).unwrap_or(letter),
-        '\u{3000}' => ' ',
-        _ => letter,
-    };
-    letter.to_lowercase().next().unwrap_or(letter)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn words_are_found_in_any_case_and_width() {
-        let found = |text: &str, words: &str| -> Vec<String> {
-            let hits = hits(text, words);
-            hits.into_iter().map(|hit| text[hit].to_owned()).collect()
-        };
-        assert_eq!(found("去 ＭＯＯＮ 的 moon", "Moon"), ["ＭＯＯＮ", "moon"]);
-        assert_eq!(found("Big Paper Boat", "boat big"), ["Big", "Boat"]);
-    }
+/// The text to search for in a list. `None` while an input method composes the
+/// first letters: they match little by themselves, and the list would be empty
+/// until the next one is typed.
+pub fn typed(find: &InputState) -> Option<SharedString> {
+    const FIRST: usize = 3;
+    let words = find.value();
+    let letters = words.chars().filter(|it| it.is_alphanumeric());
+    (!find.is_composing() || letters.take(FIRST).count() == FIRST).then_some(words)
 }

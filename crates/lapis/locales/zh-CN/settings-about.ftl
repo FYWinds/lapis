@@ -87,6 +87,7 @@ settings-about-find-project = 搜索项目
 settings-about-library = 程序库
 settings-about-icons = 图标
 settings-about-code = 移植的代码
+settings-about-dictionary = 词典
 
 # Shown instead of the license text. $license is e.g. MIT 或 Apache-2.0.
 settings-about-no-license-text = 软件包未附许可证全文，仅声明采用 { $license } 许可。

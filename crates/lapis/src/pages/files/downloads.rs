@@ -32,6 +32,7 @@ use crate::app::outside::open_folder;
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::settings::{self, Section};
 use crate::shell::navigator;
@@ -144,7 +145,9 @@ impl Downloads {
             .detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_downloads::find()));
         cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
+            let Some(words) = search::typed(find.read(cx)) else {
+                return;
+            };
             for list in [&this.songs, &this.episodes] {
                 list.update(cx, |list, cx| list.look_for(words.clone(), cx));
             }

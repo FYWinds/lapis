@@ -23,6 +23,7 @@ futures-lite.workspace = true
 jiff.workspace = true
 lapis-audio.workspace = true
 lapis-disk.workspace = true
+lapis-find.workspace = true
 lapis-model.workspace = true
 lapis-store.workspace = true
 lofty = "0.26.0"

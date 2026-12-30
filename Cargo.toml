@@ -20,6 +20,7 @@ lapis-device = { path = "crates/lapis-device" }
 lapis-disk = { path = "crates/lapis-disk" }
 lapis-experiments = { path = "crates/lapis-experiments" }
 lapis-files = { path = "crates/lapis-files" }
+lapis-find = { path = "crates/lapis-find" }
 lapis-fixtures = { path = "crates/lapis-fixtures" }
 lapis-inspector = { path = "crates/lapis-inspector" }
 lapis-licenses = { path = "crates/lapis-licenses" }
@@ -45,6 +46,7 @@ futures-lite = "2.7.0"
 getrandom = "0.4.4"
 log = "0.4.35"
 md-5 = "0.11.0"
+miniz_oxide = { version = "0.9.1", features = ["with-alloc"] }
 qrcode = { version = "0.15.0", default-features = false }
 raw-window-handle = "0.6.2"
 reqwest = { version = "0.13.5", default-features = false }

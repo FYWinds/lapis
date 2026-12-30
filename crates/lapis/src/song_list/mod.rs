@@ -42,6 +42,7 @@ use crate::data::artwork;
 use crate::data::own_files::blocked;
 use crate::data::stock::Known;
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::text::{common, song_list as text};
@@ -715,7 +716,7 @@ impl SongList {
         }
     }
 
-    /// Shows only songs whose title, album or artists contain `words`.
+    /// Shows only songs that match `words` by title, album or artists.
     pub fn look_for(&mut self, words: SharedString, cx: &mut Context<Self>) {
         if words != self.words {
             self.words = words;
@@ -726,7 +727,9 @@ impl SongList {
     /// Searches for the text of an input field, now and whenever it changes.
     pub fn follow(&mut self, find: &Entity<InputState>, cx: &mut Context<Self>) {
         cx.observe(find, |this, find, cx| {
-            this.look_for(find.read(cx).value(), cx);
+            if let Some(words) = search::typed(find.read(cx)) {
+                this.look_for(words, cx);
+            }
         })
         .detach();
         self.look_for(find.read(cx).value(), cx);

@@ -14,6 +14,7 @@ use gpui::{
     ScrollHandle, SharedString, Task, Window, canvas, div, point, prelude::*, px, with_effect,
 };
 use gpui_base::input::{Delete, InputAccessibility, InputEvent, InputState, MoveLeft, MoveRight};
+use lapis_find::Query;
 use lapis_model::{
     BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Song, SongId, Suggestion,
     Suggestions, Track,
@@ -26,7 +27,7 @@ use lapis_ui::{
     open_suggestions, text_width,
 };
 
-use super::{History, hits};
+use super::History;
 use crate::data::own_files::blocked;
 use crate::data::{artwork, scripts};
 use crate::links::{self, Link};
@@ -121,7 +122,12 @@ impl Linked {
 
 /// The result of the last request for suggestions.
 enum Found {
-    Suggestions { typed: Arc<str>, found: Suggestions },
+    Suggestions {
+        typed: Arc<str>,
+        /// The same, for highlighting it in the names.
+        query: Rc<Query>,
+        found: Suggestions,
+    },
     Failed,
 }
 
@@ -444,6 +450,7 @@ impl SearchPanel {
             let _ = this.update(cx, |this, cx| {
                 this.found = Some(match answer {
                     Ok(found) => Found::Suggestions {
+                        query: Rc::new(Query::new(&words)),
                         typed: words,
                         found,
                     },
@@ -559,7 +566,7 @@ impl SearchPanel {
                     .collect()
             }
             Some(Found::Failed) => vec![Item::Open(Route::Local)],
-            Some(Found::Suggestions { typed, found }) => {
+            Some(Found::Suggestions { typed, found, .. }) => {
                 let words = found.words.iter().take(WORDS);
                 let words = words.map(|word| Item::Word(word.words.clone()));
                 let direct = found.direct.iter().take(DIRECT);
@@ -850,11 +857,11 @@ impl SearchPanel {
                 (Link::Song(_), None) => return None,
             });
         }
-        let Some(Found::Suggestions { typed, found }) = &self.found else {
+        let Some(Found::Suggestions { query, found, .. }) = &self.found else {
             return Some(text::search::in_local().into());
         };
         let words = self.before() + found.words.len().min(WORDS);
-        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed, cx);
+        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, query, cx);
         Some(text::search::suggestion(name.text(), details.text()).into())
     }
 
@@ -1145,14 +1152,14 @@ impl SearchPanel {
     fn direct(
         &self,
         at: usize,
-        (typed, found): (&str, &BestMatch),
+        (query, found): (&Query, &BestMatch),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let of = thing(found);
         let art = cards::art(&of, px(40.), window, cx);
-        let (name, details, is_round) = describe(found, typed, cx);
-        let name_hits = hits(name.text(), typed);
+        let (name, details, is_round) = describe(found, query, cx);
+        let name_hits = query.hits(name.text());
         let name = marked(name, name_hits, cx).into_any_element();
         let leads = Icon::new(IconName::ChevronRight);
         self.picture_row(at, (art, is_round), (name, details), leads, cx)
@@ -1280,8 +1287,12 @@ impl SearchPanel {
     }
 
     fn suggested(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (typed, found) = match &self.found {
-            Some(Found::Suggestions { typed, found }) => (typed.clone(), found.clone()),
+        let (typed, query, found) = match &self.found {
+            Some(Found::Suggestions {
+                typed,
+                query,
+                found,
+            }) => (typed.clone(), query.clone(), found.clone()),
             _ => {
                 let local = text::search::in_local().into_any_element();
                 let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
@@ -1311,7 +1322,7 @@ impl SearchPanel {
             .collect();
         let direct: Vec<_> = (found.direct.iter().take(DIRECT).enumerate())
             .map(|(place, found)| {
-                self.direct(count + place, (&typed, found), window, cx)
+                self.direct(count + place, (&query, found), window, cx)
                     .into_any_element()
             })
             .collect();
@@ -1453,13 +1464,12 @@ fn thing(found: &BestMatch) -> Thing {
 }
 
 /// Returns its name, its details, and whether its picture is round.
-fn describe(found: &BestMatch, typed: &str, cx: &App) -> (Wording, Wording, bool) {
+fn describe(found: &BestMatch, query: &Query, cx: &App) -> (Wording, Wording, bool) {
     match found {
         BestMatch::Artist(artist) => {
             // If only the alternative name matches, show both.
             let other = artist.subtitle.as_ref();
-            let other = other
-                .filter(|it| hits(&artist.name, typed).is_empty() && !hits(it, typed).is_empty());
+            let other = other.filter(|it| !query.is_in([&*artist.name]) && query.is_in([&***it]));
             let name = match other {
                 Some(other) => text::search::other_name(&artist.name, other).into(),
                 None => thing(found).name(cx),

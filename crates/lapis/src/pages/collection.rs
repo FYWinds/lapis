@@ -2,6 +2,7 @@
 //! podcasts. Anything new since the user last looked is shown first.
 
 use std::collections::{HashMap, HashSet};
+use std::iter;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_base::input::InputState;
+use lapis_find::Query;
 use lapis_model::{
     AlbumSummary, ArtistId, ArtistSummary, Episode, Error, Load, Phase, PlaylistKind,
     PlaylistSummary, PodcastSummary,
@@ -27,6 +29,7 @@ use lapis_ui::{
 use super::common;
 use crate::data::collection;
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
@@ -183,15 +186,15 @@ impl Item {
         }
     }
 
-    /// Whether the item matches a search text, which must be in lower case.
-    fn says(&self, words: &str) -> bool {
-        let says = |text: &str| text.to_lowercase().contains(words);
-        says(self.title())
-            || match self {
-                Self::Album(it) => it.artists.iter().any(|artist| says(&artist.name)),
-                Self::Artist(it) => it.subtitle.as_deref().is_some_and(says),
-                Self::Playlist(_) | Self::Podcast(_) => false,
-            }
+    /// Whether the title, the artists or the alternative name match.
+    fn says(&self, query: &Query) -> bool {
+        let (artists, subtitle) = match self {
+            Self::Album(it) => (&*it.artists, None),
+            Self::Artist(it) => (&[][..], it.subtitle.as_deref()),
+            Self::Playlist(_) | Self::Podcast(_) => (&[][..], None),
+        };
+        let artists = artists.iter().map(|artist| &*artist.name);
+        query.is_in(iter::once(&**self.title()).chain(artists).chain(subtitle))
     }
 
     fn piece(&self) -> Option<Piece> {
@@ -274,6 +277,8 @@ pub struct CollectionPage {
     /// When the order was last changed.
     changed: Option<Instant>,
     finds: [Entity<InputState>; 4],
+    /// What each tab is searched for.
+    queries: [Query; 4],
     shown: Option<Shown>,
     /// Which tabs contain something new.
     fresh: [bool; 4],
@@ -301,8 +306,13 @@ impl CollectionPage {
             .detach();
         let finds = TABS.map(|tab| {
             let find = cx.new(|cx| InputState::new(window, cx).placeholder(tab.find()));
-            cx.observe(&find, |this: &mut Self, _, cx| this.arrange(false, cx))
-                .detach();
+            cx.observe(&find, move |this: &mut Self, find, cx| {
+                if let Some(words) = search::typed(find.read(cx)) {
+                    this.queries[tab as usize] = Query::new(&words);
+                    this.arrange(false, cx);
+                }
+            })
+            .detach();
             find
         });
         let mut this = Self {
@@ -311,6 +321,7 @@ impl CollectionPage {
             orders: HashMap::new(),
             changed: None,
             finds,
+            queries: TABS.map(|_| Query::new("")),
             shown: None,
             fresh: [false; 4],
             releases: HashMap::new(),
@@ -413,17 +424,16 @@ impl CollectionPage {
         self.orders.get(&tab).copied().unwrap_or(first)
     }
 
-    fn words(&self, cx: &App) -> String {
-        let find = &self.finds[self.tab as usize];
-        find.read(cx).value().trim().to_lowercase()
+    fn query(&self) -> &Query {
+        &self.queries[self.tab as usize]
     }
 
     /// The items of the selected tab, filtered and sorted.
     fn arranged(&self, cx: &App) -> Option<Vec<Item>> {
         let mut items = Self::load(self.tab, cx).0?;
-        let words = self.words(cx);
-        if !words.is_empty() {
-            items.retain(|item| item.says(&words));
+        let query = self.query();
+        if !query.is_empty() {
+            items.retain(|item| item.says(query));
         }
         match self.order(self.tab) {
             Order::Lately => {}
@@ -713,7 +723,7 @@ impl CollectionPage {
 
     /// The section with new content, shown above all items of the tab.
     fn news(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.words(cx).is_empty() {
+        if !self.query().is_empty() {
             return None;
         }
         match self.tab {
@@ -851,7 +861,7 @@ impl CollectionPage {
             });
             return div().pt(px(10.)).child(pending);
         };
-        if shown.items.is_empty() && self.words(cx).is_empty() {
+        if shown.items.is_empty() && self.query().is_empty() {
             return div().child(self.tab.nothing());
         }
         let part = self.changed.map_or(1., |at| {
@@ -899,7 +909,7 @@ impl Render for CollectionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new("collection", &self.scroll);
         let page = if account::is_signed_in(cx) {
-            let is_empty = |it: &Shown| it.items.is_empty() && self.words(cx).is_empty();
+            let is_empty = |it: &Shown| it.items.is_empty() && self.query().is_empty();
             let has_tools = self.shown.as_ref().is_some_and(|it| !is_empty(it));
             let body = self.body(window, cx);
             let body = common::come(body, self.turned, window, cx);

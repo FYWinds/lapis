@@ -10,11 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-miniz_oxide = { version = "0.9.1", features = ["with-alloc"] }
+miniz_oxide.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]
-miniz_oxide = { version = "0.9.1", features = ["with-alloc"] }
+miniz_oxide.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -501,11 +501,10 @@ impl SettingsLayer {
                     .into_any_element(),
             ]
         } else {
-            let query = self.typed(cx);
             self.hits
                 .iter()
                 .enumerate()
-                .map(|(index, hit)| self.hit_row(index, hit, &query, cx))
+                .map(|(index, hit)| self.hit_row(index, hit, cx))
                 .collect()
         };
         let theme = cx.theme();

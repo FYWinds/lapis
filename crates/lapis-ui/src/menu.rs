@@ -17,7 +17,7 @@ use crate::floating::{
 };
 use crate::{
     ActiveTheme, BarButton, Button, Chip, ComponentMeta, ComponentUse, Glass, GlassButton, Ground,
-    Grounded, Icon, IconButton, IconName, LargeButton, Theme, component_meta, initials, motion,
+    Grounded, Icon, IconButton, IconName, LargeButton, Theme, component_meta, motion,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -638,7 +638,7 @@ impl MenuState {
                 entries[index].selectable()
                     && entries[index]
                         .item()
-                        .is_some_and(|item| initials::begins_with(&item.label, letter))
+                        .is_some_and(|item| lapis_find::begins_with(&item.label, letter))
             });
         Some(match target {
             Some(index) => self.go_to(level, Some(index)),

@@ -3373,6 +3373,7 @@ dependencies = [
  "lapis-disk",
  "lapis-experiments",
  "lapis-files",
+ "lapis-find",
  "lapis-fixtures",
  "lapis-inspector",
  "lapis-licenses",
@@ -3527,6 +3528,7 @@ dependencies = [
  "lapis-api",
  "lapis-audio",
  "lapis-disk",
+ "lapis-find",
  "lapis-model",
  "lapis-store",
  "lofty",
@@ -3540,6 +3542,14 @@ dependencies = [
  "tempfile",
  "trash",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lapis-find"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "pinyin",
 ]
 
 [[package]]
@@ -3658,6 +3668,7 @@ dependencies = [
  "jiff",
  "kurbo",
  "lapis-experiments",
+ "lapis-find",
  "lapis-text",
  "resvg",
  "windows-sys 0.101.0",
@@ -5076,6 +5087,12 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pinyin"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e225f595052d9c46045755be4b8d7950b6d9f3c33e0c0b74ba58f11bbfa8c64b"
 
 [[package]]
 name = "piper"

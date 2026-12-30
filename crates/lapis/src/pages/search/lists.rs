@@ -3,6 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::Context;
+use lapis_find::Query;
 use lapis_model::Song;
 use lapis_player::queue::Candidate;
 use lapis_text::Script;
@@ -10,7 +11,6 @@ use lapis_ui::{TrackColumn, Wording};
 
 use super::{SONGS, SearchPage, source};
 use crate::search::Term;
-use crate::search::hits;
 use crate::services::services;
 use crate::song_list::Entry;
 use crate::song_list::ListSpec;
@@ -53,13 +53,14 @@ impl SearchPage {
         }
         let corrected = (found.overview.value()).and_then(|it| it.corrected.as_ref());
         let words = corrected.map_or_else(|| term.words(), |it| it.words.clone());
+        let query = Query::new(&words);
         let songs: Vec<_> = (lyrics.iter())
             .map(|found| Arc::new(found.song.clone()))
             .collect();
         let entries = lyrics.iter().zip(&songs).map(|(found, song)| {
             let line = Wording::new(found.line.clone(), Script::of_name(&found.line));
             Entry {
-                line: Some((line, hits(&found.line, &words))),
+                line: Some((line, query.hits(&found.line))),
                 ..Entry::from(song.clone())
             }
         });

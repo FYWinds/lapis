@@ -1,12 +1,15 @@
 //! Searches the settings by name.
 
-use gpui::{
-    AnyElement, App, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px,
-};
+use std::ops::Range;
+
+use gpui::{AnyElement, App, ClickEvent, Context, SharedString, Window, div, prelude::*, px};
+use lapis_find::{Found, Query};
 use lapis_ui::{ActiveTheme, Ground, Grounded};
 
 use super::item::Item;
 use super::{Section, SettingsLayer};
+use crate::search;
+use crate::things::song_marks::marked;
 
 /// A search result.
 #[derive(Clone)]
@@ -14,11 +17,14 @@ pub struct Hit {
     section: Section,
     item: SharedString,
     label: SharedString,
+    /// The parts of the label that match the search.
+    matches: Vec<Range<usize>>,
 }
 
 impl SettingsLayer {
+    /// The text that is searched for.
     pub(super) fn typed(&self, cx: &App) -> SharedString {
-        self.find.read(cx).value()
+        search::typed(self.find.read(cx)).unwrap_or_else(|| self.query.clone())
     }
 
     pub(super) fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,25 +41,23 @@ impl SettingsLayer {
     }
 
     pub(super) fn found(&self, query: &str, window: &mut Window, cx: &mut App) -> Vec<Hit> {
-        let words: Vec<_> = query
-            .split_whitespace()
-            .map(plain)
-            .filter(|word| !word.is_empty())
-            .collect();
-        if words.is_empty() {
+        let first = Query::new(query.split_whitespace().next().unwrap_or_default());
+        let query = Query::new(query);
+        if query.is_empty() {
             return Vec::new();
         }
         let mut hits = Vec::new();
         for (section, held) in Section::ALL.iter().zip(&self.contents) {
             for group in held.content.all_groups(window, cx) {
                 for item in group.items.iter().filter(|item| !item.is_silent) {
-                    if let Some(rank) = rank(&words, *section, &group.title, item) {
+                    if let Some(rank) = rank(&query, &first, *section, &group.title, item) {
                         hits.push((
                             rank,
                             Hit {
                                 section: *section,
                                 item: item.id.clone(),
                                 label: item.label.clone(),
+                                matches: query.hits(&item.label),
                             },
                         ));
                     }
@@ -74,29 +78,10 @@ impl SettingsLayer {
         self.show(hit.section, Some(hit.item), window, cx);
     }
 
-    pub(super) fn hit_row(
-        &self,
-        index: usize,
-        hit: &Hit,
-        query: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn hit_row(&self, index: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let ground = Ground::new(theme.radius_md);
-        let found = matched(&hit.label, query.trim());
-        let label = match found {
-            None => div().child(hit.label.clone()),
-            Some(found) => div()
-                .flex()
-                .child(hit.label[..found.start].to_owned())
-                .child(
-                    div()
-                        .text_color(theme.text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(hit.label[found.clone()].to_owned()),
-                )
-                .child(hit.label[found.end..].to_owned()),
-        };
+        let label = marked(hit.label.clone(), hit.matches.clone(), cx);
         div()
             .id(("settings-hit", index))
             .px(px(10.))
@@ -128,54 +113,33 @@ impl SettingsLayer {
     }
 }
 
-/// Normalizes text for matching: ignores case, whitespace and Chinese commas.
-fn plain(text: &str) -> String {
-    let left_out = |letter: &char| !letter.is_whitespace() && !matches!(letter, '、' | '，');
-    text.chars()
-        .filter(left_out)
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// How well an item matches the search. Lower is better.
-fn rank(words: &[String], section: Section, group: &str, item: &Item) -> Option<u8> {
-    let label = plain(&item.label);
-    let rest = plain(&format!(
-        "{} {group} {} {}",
-        section.name(),
+/// How well an item matches the search. Lower is better: text that contains the
+/// search comes before text that is read like it. `first` is the first word.
+fn rank(
+    query: &Query,
+    first: &Query,
+    section: Section,
+    group: &str,
+    item: &Item,
+) -> Option<(Found, u8)> {
+    let found = query.find([
+        &*item.label,
         item.words,
-        item.about()
-    ));
-    let fits = |word: &String| label.contains(word) || rest.contains(word);
-    let first = words.first()?;
-    if !words.iter().all(fits) {
-        return None;
-    }
-    Some(if label.starts_with(first) {
-        0
-    } else if label.contains(first) {
-        1
-    } else if plain(item.words).contains(first) {
-        2
-    } else {
-        3
-    })
-}
-
-/// The range of `query` in `label`, ignoring case.
-fn matched(label: &str, query: &str) -> Option<std::ops::Range<usize>> {
-    if query.is_empty() {
-        return None;
-    }
-    label.char_indices().find_map(|(start, _)| {
-        let mut rest = label[start..].char_indices();
-        for wanted in query.chars() {
-            let (_, letter) = rest.next()?;
-            if !letter.to_lowercase().eq(wanted.to_lowercase()) {
-                return None;
-            }
-        }
-        let end = rest.next().map_or(label.len(), |(at, _)| start + at);
-        Some(start..end)
-    })
+        section.name(),
+        group,
+        item.about(),
+    ])?;
+    let find = |text: &str| {
+        let whole = query.find([text]).map(|found| (found, query));
+        whole.or_else(|| Some((first.find([text])?, first)))
+    };
+    let label = find(&item.label).map(|(found, query)| {
+        let is_at_start = query
+            .hits(&item.label)
+            .first()
+            .is_some_and(|hit| hit.start == 0);
+        (found, u8::from(!is_at_start))
+    });
+    let words = find(item.words).map(|(found, _)| (found, 2));
+    label.into_iter().chain(words).chain([(found, 3)]).min()
 }

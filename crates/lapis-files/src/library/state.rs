@@ -5,6 +5,7 @@ use std::{
     time::Duration,
 };
 
+use lapis_find::Query;
 use lapis_model::{AlbumId, FileId, FolderId, Origin, SongId};
 use lapis_store::Opened;
 
@@ -175,14 +176,9 @@ pub struct Group {
     pub added_at: i64,
 }
 
-/// Returns the groups whose name or album artist contains all of the words.
-pub fn find_groups(groups: &[Group], words: &str) -> Vec<Group> {
-    let words = text::fold(words);
-    let words: Vec<&str> = words.split_whitespace().collect();
-    let has = |group: &&Group| {
-        let text = text::fold(&format!("{}\n{}", group.name, group.artist));
-        words.iter().all(|word| text.contains(word))
-    };
+/// Returns the groups that match by name or album artist.
+pub fn find_groups(groups: &[Group], query: &Query) -> Vec<Group> {
+    let has = |group: &&Group| query.is_in([&*group.name, &*group.artist]);
     groups.iter().filter(has).cloned().collect()
 }
 
