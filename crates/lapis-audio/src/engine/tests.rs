@@ -681,6 +681,19 @@ fn a_seek_counts_before_the_engine_has_the_track() {
 }
 
 #[test]
+fn a_track_that_loads_while_paused_waits_for_the_user() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.load(track(1, sound(TONE, 0.5, 500)));
+    rig.until_open(vec![1]);
+    let _ = rig.time.settle(&rig.engine.orders);
+    // Without an output, nothing can be heard.
+    assert_eq!(rig.desk.opened.load(Ordering::Relaxed), 0);
+    rig.engine.resume();
+    rig.until_started(1);
+    rig.until_finished(1);
+}
+
+#[test]
 fn the_default_device_is_followed() {
     let rig = Rig::new(&[("speakers", RATE), ("headset", 44_100)]);
     rig.engine.play(track(1, sound(TONE, 0.5, 2000)), None);

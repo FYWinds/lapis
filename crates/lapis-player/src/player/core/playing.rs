@@ -364,12 +364,14 @@ impl Core {
         found.allow(u64::MAX, Purpose::Play);
         let track = engine_track(id, found, self.from, false);
         self.engine.set_speed(speed);
-        self.engine.play(track, load.fade.take());
+        let fade = load.fade.take();
         if self.paused {
-            self.engine.pause();
+            self.engine.load(track);
+        } else {
+            self.engine.play(track, fade);
         }
         if let Some(next) = &mut self.next {
-            // `Engine::play` also discards the next track.
+            // The engine also discards the next track.
             next.take_back();
         }
     }

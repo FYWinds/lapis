@@ -202,8 +202,8 @@ struct Status {
     devices: Vec<Device>,
     current: Option<Place>,
     next: Option<Place>,
-    /// The track passed to [`Engine::play`] that the engine's thread has not
-    /// received yet.
+    /// The track passed to [`Engine::play`] or [`Engine::load`] that the engine's
+    /// thread has not received yet.
     asked: Option<TrackId>,
     /// The target of a seek that the engine's thread has not processed yet.
     sought: Option<(TrackId, Duration)>,
@@ -253,6 +253,7 @@ impl Status {
 
 pub(crate) enum Message {
     Play(Track, Option<Crossfade>),
+    Load(Track),
     SetNext(Option<(Track, Option<Crossfade>)>),
     Pause(Pace),
     Resume(Pace),
@@ -380,6 +381,13 @@ impl Engine {
     pub fn play(&self, track: Track, crossfade: Option<Crossfade>) {
         lock(&self.status).asked = Some(track.id);
         self.send(Message::Play(track, crossfade));
+    }
+
+    /// Like [`Engine::play`], but the track stays silent until
+    /// [`Engine::resume`].
+    pub fn load(&self, track: Track) {
+        lock(&self.status).asked = Some(track.id);
+        self.send(Message::Load(track));
     }
 
     /// Sets the track after the current one and starts to load it. Without a
@@ -693,6 +701,10 @@ impl Control {
                 self.received = Some(track.id);
                 self.play(track, crossfade);
             }
+            Message::Load(track) => {
+                self.received = Some(track.id);
+                self.load_paused(track);
+            }
             Message::SetNext(next) => self.set_next(next),
             Message::Pause(pace) => self.pause(pace),
             Message::Resume(pace) => self.resume(pace),
@@ -832,6 +844,14 @@ impl Control {
             self.command(Command::Cut(None));
             self.command(Command::Resume(Pace::Quick));
         }
+    }
+
+    fn load_paused(&mut self, track: Track) {
+        self.next = None;
+        self.playing = false;
+        self.command(Command::Cut(None));
+        self.command(Command::Pause(Pace::Quick));
+        self.current = self.load(track, None);
     }
 
     fn set_next(&mut self, next: Option<(Track, Option<Crossfade>)>) {
