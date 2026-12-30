@@ -139,7 +139,7 @@ pub(super) fn bar(
     let bar = div()
         .relative()
         .top(px(RISE * (1. - shown)))
-        .h(px(44.))
+        .h(px(metrics::BATCH_BAR))
         .pl(px(16.))
         .pr(px(6.))
         .flex()

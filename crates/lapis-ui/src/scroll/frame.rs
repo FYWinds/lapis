@@ -10,9 +10,9 @@ use gpui::{
 use gpui_base::{spring, transition};
 
 use super::bar::{Grip, scroll_bar};
-use super::{ListGuide, Look, PageScroll, covered};
+use super::{END, ListGuide, Look, PageScroll, covered};
 use crate::floating;
-use crate::metrics::{BAR_ROOM, PAGE_LEFT, TOP_BAR};
+use crate::metrics::{PAGE_LEFT, TOP_BAR};
 use crate::text::parts as text;
 use crate::tip::tipped;
 use crate::toast::has_toasts;
@@ -115,6 +115,7 @@ impl RenderOnce for PageFrame {
             view: window.current_view(),
         };
         let room = PageRoom::get(cx);
+        let foot = room.foot + px(scroll.batch_foot(cx));
 
         let on_wheel = self.on_wheel;
         let wheel = {
@@ -187,7 +188,7 @@ impl RenderOnce for PageFrame {
                             .w_full()
                             .min_h_full()
                             .pt(px(TOP_BAR))
-                            .pb(px(BAR_ROOM + 16.) + room.foot)
+                            .pb(px(END) + foot)
                             .pl(px(PAGE_LEFT))
                             .pr(room.right)
                             .children(self.children),
@@ -250,7 +251,7 @@ fn locate_button(
     let layer = div()
         .absolute()
         .right(room.right.max(room.covered) + px(24.))
-        .bottom(px(BAR_ROOM + 16. + clear - 8. * (1. - shown)));
+        .bottom(px(END + clear - 8. * (1. - shown)));
     if shown <= 0. {
         return layer;
     }
