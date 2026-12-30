@@ -137,6 +137,7 @@ fn accounts_do_not_see_each_other() {
     get(me.save_list(Origin::Playlist(PlaylistId(1)), spot(3)));
     get(me.add_play(Track::Song(SongId(1)), secs(60), secs(200)));
     get(me.save_queue(vec![1, 2, 3], secs(9)));
+    get(me.save_past_queue(summary(Origin::Daily, "", 0), vec![1], secs(9)));
     get(me.see(state(1, Some(10), None)));
     get(me.save_layout(&Layout {
         pins: vec![Pin::Playlist(PlaylistId(1))],
@@ -158,6 +159,7 @@ fn accounts_do_not_see_each_other() {
         assert!(get(profile.most_played(0..i64::MAX, 9)).is_empty());
         assert_eq!(get(profile.queue()), None);
         assert!(get(profile.song_changes()).is_empty());
+        assert!(get(profile.past_queues()).is_empty());
         assert_eq!(get(profile.layout()), Layout::default());
         assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
         // This would be an update if what the other account saw counted here.
@@ -264,6 +266,53 @@ fn a_list_from_an_earlier_version_was_not_shuffled() {
     };
     get(profile.save_list(Origin::Album(AlbumId(7)), shuffled));
     assert_eq!(spots(), [shuffled]);
+}
+
+fn summary(origin: Origin, name: &str, index: u32) -> QueueSummary {
+    QueueSummary {
+        origin,
+        name: name.into(),
+        track: Track::Song(SongId(1)),
+        index,
+        count: 9,
+        is_heartbeat: false,
+    }
+}
+
+#[test]
+fn a_list_does_not_push_out_the_queues_of_others() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let save = |origin, name: &str, index: u32| {
+        let about = summary(origin, name, index);
+        get(profile.save_past_queue(about, vec![index as u8], secs(index.into())));
+    };
+    let kept = || -> Vec<u32> {
+        let queues = get(profile.past_queues());
+        queues.iter().map(|queue| queue.about.index).collect()
+    };
+    save(Origin::Search, "rain", 1);
+    save(Origin::Search, "snow", 2);
+    save(Origin::Daily, "", 3);
+    for index in 4..9 {
+        // Playlists can be renamed.
+        let name = index.to_string();
+        save(Origin::Playlist(PlaylistId(1)), &name, index);
+    }
+    save(Origin::Search, "rain", 9);
+    assert_eq!(kept(), [9, 8, 3, 2]);
+    save(Origin::Album(AlbumId(1)), "", 10);
+    save(Origin::Album(AlbumId(2)), "", 11);
+    assert_eq!(kept(), [11, 10, 9, 8, 3]);
+
+    let id = get(profile.past_queues())[2].id;
+    let saved = get(profile.past_queue(id)).unwrap();
+    assert_eq!((saved.data, saved.position), (vec![9], secs(9)));
+    get(profile.forget_past_queue(Origin::Search, "snow".into()));
+    assert_eq!(kept(), [11, 10, 9, 8, 3]);
+    get(profile.forget_past_queue(Origin::Search, "rain".into()));
+    assert_eq!(kept(), [11, 10, 8, 3]);
+    assert_eq!(get(profile.past_queue(id)), None);
 }
 
 #[test]

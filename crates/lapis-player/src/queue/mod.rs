@@ -21,10 +21,11 @@ mod shuffle;
 #[cfg(test)]
 mod tests;
 mod track;
+mod undo;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    mem,
+    iter, mem,
     sync::Arc,
 };
 
@@ -36,6 +37,7 @@ pub use roam::Roam;
 pub(crate) use shuffle::About;
 pub use shuffle::{Artists, Credits, RECENT};
 pub use track::{Candidate, Entry, Source};
+pub use undo::Removed;
 
 use line::{Added, Line};
 use lineup::{Blocked, Drawn, Lineup, Note, Order, Round};
@@ -196,6 +198,9 @@ pub struct Queue {
     /// Number of consecutive failures.
     #[serde(skip)]
     failures: usize,
+    /// How many lists were started, for [`Lineup::number`].
+    #[serde(default)]
+    lists: u32,
     #[serde(with = "save::rng")]
     rng: Rng,
 }
@@ -254,6 +259,7 @@ impl Queue {
             blocked: Blocked::new(),
             podcasts: HashMap::new(),
             failures: 0,
+            lists: 0,
             rng: Rng::with_seed(seed),
         }
     }
@@ -304,6 +310,53 @@ impl Queue {
     pub fn is_played_through(&self) -> bool {
         // Only a list that was passed to `play` has an origin.
         self.lineup.round == Round::Over && !self.lineup.origin.is_empty()
+    }
+
+    /// Whether the user has added, moved or removed tracks since the list was
+    /// started. Always false while roaming.
+    pub fn is_edited(&self) -> bool {
+        !self.roaming && self.edits() > 0
+    }
+
+    pub(crate) fn edits(&self) -> usize {
+        let before = self.heart.as_ref().map_or(0, |heart| heart.before.edits);
+        self.lineup.edits + before
+    }
+
+    pub(crate) fn is_heard(&self) -> bool {
+        let before = self.heart.as_ref();
+        self.lineup.is_heard || before.is_some_and(|heart| heart.before.is_heard)
+    }
+
+    /// Call this when the queue has been played for more than a moment.
+    pub(crate) fn set_heard(&mut self) {
+        self.lineup.is_heard = true;
+    }
+
+    /// Whether the user may want to return to this queue after another one has
+    /// replaced it. Not the case for a single track, for a list that was only
+    /// tried out, and for roaming, which keeps its own position.
+    pub fn is_worth_keeping(&self) -> bool {
+        self.has_several() && (self.is_edited() || self.is_heard())
+    }
+
+    /// Whether there is more than one track, not counting those that were added
+    /// to the line before the list was started. Always false while roaming.
+    pub(crate) fn has_several(&self) -> bool {
+        let before = self.heart.as_ref().map(|heart| &heart.before);
+        let mut lineups = iter::once(&self.lineup).chain(before);
+        let is_list = lineups.any(|lineup| lineup.list.len() > 1);
+        !self.roaming && (is_list || self.is_edited() && self.extent().1 > 1)
+    }
+
+    /// The index of the current track and the number of tracks, including the
+    /// line and the tracks that were already played. When shuffled, the index is
+    /// the position in the current round.
+    pub fn extent(&self) -> (usize, usize) {
+        let (ahead, count) = self.lineup.counts(self.flow(), &self.blocked);
+        let waiting = self.line.upcoming(&self.blocked).count();
+        let count = count + waiting + usize::from(self.line.current.is_some());
+        (count.saturating_sub(ahead + waiting + 1), count)
     }
 
     /// The tracks waiting in the line, in playback order. They play after the
@@ -444,7 +497,7 @@ impl Queue {
 
     /// Whether [`Queue::arrange`] or [`Queue::keep_drawn`] has to be called.
     pub(crate) fn is_drawn(&self) -> bool {
-        self.lineup.drawn != Drawn::Nothing
+        self.lineup.drawn != Drawn::Nothing || !self.lineup.returned.is_empty()
     }
 
     pub fn roam(&self) -> &Roam {
@@ -544,7 +597,7 @@ impl Queue {
             return Step::Play(track);
         }
         self.advance(Left::Heard).unwrap_or_else(|| {
-            self.lineup.round = Round::Over;
+            self.lineup.complete();
             Step::Stop
         })
     }
@@ -620,6 +673,33 @@ impl Queue {
         Step::Play(track)
     }
 
+    /// Returns to a queue that was replaced earlier, at the track where it was
+    /// left. The tracks waiting in the current line are kept and play after its
+    /// own. Roaming keeps its current position.
+    pub fn restore(&mut self, mut earlier: Self) {
+        earlier.asked = None;
+        earlier.failures = 0;
+        mem::swap(&mut earlier.roam, &mut self.roam);
+        earlier.roam.leave();
+        // Tracks added before the queue was replaced are still in both lines.
+        let own = earlier.line.current.iter().chain(&earlier.line.waiting);
+        let own: HashSet<_> = own.map(|added| added.track).collect();
+        let waiting = mem::take(&mut self.line.waiting).into_iter();
+        let waiting = waiting.filter(|added| !own.contains(&added.track));
+        earlier.line.waiting.extend(waiting);
+        earlier.blocked.extend(mem::take(&mut self.blocked));
+        earlier.podcasts.extend(mem::take(&mut self.podcasts));
+        // Its numbers may have been used again since.
+        earlier.lists = earlier.lists.max(self.lists);
+        earlier.lineup.number = earlier.next_number();
+        let number = earlier.next_number();
+        if let Some(heart) = &mut earlier.heart {
+            heart.before.number = number;
+        }
+        earlier.settle();
+        *self = earlier;
+    }
+
     /// Jumps to an upcoming track or any other track of the list. In the line,
     /// the tracks before it are removed without being played. Jumping to a track
     /// of the list leaves the line unchanged.
@@ -663,6 +743,7 @@ impl Queue {
         if !self.line.waiting.is_empty() {
             let source = Arc::new(source);
             let tracks = self.admit(tracks, self.track().into_iter().collect());
+            self.lineup.edits += tracks.len();
             self.line.take_out(&tracks.iter().copied().collect());
             for track in tracks.into_iter().rev() {
                 let added = Added::new(track, source.clone());
@@ -697,7 +778,8 @@ impl Queue {
             };
             (track, note)
         });
-        let tracks = tracks.collect();
+        let tracks: Vec<_> = tracks.collect();
+        self.lineup.edits += tracks.len();
         self.lineup.add(tracks, self.flow());
         self.settle();
         Step::Stay
@@ -712,6 +794,7 @@ impl Queue {
         let source = Arc::new(source);
         let waiting = self.line.waiting.iter().map(|added| added.track);
         let tracks = self.admit(tracks, waiting.collect());
+        self.lineup.edits += tracks.len();
         let new = tracks.into_iter();
         let new = new.map(|track| Added::new(track, source.clone()));
         self.line.waiting.extend(new);
@@ -728,8 +811,11 @@ impl Queue {
     /// Removes tracks from a section, except the current one.
     pub fn remove(&mut self, section: Section, tracks: impl IntoIterator<Item = Track>) {
         let mut tracks: HashSet<_> = tracks.into_iter().collect();
+        let count = self.count();
         if section == Section::Line {
-            return self.line.take_out(&tracks);
+            self.line.take_out(&tracks);
+            self.lineup.edits += count - self.count();
+            return;
         }
         if let Some(current) = self.stands_at() {
             tracks.remove(&current);
@@ -738,6 +824,7 @@ impl Queue {
             self.roam.take_out(&tracks);
         } else {
             self.lineup.take_out(&tracks);
+            self.lineup.edits += count - self.count();
             self.settle();
         }
     }
@@ -757,6 +844,7 @@ impl Queue {
         if !shown {
             return;
         }
+        self.lineup.edits += 1;
         match (from, to) {
             (Section::Line, Section::Line) => {
                 if let Some(added) = self.line.take(track) {
@@ -806,6 +894,7 @@ impl Queue {
     /// already played, but not the current one. While roaming, the upcoming songs
     /// are dropped and new ones are requested.
     pub fn clear(&mut self, section: Section) {
+        let count = self.count();
         match section {
             Section::Line => self.line.waiting.clear(),
             Section::List if self.roaming => self.roam.drop_upcoming(),
@@ -814,6 +903,11 @@ impl Queue {
                 self.past.retain(|past| matches!(past, Past::Line(_)));
             }
         }
+        self.lineup.edits += count - self.count();
+    }
+
+    fn count(&self) -> usize {
+        self.lineup.list.len() + self.line.waiting.len()
     }
 
     /// The tracks that are skipped because they cannot be played.
@@ -861,11 +955,18 @@ impl Queue {
     /// [`Shuffling::Varied`]. Returns the new current track if the list was
     /// started without picking one. `about` returns what is known about the given
     /// tracks, in the same order.
+    ///
+    /// Tracks that returned to the round after it was drawn get a better place
+    /// too. The others keep their order then, because the user may have changed it.
     pub(crate) fn arrange(&mut self, about: impl FnOnce(&[Track]) -> Vec<About>) -> Option<Track> {
         let drawn = mem::take(&mut self.lineup.drawn);
+        let returned = mem::take(&mut self.lineup.returned);
         let lineup = &mut self.lineup;
         let current = match drawn {
-            Drawn::Nothing => return None,
+            Drawn::Nothing => {
+                self.arrange_returned(&returned.into_iter().collect(), about);
+                return None;
+            }
             Drawn::Rest => None,
             Drawn::All => lineup.current(),
         };
@@ -877,16 +978,38 @@ impl Queue {
             None => self.track(),
         };
         let rest = self.lineup.rest.make_contiguous();
-        shuffle::arrange(rest, before, about, &mut self.rng);
+        shuffle::arrange(rest, before, |_| false, about, &mut self.rng);
         current?;
         let first = self.lineup.rest.pop_front()?;
         self.lineup.at = self.lineup.position(first)?;
         Some(first)
     }
 
+    fn arrange_returned(
+        &mut self,
+        returned: &HashSet<Track>,
+        about: impl FnOnce(&[Track]) -> Vec<About>,
+    ) {
+        let current = self.track();
+        let due = self.lineup.due_count();
+        let mut rest: Vec<_> = mem::take(&mut self.lineup.rest).into();
+        // They are either in this round or in the next one.
+        let first = rest.iter().position(|track| returned.contains(track));
+        let (from, to) = match first {
+            Some(first) if first < due => (0, due),
+            _ => (due, rest.len()),
+        };
+        let from = from + self.lineup.added_first(&rest[from..to]);
+        let before = rest[..from].last().copied().or(current);
+        let stays = |track: &Track| !returned.contains(track);
+        shuffle::arrange(&mut rest[from..to], before, stays, about, &mut self.rng);
+        self.lineup.rest = rest.into();
+    }
+
     /// Keeps the order of a shuffle round that was just drawn.
     pub(crate) fn keep_drawn(&mut self) {
         self.lineup.drawn = Drawn::Nothing;
+        self.lineup.returned.clear();
     }
 
     /// Changes the play mode, continuing from the current track. Turns off
@@ -992,6 +1115,7 @@ impl Queue {
         }
         let source = self.lineup.source.clone();
         let lineup = Lineup {
+            number: self.next_number(),
             source: source.or_else(|| Some(self.line.current.as_ref()?.source.clone())),
             next: current.is_none().then_some(0),
             list,
@@ -1030,6 +1154,8 @@ impl Queue {
             before.leave();
         }
         before.add(added, self.order);
+        before.edits += lineup.edits;
+        before.is_heard |= lineup.is_heard;
         self.lineup = before;
     }
 }
@@ -1266,6 +1392,7 @@ impl Queue {
         }
         self.line.current = None;
         self.lineup = Lineup {
+            number: self.next_number(),
             source: Some(source),
             episodes: list.first().copied().is_some_and(is_episode),
             list,
@@ -1278,12 +1405,17 @@ impl Queue {
         Step::Play(first)
     }
 
+    fn next_number(&mut self) -> u32 {
+        self.lists += 1;
+        self.lists
+    }
+
     /// `None` if there is no next track.
     fn advance(&mut self, left: Left) -> Option<Step> {
         let (is_last, at) = (self.is_last(), self.lineup.at);
         let step = self.go_on(left)?;
         match self.lineup.round {
-            Round::First if is_last => self.lineup.round = Round::Over,
+            Round::First if is_last => self.lineup.complete(),
             Round::Before if self.lineup.at < at => self.lineup.round = Round::First,
             _ => {}
         }

@@ -20,7 +20,7 @@ lapis 没有自己的服务器，不收集使用数据、日志和崩溃信息�
 
 ## 本地数据
 
-登录状态、设置、播放记录、搜索记录、缓存和日志保存在 `%LOCALAPPDATA%\lapis`，便携版保存在程序目录的 `data` 文件夹。登录状态已加密，只有当前 Windows 用户可以读取。
+登录状态、设置、播放队列、播放记录、搜索记录、缓存和日志保存在 `%LOCALAPPDATA%\lapis`，便携版保存在程序目录的 `data` 文件夹。登录状态已加密，只有当前 Windows 用户可以读取。
 
 卸载 lapis 不会删除这些数据，如不再需要可以手动删除。
 
@@ -48,6 +48,6 @@ See the privacy policy of NetEase Cloud Music for how it handles this data.
 
 ## Local data
 
-The session, settings, play history, search history, cache and logs are stored in `%LOCALAPPDATA%\lapis`, or in the `data` folder of a portable copy. The session is encrypted and can only be read by the current Windows user.
+The session, settings, play queues, play history, search history, cache and logs are stored in `%LOCALAPPDATA%\lapis`, or in the `data` folder of a portable copy. The session is encrypted and can only be read by the current Windows user.
 
 Uninstalling lapis does not delete this data. You can delete it manually.

@@ -669,16 +669,11 @@ impl Playback {
         (source.origin == origin).then(|| self.is_playing())
     }
 
-    /// Like [`plays`](Self::plays), for a list. Some lists, such as search
-    /// results, can only be told apart by name.
+    /// Like [`plays`](Self::plays), for a list.
     pub fn plays_list(&self, list: &Source) -> Option<bool> {
-        let is_told_apart = matches!(
-            list.origin,
-            Origin::StyleDaily | Origin::Search | Origin::Other
-        );
         let source = self.snapshot.queue.source()?;
         self.plays_from(list.origin)
-            .filter(|_| !is_told_apart || source.name == list.name)
+            .filter(|_| !list.origin.is_shared() || source.name == list.name)
     }
 
     /// The exact current position.

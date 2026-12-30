@@ -10,6 +10,8 @@ use crate::Window;
 /// Tracks what is being played and for how long.
 pub(in crate::player) struct Reporter {
     pub window: Window,
+    /// Listening time since the current queue was started or restored.
+    pub since_start: Duration,
     clock: Arc<dyn Clock>,
     hearing: Option<Hearing>,
     /// Not yet passed to the callback.
@@ -40,14 +42,17 @@ struct Hearing {
 }
 
 impl Hearing {
-    /// Updates the listening times to the current moment.
-    fn count(&mut self, now: Instant) {
-        if let Some(since) = &mut self.since {
-            let more = now.duration_since(*since);
-            self.listened += more;
-            self.untold += more;
-            *since = now;
-        }
+    /// Updates the listening times to the current moment. Returns the time that
+    /// was added.
+    fn count(&mut self, now: Instant) -> Duration {
+        let Some(since) = &mut self.since else {
+            return Duration::ZERO;
+        };
+        let more = now.duration_since(*since);
+        self.listened += more;
+        self.untold += more;
+        *since = now;
+        more
     }
 }
 
@@ -59,6 +64,7 @@ impl Reporter {
     ) -> Self {
         Self {
             window: Window::default(),
+            since_start: Duration::ZERO,
             clock,
             hearing: None,
             heard: Vec::new(),
@@ -72,7 +78,7 @@ impl Reporter {
     pub fn follow(&mut self, sounds: bool, mode: PlayMode) {
         let now = self.clock.now();
         if let Some(hearing) = &mut self.hearing {
-            hearing.count(now);
+            self.since_start += hearing.count(now);
             hearing.since = sounds.then_some(now);
             // Keep the mode up to date here: the final report must contain the
             // mode from before the change that ends the track.
@@ -92,7 +98,7 @@ impl Reporter {
     ) -> Option<PlaylistId> {
         let mut before = self.hearing.take();
         if let Some(before) = &mut before {
-            before.count(self.clock.now());
+            self.since_start += before.count(self.clock.now());
         }
         let origin = report.as_ref().map(|report| report.origin);
         if let Some(report) = &report {
@@ -221,7 +227,7 @@ impl Reporter {
         let Some(hearing) = &mut self.hearing else {
             return;
         };
-        hearing.count(now);
+        self.since_start += hearing.count(now);
         if !hearing.untold.is_zero() {
             self.heard.push(Heard {
                 track: hearing.track,

@@ -2,14 +2,17 @@
 
 use std::{sync::Arc, time::Duration};
 
-use lapis_model::{EpisodeId, Origin, PlayState, PodcastId, Track, UserId};
-use lapis_player::{
-    Paused,
-    queue::{Queue, RECENT},
+use async_channel::Receiver;
+use lapis_model::{
+    EpisodeId, Error, ErrorKind, Origin, PlayState, PodcastId, Result, Track, UserId,
 };
-use lapis_store::{EpisodeProgress, ListSpot, Profile};
+use lapis_player::{
+    Paused, Replaced,
+    queue::{Queue, RECENT, Source},
+};
+use lapis_store::{EpisodeProgress, ListSpot, Profile, QueueSummary};
 
-use super::{Engine, lock};
+use super::{Engine, failed, lock};
 
 /// How many unfinished episodes resume where they were left. Someone who has
 /// started more than this no longer remembers the oldest ones.
@@ -42,6 +45,33 @@ pub fn save(profile: &Profile, queue: &Queue, at: Duration) {
     }
 }
 
+/// The list a queue was started with.
+fn source(queue: &Queue) -> Option<&Source> {
+    let source = queue.source();
+    source.or_else(|| queue.current()?.source)
+}
+
+/// Saves a queue that was replaced in `profile`.
+fn save_past(profile: &Profile, Paused { queue, at }: &Paused) {
+    let (Some(source), Some(current)) = (source(queue), queue.current()) else {
+        return;
+    };
+    let (index, count) = queue.extent();
+    let about = QueueSummary {
+        origin: source.origin,
+        name: source.name.clone(),
+        track: current.track,
+        index: index as u32,
+        count: count as u32,
+        is_heartbeat: queue.heartbeat().is_some(),
+    };
+    match serde_json::to_vec(&**queue) {
+        // It is saved whether or not the result is awaited.
+        Ok(data) => drop(profile.save_past_queue(about, data, *at)),
+        Err(error) => log::error!("the previous queue cannot be saved: {error}"),
+    }
+}
+
 /// The playback position of an episode, and the user who listened to it.
 #[derive(Debug, Clone, Copy)]
 pub struct EpisodeSpot {
@@ -54,11 +84,26 @@ pub struct EpisodeSpot {
 }
 
 impl Engine {
-    /// Saves the queue if it has changed, and forgets the position in a list that
-    /// was played to its end. Call when the player reports a change. Do not call
-    /// on the UI thread, because a long queue takes a moment.
+    /// Saves the queue if it has changed, together with the queues it replaced,
+    /// and forgets the position in a list that was played to its end. Call when
+    /// the player reports a change. Do not call on the UI thread, because a long
+    /// queue takes a moment.
     pub fn keep_queue(&self) {
         let mut kept = lock(&self.kept);
+        self.keep_replaced();
+        self.keep_current(&mut kept);
+    }
+
+    /// Call this only while `kept` is locked.
+    fn keep_replaced(&self) {
+        while let Ok(replaced) = self.replaced.try_recv() {
+            save_past(&self.store.profile(replaced.user), &replaced.left);
+            // Fails only while the engine is shutting down.
+            let _ = self.past_queue.try_send(replaced);
+        }
+    }
+
+    fn keep_current(&self, kept: &mut Option<Arc<Queue>>) {
         let queue = self.player.snapshot().queue;
         if !kept.as_ref().is_some_and(|old| Arc::ptr_eq(old, &queue)) {
             let at = self.player.position().at;
@@ -71,6 +116,51 @@ impl Engine {
             }
             *kept = Some(queue);
         }
+    }
+
+    /// Queues that were replaced and are now in [`Profile::past_queues`].
+    pub fn replaced_queues(&self) -> Receiver<Replaced> {
+        self.replaced_queues.clone()
+    }
+
+    /// Returns to a queue that was just replaced by mistake. Do not call on the UI
+    /// thread, because a long queue takes a moment.
+    pub fn undo_replace(&self, replaced: Replaced) {
+        self.restore(replaced.left, replaced.user, false);
+    }
+
+    /// Exchanges the current queue for one of the [`Profile::past_queues`]. Do not
+    /// call on the UI thread either.
+    pub async fn restore_past_queue(&self, id: i64) -> Result<()> {
+        let profile = self.profile();
+        let saved = profile.past_queue(id).await?;
+        let saved = saved.ok_or_else(|| Error::new(ErrorKind::NotFound, "no such queue"))?;
+        let queue = serde_json::from_slice::<Queue>(&saved.data).map_err(failed)?;
+        let queue = Paused {
+            queue: queue.into(),
+            at: saved.position,
+        };
+        self.restore(queue, profile.user(), true);
+        Ok(())
+    }
+
+    /// Does nothing if the queue belongs to another account than the current one.
+    fn restore(&self, queue: Paused, user: Option<UserId>, keeps_current: bool) {
+        // The account cannot change and the engine cannot shut down in between.
+        let mut kept = lock(&self.kept);
+        let profile = self.profile();
+        if profile.user() != user {
+            return;
+        }
+        let list = source(&queue.queue).cloned();
+        self.player.restore(queue, keeps_current);
+        // The restored queue is saved before it is removed from the others. The
+        // one it replaces comes last, because it can be from the same list.
+        self.keep_current(&mut kept);
+        if let Some(list) = list {
+            drop(profile.forget_past_queue(list.origin, list.name));
+        }
+        self.keep_replaced();
     }
 
     /// Saves the position in the current track, episode and list. Call every few

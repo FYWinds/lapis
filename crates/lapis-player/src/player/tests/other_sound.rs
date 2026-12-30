@@ -188,7 +188,7 @@ fn the_music_pauses_and_comes_back() {
 fn what_the_user_does_in_the_meantime_takes_precedence() {
     // Paused: the music stays paused.
     type Act = fn(&Player);
-    let pauses: [Act; 2] = [Player::pause, |player| player.clear(Section::List)];
+    let pauses: [Act; 2] = [Player::pause, |player| drop(player.clear(Section::List))];
     for act in pauses {
         let rig = Rig::beside_others(OtherSound::Pause);
         rig.pause_for("video");

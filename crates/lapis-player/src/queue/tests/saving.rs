@@ -40,10 +40,11 @@ fn a_file_of_an_earlier_version_can_be_read() {
     let _ = queue.next(0);
     let mut value = serde_json::to_value(&queue).unwrap();
     assert_eq!(value["past"], json!([{ "song": 2 }]));
-    for new in ["line", "podcasts"] {
+    for new in ["line", "podcasts", "lists"] {
         value.as_object_mut().unwrap().remove(new).unwrap();
     }
-    for new in ["next", "origin", "whole", "picked", "later", "round"] {
+    let news = "next origin whole picked later round turn completed number edits is_heard";
+    for new in news.split(' ') {
         let lineup = value["lineup"].as_object_mut().unwrap();
         lineup.remove(new).unwrap();
     }

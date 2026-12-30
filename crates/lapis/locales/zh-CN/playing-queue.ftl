@@ -29,3 +29,22 @@ playing-queue-recommended = 推荐
 # Actions for a song in the queue.
 playing-queue-move-first = 移到最前
 playing-queue-remove = 从队列移除
+
+# Shown with 撤销 after songs or episodes were removed.
+playing-queue-removed = 已从队列移除
+playing-queue-removed-many = 已从队列移除 { $count } 项
+playing-queue-cleared = 接下来的内容已清空
+playing-queue-added-cleared = 手动添加的内容已清空
+
+# The user has started another list, and the queue they had changed is gone.
+# `.restore` brings it back.
+playing-queue-replaced = 播放队列已替换
+    .restore = 恢复
+playing-queue-not-restored = 队列恢复失败
+
+# The list of queues that were played before.
+playing-queue-past = 以前的队列
+
+# Where a previous queue was left. Followed by the title of the song or episode.
+playing-queue-place = 第 { $number } / { $count } 首
+playing-queue-place-episode = 第 { $number } / { $count } 期

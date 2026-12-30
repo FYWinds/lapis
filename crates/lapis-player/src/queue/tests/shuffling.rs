@@ -131,6 +131,41 @@ fn songs_of_an_artist_are_apart() {
 }
 
 #[test]
+fn songs_that_return_keep_away_from_others_of_the_artist() {
+    let artist = |song: u64| song % 6;
+    let mut adjacent = 0;
+    for seed in 0..50 {
+        let mut queue = Queue::new(seed);
+        let _ = queue.play(candidates(1..=60), Some(0), playlist(1));
+        let before = Arc::new(queue.clone());
+        let gone: Vec<_> = (31..=60).map(song).collect();
+        queue.remove(Section::List, gone.iter().copied());
+        let after = Arc::new(queue.clone());
+        let removed = Removed::new(before, after, Section::List, false, 0);
+        queue.set_mode(PlayMode::Shuffle);
+        let about = |tracks: &[Track]| {
+            let about = |track: &Track| by(artist(id(*track)), &id(*track).to_string());
+            tracks.iter().map(about).collect()
+        };
+        let _ = queue.arrange(about);
+        let others = upcoming(&queue);
+        queue.undo(&removed);
+        assert!(queue.is_drawn());
+        let _ = queue.arrange(about);
+
+        let order = upcoming(&queue);
+        assert_eq!(order.len(), 59);
+        // The user has already seen the order of the others.
+        let stayed = order.iter().filter(|song| **song <= 30);
+        assert!(stayed.eq(&others));
+        let pairs = order.windows(2);
+        adjacent += pairs.filter(|it| artist(it[0]) == artist(it[1])).count();
+    }
+    // By chance, there would be about 9 in each of them.
+    assert!(adjacent < 150, "{adjacent}");
+}
+
+#[test]
 fn versions_of_a_song_are_apart() {
     const TITLES: [&str; 4] = ["Song", "Song (Live)", "Song（现场版）", "Song - Remix"];
     let mut close = 0;

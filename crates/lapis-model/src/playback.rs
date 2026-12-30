@@ -132,6 +132,14 @@ pub enum Origin {
     Other,
 }
 
+impl Origin {
+    /// Whether different lists can have this origin, so that only their names
+    /// tell them apart.
+    pub fn is_shared(self) -> bool {
+        matches!(self, Self::StyleDaily | Self::Search | Self::Other)
+    }
+}
+
 /// A part of the local music library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

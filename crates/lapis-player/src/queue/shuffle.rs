@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    mem,
     sync::Arc,
     time::Duration,
 };
@@ -108,10 +109,12 @@ fn work(title: &str) -> &str {
 /// Shuffles the tracks so that recently heard ones tend to come last, and so
 /// that songs by the same artist and versions of the same song are apart.
 /// `before` is the track that plays before the first one. `about` returns what is
-/// known about the given tracks, in the same order.
+/// known about the given tracks, in the same order. The tracks for which `stays`
+/// returns true keep their order among each other.
 pub(super) fn arrange(
     tracks: &mut [Track],
     before: Option<Track>,
+    stays: impl Fn(&Track) -> bool,
     about: impl FnOnce(&[Track]) -> Vec<About>,
     rng: &mut Rng,
 ) {
@@ -132,6 +135,13 @@ pub(super) fn arrange(
     });
     let mut ranked: Vec<(f32, usize)> = ranks.collect();
     ranked.sort_unstable_by(|one, other| other.0.total_cmp(&one.0));
+    let stays: Vec<bool> = tracks.iter().map(stays).collect();
+    let mut in_order = (0..count).filter(|index| stays[*index]);
+    for (_, index) in &mut ranked {
+        if stays[*index] {
+            *index = in_order.next().unwrap_or(*index);
+        }
+    }
 
     let mut groups: Vec<Group> = Vec::new();
     let mut numbers = HashMap::new();
@@ -172,9 +182,13 @@ pub(super) fn arrange(
         let left = count + 1 - place;
         let reach = waiting.front().map_or(0.0, |(rank, _)| rank - REACH);
         let (mut best, mut farthest) = (0, 0.0);
+        let mut has_staying = false;
         for (at, (rank, index)) in waiting.iter().enumerate() {
             if *rank < reach {
                 break;
+            }
+            if stays[*index] && mem::replace(&mut has_staying, true) {
+                continue;
             }
             let own = groups_of(*index).iter();
             let distance = own

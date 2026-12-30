@@ -237,16 +237,20 @@ pub fn source(queue: &Queue, cx: &App) -> Option<(&'static str, Wording)> {
         return Some(("", common::roaming().into()));
     }
     let source = queue.current()?.source?;
-    let name = &source.name;
-    let (kind, script) = match source.origin {
+    Some(source_name(source.origin, &source.name, cx))
+}
+
+/// The kind of a list, empty if it has none, and its name.
+pub fn source_name(origin: Origin, name: &Arc<str>, cx: &App) -> (&'static str, Wording) {
+    let (kind, script) = match origin {
         Origin::Playlist(_) => (common::playlist(), scripts::sentence(name, cx)),
         Origin::Album(_) => (common::album(), scripts::titled(name, &[], cx).title),
         Origin::Artist(_) => (common::artist(), scripts::name(name, cx)),
         Origin::Podcast(_) => (common::podcast(), Script::Usual),
-        Origin::Search => return Some((common::search(), common::quoted(name).into())),
+        Origin::Search => return (common::search(), common::quoted(name).into()),
         _ => ("", Script::Usual),
     };
-    Some((kind, Wording::new(name.clone(), script)))
+    (kind, Wording::new(name.clone(), script))
 }
 
 /// The page the current track was started from.

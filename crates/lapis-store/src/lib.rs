@@ -25,7 +25,7 @@ pub use rusqlite;
 pub use settings::Settings;
 pub use store::{
     Asker, Availability, CacheKey, Cached, Collected, CollectedState, EpisodeProgress, HomeShelf,
-    HomeTile, Layout, ListFace, ListProgress, ListSpot, PastSearch, Pin, Profile, SCHEMA,
-    SavedQueue, ShelfPlace, SidebarSection, SongChange, SongPlays, Store, UnfinishedEpisode,
-    Update,
+    HomeTile, Layout, ListFace, ListProgress, ListSpot, PastQueue, PastSearch, Pin, Profile,
+    QueueSummary, SCHEMA, SavedQueue, ShelfPlace, SidebarSection, SongChange, SongPlays, Store,
+    UnfinishedEpisode, Update,
 };

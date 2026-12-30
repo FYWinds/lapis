@@ -46,7 +46,8 @@ use lapis_model::{
     Account, Answer, Backend, Error, ErrorKind, FileId, Quality, Result, Song, Track, UserId,
 };
 use lapis_player::{
-    Better, CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
+    Better, CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, Replaced,
+    queue::Queue,
 };
 use lapis_store::{
     Database, Opened, Preferences, Profile, SCHEMA, Schema, Store, settings::Equalizer,
@@ -213,6 +214,12 @@ pub struct Engine {
     /// The queue that was saved last. The lock is held while the queue and the
     /// profile it is saved in change together.
     kept: Mutex<Option<Arc<Queue>>>,
+    /// Queues that were replaced by another one. Saved while `kept` is locked, so
+    /// that none is missed at shutdown.
+    replaced: Receiver<Replaced>,
+    /// The two ends of [`Self::replaced_queues`].
+    past_queue: Sender<Replaced>,
+    replaced_queues: Receiver<Replaced>,
     line: Arc<Line>,
     applied: Arc<Mutex<Applied>>,
     files: Arc<Files>,
@@ -418,6 +425,8 @@ impl Engine {
             backup,
             display_scale,
         }));
+        let (replaces, replaced) = async_channel::unbounded();
+        let (past_queue, replaced_queues) = async_channel::unbounded();
 
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
@@ -438,6 +447,10 @@ impl Engine {
                 applied.clone(),
                 notices.clone(),
             )),
+            on_replaced: Some(Box::new(move |queue| {
+                // Fails only while the engine is shutting down.
+                let _ = replaces.try_send(queue);
+            })),
             queue,
             settings: settings::player(&settings),
         };
@@ -446,6 +459,9 @@ impl Engine {
 
         let engine = Self {
             kept: Mutex::new(Some(player.snapshot().queue)),
+            replaced,
+            past_queue,
+            replaced_queues,
             line: Arc::default(),
             player,
             uploads: Mutex::new(None),

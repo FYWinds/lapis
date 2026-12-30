@@ -110,7 +110,7 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
 fn a_song_cut_off_by_the_network_stays_silent_if_the_user_wants_that() {
     let deeds: [fn(&Player); 3] = [
         |player| player.pause(),
-        |player| player.clear(Section::List),
+        |player| drop(player.clear(Section::List)),
         // The queue stays, because it was played without an account.
         |player| {
             player.set_listener(Some(Listener {

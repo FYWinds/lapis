@@ -276,16 +276,9 @@ impl Profile {
                     at: row.get(5)?,
                 })
             })?;
-            // Another version may have written values that are unknown here.
-            rows.filter(|row| match row {
-                Err(error @ rusqlite::Error::FromSqlConversionFailure(..)) => {
-                    log::warn!("skipped the position in a list: {error}");
-                    false
-                }
-                _ => true,
-            })
-            .take(limit as usize)
-            .collect::<rusqlite::Result<Vec<_>>>()
+            known(rows)
+                .take(limit as usize)
+                .collect::<rusqlite::Result<Vec<_>>>()
         });
         let profile = self.clone();
         Reply::several(async move {
@@ -316,12 +309,26 @@ fn episode(row: &Row<'_>) -> rusqlite::Result<EpisodeProgress> {
     })
 }
 
-fn json(value: &impl serde::Serialize) -> rusqlite::Result<String> {
+/// Skips rows with values that are unknown here, because another version may have
+/// written them.
+pub(super) fn known<T>(
+    rows: impl Iterator<Item = rusqlite::Result<T>>,
+) -> impl Iterator<Item = rusqlite::Result<T>> {
+    rows.filter(|row| match row {
+        Err(error @ rusqlite::Error::FromSqlConversionFailure(..)) => {
+            log::warn!("skipped an unknown list: {error}");
+            false
+        }
+        _ => true,
+    })
+}
+
+pub(super) fn json(value: &impl serde::Serialize) -> rusqlite::Result<String> {
     serde_json::to_string(value)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
-fn from_json<T: DeserializeOwned>(row: &Row<'_>, at: usize) -> rusqlite::Result<T> {
+pub(super) fn from_json<T: DeserializeOwned>(row: &Row<'_>, at: usize) -> rusqlite::Result<T> {
     let text = row.get_ref(at)?;
     serde_json::from_str(text.as_str()?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(at, text.data_type(), error.into())
