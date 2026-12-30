@@ -1,3 +1,5 @@
+use lapis_model::{Membership, UserId};
+
 use super::*;
 
 const SHOWN: Duration = Duration::from_secs(1);
@@ -43,6 +45,8 @@ fn the_queue_stays_where_it_is_while_nobody_is_signed_in_or_verified() {
         rig.until_failed(kind);
         rig.pass(100 * SHOWN);
         rig.until_failed(kind);
+        rig.player.reconnected();
+        rig.until_failed(kind);
         assert_eq!(rig.backend.0.get().media(), [1]);
 
         rig.player.resume();
@@ -51,8 +55,8 @@ fn the_queue_stays_where_it_is_while_nobody_is_signed_in_or_verified() {
     }
 }
 
-#[test]
-fn a_song_cut_off_by_the_network_goes_on_there() {
+/// Plays the first two seconds of song 1, then the network is gone.
+fn cut_off() -> Rig {
     let rig = Setup::default().start();
     rig.sell(1..=2, 10.0);
     rig.backend
@@ -64,19 +68,29 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     rig.desk.allow(Duration::from_secs(60));
     rig.clock.sleep_over(Duration::from_millis(500));
     rig.until_failed(ErrorKind::Offline);
+    rig
+}
+
+fn go_online(rig: &Rig) {
+    rig.backend.change(|shop| {
+        shop.offline = false;
+        shop.stop_at.clear();
+    });
+}
+
+#[test]
+fn a_song_cut_off_by_the_network_goes_on_there() {
+    let rig = cut_off();
     rig.pass(100 * SHOWN);
     assert_eq!(rig.song(), 1);
     let heard = rig.desk.heard().len();
     assert!(heard > RATE as usize, "{heard}");
 
-    rig.backend.change(|shop| {
-        shop.offline = false;
-        shop.stop_at.clear();
-    });
+    go_online(&rig);
     let at = rig.player.position().at;
     assert!(at > Duration::from_millis(1900), "{at:?}");
     rig.desk.forbid();
-    rig.player.resume();
+    rig.player.reconnected();
     rig.until_playing();
     assert!(rig.player.position().at >= at);
     assert_eq!(rig.song(), 1);
@@ -90,4 +104,54 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     assert_eq!(ranges[0], 0..end);
     assert!(ranges[1..].iter().all(|range| range.start == 2 * SECOND));
     assert_eq!(shop.media().iter().filter(|song| **song == 1).count(), 1);
+}
+
+#[test]
+fn a_song_cut_off_by_the_network_stays_silent_if_the_user_wants_that() {
+    let deeds: [fn(&Player); 3] = [
+        |player| player.pause(),
+        |player| player.clear(Section::List),
+        // The queue stays, because it was played without an account.
+        |player| {
+            player.set_listener(Some(Listener {
+                user: UserId(1),
+                membership: Membership::None,
+            }));
+        },
+    ];
+    for deed in deeds {
+        let rig = cut_off();
+        deed(&rig.player);
+        go_online(&rig);
+        rig.player.reconnected();
+        rig.until_failed(ErrorKind::Offline);
+        rig.desk.forbid();
+        rig.player.resume();
+        rig.until_playing();
+        assert_eq!(rig.song(), 1);
+    }
+}
+
+#[test]
+fn a_song_cut_off_long_ago_stays_silent() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    let rig = Rig::with_songs(1..=1);
+    rig.backend.change(|shop| shop.offline = true);
+    let tries = || rig.backend.0.get().media().len();
+    rig.play(1..=1);
+    rig.until_failed(ErrorKind::Offline);
+    rig.pass(9 * MINUTE);
+    rig.player.reconnected();
+    rig.until("another failure", |core| {
+        tries() == 2 && matches!(core.snapshot().state, PlayState::Failed(_))
+    });
+
+    // A failed attempt does not extend the time.
+    rig.pass(2 * MINUTE);
+    go_online(&rig);
+    rig.player.reconnected();
+    rig.until_failed(ErrorKind::Offline);
+    assert_eq!(tries(), 2);
+    rig.player.resume();
+    rig.until_playing();
 }

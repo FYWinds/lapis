@@ -305,9 +305,10 @@ pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     Some(services.engine.engine.clone())
 }
 
-/// Repeats the requests that failed while offline.
+/// Repeats the requests that failed while offline, and continues playback.
 fn reconnected(cx: &mut App) {
     let services = services(cx);
+    services.engine.player().reconnected();
     let artwork = services.artwork.clone();
     let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
     let (library, collection) = (services.library.clone(), services.collection.clone());
@@ -468,7 +469,8 @@ mod tests {
     use std::time::Duration;
 
     use gpui::TestAppContext;
-    use lapis_model::EpisodeId;
+    use lapis_model::{EpisodeId, Origin, PlayState, SongId};
+    use lapis_player::queue::{Candidate, Source};
 
     use super::*;
     use crate::data::asked::Asked;
@@ -480,11 +482,21 @@ mod tests {
         const EPISODE: EpisodeId = EpisodeId(10_122);
         let world = made_up::start_in(Scene::Offline, cx);
         let section = cx.new(|cx| Asked::fleeting(|it| it.charts(), cx));
+        let play_state = |cx: &App| services(cx).playback.read(cx).snapshot().state.clone();
         cx.update(|cx| {
             let thumbs = services(cx).thumbs.clone();
             thumbs.update(cx, |thumbs, cx| thumbs.want(EPISODE, cx));
             let episodes = services(cx).episodes.clone();
             episodes.update(cx, |it, cx| it.want([EPISODE].into_iter(), cx));
+            let songs = lapis_fixtures::picks(SongId(100_000), 2).songs;
+            let songs = songs.iter().map(Candidate::from);
+            let list = Source {
+                origin: Origin::Other,
+                name: "list".into(),
+                scene: lapis_model::Scene::Elsewhere,
+            };
+            let played = services(cx).engine.player().play(songs, None, list);
+            assert_eq!(played, Ok(()));
         });
         // Requests for wanted items are sent after a short delay.
         cx.executor().advance_clock(Duration::from_secs(1));
@@ -494,6 +506,7 @@ mod tests {
                 && section.read(cx).load().error().is_some()
                 && services(cx).thumbs.read(cx).has_failed(EPISODE)
                 && services(cx).episodes.read(cx).get(EPISODE).is_some()
+                && matches!(play_state(cx), PlayState::Failed(_))
         });
 
         world.backend.set_scene(Scene::Usual);
@@ -506,6 +519,7 @@ mod tests {
                 && section.read(cx).value().is_some()
                 && services(cx).thumbs.read(cx).of(EPISODE).is_some()
                 && services(cx).episodes.read(cx).item(EPISODE).is_some()
+                && play_state(cx) == PlayState::Playing
         });
     }
 }
