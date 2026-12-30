@@ -639,6 +639,48 @@ fn seeking_again_while_the_first_seek_waits_still_leads_there() {
 }
 
 #[test]
+fn a_seek_counts_before_the_engine_has_the_track() {
+    let desk = Arc::new(Desk::default());
+    let (loading, is_loading) = channel();
+    let (go_on, goes_on) = channel::<()>();
+    let engine = Engine::with_time(
+        MadeUpTime::new(),
+        move || Ok(DeskHost(desk)),
+        |_| None,
+        // Stops the engine each time it has received a track.
+        move |event| {
+            if let Event::State(State::Loading) = event {
+                let _ = loading.send(());
+                let _ = goes_on.recv();
+            }
+        },
+    )
+    .unwrap();
+    let file = sound(TONE, 0.5, 5000);
+    engine.play(track(1, file.clone()), None);
+    is_loading.recv_timeout(LIMIT).unwrap();
+
+    let to = Duration::from_secs(3);
+    engine.stop();
+    let from = Duration::from_secs(1);
+    engine.play(
+        Track {
+            from,
+            ..track(2, file)
+        },
+        None,
+    );
+    engine.seek(to);
+    go_on.send(()).unwrap();
+    is_loading.recv_timeout(LIMIT).unwrap();
+    // It has the track now, but has not processed the seek.
+    let position = engine.position().unwrap();
+    // Otherwise the engine would never quit.
+    drop(go_on);
+    assert_eq!((position.track, position.at), (2, to));
+}
+
+#[test]
 fn the_default_device_is_followed() {
     let rig = Rig::new(&[("speakers", RATE), ("headset", 44_100)]);
     rig.engine.play(track(1, sound(TONE, 0.5, 2000)), None);
