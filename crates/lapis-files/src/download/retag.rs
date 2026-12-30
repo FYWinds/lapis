@@ -184,6 +184,8 @@ impl Hub {
                 }
                 self.let_go.watch()
             };
+            #[cfg(test)]
+            self.held_up.notify();
             let_go.changed().await;
         }
     }

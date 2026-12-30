@@ -530,8 +530,6 @@ fn say_done(finished: Vec<Arc<Item>>, cx: &mut App) {
 mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use std::thread;
-    use std::time::Instant;
 
     use gpui::TestAppContext;
     use lapis_fixtures::Scene;
@@ -539,7 +537,7 @@ mod tests {
     use lapis_player::queue::Source;
 
     use super::*;
-    use crate::made_up::{self, World, until};
+    use crate::made_up::{self, World, until, until_told};
 
     const SONG: Track = Track::Song(SongId(100_000));
 
@@ -619,11 +617,20 @@ mod tests {
         cx.read(|cx| super::super::Track::of(&Now::get(cx).unwrap()).line())
     }
 
+    /// Whether the current song is liked. No song is until the liked songs are
+    /// loaded.
+    fn is_liked(cx: &mut TestAppContext) -> bool {
+        until(cx, "the liked songs", |cx| {
+            services(cx).library.read(cx).liked().next().is_some()
+        });
+        cx.read(|cx| Now::get(cx).unwrap().is_liked(cx).unwrap())
+    }
+
     #[gpui::test]
     fn each_press_replaces_the_last_result(cx: &mut TestAppContext) {
         let room = Room::new(Scene::Usual, cx);
         Room::play(SONG, cx);
-        let liked = cx.read(|cx| Now::get(cx).unwrap().is_liked(cx).unwrap());
+        let liked = is_liked(cx);
         for liked in [!liked, liked] {
             cx.update(like_current);
             let card = room.comes(crate::things::song_actions::liked_words(liked), cx);
@@ -639,7 +646,10 @@ mod tests {
         for track in [SONG, Track::Episode(EpisodeId(10_127))] {
             Room::play(track, cx);
             let is_liked = |cx: &App| Now::get(cx).unwrap().is_liked(cx);
-            until(cx, "the like state", |cx| is_liked(cx).is_some());
+            until(cx, "the like state", |cx| {
+                let is_loaded = services(cx).library.read(cx).liked().next().is_some();
+                is_loaded && is_liked(cx).is_some()
+            });
             let before = cx.read(is_liked);
             room.world.backend.set_scene(Scene::Offline);
             cx.update(like_current);
@@ -660,7 +670,7 @@ mod tests {
     fn a_like_taken_back_in_time_is_not_reported_as_failed(cx: &mut TestAppContext) {
         let room = Room::new(Scene::Usual, cx);
         Room::play(SONG, cx);
-        let liked = cx.read(|cx| Now::get(cx).unwrap().is_liked(cx).unwrap());
+        let liked = is_liked(cx);
         room.world.backend.set_scene(Scene::Offline);
         cx.update(like_current);
         cx.update(like_current);
@@ -700,12 +710,9 @@ mod tests {
         std::fs::write(dir.path().join("a.wav"), wave).unwrap();
         let engine = cx.update(|cx| services(cx).engine.weak().upgrade().unwrap());
         drop(engine.local().add_folder(dir.path()));
-        // The application is not notified of this.
-        let begun = Instant::now();
-        while engine.local().state().songs.all().is_empty() {
-            assert!(begun.elapsed() < Duration::from_secs(20));
-            thread::sleep(Duration::from_millis(5));
-        }
+        until_told(cx, "the file", engine.local().watch(), || {
+            !engine.local().state().songs.all().is_empty()
+        });
         let file = engine.local().state().songs.all()[0].id;
         drop(engine);
         Room::play(Track::File(file), cx);
@@ -719,13 +726,7 @@ mod tests {
     fn the_like_button_tells_which_song_it_was_for(cx: &mut TestAppContext) {
         let room = Room::new(Scene::Usual, cx);
         Room::play(SONG, cx);
-        let (first, liked) = cx.read(|cx| {
-            let now = Now::get(cx).unwrap();
-            (
-                super::super::Track::of(&now).line(),
-                now.is_liked(cx).unwrap(),
-            )
-        });
+        let (first, liked) = (line(cx), is_liked(cx));
         cx.update(announce);
         until(cx, "the song notification", |_| {
             room.center.card(Press::Song).is_some()

@@ -22,6 +22,8 @@ mod programs;
 mod render;
 mod resample;
 mod source;
+#[cfg(feature = "testing")]
+mod test_time;
 mod time;
 
 pub use decode::{Codec, Format};
@@ -37,6 +39,8 @@ pub use render::{
     BAND_FREQUENCIES, BANDS, Curve, Equalizer, MAX_BAND_GAIN, MAX_SPEED, MIN_SPEED, Renderer,
 };
 pub use source::{ByteSource, FileSource};
+#[cfg(feature = "testing")]
+pub use test_time::TestTime;
 
 #[cfg(test)]
 mod testing;

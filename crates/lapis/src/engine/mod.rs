@@ -316,6 +316,9 @@ fn start_player(source: &Source, config: Config) -> std::result::Result<Player, 
         #[cfg(any(test, feature = "devtools"))]
         Source::MadeUp { backend, .. } => {
             let silence = backend.silence();
+            #[cfg(test)]
+            return Player::with_test_time(silence.test_time(), move || Ok(silence), config);
+            #[cfg(not(test))]
             Player::with_host(move || Ok(silence), config)
         }
     }

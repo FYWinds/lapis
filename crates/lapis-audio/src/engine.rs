@@ -311,6 +311,8 @@ pub(crate) enum Message {
     DevicesChanged,
     /// The output with this number was lost.
     OutputLost(u64),
+    #[cfg(feature = "testing")]
+    Settle(Sender<()>),
     Quit,
 }
 
@@ -336,6 +338,27 @@ impl Engine {
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, OutputError> {
         Self::with_time(Arc::new(RealTime), host, on_device, on_event)
+    }
+
+    /// Creates an engine for a test that controls the time. The host must let the
+    /// time pass that it takes to play what it renders.
+    #[cfg(feature = "testing")]
+    pub fn with_test_time<H: Host + 'static>(
+        time: Arc<crate::TestTime>,
+        host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        on_device: impl FnMut(&Device) -> Option<OutputSettings> + Send + 'static,
+        on_event: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, OutputError> {
+        Self::with_time(time, host, on_device, on_event)
+    }
+
+    /// The receiver gets a message once the engine has processed all calls made
+    /// so far and everything the output has played, and has sent the events.
+    #[cfg(feature = "testing")]
+    pub fn settled(&self) -> Receiver<()> {
+        let (settled, is_settled) = channel();
+        self.send(Message::Settle(settled));
+        is_settled
     }
 
     fn with_time<H: Host + 'static>(
@@ -857,6 +880,13 @@ impl Control {
                 {
                     self.output_lost();
                 }
+            }
+            #[cfg(feature = "testing")]
+            Message::Settle(settled) => {
+                self.listen();
+                self.check_timers();
+                self.publish();
+                let _ = settled.send(());
             }
             Message::Quit => {}
         }

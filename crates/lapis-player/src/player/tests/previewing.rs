@@ -25,10 +25,8 @@ fn chorus(at: Option<u64>) -> PreviewStart {
 #[track_caller]
 fn until_state(rig: &Rig, preview: &Preview, state: PreviewState) {
     let what = format!("{state:?}, not {:?}", preview.state());
-    rig.until(&what, |core| {
-        if rig.desk.is_done() {
-            rig.desk.allow(Duration::from_millis(10));
-        }
+    // Until the engine has opened it, the current song would play on.
+    rig.play_until(&what, Core::is_preview_open, |core| {
         core.preview_state(preview.number) == Some(state.clone())
     });
 }
@@ -36,11 +34,9 @@ fn until_state(rig: &Rig, preview: &Preview, state: PreviewState) {
 /// Waits until the current song continues after `held`.
 #[track_caller]
 fn until_continued(rig: &Rig, held: Duration) {
-    rig.until("the current song to continue", |core| {
-        if rig.desk.is_done() {
-            rig.desk.allow(Duration::from_millis(10));
-        }
-        core.position().at > held + Duration::from_millis(20)
+    let further = held + Duration::from_millis(20);
+    rig.play_until("the current song to continue", Core::is_given, |core| {
+        core.position().at > further
     });
 }
 

@@ -20,6 +20,16 @@ device. The fork is pinned to one commit through `[patch.crates-io]` in
 `--live` they talk to the real service using your own account; without it they
 send nothing.
 
+## Tests
+
+Tests must not depend on how fast the computer is. Wait for a state that lasts, with
+the `until` helpers, instead of sleeping or checking a fixed number of times.
+Timeouts only end tests that hang. Playback and timers run on clocks that the test
+advances: `Rig` in `lapis-player` plays only as much as a test asks for, and with
+`made_up` in `lapis` each track stops after its first 100 ms. Before checking the
+state after a skip or a seek, call `Player::settle`. If something waits for a timer in
+the window, use `made_up::until_in_time`.
+
 ## Crates
 
 | Crate | Purpose |

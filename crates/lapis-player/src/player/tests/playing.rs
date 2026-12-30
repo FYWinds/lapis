@@ -31,6 +31,11 @@ fn nobody_is_told_when_nothing_is_new() {
     rig.play(1..=2);
     rig.until_next_is(2);
     rig.player.learn([&details(1, 0), &details(2, 0)]);
+    // Loading goes on in the background, and tells about its progress.
+    rig.until("both songs", |core| {
+        core.is_complete() && core.is_next_complete()
+    });
+    rig.settle();
     let queue = rig.player.snapshot().queue;
     let mut watch = rig.player.watch();
     rig.player.learn([&details(1, 0), &details(3, 0)]);
@@ -280,14 +285,14 @@ fn without_a_device_the_song_waits() {
     rig.play(1..=2);
     rig.until_failed(ErrorKind::NoOutput);
     rig.pass(Duration::from_secs(60));
-    rig.desk.set_devices(&["headphones"]);
+    rig.set_devices(&["headphones"]);
     let headphones = DeviceId("headphones".into());
     rig.player.select_device(Some(headphones));
     rig.until_playing();
     assert_eq!(rig.song(), 1);
 
     // When the device is unplugged, playback must not continue on another one.
-    rig.desk.set_devices(&["speakers"]);
+    rig.set_devices(&["speakers"]);
     rig.until_state(PlayState::Paused);
 }
 

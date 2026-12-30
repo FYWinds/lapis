@@ -57,8 +57,8 @@ fn changes(review: &Entity<Review>, cx: &TestAppContext) -> Vec<(SongId, Verdict
 
 fn apply(review: &Entity<Review>, cx: &mut TestAppContext) {
     review.update(cx, Review::apply);
-    until(review, "the last answer", cx, |review, _| {
-        review.applying.is_none()
+    made_up::until_in_time(cx, "the last answer", apply::PAUSE, |cx| {
+        review.read(cx).applying.is_none()
     });
 }
 
@@ -132,7 +132,6 @@ fn all_pages_share_a_review_and_changes_are_applied_without_one(cx: &mut TestApp
     drop(other);
 
     let reviews = cx.read(|cx| services(cx).reviews.clone());
-    let toasts = |cx: &TestAppContext| cx.read(lapis_ui::toast_titles);
     let texts = [
         (Scene::Usual, crate::text::review::applied(5)),
         (Scene::Denied, crate::text::review::failed(2)),
@@ -146,12 +145,13 @@ fn all_pages_share_a_review_and_changes_are_applied_without_one(cx: &mut TestApp
         review.update(cx, Review::apply);
         // The page is closed, and nothing else refers to the review.
         drop(review);
-        made_up::until(cx, "the result", |cx| {
-            let last = lapis_ui::toast_titles(cx).pop();
-            last.is_some_and(|last| *last == *said)
-        });
+        let count = |cx: &App| {
+            let toasts = lapis_ui::toast_titles(cx).into_iter();
+            toasts.filter(|toast| **toast == *said).count()
+        };
+        made_up::until_in_time(cx, "the result", apply::PAUSE, |cx| count(cx) > 0);
+        assert_eq!(cx.read(count), 1);
     }
-    assert_eq!(toasts(cx).len(), 2);
     world.backend.set_scene(Scene::Usual);
     let hearts = hearts(&world);
     assert!(songs[..5].iter().all(|song| !hearts.contains(song)));

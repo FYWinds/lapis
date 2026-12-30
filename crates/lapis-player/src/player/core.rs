@@ -345,6 +345,12 @@ impl Core {
         }
     }
 
+    /// See [`Engine::settled`].
+    #[cfg(any(test, feature = "testing"))]
+    pub fn engine_settled(&self) -> std::sync::mpsc::Receiver<()> {
+        self.engine.settled()
+    }
+
     pub fn position(&self) -> Position {
         let at = self.at();
         let length = self.length();

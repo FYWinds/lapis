@@ -376,39 +376,43 @@ mod tests {
     use super::*;
     use crate::testing::{MadeUpTime, Memory, tone, until, wav};
 
-    /// The two jobs start in quick succession. Which step of the thread they
-    /// interrupt is random, so the test repeats this many times.
     #[test]
-    fn the_last_of_two_jobs_is_never_lost() {
-        let source = Memory::complete(wav(8000, &tone(500.0, 8000, 0.5, 0, 400)));
+    fn a_new_job_interrupts_the_old_one_wherever_that_waits() {
+        const RATE: u32 = 8000;
+        let file = wav(RATE, &tone(500.0, RATE, 0.5, 0, 4 * RATE as usize));
+        let there = file.len() / 2;
+        let source = Memory::partial(file, there);
         let (sender, events) = channel();
-        let deck = Deck::open(source, Part::default(), move |event| {
+        let deck = Deck::open(source.clone(), Part::default(), move |event| {
             let _ = sender.send(matches!(event, DeckEvent::Opened(_)));
         })
         .unwrap();
         assert!(events.recv().unwrap());
-        let shared = Arc::new(Shared::new(MadeUpTime::new()));
-        for round in 0..5_000 {
-            let start = |serial| {
-                let (ring, samples) = rtrb::RingBuffer::new(2 * 8000);
-                deck.start(Job {
-                    serial,
-                    from: Duration::ZERO,
-                    rate: 8000,
-                    ring,
-                    feed: Arc::new(Feed::new()),
-                    shared: shared.clone(),
-                    after: None,
-                });
-                samples
-            };
-            let _first = start(0);
-            for _ in 0..round % 400 {
-                std::hint::spin_loop();
-            }
-            let samples = start(1);
-            // The ring does not signal when data arrives.
-            until(|| !samples.is_empty());
-        }
+        let time = MadeUpTime::new();
+        let shared = Arc::new(Shared::new(time.clone()));
+        let start = |serial, from| {
+            // Room for one second.
+            let (ring, samples) = rtrb::RingBuffer::new(2 * RATE as usize);
+            deck.start(Job {
+                serial,
+                from: Duration::from_secs(from),
+                rate: RATE,
+                ring,
+                feed: Arc::new(Feed::new()),
+                shared: shared.clone(),
+                after: None,
+            });
+            samples
+        };
+        // The ring does not signal when data arrives.
+        let waits = source.waits();
+        let _waiting_for_data = start(0, 3);
+        source.until_waits(waits + 1);
+        let full = start(1, 0);
+        until(|| !full.is_empty());
+
+        time.until_parked(1);
+        let last = start(2, 0);
+        until(|| !last.is_empty());
     }
 }

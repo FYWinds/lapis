@@ -29,6 +29,14 @@ fn until(page: &Page, cx: &mut VisualTestContext, what: &str, is: impl Fn(&Revie
     made_up::until(cx, what, |cx| is(page.read(cx)));
 }
 
+/// Waits until the current song is heard.
+#[track_caller]
+fn until_heard(page: &Page, cx: &mut VisualTestContext, what: &str) {
+    // The details of songs are requested after a short delay.
+    let step = Duration::from_millis(100);
+    made_up::until_in_time(cx, what, step, |cx| page.read(cx).is_playing());
+}
+
 fn songs_of(world: &World, id: PlaylistId) -> Vec<SongId> {
     let playlist = futures_lite::future::block_on(world.backend.playlist(id));
     let entries = playlist.expect("the playlist exists").entries;
@@ -164,7 +172,7 @@ fn open_beside<'a>(world: &World, cx: &'a mut TestAppContext) -> (Page, &'a mut 
     let (page, cx) = open(cx);
     // The first song cannot be played.
     page.update(cx, |page, cx| page.decide(Verdict::Keep, cx));
-    until(&page, cx, "the first song", ReviewPage::is_playing);
+    until_heard(&page, cx, "the first song");
     (page, cx)
 }
 
@@ -175,7 +183,7 @@ fn what_was_playing_continues_after_the_review(cx: &mut TestAppContext) {
     let (track, now) = state(cx);
     assert_eq!(now, PlayState::Paused);
     page.update(cx, |page, cx| page.decide(Verdict::Keep, cx));
-    until(&page, cx, "the second song", ReviewPage::is_playing);
+    until_heard(&page, cx, "the second song");
     page.update(cx, |page, cx| page.set_here(false, cx));
     until_queue_plays(cx);
     assert_eq!(state(cx).0, track);

@@ -213,6 +213,9 @@ pub(super) struct Hub {
     asked: Signal,
     /// Notified when a file is no longer in [`Lists::held`].
     pub let_go: Signal,
+    /// Notified when something starts to wait for that.
+    #[cfg(test)]
+    pub held_up: Signal,
     /// Folders in which copies for new tags were made since the start.
     pub worked_in: RefCell<BTreeSet<PathBuf>>,
     /// Whether the state will be published shortly.
@@ -313,6 +316,8 @@ impl Hub {
             watching: RefCell::new(None),
             asked: Signal::new(),
             let_go: Signal::new(),
+            #[cfg(test)]
+            held_up: Signal::new(),
             worked_in: RefCell::default(),
             is_showing: Cell::new(false),
             executor: Rc::downgrade(executor),

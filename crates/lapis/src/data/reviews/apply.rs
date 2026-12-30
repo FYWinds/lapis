@@ -19,7 +19,7 @@ use crate::words;
 
 /// Songs per request, for requests that take several.
 const TOGETHER: usize = 100;
-const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 800 });
+pub(super) const PAUSE: Duration = Duration::from_millis(800);
 
 pub(super) struct Applying {
     /// What the user has confirmed and is still to be done. Changing the verdict

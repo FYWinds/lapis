@@ -405,6 +405,33 @@ impl Player {
         })
     }
 
+    /// Creates a player for a test that controls the time, see
+    /// [`Engine::with_test_time`].
+    #[cfg(feature = "testing")]
+    pub fn with_test_time<H: Host + 'static>(
+        time: Arc<audio::TestTime>,
+        host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        config: Config,
+    ) -> Result<Self, OutputError> {
+        let clock = Arc::new(crate::clock::TestClock(time.clone()));
+        Self::build(config, clock, |on_device, on_event| {
+            Engine::with_test_time(time, host, on_device, on_event)
+        })
+    }
+
+    /// Returns when the player and its engine have done everything they can do
+    /// without waiting for the service, a file or a timer.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn settle(&self) {
+        // The player's thread runs one task after another, and follow-up tasks run
+        // in the next round.
+        let run = || (0..3).for_each(|_| block_on(self.executor.spawn(async {})));
+        run();
+        let settled = self.shared.core().engine_settled();
+        settled.recv().expect("the engine has stopped");
+        run();
+    }
+
     fn build(
         config: Config,
         clock: Arc<dyn Clock>,

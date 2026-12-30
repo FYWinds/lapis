@@ -32,9 +32,7 @@ impl Rig {
             .update(|core| core.heard_from_engine(audio::Event::Program(program)));
     }
 
-    /// Waits until the engine has paused, too. Before that, its last state is still
-    /// that it is playing, which [`Rig::until_playing`] would take for the state
-    /// after the next start.
+    /// Waits until the engine has paused, too.
     #[track_caller]
     fn until_paused(&self) {
         self.until("the engine to pause", Core::engine_is_paused);
@@ -133,10 +131,10 @@ fn another_device_plays_at_its_own_volume_but_makes_way_as_well() {
         if other_sound == OtherSound::Lower {
             rig.others(Some("video"));
             assert!((rig.level() - 0.2).abs() < 0.01);
-            rig.desk.set_devices(&["headphones"]);
+            rig.set_devices(&["headphones"]);
         } else {
             rig.pause_for("video");
-            rig.desk.set_devices(&["headphones"]);
+            rig.set_devices(&["headphones"]);
             rig.check(PlayState::Paused, Some("video"));
             rig.others(None);
             rig.until_playing();
@@ -337,7 +335,7 @@ fn the_music_does_not_come_back_on_another_device_than_the_chosen_one() {
     rig.until_playing();
     rig.pause_for("video");
     rig.check(PlayState::Paused, Some("video"));
-    rig.desk.set_devices(&["speakers"]);
+    rig.set_devices(&["speakers"]);
     rig.until("the wait to end", |core| {
         core.snapshot().makes_way_for.is_none()
     });
