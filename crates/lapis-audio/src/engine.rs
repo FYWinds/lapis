@@ -13,10 +13,11 @@ use std::{
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
-    ByteSource, Curve, Device, DeviceId, Equalizer, Error, Format, Host, OutputError, Renderer,
-    Stream,
+    ByteSource, Curve, Device, DeviceId, Equalizer, Error, Format, Host, Listener, OutputError,
+    Program, Renderer, Stream,
     deck::{Deck, DeckEvent, Job, RING},
     output::SystemHost,
+    programs::Detector,
     render::{
         Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Pace, Shared, Tuning,
         Voice, amplitude,
@@ -41,6 +42,9 @@ const RETRIES: u32 = 10;
 const BRIEF: Duration = Duration::from_secs(1);
 /// A track starts once this fraction of a second is buffered (1/5 s).
 const HEAD_START: u32 = 5;
+/// How often to check the level of the other programs while one of them has an
+/// open stream.
+const LISTEN: Duration = Duration::from_millis(200);
 /// The highest sample value with loudness normalization, in dB. The signal
 /// between two samples can be slightly higher, and Windows applies its own
 /// limiter close to full scale.
@@ -147,6 +151,9 @@ pub enum Event {
     /// No output could be opened. The engine tries again when the devices change
     /// or playback is resumed.
     OutputFailed(OutputError),
+    /// This program has been playing sound for some time, or `None` once all of
+    /// them have been quiet for a while. See [`Engine::listen`].
+    Program(Option<Program>),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -244,8 +251,8 @@ impl Status {
 pub(crate) enum Message {
     Play(Track, Option<Crossfade>),
     SetNext(Option<(Track, Option<Crossfade>)>),
-    Pause,
-    Resume,
+    Pause(Pace),
+    Resume(Pace),
     Stop,
     Seek(Duration),
     Equalizer(Equalizer),
@@ -254,6 +261,12 @@ pub(crate) enum Message {
     /// The speed in `Shared` has changed.
     Speed,
     Select(Option<DeviceId>),
+    OwnDucking(bool),
+    Listen(bool),
+    AcceptPrograms,
+    IgnorePrograms(Arc<[Arc<str>]>),
+    /// Another program may have started to play.
+    ProgramsChanged,
     Deck(u64, DeckEvent),
     DevicesChanged,
     /// The output with this number was lost.
@@ -330,6 +343,10 @@ impl Engine {
                     last_serial: 0,
                     last_cut: 0,
                     state: State::Stopped,
+                    listener: None,
+                    listens_on: None,
+                    detector: Detector::default(),
+                    program: None,
                     timers: Timers::default(),
                     retries: 0,
                 };
@@ -368,11 +385,21 @@ impl Engine {
     }
 
     pub fn pause(&self) {
-        self.send(Message::Pause);
+        self.send(Message::Pause(Pace::Quick));
     }
 
     pub fn resume(&self) {
-        self.send(Message::Resume);
+        self.send(Message::Resume(Pace::Quick));
+    }
+
+    /// Pauses at once, but the music takes a second to fade out.
+    pub fn fade_out(&self) {
+        self.send(Message::Pause(Pace::Slow));
+    }
+
+    /// Resumes with a fade.
+    pub fn fade_in(&self) {
+        self.send(Message::Resume(Pace::Slow));
     }
 
     /// Stops playback and unloads all tracks.
@@ -399,6 +426,31 @@ impl Engine {
     /// the same when another device is used.
     pub fn set_dimming(&self, level: f32) {
         self.shared.set_dimming(level.clamp(0.0, 1.0));
+    }
+
+    /// Sets whether the caller lowers or pauses the music for other programs.
+    /// Windows then does not lower it during calls, which it does by default. If
+    /// an output is open, it is opened again.
+    pub fn set_own_ducking(&self, is_own: bool) {
+        self.send(Message::OwnDucking(is_own));
+    }
+
+    /// Starts or stops listening for other programs that play sound, reported as
+    /// [`Event::Program`]. Only those on the device that is used for the music
+    /// count, and calls on any device.
+    pub fn listen(&self, listens: bool) {
+        self.send(Message::Listen(listens));
+    }
+
+    /// Disregards the programs that play sound now until they are quiet. Can be
+    /// called just before [`listen`](Self::listen).
+    pub fn accept_programs(&self) {
+        self.send(Message::AcceptPrograms);
+    }
+
+    /// Never reports programs with these [file names](Program::file).
+    pub fn ignore_programs(&self, files: Arc<[Arc<str>]>) {
+        self.send(Message::IgnorePrograms(files));
     }
 
     /// Sets the playback speed from [`MIN_SPEED`] to [`MAX_SPEED`] without
@@ -541,6 +593,8 @@ struct Timers {
     devices: Option<Instant>,
     /// When to try to open an output again.
     retry: Option<Instant>,
+    /// When to check the other programs again.
+    programs: Option<Instant>,
 }
 
 type OnDevice = Box<dyn FnMut(&Device) -> Option<OutputSettings>>;
@@ -577,6 +631,13 @@ struct Control {
     /// ignored.
     last_cut: u64,
     state: State,
+    /// Only while listening.
+    listener: Option<Box<dyn Listener>>,
+    /// The device that it listens to.
+    listens_on: Option<DeviceId>,
+    detector: Detector,
+    /// The last reported program.
+    program: Option<Program>,
     timers: Timers,
     retries: u32,
 }
@@ -605,7 +666,12 @@ impl Control {
 
     /// Returns how long to wait for the next message. `None` means no timeout.
     fn patience(&self) -> Option<Duration> {
-        let timers = [self.timers.idle, self.timers.devices, self.timers.retry];
+        let timers = [
+            self.timers.idle,
+            self.timers.devices,
+            self.timers.retry,
+            self.timers.programs,
+        ];
         let due = timers.into_iter().flatten().min();
         let now = self.shared.time().now();
         let due = due.map(|due| due.saturating_duration_since(now));
@@ -617,8 +683,8 @@ impl Control {
         match message {
             Message::Play(track, crossfade) => self.play(track, crossfade),
             Message::SetNext(next) => self.set_next(next),
-            Message::Pause => self.pause(),
-            Message::Resume => self.resume(),
+            Message::Pause(pace) => self.pause(pace),
+            Message::Resume(pace) => self.resume(pace),
             Message::Stop => self.stop(),
             Message::Seek(to) => {
                 self.seek(to);
@@ -654,6 +720,25 @@ impl Control {
             Message::Select(device) => {
                 self.chosen = device;
                 self.follow_devices();
+                self.listen_on_device();
+            }
+            Message::OwnDucking(is_own) => {
+                self.host.set_own_ducking(is_own);
+                self.reopen_output();
+            }
+            Message::Listen(listens) => self.set_listening(listens),
+            Message::AcceptPrograms => {
+                self.detector.accept(self.shared.time().now());
+                self.report_program();
+            }
+            Message::IgnorePrograms(files) => {
+                self.detector.ignore(files);
+                self.report_program();
+            }
+            Message::ProgramsChanged => {
+                if self.listener.is_some() {
+                    self.timers.programs = Some(self.shared.time().now());
+                }
             }
             Message::Deck(key, event) => self.deck_event(key, event),
             Message::DevicesChanged => {
@@ -734,7 +819,7 @@ impl Control {
             self.leaving.extend(old.filter(|old| old.flowing));
         } else {
             self.command(Command::Cut(None));
-            self.command(Command::Resume);
+            self.command(Command::Resume(Pace::Quick));
         }
     }
 
@@ -759,20 +844,24 @@ impl Control {
         self.command(Command::Cut(None));
     }
 
-    fn pause(&mut self) {
+    fn pause(&mut self, pace: Pace) {
         if self.playing {
             self.playing = false;
-            self.command(Command::Pause);
+            self.command(Command::Pause(pace));
         }
     }
 
-    fn resume(&mut self) {
+    fn resume(&mut self, pace: Pace) {
         if self.playing || self.current.is_none() && self.next.is_none() {
             return;
         }
         self.playing = true;
         self.retries = 0;
-        self.command(Command::Resume);
+        if pace == Pace::Slow {
+            // A new output would otherwise start at full volume.
+            self.open_output();
+        }
+        self.command(Command::Resume(pace));
         if self.current.is_none() {
             self.go_on();
         } else if self
@@ -1220,6 +1309,7 @@ impl Control {
                 });
                 self.lost_chosen = false;
                 self.timers.retry = None;
+                self.listen_on_device();
                 self.emit(Event::Output(Some(device)));
                 true
             }
@@ -1269,6 +1359,7 @@ impl Control {
         let device = output.device.id.clone();
         self.lost_chosen = Some(&device) == self.chosen.as_ref();
         self.close_output();
+        self.stop_listening();
         self.list_devices();
         if is_brief && self.devices.iter().any(|there| there.id == device) {
             self.no_output(OutputError("it failed right after it was opened".into()));
@@ -1315,6 +1406,7 @@ impl Control {
             lock(&self.status).devices.clone_from(&devices);
             self.devices = devices;
             self.emit(Event::Devices);
+            self.listen_on_device();
         }
     }
 
@@ -1325,10 +1417,7 @@ impl Control {
             if !self.devices.iter().any(|there| &there.id == device) {
                 self.output_lost();
             } else if self.wanted().is_some_and(|wanted| &wanted.id != device) {
-                self.close_output();
-                if self.playing {
-                    self.start_current();
-                }
+                self.reopen_output();
             }
         } else if self.playing {
             self.retries = 0;
@@ -1341,6 +1430,80 @@ impl Control {
         }
     }
 
+    fn reopen_output(&mut self) {
+        if self.output.is_some() {
+            self.close_output();
+            if self.playing {
+                self.start_current();
+            }
+        }
+    }
+
+    // Other programs.
+
+    fn set_listening(&mut self, listens: bool) {
+        if listens == self.listener.is_some() {
+            return;
+        }
+        if listens {
+            let orders = self.orders.clone();
+            self.listener = self.host.listener(Box::new(move || {
+                let _ = orders.send(Message::ProgramsChanged);
+            }));
+            self.listen_on_device();
+        } else {
+            self.listener = None;
+            self.listens_on = None;
+            self.timers.programs = None;
+            self.detector.forget();
+            self.report_program();
+        }
+    }
+
+    /// Listens on the device that the music plays on, or would play on.
+    fn listen_on_device(&mut self) {
+        let device = self.wanted().map(|device| device.id.clone());
+        if let Some(listener) = &mut self.listener
+            && device != self.listens_on
+        {
+            let listens = listener.set_device(device.as_ref());
+            self.listens_on = device.filter(|_| listens);
+            self.timers.programs = Some(self.shared.time().now());
+        }
+    }
+
+    /// Must be called when the device may have been disconnected. The listener
+    /// would not notice when it is back. Call `listen_on_device` then.
+    fn stop_listening(&mut self) {
+        if let Some(listener) = &mut self.listener {
+            listener.set_device(None);
+            self.listens_on = None;
+        }
+    }
+
+    fn check_programs(&mut self) {
+        let Some(listener) = &mut self.listener else {
+            return;
+        };
+        let now = self.shared.time().now();
+        let detector = &mut self.detector;
+        detector.expire(now);
+        let goes_on = listener.poll(&mut |program| detector.hear(program, now));
+        // Without a running stream, the next notification is soon enough.
+        if goes_on || !detector.is_idle() {
+            self.timers.programs = Some(now + LISTEN);
+        }
+        self.report_program();
+    }
+
+    fn report_program(&mut self) {
+        let program = self.detector.program();
+        if program != self.program.as_ref() {
+            self.program = program.cloned();
+            self.emit(Event::Program(self.program.clone()));
+        }
+    }
+
     // Time.
 
     fn check_timers(&mut self) {
@@ -1348,17 +1511,24 @@ impl Control {
         let mut due = |timer: fn(&mut Timers) -> &mut Option<Instant>| {
             timer(&mut self.timers).take_if(|at| *at <= now).is_some()
         };
-        let (idle, devices, retry) = (
+        let (idle, devices, retry, programs) = (
             due(|timers| &mut timers.idle),
             due(|timers| &mut timers.devices),
             due(|timers| &mut timers.retry),
+            due(|timers| &mut timers.programs),
         );
         if devices {
+            // The device may be the same as before, but connected again.
+            self.stop_listening();
             self.list_devices();
             self.follow_devices();
+            self.listen_on_device();
         }
         if retry {
             self.restore();
+        }
+        if programs {
+            self.check_programs();
         }
         let is_silent = self.current.is_none() && self.leaving.is_empty();
         let is_idle = self.output.is_some() && (!self.playing || is_silent);

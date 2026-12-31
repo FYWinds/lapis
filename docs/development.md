@@ -30,7 +30,7 @@ send nothing.
 | `lapis-disk` | File utilities: atomic writes, encryption for the current Windows user, cross-process locks and change notifications |
 | `lapis-device` | The device identity sent to the service, derived from the hardware or random |
 | `lapis-player` | Play queue, play modes, and loading the audio of the current song |
-| `lapis-audio` | Audio decoding and output: gapless playback, crossfade, loudness normalization, equalizer, output devices. Knows nothing about songs or the network |
+| `lapis-audio` | Audio decoding and output: gapless playback, crossfade, loudness normalization, equalizer, output devices, other programs that play sound. Knows nothing about songs or the network |
 | `lapis-files` | Local music library, tags and lyrics, downloads, and cloud drive uploads. Try a download with `cargo run -p lapis-files --example download` |
 | `lapis-find` | Matches names against typed text by spelling, pinyin or romaji, see [Searching](#searching) |
 | `lapis-store` | Persistent data: settings in a text file; search history, play history and caches in a database |

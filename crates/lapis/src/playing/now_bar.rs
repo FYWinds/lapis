@@ -85,6 +85,7 @@ impl NowBar {
             artists: now.by.clone(),
             progress: now.progress(cx),
             state,
+            remark: now::remark(cx),
             marks,
             open: Rc::new(|_, cx| player::open(Door::Bar, cx)),
             menu: Rc::new(track_menu::current),

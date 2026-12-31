@@ -15,7 +15,9 @@ use std::{
 
 use bytes::Bytes;
 use futures_core::Stream;
-use lapis_audio::{self as audio, Device, DeviceId, Host, MakeRenderer, OutputError};
+use lapis_audio::{
+    self as audio, Device, DeviceId, Host, Listener, MakeRenderer, OutputError, Program,
+};
 use lapis_model::{
     Answer, AudioRequest, AudioStream, DailySong, DislikeReason, Download, Error, ErrorKind, Media,
     MediaRequest, MetIn, Picks, PlayReport, PlaylistId, Purpose, Quality, Recommendations,
@@ -677,6 +679,7 @@ pub struct Heard {
 struct DeskState {
     devices: Vec<Device>,
     lost: Option<Box<dyn Fn() + Send>>,
+    listens: bool,
 }
 
 impl Desk {
@@ -707,6 +710,11 @@ impl Desk {
         self.allow(time);
         self.sound
             .until("enough audio", |sound| sound.count >= sound.allowed);
+    }
+
+    /// Whether the engine listens to other programs.
+    pub fn is_listened_to(&self) -> bool {
+        self.state.lock().unwrap().listens
     }
 
     /// Whether everything that was allowed has been played.
@@ -830,5 +838,29 @@ impl Host for DeskHost {
             stop,
             thread: Some(thread),
         }))
+    }
+
+    fn listener(&mut self, _: Box<dyn Fn() + Send + Sync>) -> Option<Box<dyn Listener>> {
+        self.0.state.lock().unwrap().listens = true;
+        Some(Box::new(DeskListener(self.0.clone())))
+    }
+}
+
+/// Hears nothing. The tests report the programs to the player themselves.
+struct DeskListener(Arc<Desk>);
+
+impl Listener for DeskListener {
+    fn set_device(&mut self, _: Option<&DeviceId>) -> bool {
+        true
+    }
+
+    fn poll(&mut self, _: &mut dyn FnMut(&Program)) -> bool {
+        false
+    }
+}
+
+impl Drop for DeskListener {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap().listens = false;
     }
 }

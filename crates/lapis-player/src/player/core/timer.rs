@@ -2,33 +2,8 @@
 
 use super::*;
 
-/// How long the volume decreases before the timer pauses playback.
-const FADE_OUT: Duration = Duration::from_secs(30);
-/// How often the volume changes meanwhile. The engine smooths the steps.
-const STEP: Duration = Duration::from_millis(50);
-/// The minimum time for a change between silence and full volume, for example
-/// back to normal after the timer was canceled during the fade.
-const FADE_BACK: Duration = Duration::from_secs(1);
 /// The end of a chapter counts as reached this much earlier.
 const SLACK: Duration = Duration::from_millis(20);
-
-/// The fade at the end of the timer.
-pub(super) struct Dimmer {
-    /// The factor by which the volume is lowered at the moment.
-    level: f32,
-    /// The fade starts at full volume after this moment, even if less than
-    /// [`FADE_OUT`] is left.
-    after: Instant,
-}
-
-impl Dimmer {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            level: 1.0,
-            after: now,
-        }
-    }
-}
 
 /// The chapters of an episode.
 pub(super) struct Chapters {
@@ -60,6 +35,7 @@ impl Core {
     }
 
     fn timer_changed(&mut self) {
+        self.is_time_up = false;
         self.jobs.remove(&Errand::Alarm);
         self.restart_fade();
         self.plan();
@@ -74,11 +50,13 @@ impl Core {
             );
         if self.settings.timer_finishes && has_sound {
             let has_chapters = self.chapters().is_some();
-            return self.set_timer(if has_chapters {
+            self.set_timer(if has_chapters {
                 Timer::ChapterEnd
             } else {
                 Timer::TrackEnd
             });
+            self.is_time_up = true;
+            return;
         }
         self.pause();
         self.cancel_timer();
@@ -107,12 +85,6 @@ impl Core {
             self.timer = None;
         }
         stops
-    }
-
-    /// Must be called after every change. `plays` is whether audio is playing.
-    pub(super) fn follow_timer(&mut self, plays: bool) {
-        self.await_chapter_end(plays);
-        self.fade();
     }
 
     // Chapters.
@@ -152,7 +124,8 @@ impl Core {
         }
     }
 
-    fn await_chapter_end(&mut self, plays: bool) {
+    /// Must be called after every change. `plays` is whether audio is playing.
+    pub(super) fn await_chapter_end(&mut self, plays: bool) {
         if self.timer != Some(Timer::ChapterEnd) {
             return;
         }
@@ -177,75 +150,5 @@ impl Core {
                 core.cancel_timer();
             }
         });
-    }
-
-    // The fade.
-
-    /// Resumes at full volume. If the timer is about to expire, the fade starts
-    /// again.
-    pub(super) fn unpause(&mut self) {
-        if self.paused {
-            self.paused = false;
-            self.dimmer.level = 1.0;
-            self.restart_fade();
-            self.engine.set_dimming(self.dimmer.level);
-        }
-        self.cut_off = None;
-    }
-
-    fn restart_fade(&mut self) {
-        self.dimmer.after = self.clock.now();
-        self.jobs.remove(&Errand::Dim);
-    }
-
-    /// When the volume starts to decrease and when the timer expires.
-    fn fade_span(&self) -> Option<(Instant, Instant)> {
-        let Some(Timer::At(end)) = self.timer else {
-            return None;
-        };
-        let fades = self.settings.timer_fades && !self.settings.timer_finishes;
-        let start = end.checked_sub(FADE_OUT)?.max(self.dimmer.after);
-        fades.then_some((start, end))
-    }
-
-    /// Schedules the next change of the volume. While paused, the volume stays as
-    /// it is: raising it could become audible before the pause takes effect.
-    fn fade(&mut self) {
-        if self.paused {
-            self.jobs.remove(&Errand::Dim);
-            return;
-        }
-        if self.jobs.contains_key(&Errand::Dim) {
-            return;
-        }
-        let now = self.clock.now();
-        let is_full = self.dimmer.level == 1.0;
-        let wait = match self.fade_span() {
-            Some((start, _)) if is_full && start > now => start - now,
-            None if is_full => return,
-            _ => STEP,
-        };
-        self.later(Errand::Dim, self.clock.sleep(wait), move |core, ()| {
-            core.dim(now);
-        });
-    }
-
-    /// `before` is the time of the last change.
-    fn dim(&mut self, before: Instant) {
-        let now = self.clock.now();
-        let wanted = self.fade_span().map_or(1.0, |(start, end)| {
-            let left = end.saturating_duration_since(now);
-            let length = end.saturating_duration_since(start).max(STEP);
-            // Squared, because loudness is not perceived linearly.
-            left.div_duration_f32(length).min(1.0).powi(2)
-        });
-        let most = now.duration_since(before).div_duration_f32(FADE_BACK);
-        let level = &mut self.dimmer.level;
-        *level = if (wanted - *level).abs() <= most {
-            wanted
-        } else {
-            *level + most.copysign(wanted - *level)
-        };
-        self.engine.set_dimming(*level);
     }
 }

@@ -12,8 +12,8 @@ use lapis_model::{Reactions, Track};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
-    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, at_most,
-    component_meta, motion, window_size,
+    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, at_most, component_meta,
+    motion, window_size,
 };
 
 use crate::comments::{self, Comments, CommentsPane};
@@ -380,7 +380,7 @@ impl SidePanel {
                 let thumb = now.thumb_button("panel-thumb", cx)?;
                 Some(thumb.size(px(28.)).into_any_element())
             });
-        let trouble = now::trouble(cx);
+        let status = now::status_line(cx);
         let count = now::comments(self.comment_count(cx));
         let comments = {
             let theme = cx.theme();
@@ -412,10 +412,8 @@ impl SidePanel {
             track_menu::current,
         );
         let theme = cx.theme();
-        let artists = match trouble {
-            Some(trouble) => TroubleLine(trouble).into_any_element(),
-            None => Links::new("panel-artists", now.by.clone()).into_any_element(),
-        };
+        let artists = status
+            .unwrap_or_else(|| Links::new("panel-artists", now.by.clone()).into_any_element());
         let from = now.from.clone().map(|from| {
             let label = if now.is_episode() {
                 text::panel_from_podcast()

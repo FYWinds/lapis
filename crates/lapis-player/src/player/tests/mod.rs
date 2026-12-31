@@ -2,6 +2,7 @@ mod caching;
 mod failing;
 mod files;
 mod loading;
+mod other_sound;
 mod playing;
 mod reporting;
 mod roaming;

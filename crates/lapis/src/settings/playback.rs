@@ -1,15 +1,17 @@
-//! The playback quality, how songs are added to the queue, and crossfades.
+//! The playback quality, how songs are added to the queue, crossfades, and what
+//! happens while other programs play sound.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{App, Context, Window};
 use lapis_store::Settings;
-use lapis_store::settings::{FadeCurve, HeartbeatPick, PlayNext, Shuffle};
+use lapis_store::settings::{FadeCurve, HeartbeatPick, OtherSound, PlayNext, Shuffle};
 
 use super::blend::Blend;
 use super::fade_art;
 use super::item::{Group, Item, setting};
-use super::parts::{self, Framing, Picture, Slide, pictures};
+use super::parts::{self, Framing, Picture, Slide, button, pictures, value};
 use super::{Shows, quality};
 use crate::services::services;
 use crate::text::{Say, common, settings_playback as text};
@@ -196,14 +198,84 @@ fn timer() -> Group {
     Group::titled(common::sleep_timer()).item(fades)
 }
 
+fn other_programs(cx: &App) -> Group {
+    let now = parts::now(cx).playback.clone();
+    let other_sound = Item::segments(
+        "other-sound",
+        text::other_sound(),
+        setting!(playback.other_sound),
+        &[
+            (OtherSound::Ignore, text::other_sound_ignore()),
+            (OtherSound::Lower, text::other_sound_lower()),
+            (OtherSound::Pause, common::pause()),
+        ],
+    )
+    .hint(match now.other_sound {
+        OtherSound::Ignore => text::other_sound_hint_ignore(),
+        OtherSound::Lower => text::other_sound_hint_lower(),
+        OtherSound::Pause => text::other_sound_hint_pause(),
+    })
+    .words(text::other_sound_words());
+    let group = Group::titled(text::group_other_programs()).item(other_sound);
+    if now.other_sound == OtherSound::Ignore {
+        return group;
+    }
+    let count = now.ignored_programs.len();
+    let ignored = Item::row("ignored-programs", text::ignored(), move |_, cx| {
+        value(
+            match count {
+                0 => text::ignored_none().to_owned(),
+                count => text::ignored_count(count),
+            },
+            cx,
+        )
+    })
+    .hint(if count == 0 {
+        text::ignored_hint_none()
+    } else {
+        text::ignored_hint()
+    })
+    .words(text::ignored_words())
+    .of(setting!(playback.ignored_programs));
+    let programs = now.ignored_programs.into_iter().map(|program| {
+        let id = format!("ignored-{}", program.file);
+        let (name, file) = (program.name.clone(), program.file.clone());
+        let remove = move |_: &mut Window, _: &mut App| {
+            button("remove", common::remove(), move |_, cx| {
+                parts::change(cx, |settings| {
+                    let programs = &mut settings.playback.ignored_programs;
+                    programs.retain(|it| *it != program);
+                });
+            })
+        };
+        Item::row(id, name, remove).hint(file).low().silent()
+    });
+    programs.fold(group.item(ignored), Group::item)
+}
+
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         vec![
             Group::titled(common::quality()).item(quality::online(cx)),
             queue(cx),
+            other_programs(cx),
             self.fades(cx),
             timer(),
         ]
+    }
+
+    /// Without the ignored programs, their setting belongs to the item that
+    /// decides whether they are shown.
+    fn all_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+        let mut groups = self.groups(window, cx);
+        if parts::now(cx).playback.other_sound == OtherSound::Ignore {
+            let mut items = groups.iter_mut().flat_map(|group| &mut group.items);
+            if let Some(item) = items.find(|item| item.id == "other-sound") {
+                item.settings
+                    .push(Rc::new(setting!(playback.ignored_programs)));
+            }
+        }
+        groups
     }
 
     fn entered(&mut self, _: &mut Window, cx: &mut Context<Self>) {

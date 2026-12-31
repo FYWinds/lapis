@@ -560,6 +560,7 @@ impl Render for GalleryPage {
                     speed: 0.,
                 },
                 state: BarState::Sounding,
+                remark: None,
                 marks: vec![like.into_any_element()],
                 open: Rc::new(|_, _| {}),
                 menu: Rc::new(|_, _| Menu::new()),

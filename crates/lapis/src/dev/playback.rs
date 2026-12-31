@@ -43,6 +43,25 @@ pub fn offer_made_up(cx: &mut App) {
             |unplugged, cx| made_up(cx).silence().set_unplugged(unplugged),
         ),
     );
+    lapis_devtools::offer(
+        cx,
+        Choice::of(
+            "other-program",
+            "其他程序的声音",
+            &[
+                (None, "none", "没有"),
+                (Some("Microsoft Edge"), "browser", "浏览器"),
+                (
+                    Some("Some Program With A Very Long Name"),
+                    "long",
+                    "名字很长的程序",
+                ),
+            ],
+            |cx| made_up(cx).silence().program(),
+            |program, cx| made_up(cx).silence().set_program(program),
+        )
+        .note("在设置中选择了降低音量或暂停时有效"),
+    );
     deeds(
         "heard",
         "播客收听记录",

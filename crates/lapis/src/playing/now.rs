@@ -10,11 +10,12 @@ use lapis_model::{
     ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
     Quality, SongId, Track,
 };
-use lapis_player::queue::Queue;
+use lapis_player::{OtherSound, Program, queue::Queue};
+use lapis_store::settings::IgnoredProgram;
 use lapis_text::Script;
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Link, Menu, MenuItem, Palette,
-    Progress, QualityMark, Trouble, Wording, format,
+    Progress, QualityMark, Remark, RemarkLine, Toast, Trouble, TroubleLine, Wording, format, toast,
 };
 
 use crate::data::artwork;
@@ -336,6 +337,61 @@ pub fn trouble(cx: &App) -> Option<Trouble> {
         text,
         retry: Rc::new(|_, cx| services(cx).engine.player().resume()),
     })
+}
+
+/// The program that the music is lowered or paused for at the moment, and the
+/// message about it.
+pub fn making_way(cx: &App) -> Option<(&Program, String)> {
+    let snapshot = services(cx).playback.read(cx).snapshot();
+    let program = snapshot.makes_way_for.as_ref()?;
+    let said = match snapshot.settings.other_sound {
+        OtherSound::Pause => text::paused_for(&program.name),
+        _ => text::lowered_for(&program.name),
+    };
+    Some((program, said))
+}
+
+/// The same with a button to ignore the program from now on.
+pub fn remark(cx: &App) -> Option<Remark> {
+    let (program, said) = making_way(cx)?;
+    let program = program.clone();
+    Some(Remark {
+        icon: IconName::Volume1,
+        text: said.into(),
+        action: text::ignore().into(),
+        tooltip: common::ignore_program().into(),
+        act: Rc::new(move |_, cx| ignore(&program, cx)),
+    })
+}
+
+/// What is shown instead of the artists: a playback error, or that the music is
+/// lowered or paused for another program.
+pub fn status_line(cx: &App) -> Option<AnyElement> {
+    let trouble = trouble(cx).map(|trouble| TroubleLine(trouble).into_any_element());
+    trouble.or_else(|| Some(RemarkLine(remark(cx)?).into_any_element()))
+}
+
+/// From now on, the music is not lowered or paused for this program.
+pub fn ignore(program: &Program, cx: &mut App) {
+    let ignored = IgnoredProgram {
+        file: program.file.clone(),
+        name: program.name.clone(),
+    };
+    let undone = ignored.clone();
+    crate::settings::change(cx, |settings| {
+        let programs = &mut settings.playback.ignored_programs;
+        if !programs.contains(&ignored) {
+            programs.push(ignored);
+        }
+    });
+    let said = Toast::new(text::ignored(&program.name));
+    let undo = move |_: &mut Window, cx: &mut App| {
+        crate::settings::change(cx, |settings| {
+            let programs = &mut settings.playback.ignored_programs;
+            programs.retain(|it| *it != undone);
+        });
+    };
+    toast(cx, said.action(common::undo(), undo));
 }
 
 pub fn quality_name(quality: Quality) -> &'static str {

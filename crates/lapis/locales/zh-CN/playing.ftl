@@ -63,6 +63,14 @@ playing-dislike-failed = 「不喜欢」反馈提交失败
 # Roaming based on liked songs was requested, but there are no liked songs.
 playing-no-likes = 暂无喜欢的歌曲
 
+# The music is lowered or paused for another program. $program is its name.
+playing-lowered-for = 正在为 { $program } 降低音量
+playing-paused-for = 已为 { $program } 暂停
+
+# The button after these messages. Its tooltip is common-ignore-program.
+playing-ignore = 以后忽略
+playing-ignored = 已忽略「{ $program }」
+
 # The sleep timer has run out.
 playing-time-up = 已到定时时间，播放已停止
 

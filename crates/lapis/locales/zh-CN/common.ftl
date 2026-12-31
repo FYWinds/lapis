@@ -131,6 +131,7 @@ common-from-queue = 手动添加到队列
 common-go-back = 返回
 common-got-it = 知道了
 common-hide-desktop-lyrics = 关闭桌面歌词
+common-ignore-program = 以后忽略这个程序
 common-instrumental = 纯音乐
 common-keep-as-playlist = 存为歌单
 common-keep-roaming = 继续漫游

@@ -151,8 +151,8 @@ pub use palette::{Palette, Rgb, Tone};
 pub use place_card::{PlaceCard, PlaceSize};
 pub use play_button::PlayButton;
 pub use player_bar::{
-    BarState, Link, Links, ModeButton, NowPlaying, PlayDisc, PlayerBar, Trouble, TroubleLine,
-    VolumeButton,
+    BarState, Link, Links, ModeButton, NowPlaying, PlayDisc, PlayerBar, Remark, RemarkLine,
+    Trouble, TroubleLine, VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
