@@ -274,13 +274,13 @@ impl Render for Island {
             }
             let face = Icon::new(IconName::Settings).size(px(side)).color(usual);
             let act = |_: &mut Window, cx: &mut App| {
-                settings::open_at(Section::Player, "", cx);
+                settings::open_at(Section::Lyrics, "", cx);
                 None
             };
             let key = Key {
                 at: 4,
                 id: "settings",
-                tip: text::page_settings().into(),
+                tip: text::settings().into(),
                 color: usual,
             };
             parts.push(self.button(key, face, act, window, cx));

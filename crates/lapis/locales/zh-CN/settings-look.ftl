@@ -1,6 +1,12 @@
-### Settings, 外观: colors, the app icon, sizes, animations and the home page
-### style. `.hint` is shown below the name of an item. `.words` are hidden keywords
-### for the settings search. Other attributes are options.
+### Settings, 外观: colors, the app icon, sizes, the styles of the home page and
+### the player page, and animations. `.hint` is shown below the name of an item.
+### `.words` are hidden keywords for the settings search. Other attributes are
+### options.
+
+# Card titles.
+settings-look-home-and-sidebar = 首页和侧栏
+settings-look-player = 播放页
+settings-look-animations = 动效
 
 settings-look-theme = 主题
     .words = 深色 浅色 夜间 黑 白 暗色 模式
@@ -49,15 +55,6 @@ settings-look-song-rows = 歌曲列表密度
     .hint = 紧凑模式缩小封面，每屏显示更多歌曲
     .words = 歌曲行 行高 间距 歌单
 
-settings-look-motion = 动画
-    .full = 完整
-    .reduced = 减少
-    .words = 动效 过渡 减少动效
-
-settings-look-sidebar = 侧栏
-    .hint = 选择显示的页面，拖动调整顺序
-    .words = 导航 钉 固定 歌单 顺序
-
 # The three home page styles. The first-run setup uses the same names. `.see` is a
 # button that opens the home page.
 settings-look-home = { common-home }
@@ -66,3 +63,34 @@ settings-look-home = { common-home }
     .shelves = 货架
     .see = 前往首页
     .words = 主页 布局 样式 货架 今天 封面 推荐
+
+settings-look-sidebar = 侧栏
+    .hint = 选择显示的页面，拖动调整顺序
+    .words = 导航 钉 固定 歌单 顺序
+
+# `.see` is a button that opens the page.
+settings-look-page-style = 播放页样式
+    .see = 打开播放页
+    .words = 全屏 背景 封面 分栏
+
+# The first-run setup uses the same style names.
+settings-look-page-style-split = 分栏
+settings-look-page-style-lyrics = 歌词为主
+settings-look-page-style-cover = 封面铺满
+
+settings-look-backdrop = 流动背景
+    .clouds = 云雾
+    .mesh = 网格
+    .hint = 仅用于「{ settings-look-page-style-lyrics }」样式
+    .words = 全屏 背景 动画
+
+settings-look-motion = 动画
+    .full = 完整
+    .reduced = 减少
+    .words = 动效 过渡 减少动效
+
+settings-look-mode-animation = 播放模式按钮的切换动画
+    .replace = 替换
+    .blur = 模糊
+    .draw = 描边
+    .words = 图标 动效 随机 循环

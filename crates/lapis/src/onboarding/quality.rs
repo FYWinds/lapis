@@ -10,8 +10,8 @@ use lapis_ui::{ActiveTheme, Icon, IconName, format, tipped};
 use super::{Place, Tour, card, now, text, title};
 use crate::pages::files::guess_size;
 use crate::playing::now::quality_name;
-use crate::settings::{qualities, quality_detail};
-use crate::text::{common, onboarding, settings_sound};
+use crate::settings::{download_quality, online_quality, quality_detail};
+use crate::text::{common, onboarding, settings_playback};
 
 /// The qualities whose typical file size is known.
 const SIZED: [Quality; 7] = [
@@ -32,7 +32,7 @@ impl Tour {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let items = qualities(cx).map(|item| {
+        let items = [online_quality(cx), download_quality(cx)].map(|item| {
             let control = (item.draw)(window, cx);
             let theme = cx.theme();
             let about = item.hint.clone();
@@ -119,7 +119,8 @@ fn row(quality: Quality, is_played: bool, is_kept: bool, cx: &App) -> Div {
         let icon = Icon::new(icon).size(px(14.)).color(theme.accent);
         tipped((id, quality as usize), tip, icon)
     };
-    let played = is_played.then(|| sign("played", IconName::Headphones, settings_sound::online()));
+    let played =
+        is_played.then(|| sign("played", IconName::Headphones, settings_playback::online()));
     let kept = is_kept.then(|| sign("kept", IconName::Download, common::download()));
     let quiet = |text: gpui::SharedString| {
         div()

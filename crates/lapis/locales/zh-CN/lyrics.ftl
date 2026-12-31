@@ -22,7 +22,7 @@ lyrics-romanization = 音
     .show = 显示音译
     .hide = 隐藏音译
 
-lyrics-page-settings = 播放页设置
+lyrics-settings = 歌词设置
 lyrics-to-current = 回到当前歌词
 
 # The menu of the lyric island, the capsule with the current line above the player

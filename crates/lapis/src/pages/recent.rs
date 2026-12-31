@@ -153,7 +153,7 @@ fn spec() -> ListSpec {
 /// Opens the setting for reporting plays to the service.
 fn to_reporting() -> Button {
     Button::new("report-setting", text::recent::to_setting())
-        .on_click(|_, _, cx| settings::open_at(settings::Section::Privacy, "report-plays", cx))
+        .on_click(|_, _, cx| settings::open_at(settings::Section::Account, "report-plays", cx))
 }
 
 fn is_reported(cx: &App) -> bool {

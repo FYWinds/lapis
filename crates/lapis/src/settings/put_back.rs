@@ -46,7 +46,7 @@ impl PutBack {
 /// `undo`, such as the device identity.
 pub fn reset_all(cx: &mut App) {
     with_layer(cx, |this, window, cx| {
-        let put_back = this.put_back(|it| it != Section::Signing, window, cx);
+        let put_back = this.put_back(None, window, cx);
         match put_back {
             Some((count, back)) => back.offer(text::items_reset(count), cx),
             None => {
@@ -57,11 +57,11 @@ pub fn reset_all(cx: &mut App) {
 }
 
 impl SettingsLayer {
-    /// Resets all items in the sections that `among` accepts. Returns how many
-    /// items were changed and what is needed to undo it.
+    /// Resets the items of one section, or of all sections if `only` is `None`.
+    /// Returns how many items were changed and what is needed to undo it.
     pub(super) fn put_back(
         &self,
-        among: impl Fn(Section) -> bool,
+        only: Option<Section>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(usize, PutBack)> {
@@ -72,7 +72,7 @@ impl SettingsLayer {
         };
         let mut count = 0;
         for (section, held) in Section::ALL.iter().zip(&self.contents) {
-            if !among(*section) {
+            if only.is_some_and(|only| only != *section) {
                 continue;
             }
             for group in held.content.all_groups(window, cx) {
@@ -88,5 +88,45 @@ impl SettingsLayer {
             back.take_from(usual, cx);
             (count, back)
         })
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_store::settings::Proxy;
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn no_reset_disconnects_the_signing_service(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (layer, cx) = cx.add_window_view(SettingsLayer::new);
+        let set = |cx: &mut App| {
+            parts::change(cx, |settings| {
+                settings.signing.url = Some("https://signer.example".into());
+                settings.proxy = Proxy {
+                    port: Some(1),
+                    ..Proxy::default()
+                };
+            });
+        };
+        let left = |cx: &App| {
+            let now = parts::now(cx);
+            (now.signing.url.is_some(), now.proxy.port.is_some())
+        };
+        let mut reset = |only| {
+            cx.update(|_, cx| set(cx));
+            layer.update_in(cx, |layer, window, cx| {
+                layer.open(None, window, cx);
+                layer.put_back(only, window, cx);
+            });
+            cx.read(left)
+        };
+
+        assert_eq!(reset(None), (true, false));
+        assert_eq!(reset(Some(Section::System)), (true, true));
+        assert_eq!(reset(Some(Section::Network)), (true, false));
     }
 }

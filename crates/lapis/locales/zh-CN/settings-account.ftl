@@ -1,7 +1,8 @@
-### Settings, 账号. `.words` are hidden keywords for the settings search.
+### Settings, 账号和隐私: the account and its devices. `.words` are hidden keywords
+### for the settings search.
 
 # Used only by the settings search.
-settings-account-me = { common-account }
+settings-account-me = 账号
     .words = 登录 退出 会员 切换
     .words-signed-out = 登录 退出 会员 设备
 

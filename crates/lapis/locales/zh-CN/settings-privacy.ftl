@@ -1,5 +1,7 @@
-### Settings, 隐私. `.hint` is shown below the name of an item. `.words` are hidden
-### keywords for the settings search.
+### Settings, 账号和隐私: the privacy card. `.hint` is shown below the name of an
+### item. `.words` are hidden keywords for the settings search.
+
+settings-privacy-title = 隐私
 
 settings-privacy-report = 上报播放记录
     .hint-on = 在 lapis 播放的歌曲会记入账号的最近播放

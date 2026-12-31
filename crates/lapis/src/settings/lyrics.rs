@@ -1,61 +1,33 @@
-//! The page of the current song, the lyrics there and in the panel, and where
-//! "play next" inserts songs into the queue.
+//! The lyrics on the player page and in the panel, and the lyric island.
 
 use gpui::{
     App, Context, Font, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window,
     canvas, div, prelude::*, px, relative,
 };
-use lapis_store::settings::{
-    Backdrop, HeartbeatPick, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation,
-    PageStyle, PlayNext,
-};
+use lapis_store::settings::{LyricAlignment, LyricFont, LyricSize, Lyrics};
 use lapis_text::Script;
 use lapis_ui::{
-    ActiveTheme, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, MorphIcon, SelectOption,
-    TimedWord,
+    ActiveTheme, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, SelectOption, TimedWord,
 };
 
+use super::Shows;
 use super::item::{Group, Item, setting};
-use super::parts::{self, Framing, Picture, pictures, quiet_button, segments};
-use super::{Shows, art, close};
+use super::parts::{self, segments};
 use crate::lyrics::{capsule, family};
-use crate::player::{self, Door};
-use crate::playing::controls;
-use crate::playing::playback::Turned;
-use crate::services::services;
-use crate::text::{Say, common, settings_player as text};
-
-const ANIMATIONS: [(ModeAnimation, Say); 3] = [
-    (ModeAnimation::Replace, text::mode_animation_replace),
-    (ModeAnimation::Blur, text::mode_animation_blur),
-    (ModeAnimation::Draw, text::mode_animation_draw),
-];
-const MODES: [IconName; 4] = [
-    IconName::Repeat,
-    IconName::RepeatOne,
-    IconName::Shuffle,
-    IconName::ListOrdered,
-];
+use crate::text::{Say, common, settings_lyrics as text};
 
 pub struct Content {
     /// The fonts that are installed on this machine.
     fonts: Vec<LyricFont>,
-    /// How many times the sample icon of each animation has changed.
-    turns: [usize; ANIMATIONS.len()],
     _looking: Task<()>,
 }
 
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let playback = services(cx).playback.clone();
-        // The previews show the cover of the current track.
-        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
-            .detach();
         let fonts = cx.text_system().clone();
         let looking = cx.background_spawn(async move { fonts.all_font_names() });
         Self {
             fonts: vec![LyricFont::Interface],
-            turns: [0; ANIMATIONS.len()],
             _looking: cx.spawn(async move |this, cx| {
                 let names = looking.await;
                 let _ = this.update(cx, |this, cx| {
@@ -92,19 +64,11 @@ fn chinese_name(font: LyricFont) -> Option<&'static str> {
 
 fn font_name(font: LyricFont) -> &'static str {
     match font {
-        LyricFont::Interface => text::lyric_font_interface(),
-        LyricFont::Song => text::lyric_font_song(),
-        LyricFont::Kai => text::lyric_font_kai(),
-        LyricFont::FangSong => text::lyric_font_fang_song(),
-        LyricFont::DengXian => text::lyric_font_deng_xian(),
-    }
-}
-
-pub fn style_name(style: PageStyle) -> &'static str {
-    match style {
-        PageStyle::Split => text::style_split(),
-        PageStyle::Lyrics => text::style_lyrics(),
-        PageStyle::Cover => text::style_cover(),
+        LyricFont::Interface => text::font_interface(),
+        LyricFont::Song => text::font_song(),
+        LyricFont::Kai => text::font_kai(),
+        LyricFont::FangSong => text::font_fang_song(),
+        LyricFont::DengXian => text::font_deng_xian(),
     }
 }
 
@@ -254,45 +218,7 @@ fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = parts::now(cx);
-        let now = settings.now_playing.clone();
         let lyrics = settings.lyrics.clone();
-
-        let style = now.style;
-        let styles = Item::block("page-style", text::style(), move |window, cx| {
-            let choices = PageStyle::ALL
-                .iter()
-                .map(|&style| Picture::new(style, style_name(style), art::page(style, cx)));
-            let choices: Vec<_> = choices.collect();
-            let field = setting!(now_playing.style);
-            pictures("page-style", Framing::Framed, choices, field, window, cx)
-        })
-        .words(text::style_words())
-        .of(setting!(now_playing.style));
-        let look = quiet_button(
-            "see-page",
-            text::style_see(),
-            IconName::Maximize,
-            |_, cx| {
-                if services(cx).playback.read(cx).track().is_some() {
-                    close(cx);
-                    player::open(Door::Bar, cx);
-                }
-            },
-        )
-        .disabled(services(cx).playback.read(cx).track().is_none());
-
-        let backdrops = Item::segments(
-            "page-backdrop",
-            text::backdrop(),
-            setting!(now_playing.backdrop),
-            &[
-                (Backdrop::Clouds, text::backdrop_clouds()),
-                (Backdrop::Mesh, text::backdrop_mesh()),
-            ],
-        )
-        .hint(text::backdrop_hint())
-        .dim(style != PageStyle::Lyrics)
-        .words(text::backdrop_words());
 
         let shown = lyrics.clone();
         let previewed = Item::block("lyrics-preview", "", move |window, cx| {
@@ -302,28 +228,28 @@ impl Shows for Content {
         .silent();
         let sizes = Item::segments(
             "lyric-size",
-            text::lyric_size(),
+            text::size(),
             setting!(lyrics.size),
             &[
-                (LyricSize::Small, text::lyric_size_small()),
-                (LyricSize::Medium, text::lyric_size_medium()),
-                (LyricSize::Large, text::lyric_size_large()),
+                (LyricSize::Small, text::size_small()),
+                (LyricSize::Medium, text::size_medium()),
+                (LyricSize::Large, text::size_large()),
             ],
         )
-        .words(text::lyric_size_words());
+        .words(text::size_words());
         let fonts = self.fonts.clone();
         let fonts = fonts
             .into_iter()
             .map(|font| (font, SelectOption::new(font_name(font))));
         let fonts = Item::pick(
             "lyric-font",
-            text::lyric_font(),
+            text::font(),
             setting!(lyrics.font),
             140.,
             fonts,
         )
-        .words(text::lyric_font_words());
-        let alignment = Item::row("lyric-alignment", text::lyric_alignment(), |_, cx| {
+        .words(text::font_words());
+        let alignment = Item::row("lyric-alignment", text::alignment(), |_, cx| {
             let choices = [
                 (LyricAlignment::Left, common::align_left()),
                 (LyricAlignment::Center, common::align_center()),
@@ -335,7 +261,7 @@ impl Shows for Content {
                 IconName::AlignEnd,
             ])
         })
-        .words(text::lyric_alignment_words())
+        .words(text::alignment_words())
         .of(setting!(lyrics.alignment));
         let words = Item::switch(
             "lyric-words",
@@ -386,96 +312,8 @@ impl Shows for Content {
         .dim(is_off)
         .words(text::island_translation_words());
 
-        let play_next = settings.playback.play_next;
-        let queue = Item::segments(
-            "play-next",
-            text::play_next(),
-            setting!(playback.play_next),
-            &[
-                (PlayNext::Next, text::play_next_front()),
-                (PlayNext::Line, text::play_next_line()),
-            ],
-        )
-        .hint(match play_next {
-            PlayNext::Next => text::play_next_hint_front(),
-            PlayNext::Line => text::play_next_hint_line(),
-        })
-        .words(text::play_next_words());
-
-        let heartbeat = Item::segments(
-            "heartbeat-pick",
-            text::heartbeat_pick(),
-            setting!(playback.heartbeat_pick),
-            &[
-                (HeartbeatPick::Replace, text::heartbeat_pick_replace()),
-                (HeartbeatPick::CutIn, text::heartbeat_pick_cut_in()),
-                (HeartbeatPick::Restart, text::heartbeat_pick_restart()),
-            ],
-        )
-        .hint(match settings.playback.heartbeat_pick {
-            HeartbeatPick::Replace => text::heartbeat_pick_hint_replace(),
-            HeartbeatPick::CutIn => text::heartbeat_pick_hint_cut_in(),
-            HeartbeatPick::Restart => text::heartbeat_pick_hint_restart(),
-        })
-        .words(text::heartbeat_pick_words());
-
-        let (animation, turns, this) = (now.mode_animation, self.turns, cx.weak_entity());
-        let animations = Item::block(
-            "mode-animation",
-            text::mode_animation(),
-            move |window, cx| {
-                let turn = move |index: usize, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.turns[index] += 1;
-                        cx.notify();
-                    });
-                };
-                let theme = cx.theme();
-                let (back, color) = (theme.ink(0.04), theme.text);
-                let choices: Vec<_> = ANIMATIONS
-                    .iter()
-                    .enumerate()
-                    .map(|(index, (animation, name))| {
-                        let icon = MODES[turns[index] % MODES.len()];
-                        let icon = MorphIcon::new(("mode-sample", index), icon, px(26.), color)
-                            .style(controls::morph(*animation));
-                        let art = div()
-                            .h(px(72.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(back)
-                            .child(icon);
-                        let turn = turn.clone();
-                        Picture::new(*animation, name(), art).on_enter(move |_, cx| turn(index, cx))
-                    })
-                    .collect();
-                let act = move |chosen: ModeAnimation, _: &mut Window, cx: &mut App| {
-                    if let Some(at) = ANIMATIONS.iter().position(|it| it.0 == chosen) {
-                        turn(at, cx);
-                    }
-                    parts::change(cx, |settings| settings.now_playing.mode_animation = chosen);
-                };
-                parts::pictures_that(
-                    "mode-animation",
-                    Framing::Framed,
-                    choices,
-                    animation,
-                    act,
-                    window,
-                    cx,
-                )
-            },
-        )
-        .words(text::mode_animation_words())
-        .of(setting!(now_playing.mode_animation));
-
         vec![
-            Group::titled(text::group_style())
-                .tools(look)
-                .item(styles)
-                .item(backdrops),
-            Group::titled(common::lyrics())
+            Group::new()
                 .item(previewed)
                 .item(sizes)
                 .item(fonts)
@@ -488,8 +326,6 @@ impl Shows for Content {
                 .item(island_position)
                 .item(island_romanization)
                 .item(island_translation),
-            Group::titled(common::queue()).item(queue).item(heartbeat),
-            Group::titled(text::mode_animation()).item(animations),
         ]
     }
 }

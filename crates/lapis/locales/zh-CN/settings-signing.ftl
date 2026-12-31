@@ -1,5 +1,7 @@
-### Settings, 签名服务: which service signs the requests to 网易云音乐. `.words` are
+### Settings, 网络: the service that signs the requests to 网易云音乐. `.words` are
 ### hidden keywords for the settings search.
+
+settings-signing-title = 签名服务
 
 # Used only by the settings search.
 settings-signing-state = 连接状态
@@ -49,8 +51,8 @@ settings-signing-unsuitable = 无法使用，正在使用备用方式
 settings-signing-not-set-up = 未设置，正在使用备用方式
     .hint = 登录和播放不受影响
 
-# Tooltip of the badge next to the section name.
-settings-signing-down = 无法连接
+# Tooltip of the badge next to 网络 in the list of sections.
+settings-signing-down = 签名服务无法连接
 
 settings-signing-url = 服务地址
     .note = 签名服务能看到你搜索和播放的内容，请只填写可信的地址

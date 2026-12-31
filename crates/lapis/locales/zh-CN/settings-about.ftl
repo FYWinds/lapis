@@ -72,6 +72,16 @@ settings-about-developer = 开发者模式
     .hint = 按 Ctrl+Shift+I 打开调试面板，查看界面元素和绘制耗时
     .words = 调试 性能 帧率 检查 inspector debug
 
+settings-about-onboarding = 重新运行首次设置
+    .hint = 保留当前设置，只更新你修改的项目
+    .words = 向导 引导 新手 欢迎 首次启动
+    .start = 开始
+
+settings-about-everything = 所有设置
+    .hint = 不影响账号、签名服务和已下载的歌曲
+    .words = 重置 初始化
+    .reset = 全部恢复默认
+
 # The list of third-party projects, and what is used from each of them.
 settings-about-find-project = 搜索项目
 settings-about-library = 程序库

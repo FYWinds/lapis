@@ -9,7 +9,7 @@ use gpui::{
 use lapis_store::settings::FadeCurve;
 use lapis_ui::ActiveTheme;
 
-use crate::text::settings_sound as text;
+use crate::text::settings_playback as text;
 
 /// The number of segments a curve is drawn with.
 const PIECES: usize = 40;

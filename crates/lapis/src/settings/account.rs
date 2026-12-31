@@ -1,12 +1,13 @@
-//! The signed-in account and the devices it is signed in on.
+//! The signed-in account and the devices it is signed in on, followed by the
+//! privacy settings.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Effect, ElementId, FontWeight, Pixels, SharedString, Subscription,
-    Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
+    AnyElement, App, Context, Effect, ElementId, Entity, FontWeight, Pixels, SharedString,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
 };
 use lapis_model::{
     Account, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Load, Membership, UserId,
@@ -19,7 +20,7 @@ use lapis_ui::{
 
 use super::item::{Group, Item};
 use super::parts::{busy, button, quiet_button};
-use super::{Shows, close, is_open};
+use super::{AnySection as _, Shows, close, is_open, privacy};
 use crate::app::session;
 use crate::data::days;
 use crate::dialogs::{Question, ask};
@@ -51,13 +52,15 @@ pub struct Content {
     refused: Option<(DeviceKey, SharedString)>,
     row: Rc<Cell<Pixels>>,
     ticking: Task<()>,
-    _watching: Subscription,
+    privacy: Entity<privacy::Content>,
+    _watching: [Subscription; 2],
 }
 
 impl Content {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let library = services(cx).library.clone();
         let user = library.read(cx).user_id();
+        let privacy = cx.new(|cx| privacy::Content::new(window, cx));
         Self {
             user,
             is_refreshing: false,
@@ -70,14 +73,18 @@ impl Content {
             refused: None,
             row: Rc::default(),
             ticking: Task::ready(()),
-            _watching: cx.observe(&library, |this, library, cx| {
-                let user = library.read(cx).user_id();
-                if this.user != user {
-                    this.user = user;
-                    this.forget();
-                }
-                cx.notify();
-            }),
+            _watching: [
+                cx.observe(&library, |this, library, cx| {
+                    let user = library.read(cx).user_id();
+                    if this.user != user {
+                        this.user = user;
+                        this.forget();
+                    }
+                    cx.notify();
+                }),
+                cx.observe(&privacy, |_, _, cx| cx.notify()),
+            ],
+            privacy,
         }
     }
 
@@ -598,20 +605,24 @@ impl Shows for Content {
         });
     }
 
-    fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+    fn groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let account = services(cx).library.read(cx).user().cloned();
-        let Some(account) = account else {
-            let sign_in = Item::block("account", text::me(), |_, _| {
-                Message::new(IconName::CircleUser, text::sign_in_first())
-                    .text(text::sign_in_first_hint())
-                    .action(
-                        Button::new("settings-sign-in", common::sign_in())
-                            .variant(ButtonVariant::Primary)
-                            .on_click(|_, _, cx| login::open(cx)),
-                    )
-            });
-            return vec![Group::new().item(sign_in.words(text::me_words_signed_out()))];
+        let mut groups = match account {
+            Some(account) => vec![Group::new().item(self.me(&account, cx)), self.devices(cx)],
+            None => {
+                let sign_in = Item::block("account", text::me(), |_, _| {
+                    Message::new(IconName::CircleUser, text::sign_in_first())
+                        .text(text::sign_in_first_hint())
+                        .action(
+                            Button::new("settings-sign-in", common::sign_in())
+                                .variant(ButtonVariant::Primary)
+                                .on_click(|_, _, cx| login::open(cx)),
+                        )
+                });
+                vec![Group::new().item(sign_in.words(text::me_words_signed_out()))]
+            }
         };
-        vec![Group::new().item(self.me(&account, cx)), self.devices(cx)]
+        groups.extend(self.privacy.groups(window, cx));
+        groups
     }
 }
