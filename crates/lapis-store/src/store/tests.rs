@@ -113,6 +113,7 @@ fn spot(index: u32) -> ListSpot {
         track: Track::Song(SongId(index.into())),
         index,
         count: 100,
+        shuffled: false,
         position: secs(5),
     }
 }
@@ -228,6 +229,34 @@ fn the_latest_lists_can_be_gone_on_with() {
         )
     }));
     assert_eq!(get(profile.lists(1))[0].origin, album(51));
+}
+
+#[test]
+fn a_list_from_an_earlier_version_was_not_shuffled() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = Schema {
+        steps: &SCHEMA.steps[..1],
+        ..SCHEMA
+    };
+    let database = Database::open(dir.path().join("lapis.db"), [old]);
+    get(database.run(|file| {
+        file.execute_batch(
+            r#"INSERT INTO lists VALUES (1, '{"album":7}', '{"song":3}', 3, 100, 5000, 1)"#,
+        )
+    }));
+    drop(database);
+    let profile = open(&dir).profile(ME);
+    let spots = || -> Vec<_> {
+        let lists = get(profile.lists(9));
+        lists.iter().map(|list| list.spot).collect()
+    };
+    assert_eq!(spots(), [spot(3)]);
+    let shuffled = ListSpot {
+        shuffled: true,
+        ..spot(4)
+    };
+    get(profile.save_list(Origin::Album(AlbumId(7)), shuffled));
+    assert_eq!(spots(), [shuffled]);
 }
 
 #[test]

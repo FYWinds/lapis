@@ -7,7 +7,7 @@ use fastrand::Rng;
 use lapis_model::{Block, PlayMode, Track};
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Source, line::Added, save};
+use super::{Entry, Place, Source, line::Added, save};
 
 /// Tracks in a queue that cannot be played, with the reason.
 pub(super) type Blocked = HashMap<Track, Block>;
@@ -80,8 +80,12 @@ pub(super) struct Lineup {
     #[serde(default)]
     pub next: Option<usize>,
     /// Only used when shuffled: the remaining tracks of this round in playback
-    /// order. Never contains the current track.
+    /// order, followed by those of the next round once that has been drawn. Never
+    /// contains the current track.
     pub rest: VecDeque<Track>,
+    /// How many tracks at the end of `rest` belong to the next round.
+    #[serde(default)]
+    pub later: usize,
     #[serde(with = "save::pairs")]
     pub notes: HashMap<Track, Note>,
 }
@@ -95,16 +99,40 @@ impl Lineup {
         self.list.get(self.at).copied()
     }
 
-    /// The index of the current track in the source, and the length of the
-    /// source.
-    pub fn place(&self) -> Option<(u32, u32)> {
-        let current = self.current()?;
-        let note = self.notes.get(&current);
-        if note.is_some_and(|note| note.source.is_some()) {
-            return None;
-        }
+    /// See [`Queue::place`](super::Queue::place).
+    pub fn place(&self, order: Order, blocked: &Blocked) -> Option<Place> {
+        let current = self.current().filter(|track| !self.is_added(track))?;
         let at = self.origin.iter().position(|track| *track == current)?;
-        Some((at.try_into().ok()?, self.origin.len().try_into().ok()?))
+        let shuffled = order == Order::Shuffle;
+        let (index, count) = if shuffled {
+            let counts = |track: &&Track| {
+                **track == current || !self.is_added(track) && !blocked.contains_key(track)
+            };
+            let count = self.list.iter().filter(counts).count();
+            (count - self.due().filter(counts).count() - 1, count)
+        } else {
+            (at, self.origin.len())
+        };
+        Some(Place {
+            index: index.try_into().ok()?,
+            count: count.try_into().ok()?,
+            shuffled,
+        })
+    }
+
+    /// Whether the user added the track to the list.
+    fn is_added(&self, track: &Track) -> bool {
+        let note = self.notes.get(track);
+        note.is_some_and(|note| note.source.is_some())
+    }
+
+    /// The number of tracks in `rest` that belong to the current round.
+    fn due_count(&self) -> usize {
+        self.rest.len() - self.later
+    }
+
+    fn due(&self) -> impl Iterator<Item = &Track> {
+        self.rest.iter().take(self.due_count())
     }
 
     /// Called when a track from the line starts and the current one is done.
@@ -202,25 +230,40 @@ impl Lineup {
             self.at = at;
             self.next = None;
             if let Some(at) = self.rest.iter().position(|other| *other == track) {
+                let due = self.due_count();
                 self.rest.remove(at);
+                if due == 0 {
+                    // The next round has started.
+                    self.later = 0;
+                } else if at >= due {
+                    self.later -= 1;
+                }
             }
         }
     }
 
-    /// Starts a new shuffle round when nothing playable is left in this one. That
-    /// happens while its last track is playing, so that the next track is already
-    /// known.
-    pub fn draw(&mut self, blocked: &Blocked, rng: &mut Rng) {
-        let plays = |track: &Track| !blocked.contains_key(track);
-        if self.rest.iter().any(plays) {
-            return;
-        }
-        let current = self.current();
-        let others = self.list.iter().filter(|track| Some(**track) != current);
+    /// Starts a new round with the current track.
+    pub fn start_round(&mut self, order: Order, rng: &mut Rng) {
         self.rest.clear();
-        if others.clone().any(plays) {
+        self.later = 0;
+        if order == Order::Shuffle {
+            let current = self.current();
+            let others = self.list.iter().filter(|track| Some(**track) != current);
             self.rest.extend(others);
             rng.shuffle(self.rest.make_contiguous());
+        }
+    }
+
+    /// Draws the next shuffle round when nothing playable is left in this one.
+    /// That happens while its last track is playing, so that the next track is
+    /// already known.
+    pub fn draw(&mut self, blocked: &Blocked, rng: &mut Rng) {
+        let plays = |track: &Track| !blocked.contains_key(track);
+        let current = self.current();
+        let mut others = self.list.iter().filter(|track| Some(**track) != current);
+        if !self.rest.iter().any(plays) && others.any(plays) {
+            self.start_round(Order::Shuffle, rng);
+            self.later = self.rest.len();
         }
     }
 
@@ -247,8 +290,21 @@ impl Lineup {
         };
         (self.at, self.next) = (left(self.at), self.next.map(left));
         self.list.retain(stays);
-        self.rest.retain(stays);
+        self.retain_rest(stays);
         self.notes.retain(|track, _| stays(track));
+    }
+
+    fn retain_rest(&mut self, mut stays: impl FnMut(&Track) -> bool) {
+        let due = self.due_count();
+        let mut at = 0;
+        self.rest.retain(|track| {
+            let stays = stays(track);
+            if !stays && at >= due {
+                self.later -= 1;
+            }
+            at += 1;
+            stays
+        });
     }
 
     /// Moves an upcoming track to an index among the upcoming tracks, not
@@ -265,9 +321,16 @@ impl Lineup {
             .take(to)
             .last();
         if order == Order::Shuffle {
-            self.rest.retain(|other| *other != track);
+            let before = self.later;
+            self.retain_rest(|other| *other != track);
+            let was_later = self.later < before;
             let at = front.and_then(|front| self.rest.iter().position(|other| *other == front));
-            self.rest.insert(at.map_or(0, |at| at + 1), track);
+            let (to, due) = (at.map_or(0, |at| at + 1), self.due_count());
+            self.rest.insert(to, track);
+            // Between two rounds, the track stays in the one it was in.
+            if to > due || to == due && was_later {
+                self.later += 1;
+            }
             return;
         }
         let Some(from) = self.position(track) else {
@@ -326,6 +389,7 @@ impl Lineup {
         self.at = 0;
         self.next = self.next.map(|_| 0);
         self.rest.clear();
+        self.later = 0;
         self.notes.retain(|track, _| Some(*track) == current);
     }
 
@@ -348,6 +412,7 @@ impl Lineup {
         if let Some(current) = self.current() {
             seen.remove(&current);
         }
-        self.rest.retain(|track| seen.remove(track));
+        self.later = self.later.min(self.rest.len());
+        self.retain_rest(|track| seen.remove(track));
     }
 }

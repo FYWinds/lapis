@@ -36,6 +36,7 @@ pub fn past() -> Past {
                 track: Track::Song(song),
                 index,
                 count,
+                shuffled: false,
                 position: Duration::from_secs(70),
             },
             at: now - hours * DAY / 24,

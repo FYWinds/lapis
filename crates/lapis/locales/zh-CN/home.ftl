@@ -31,4 +31,7 @@ home-suggested = 推荐
 # Where a list or an episode was left off. $length is a duration, e.g. 12 分钟.
 home-left-at = 第 { $number } 首
 home-left-at-song = 第 { $number } 首《{ $song }》
+# Shuffled, $number counts the songs in the order they were played.
+home-left-at-shuffled = 随机播放第 { $number } 首
+home-left-at-song-shuffled = 随机播放第 { $number } 首《{ $song }》
 home-time-left = 剩余 { $length }

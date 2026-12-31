@@ -43,7 +43,7 @@ fn a_file_of_an_earlier_version_can_be_read() {
     for new in ["line", "podcasts"] {
         value.as_object_mut().unwrap().remove(new).unwrap();
     }
-    for new in ["next", "origin", "whole", "picked"] {
+    for new in ["next", "origin", "whole", "picked", "later"] {
         let lineup = value["lineup"].as_object_mut().unwrap();
         lineup.remove(new).unwrap();
     }
@@ -83,6 +83,7 @@ fn a_damaged_file_does_not_make_an_impossible_queue() {
     let foreign = json!([{"song": 9}, {"song": 1}, {"song": 1}]);
     let queue = load_damaged(&good, |v| v["lineup"]["rest"] = foreign);
     assert!(!upcoming(&queue).contains(&9));
+    let _ = load_damaged(&good, |v| v["lineup"]["later"] = json!(u32::MAX));
     let twice = json!([{"song": 3}, {"song": 3}, {"song": 5}]);
     let queue = load_damaged(&good, |v| v["lineup"]["list"] = twice);
     assert_eq!(queue.lineup.list, [song(3), song(5)]);

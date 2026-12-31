@@ -85,13 +85,14 @@ impl Engine {
         }
         // A track the user added has no place in the list, and says nothing
         // about the progress through it.
-        if let (Some((index, count)), Some(source)) = (snapshot.queue.place(), current.source)
+        if let (Some(place), Some(source)) = (snapshot.queue.place(), current.source)
             && matches!(source.origin, Origin::Playlist(_) | Origin::Album(_))
         {
             let spot = ListSpot {
                 track: current.track,
-                index,
-                count,
+                index: place.index,
+                count: place.count,
+                shuffled: place.shuffled,
                 position: position.at,
             };
             let is_over = position.length.is_some_and(|length| {

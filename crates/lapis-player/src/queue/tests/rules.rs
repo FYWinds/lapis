@@ -186,7 +186,12 @@ fn the_place_is_that_in_the_list_as_it_was_given() {
     let mut list = candidates(1..=6);
     list[1] = judged(2, BLOCKED);
     let _ = queue.play(list, Some(2), playlist(1));
-    assert_eq!(queue.place(), Some((2, 6)));
+    let place = |index| Place {
+        index,
+        count: 6,
+        shuffled: false,
+    };
+    assert_eq!(queue.place(), Some(place(2)));
     queue.remove(Section::List, [song(1), song(4)]);
     let _ = queue.play_next(candidates([6]), playlist(1));
     let _ = queue.line_up(candidates([5]), playlist(1));
@@ -196,7 +201,58 @@ fn the_place_is_that_in_the_list_as_it_was_given() {
         assert_eq!(queue.place(), None);
     }
     assert_eq!(queue.next(0), play(5));
-    assert_eq!(queue.place(), Some((4, 6)));
+    assert_eq!(queue.place(), Some(place(4)));
+}
+
+#[test]
+fn shuffled_the_place_is_that_in_the_round() {
+    let mut queue = Queue::new(1);
+    queue.set_mode(PlayMode::Shuffle);
+    let mut list = candidates(1..=6);
+    list[1] = judged(2, BLOCKED);
+    let _ = queue.play(list, Some(5), playlist(1));
+    let place = |index, count| {
+        Some(Place {
+            index,
+            count,
+            shuffled: true,
+        })
+    };
+    for index in 0..4 {
+        assert_eq!(queue.place(), place(index, 5));
+        let _ = queue.finished();
+    }
+    // The next round is already known while the last song plays.
+    assert_eq!(upcoming(&queue).len(), 4);
+    let json = serde_json::to_string(&queue).unwrap();
+    let mut queue: Queue = serde_json::from_str(&json).unwrap();
+    assert_eq!(queue.place(), place(4, 5));
+    for index in [3, 2] {
+        let _ = queue.previous();
+        assert_eq!(queue.place(), place(index, 5));
+    }
+    // Songs the user adds do not change the progress, removed ones do.
+    let _ = queue.play_next(candidates([11]), playlist(2));
+    assert_eq!(queue.place(), place(2, 5));
+    assert_eq!(queue.next(0), play(11));
+    assert_eq!(queue.place(), None);
+    let next = upcoming(&queue)[0];
+    queue.remove(Section::List, [song(next)]);
+    let _ = queue.next(0);
+    assert_eq!(queue.place(), place(3, 4));
+
+    // Another mode starts a new round.
+    let mut queue = playing(PlayMode::LoopAll, 1..=6, 3);
+    queue.set_mode(PlayMode::Shuffle);
+    assert_eq!(queue.place(), place(0, 6));
+    // Reordering the next round does not add songs to this one.
+    while queue.place() != place(5, 6) {
+        let _ = queue.finished();
+    }
+    let last = *upcoming(&queue).last().unwrap();
+    queue.move_upcoming(Section::List, song(last), Section::List, 0);
+    assert_eq!(upcoming(&queue)[0], last);
+    assert_eq!(queue.place(), place(5, 6));
 }
 
 /// The scene is sent to the service.
