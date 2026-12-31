@@ -89,6 +89,8 @@ pub enum Scene {
     /// Changes to the text of a playlist are saved, but not its cover or its
     /// visibility.
     HalfSaved,
+    /// Changes are made, but the answers to them get lost.
+    LostAnswers,
     /// The account has not subscribed to any podcast.
     NoPodcasts,
     /// Artists, podcasts and playlists have new content.
@@ -101,7 +103,7 @@ pub enum Scene {
 
 impl Scene {
     /// Each scene with its identifier and its label in the development panel.
-    pub const ALL: [(Self, &str, &str); 21] = [
+    pub const ALL: [(Self, &str, &str); 22] = [
         (Self::Usual, "usual", "正常"),
         (Self::Long, "long", "一万首"),
         (Self::Loading, "loading", "加载中"),
@@ -123,6 +125,7 @@ impl Scene {
             "歌单被其他程序修改",
         ),
         (Self::HalfSaved, "half-saved", "歌单只保存了一部分修改"),
+        (Self::LostAnswers, "lost-answers", "修改成功但没有收到回复"),
         (Self::NoPodcasts, "no-podcasts", "没有订阅播客"),
         (Self::News, "news", "有更新"),
         (Self::HalfHome, "half-home", "页面部分内容加载失败"),
@@ -157,6 +160,7 @@ impl Scene {
             | Self::HalfSongs
             | Self::ChangedElsewhere
             | Self::HalfSaved
+            | Self::LostAnswers
             | Self::NoPodcasts
             | Self::News
             | Self::HalfHome
@@ -446,7 +450,11 @@ impl FakeBackend {
             Some(kind) => Err(kind),
             None => change(&mut state),
         };
-        after(300, move || answer.map_err(failed))
+        let is_lost = state.scene == Scene::LostAnswers;
+        after(300, move || match is_lost {
+            true => Err(failed(ErrorKind::Server)),
+            false => answer.map_err(failed),
+        })
     }
 
     fn change_shelf<T: Send + 'static>(

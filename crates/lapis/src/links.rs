@@ -248,7 +248,9 @@ fn play_episode(episode: Episode, cx: &mut App) {
     }
 }
 
-fn cut_in(candidate: Candidate, source: Source, cx: &mut App) {
+/// Plays a track now and then continues with the queue. Resumes it if it is the
+/// current track.
+pub fn cut_in(candidate: Candidate, source: Source, cx: &mut App) {
     let track = candidate.track;
     let playback = services(cx).playback.read(cx);
     if playback.track() == Some(track) {

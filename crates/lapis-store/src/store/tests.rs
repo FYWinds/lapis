@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use futures_lite::future::block_on;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artwork, Episode, EpisodeId, FileId, Origin, Playlist, PlaylistId,
-    PlaylistKind, PlaylistSummary, PodcastId, PodcastRef, Song, SongId, Track, TrackEntry,
+    Access, AlbumId, AlbumRef, ArtistRef, Artwork, Block, Episode, EpisodeId, FileId, Origin,
+    Playability, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef,
+    Quality, Song, SongId, Tag, Track, TrackEntry,
 };
 use tempfile::TempDir;
 
@@ -142,6 +143,11 @@ fn accounts_do_not_see_each_other() {
         ..Layout::default()
     }));
     get(me.cache(CacheKey::new("page"), 7));
+    for access in [PLAYABLE, WITHDRAWN, WITHDRAWN] {
+        answer(&me, vec![rated(1, &access)], true);
+        setup.pass(24 * HOUR);
+    }
+    assert_eq!(get(me.song_changes()).len(), 1);
     for profile in [&nobody, &other] {
         assert!(words(profile).is_empty());
         assert!(get(profile.unfinished_episodes(9)).is_empty());
@@ -151,6 +157,7 @@ fn accounts_do_not_see_each_other() {
         assert_eq!(get(profile.listening_time(vec![0, i64::MAX])), [secs(0)]);
         assert!(get(profile.most_played(0..i64::MAX, 9)).is_empty());
         assert_eq!(get(profile.queue()), None);
+        assert!(get(profile.song_changes()).is_empty());
         assert_eq!(get(profile.layout()), Layout::default());
         assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
         // This would be an update if what the other account saw counted here.
@@ -269,7 +276,10 @@ fn plays_from_earlier_versions_are_kept() {
         };
         let database = Database::open(dir.path().join("lapis.db"), [old]);
         get(database.run(|file| {
-            file.execute_batch("INSERT INTO plays VALUES (1, 1700000000000, 5, 60000, 1)")
+            file.execute_batch(
+                "INSERT INTO plays (owner, at, song, listened, counts)
+                 VALUES (1, 1700000000000, 5, 60000, 1)",
+            )
         }));
         drop(database);
         let profile = open(&dir).profile(ME);
@@ -535,4 +545,237 @@ fn reading_goes_on_when_the_cache_cannot_be_written_or_is_damaged() {
     assert_eq!(unfinished(), [Some(episode)]);
     change("PRAGMA query_only = OFF; DROP TABLE cache");
     assert_eq!(unfinished(), [None]);
+}
+
+const PLAYABLE: Access = Access {
+    best: Some(Quality::Lossless),
+    ..Access::FREE
+};
+const WITHDRAWN: Access = blocked(Block::NoCopyright);
+const EXCERPT: Access = Access {
+    tag: Some(Tag::Trial),
+    ..PLAYABLE
+};
+const MEMBER: Asker = Asker {
+    is_member: true,
+    mainland: true,
+};
+
+const fn blocked(why: Block) -> Access {
+    Access {
+        play: Playability::Blocked(why),
+        greyed: matches!(why, Block::NoCopyright | Block::Region | Block::Unreleased),
+        ..PLAYABLE
+    }
+}
+
+/// Every two songs have the same artist.
+fn rated(id: u64, access: &Access) -> Arc<Song> {
+    let artist = ArtistRef {
+        id: None,
+        name: format!("Artist {}", id / 2).into(),
+    };
+    Arc::new(Song {
+        artists: [artist].into(),
+        access: access.clone(),
+        ..song(id)
+    })
+}
+
+/// Passes an answer with these songs to the profile.
+fn answer(profile: &Profile, songs: Vec<Arc<Song>>, mainland: bool) {
+    let ids: Vec<SongId> = songs.iter().map(|song| song.id).collect();
+    get(profile.watch_songs(ids.clone()));
+    let by = Asker {
+        is_member: true,
+        mainland,
+    };
+    get(profile.check_songs(ids, songs, by));
+}
+
+fn changes(profile: &Profile) -> Vec<(u64, Availability)> {
+    let changes = get(profile.song_changes());
+    let changes = changes.iter().map(|change| (change.song.0, change.now));
+    changes.collect()
+}
+
+#[test]
+fn a_song_that_stays_unavailable_is_reported_until_seen() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let lost = Availability::Blocked(Block::NoCopyright);
+    let see = |access| answer(&profile, vec![rated(1, &access)], true);
+    // The first state is not a change, whatever it is.
+    answer(&profile, vec![rated(2, &WITHDRAWN)], true);
+    see(PLAYABLE);
+    assert!(get(profile.unchecked_songs()).is_empty());
+
+    setup.pass(24 * HOUR);
+    let found = setup.time.load(Ordering::Relaxed);
+    see(WITHDRAWN);
+    setup.pass(HOUR);
+    see(WITHDRAWN);
+    // It may have been a mistake of the service.
+    assert_eq!(changes(&profile), []);
+    setup.pass(12 * HOUR);
+    assert_eq!(get(profile.unchecked_songs()), [SongId(1)]);
+    see(WITHDRAWN);
+    let reported = get(profile.song_changes());
+    assert_eq!((&*reported[0].title, reported[0].now), ("Song 1", lost));
+    assert!((found..found + HOUR).contains(&reported[0].found_at));
+
+    get(profile.dismiss_song_changes(vec![SongId(1)]));
+    setup.pass(24 * HOUR);
+    see(WITHDRAWN);
+    assert_eq!(changes(&profile), []);
+    for _ in 0..2 {
+        see(PLAYABLE);
+        setup.pass(12 * HOUR);
+    }
+    assert_eq!(changes(&profile), [(1, Availability::Playable)]);
+
+    // Something in the answer may have been unreadable.
+    for _ in 0..2 {
+        let asked = vec![SongId(1), SongId(2)];
+        get(profile.check_songs(asked, vec![rated(2, &WITHDRAWN)], MEMBER));
+        setup.pass(12 * HOUR);
+    }
+    assert_eq!(changes(&profile), [(1, Availability::Playable)]);
+    // The song is no longer in the catalog.
+    for _ in 0..2 {
+        get(profile.check_songs(vec![SongId(1)], Vec::new(), MEMBER));
+        setup.pass(12 * HOUR);
+    }
+    let reported = get(profile.song_changes());
+    assert_eq!(&*reported[0].title, "Song 1");
+    assert_eq!(reported[0].now, Availability::Missing);
+
+    get(profile.watch_only(vec![SongId(2)]));
+    assert_eq!(changes(&profile), []);
+}
+
+#[test]
+fn changes_of_the_account_or_the_address_are_not_reported() {
+    let member_song = Access {
+        tag: Some(Tag::Vip),
+        ..PLAYABLE
+    };
+    let for_members = Access {
+        tag: Some(Tag::Vip),
+        ..blocked(Block::Payment)
+    };
+    let to_buy = Access {
+        tag: Some(Tag::Paid),
+        ..blocked(Block::Payment)
+    };
+    let bought = Access {
+        tag: Some(Tag::Paid),
+        ..PLAYABLE
+    };
+    // The state before and after, each with the setting for the address.
+    let cases = [
+        ("expired", (member_song, true), (for_members, true)),
+        ("bought", (to_buy.clone(), true), (bought, true)),
+        (
+            "released",
+            (blocked(Block::Unreleased), true),
+            (PLAYABLE, true),
+        ),
+        ("abroad", (PLAYABLE, false), (blocked(Block::Region), false)),
+        ("turned off", (PLAYABLE, true), (WITHDRAWN, false)),
+        ("turned on", (WITHDRAWN, false), (PLAYABLE, true)),
+        ("no rights", (WITHDRAWN, true), (Access::FREE, true)),
+        ("only an excerpt", (WITHDRAWN, true), (EXCERPT, true)),
+    ];
+    for (what, before, after) in cases {
+        let setup = setup();
+        let profile = setup.store.profile(ME);
+        for (access, mainland) in [&before, &after, &after] {
+            answer(&profile, vec![rated(1, access)], *mainland);
+            setup.pass(8 * 24 * HOUR);
+        }
+        assert_eq!(changes(&profile), [], "{what}");
+    }
+    let sold = Availability::Blocked(Block::Payment);
+    for after in [&to_buy, &EXCERPT] {
+        let setup = setup();
+        let profile = setup.store.profile(ME);
+        for access in [&PLAYABLE, after, after] {
+            answer(&profile, vec![rated(1, access)], true);
+            setup.pass(24 * HOUR);
+        }
+        assert_eq!(changes(&profile), [(1, sold)]);
+    }
+    // Without a membership, most excerpts are of songs that need one.
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    answer(&profile, vec![rated(1, &PLAYABLE)], true);
+    for _ in 0..2 {
+        let nobody = Asker {
+            is_member: false,
+            ..MEMBER
+        };
+        get(profile.check_songs(vec![SongId(1)], vec![rated(1, &EXCERPT)], nobody));
+        setup.pass(24 * HOUR);
+    }
+    assert_eq!(changes(&profile), []);
+}
+
+#[test]
+fn deleting_a_file_from_the_cloud_drive_is_not_a_change() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let uploaded = Arc::new(Song {
+        in_cloud: true,
+        ..Song::clone(&rated(1, &PLAYABLE))
+    });
+    let withdrawn = rated(1, &WITHDRAWN);
+    let answers = [&withdrawn, &uploaded, &uploaded, &withdrawn, &withdrawn];
+    for song in answers {
+        answer(&profile, vec![song.clone()], true);
+        setup.pass(24 * HOUR);
+        assert_eq!(changes(&profile), []);
+    }
+}
+
+#[test]
+fn songs_of_many_artists_do_not_disappear_at_once() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let all = |access: &dyn Fn(u64) -> Access| {
+        let songs = (0..100).map(|id| rated(id, &access(id))).collect();
+        answer(&profile, songs, false);
+        setup.pass(5 * 24 * HOUR);
+    };
+    all(&|_| PLAYABLE);
+    // Abroad for two weeks. One of the songs is withdrawn in the meantime.
+    for _ in 0..3 {
+        all(&|id| if id < 40 { WITHDRAWN } else { PLAYABLE });
+    }
+    assert_eq!(changes(&profile), []);
+    // Back home, only some of the songs are asked for at first.
+    let some = (3..38).map(|id| rated(id, &PLAYABLE)).collect();
+    answer(&profile, some, false);
+    assert_eq!(changes(&profile), []);
+    all(&|id| if id == 1 { WITHDRAWN } else { PLAYABLE });
+    let lost = Availability::Blocked(Block::NoCopyright);
+    assert_eq!(changes(&profile), [(1, lost)]);
+}
+
+#[test]
+fn a_label_can_withdraw_everything_of_an_artist() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let by_one = |id: u64, access: &Access| {
+        let artists = rated(0, access).artists.clone();
+        let song = Song::clone(&rated(id, access));
+        Arc::new(Song { artists, ..song })
+    };
+    for access in [&PLAYABLE, &WITHDRAWN, &WITHDRAWN] {
+        let songs = (0..30).map(|id| by_one(id, access));
+        let others = (30..60).map(|id| rated(id, &PLAYABLE));
+        answer(&profile, songs.chain(others).collect(), true);
+        setup.pass(24 * HOUR);
+    }
+    assert_eq!(changes(&profile).len(), 30);
 }

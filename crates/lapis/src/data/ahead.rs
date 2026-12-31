@@ -1,7 +1,8 @@
 //! Downloads playlists to disk ahead of time, so that they open at once on a
-//! slow network and are available offline.
+//! slow network and are available offline. Also checks from time to time which
+//! songs of the account's own playlists can still be played.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use lapis_model::{
 };
 use lapis_store::{Pin, Profile};
 
+use crate::data::availability;
 use crate::services::services;
 
 /// How many songs to request at once.
@@ -31,6 +33,8 @@ const REST: Duration = Duration::from_secs(3);
 /// If requests take longer than this on average, the network is too slow for
 /// background downloads.
 const SLOW: Duration = Duration::from_secs(6);
+/// How many songs to check at once: as many as fit into one request.
+const CHECKED: usize = 500;
 /// How long a cached playlist stays valid if its last change is unknown.
 const GOOD: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -56,7 +60,7 @@ pub fn complete<P: 'static>(playlist: &Playlist, cx: &mut Context<P>) -> Task<()
 }
 
 /// Waits until nothing else needs the connection. Returns false when offline.
-async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
+pub async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
     loop {
         let has_room = cx.update(|cx| {
             let services = services(cx);
@@ -116,14 +120,20 @@ type Wanted = (PlaylistId, Option<i64>);
 pub fn start(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut done = HashMap::new();
+        let mut checked = Checked::default();
         let mut era = 0;
         cx.background_executor().timer(START).await;
         loop {
             let (now, wanted) = cx.update(|cx| (services(cx).era(), wanted(cx)));
             if std::mem::replace(&mut era, now) != now {
                 done.clear();
+                checked = Checked::default();
             }
-            round(wanted, now, &mut done, cx).await;
+            if round(wanted, now, &mut done, cx).await
+                && let Err(error) = check(now, &mut checked, cx).await
+            {
+                log::info!("failed to check which songs can be played: {error}");
+            }
             cx.background_executor().timer(ROUND).await;
         }
     })
@@ -164,12 +174,13 @@ fn wanted(cx: &App) -> Vec<Wanted> {
 }
 
 /// Stops when the account changes, and when the network is offline or slow.
+/// Returns whether it got to the end.
 async fn round(
     wanted: Vec<Wanted>,
     era: usize,
     done: &mut HashMap<PlaylistId, Option<i64>>,
     cx: &mut AsyncApp,
-) {
+) -> bool {
     for (id, changed) in wanted {
         if done.get(&id) == Some(&changed) {
             continue;
@@ -180,7 +191,7 @@ async fn round(
             goes_on.then(|| services.engine.profile())
         });
         let Some(profile) = profile else {
-            return;
+            return false;
         };
         let since = Instant::now();
         match keep(id, changed, &profile, cx).await {
@@ -190,7 +201,7 @@ async fn round(
                     continue;
                 }
                 if since.elapsed() > SLOW * asked {
-                    return;
+                    return false;
                 }
             }
             Err(error) if error.is_gone() => {
@@ -198,11 +209,103 @@ async fn round(
             }
             Err(error) => {
                 log::info!("failed to cache a playlist ahead of time: {error}");
-                return;
+                return false;
             }
         }
         cx.background_executor().timer(REST).await;
     }
+    true
+}
+
+/// What [`check`] did in earlier rounds.
+#[derive(Default)]
+struct Checked {
+    /// The playlists of the account as of the last round.
+    playlists: Vec<Wanted>,
+    /// Songs whose records cannot be read. They are not asked for again.
+    unreadable: HashSet<SongId>,
+}
+
+/// Asks for the songs of the account's own playlists that no other request has
+/// asked for in a week. Stops when the network is slow.
+async fn check(era: usize, checked: &mut Checked, cx: &mut AsyncApp) -> Result<()> {
+    let (profile, own) = cx.update(|cx| {
+        let mut own = wanted(cx);
+        own.retain(|(id, _)| is_own(*id, cx));
+        (services(cx).engine.profile(), own)
+    });
+    if own.is_empty() || cx.update(|cx| services(cx).era() != era) {
+        return Ok(());
+    }
+    if checked.playlists != own {
+        let mut songs = Vec::new();
+        let mut is_whole = true;
+        for (id, _) in &own {
+            match profile.cached_entries(*id).await? {
+                Some(entries) => songs.extend(entries.iter().map(|entry| entry.song)),
+                None => is_whole = false,
+            }
+        }
+        if is_whole {
+            profile.watch_only(songs).await?;
+            checked.playlists = own;
+        } else {
+            profile.watch_songs(songs).await?;
+        }
+    }
+    let mut unchecked = profile.unchecked_songs().await?;
+    unchecked.retain(|song| !checked.unreadable.contains(song));
+    let mut lots: VecDeque<Vec<SongId>> = unchecked.chunks(CHECKED).map(Into::into).collect();
+    while let Some(ids) = lots.pop_front() {
+        cx.background_executor().timer(REST).await;
+        if !has_room(true, cx).await || cx.update(|cx| services(cx).era() != era) {
+            return Ok(());
+        }
+        let since = Instant::now();
+        match ask_about(&ids, &profile, era, cx).await {
+            Ok(missing) if missing.is_empty() => {}
+            Ok(missing) => lots.push_back(missing),
+            Err(error) if error.kind == ErrorKind::Protocol => checked.unreadable.extend(ids),
+            Err(error) => return Err(error),
+        }
+        if since.elapsed() > SLOW {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Requests songs and compares the answer with earlier ones. Returns those that
+/// were missing in it, unless all were. Asking for them alone shows whether they
+/// are gone or cannot be read: the second case is an error.
+async fn ask_about(
+    ids: &[SongId],
+    profile: &Profile,
+    era: usize,
+    cx: &mut AsyncApp,
+) -> Result<Vec<SongId>> {
+    let songs = cx.update(|cx| services(cx).ask(|it| it.songs(ids.to_vec())));
+    let songs = songs.await?;
+    drop(profile.cache_songs(songs.clone()));
+    let mut missing = Vec::new();
+    if !songs.is_empty() {
+        let there: HashSet<SongId> = songs.iter().map(|song| song.id).collect();
+        missing.extend(ids.iter().filter(|id| !there.contains(id)));
+    }
+    let songs: Vec<_> = songs.into_iter().map(Arc::new).collect();
+    cx.update(|cx| {
+        if services(cx).era() == era {
+            let loaded = services(cx).songs.clone();
+            loaded.update(cx, |loaded, cx| loaded.renew(&songs, cx));
+        }
+        availability::compare(ids.to_vec(), songs, profile, cx);
+    });
+    Ok(missing)
+}
+
+fn is_own(id: PlaylistId, cx: &App) -> bool {
+    let playlist = services(cx).library.read(cx).playlist(id);
+    playlist.is_some_and(|it| matches!(it.kind, PlaylistKind::Liked | PlaylistKind::Own))
 }
 
 /// Makes sure that a playlist is on disk with all of its songs. Returns how
@@ -230,6 +333,10 @@ async fn keep(
             entries
         }
     };
+    let is_own = cx.update(|cx| is_own(id, cx));
+    if is_own {
+        availability::watch(&entries, profile);
+    }
     let mut rest = &entries[..];
     let mut lot = Lot::new();
     while !rest.is_empty() {
@@ -246,8 +353,13 @@ async fn keep(
         }
         asked += 1;
         let (count, since) = (missing.len(), Instant::now());
-        let songs = cx.update(|cx| services(cx).ask(|it| it.songs(missing)));
-        drop(profile.cache_songs(songs.await?));
+        let songs = cx.update(|cx| services(cx).ask(|it| it.songs(missing.clone())));
+        let songs = songs.await?;
+        drop(profile.cache_songs(songs.clone()));
+        if is_own {
+            let songs = songs.into_iter().map(Arc::new).collect();
+            cx.update(|cx| availability::compare(missing, songs, profile, cx));
+        }
         lot.took(count, since.elapsed());
     }
     Ok(asked)
@@ -299,5 +411,47 @@ mod tests {
         assert!(keep_now(id, changed, cx) <= 1);
         // A changed list is requested again, but its songs are not.
         assert!(keep_now(id, Some(1), cx) <= 2);
+    }
+
+    #[gpui::test]
+    fn every_song_of_the_account_is_checked(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let library = cx.read(|cx| services(cx).library.clone());
+        until(cx, "the playlists", |cx| {
+            *library.read(cx).playlists().phase() == Phase::Ready
+        });
+        let own = cx.read(|cx| {
+            let own = wanted(cx).into_iter();
+            own.filter(|(id, _)| is_own(*id, cx)).collect::<Vec<_>>()
+        });
+        for &(id, changed) in &own {
+            keep_now(id, changed, cx);
+        }
+        let profile = cx.read(|cx| services(cx).engine.profile());
+        let unchecked = || {
+            let songs = futures_lite::future::block_on(profile.unchecked_songs());
+            songs.expect("the store should be readable")
+        };
+        let ask = |ids: Vec<SongId>, cx: &mut TestAppContext| {
+            let asking = cx.update(|cx| {
+                let (era, profile) = (services(cx).era(), services(cx).engine.profile());
+                cx.spawn(async move |cx| ask_about(&ids, &profile, era, cx).await)
+            });
+            wait(cx, asking).expect("the mock service should answer")
+        };
+        // The answers with the details were enough, except for the songs that were
+        // missing there.
+        let gone = unchecked();
+        assert!((1..5).contains(&gone.len()));
+
+        // This one is only on disk, as after an update from an older version.
+        let old = SongId(100_001);
+        drop(profile.watch_songs(vec![old]));
+        let missing = ask(unchecked(), cx);
+        assert_eq!(missing, gone);
+        assert_eq!(unchecked(), gone);
+        // They are not in an answer of their own either.
+        assert!(ask(missing, cx).is_empty());
+        assert!(unchecked().is_empty());
     }
 }

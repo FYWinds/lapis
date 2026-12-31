@@ -156,7 +156,7 @@ fn more_line(
 }
 
 /// A title with a smaller, dimmed line below it.
-fn two_lines(
+pub fn two_lines(
     title: impl Into<Wording>,
     under: impl IntoElement,
     title_size: Pixels,

@@ -273,9 +273,15 @@ fn page<T>(
     }
 }
 
+/// If the query starts with the title of a song, the first results are songs with
+/// that title.
 pub fn songs(query: &SearchQuery, from: Option<&Cursor>) -> Page<Song> {
     let kind = Some(SearchKind::Songs);
-    page(query, kind, from, 30, |_, seed, place| song(seed, place))
+    let same = catalogue::titled(&query.words);
+    page(query, kind, from, 30, |_, seed, place| {
+        let same = same.get(place as usize).cloned();
+        same.unwrap_or_else(|| song(seed, place))
+    })
 }
 
 pub fn lyrics(query: &SearchQuery, from: Option<&Cursor>) -> Page<LyricMatch> {

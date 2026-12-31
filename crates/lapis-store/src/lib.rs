@@ -24,7 +24,8 @@ pub use preferences::Preferences;
 pub use rusqlite;
 pub use settings::Settings;
 pub use store::{
-    CacheKey, Cached, Collected, CollectedState, EpisodeProgress, HomeShelf, HomeTile, Layout,
-    ListFace, ListProgress, ListSpot, PastSearch, Pin, Profile, SCHEMA, SavedQueue, ShelfPlace,
-    SidebarSection, SongPlays, Store, UnfinishedEpisode, Update,
+    Asker, Availability, CacheKey, Cached, Collected, CollectedState, EpisodeProgress, HomeShelf,
+    HomeTile, Layout, ListFace, ListProgress, ListSpot, PastSearch, Pin, Profile, SCHEMA,
+    SavedQueue, ShelfPlace, SidebarSection, SongChange, SongPlays, Store, UnfinishedEpisode,
+    Update,
 };

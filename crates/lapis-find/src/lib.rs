@@ -397,7 +397,7 @@ fn letter_bit(letter: char) -> u32 {
 }
 
 /// Converts a letter to lower case and normal width.
-fn folded(letter: char) -> char {
+pub fn folded(letter: char) -> char {
     let letter = match letter {
         '\u{2e80}'..='\u{9fff}' => return if letter == '\u{3000}' { ' ' } else { letter },
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(letter as u32 - 0xfee0).unwrap_or(letter),

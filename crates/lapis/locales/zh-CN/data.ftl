@@ -29,6 +29,9 @@ data-not-unsubscribed = 取消订阅失败
 data-not-liked = 添加到我喜欢的音乐失败
 data-not-unliked = 取消喜欢失败
 
+# Why replacing a song in a playlist stopped, or cannot be undone.
+data-account-changed = 登录的账号已改变
+
 # On an episode that has been partly played. $time is a duration, e.g. 12 分钟.
 data-time-left = 剩余 { $time }
 

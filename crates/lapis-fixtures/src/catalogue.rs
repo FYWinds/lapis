@@ -409,6 +409,15 @@ pub fn some_song(dice: u64) -> Option<Song> {
     song(SongId(FIRST + dice % SONGS))
 }
 
+/// The songs with a title that these words start with.
+pub fn titled(words: &str) -> Vec<Song> {
+    let songs = (0..SONGS).filter(|number| {
+        let rest = words.strip_prefix(&*title(mix(*number)));
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    });
+    songs.filter_map(some_song).collect()
+}
+
 pub fn title(dice: u64) -> String {
     format!("{}{}", pick(&HEADS, dice >> 3), pick(&TAILS, dice >> 11))
 }

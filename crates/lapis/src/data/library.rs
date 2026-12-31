@@ -18,7 +18,7 @@ use crate::{services::services, words};
 
 mod changes;
 
-pub use changes::SongsChange;
+pub use changes::{SongsChange, Swap, Swapped};
 
 /// Likes that fail within this time are reported to the user only once.
 const TOGETHER: Duration = Duration::from_millis(1500);
