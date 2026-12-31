@@ -272,6 +272,13 @@ pub fn start(cx: &mut App) {
     refresh(cx);
 }
 
+/// Whether the user is signing out or shutting down the computer.
+pub fn is_session_ending(cx: &App) -> bool {
+    let desktop = cx.try_global::<Desktop>();
+    let running = desktop.and_then(|desktop| desktop.running.as_ref());
+    running.is_some_and(|running| running.system.is_session_ending())
+}
+
 /// Shows a hidden window if the notification area icon does not appear in time.
 fn come_without_icon(cx: &App) {
     cx.spawn(async move |cx| {
