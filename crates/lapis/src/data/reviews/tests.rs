@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use futures_lite::future::block_on;
 use gpui::{Subscription, TestAppContext};
@@ -6,6 +7,7 @@ use lapis_fixtures::Scene;
 use lapis_model::{Catalog as _, Library as _};
 
 use super::*;
+use crate::data::library::PAUSE;
 use crate::made_up::{self, World};
 
 /// Playlists of the made-up account.
@@ -57,7 +59,7 @@ fn changes(review: &Entity<Review>, cx: &TestAppContext) -> Vec<(SongId, Verdict
 
 fn apply(review: &Entity<Review>, cx: &mut TestAppContext) {
     review.update(cx, Review::apply);
-    made_up::until_in_time(cx, "the last answer", apply::PAUSE, |cx| {
+    made_up::until_in_time(cx, "the last answer", PAUSE, |cx| {
         review.read(cx).applying.is_none()
     });
 }
@@ -149,7 +151,7 @@ fn all_pages_share_a_review_and_changes_are_applied_without_one(cx: &mut TestApp
             let toasts = lapis_ui::toast_titles(cx).into_iter();
             toasts.filter(|toast| **toast == *said).count()
         };
-        made_up::until_in_time(cx, "the result", apply::PAUSE, |cx| count(cx) > 0);
+        made_up::until_in_time(cx, "the result", PAUSE, |cx| count(cx) > 0);
         assert_eq!(cx.read(count), 1);
     }
     world.backend.set_scene(Scene::Usual);
@@ -267,4 +269,35 @@ fn a_heart_that_is_taken_away_elsewhere_is_no_change_any_more(cx: &mut TestAppCo
         let liked = [0, 1, 2].map(|at| library.is_liked(songs[at]));
         assert_eq!(liked, [false, false, true]);
     });
+}
+
+#[gpui::test]
+fn a_change_that_waits_for_others_can_be_stopped(cx: &mut TestAppContext) {
+    let world = made_up::start(cx);
+    let songs = songs_of(&world, REVIEWED);
+    let review = open(REVIEWED, cx);
+    // Something else is changing the playlist.
+    let library = cx.read(|cx| services(cx).library.clone());
+    let turn = library.update(cx, |library, _| library.turn(REVIEWED));
+    for is_stopped in [true, false] {
+        let others = block_on(turn.lock());
+        set(&review, &songs[..2], Verdict::Remove, cx);
+        review.update(cx, Review::apply);
+        let step = Duration::from_millis(100);
+        made_up::until_in_time(cx, "the change", step, |_| Arc::strong_count(&turn) > 2);
+        if is_stopped {
+            review.update(cx, Review::stop);
+        } else {
+            set(&review, &songs[..1], Verdict::Keep, cx);
+        }
+        drop(others);
+        made_up::until_in_time(cx, "the last answer", PAUSE, |cx| {
+            review.read(cx).applying.is_none()
+        });
+        let mut expected = songs.clone();
+        if !is_stopped {
+            expected.remove(1);
+        }
+        assert_eq!(songs_of(&world, REVIEWED), expected);
+    }
 }

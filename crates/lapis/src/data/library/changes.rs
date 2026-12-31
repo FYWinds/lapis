@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use async_lock::Mutex;
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 use lapis_model::{
     Answer, Artwork, Backend, Error, ErrorKind, LastRank, NewPlaylist, Playlist, PlaylistEdit,
     PlaylistId, PlaylistKind, PlaylistSummary, Result, SongId, TrackEntry, UserId,
 };
 
-use super::place::{Added, Place, Removed, check_account};
+use super::place::{Added, PAUSE, Place, Removed, Series, check_account, is_unclear, stops};
 use super::{Library, LibraryEvent};
 use crate::services::services;
 
@@ -440,19 +440,126 @@ impl Library {
         self.ask(answer, then, cx)
     }
 
-    /// Removes the hearts of songs that turned out not to be liked any more.
-    pub fn forget_liked(&mut self, songs: &[SongId], cx: &mut Context<Self>) {
-        for song in songs {
-            if !self.telling.contains(*song) {
-                self.liked.remove(song);
+    /// Likes or unlikes those of the songs for which that is a change, one request
+    /// after the other. `goes_on` is told before each how many are done, and how
+    /// many there are. The hearts change with the answers.
+    pub fn set_all_liked(
+        &mut self,
+        id: PlaylistId,
+        songs: Vec<SongId>,
+        liked: bool,
+        goes_on: impl Fn(usize, usize, &mut App) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Series>> {
+        let place = match self.place(id) {
+            Ok(place) => place,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let turn = self.turn(id);
+        // Single hearts do not wait for their turn.
+        let sent = self.likes_sent(songs.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            sent.await;
+            let _turn = turn.lock().await;
+            let there = cx.update(|cx| {
+                services(cx).ask(|it| {
+                    let backend = it.clone();
+                    Box::pin(async move { place.songs(&*backend).await })
+                })
+            });
+            let there = there.await?;
+            let known: HashSet<_> = there.iter().copied().collect();
+            let is_change = |song: &SongId| known.contains(song) != liked;
+            let open: Vec<_> = songs.into_iter().filter(is_change).collect();
+            let _ = this.update(cx, |this, cx| this.take_liked(there, cx));
+
+            let (mut done, mut unclear, mut trouble) = (Vec::new(), Vec::new(), None);
+            // Those that the user has liked or unliked in the meantime.
+            let mut others = 0;
+            // Each song is added at the top, so the first one comes last.
+            for (at, &song) in open.iter().rev().enumerate() {
+                if at > 0 {
+                    cx.background_executor().timer(PAUSE).await;
+                }
+                let sent = this.update(cx, |this, cx| this.likes_sent(vec![song], cx));
+                if let Ok(sent) = sent {
+                    sent.await;
+                }
+                if !cx.update(|cx| goes_on(at, open.len(), cx)) {
+                    break;
+                }
+                let is_so = this.read_with(cx, |this, _| {
+                    this.user_id() == Some(place.user) && this.is_liked(song) == liked
+                });
+                if is_so.unwrap_or(false) {
+                    others += 1;
+                    continue;
+                }
+                let made = cx.update(|cx| {
+                    services(cx).ask(|it| {
+                        let backend = it.clone();
+                        Box::pin(async move {
+                            match liked {
+                                true => place.add(song, &*backend).await?,
+                                false => place.remove(song, &*backend).await?,
+                            }
+                            Ok(())
+                        })
+                    })
+                });
+                if let Err(error) = made.await {
+                    let is_over = stops(&error);
+                    if is_unclear(&error) {
+                        unclear.push(song);
+                    }
+                    trouble.get_or_insert(error);
+                    if is_over {
+                        break;
+                    }
+                    continue;
+                }
+                done.push(song);
+                let _ = this.update(cx, |this, cx| {
+                    if this.user_id() == Some(place.user) {
+                        this.take_heart(song, liked, cx);
+                        this.count(id, if liked { 1 } else { -1 }, cx);
+                    }
+                });
             }
+            Ok(Series {
+                left: open.len() - done.len() - others,
+                songs: done,
+                unclear,
+                error: trouble,
+            })
+        })
+    }
+
+    /// Shows an answer of the service, unless the user has changed it since.
+    fn take_heart(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
+        if self.telling.contains(song) {
+            return;
+        }
+        if liked {
+            self.liked.insert(song);
+        } else {
+            self.liked.remove(&song);
         }
         cx.notify();
     }
 
+    /// Removes the hearts of songs that turned out not to be liked any more.
+    pub fn forget_liked(&mut self, songs: &[SongId], cx: &mut Context<Self>) {
+        for song in songs {
+            self.take_heart(*song, false, cx);
+        }
+    }
+
     /// The playlist, if the user can change its songs.
     fn place(&self, id: PlaylistId) -> Result<Place> {
-        let playlist = self.playlist(id).filter(|it| it.kind == PlaylistKind::Own);
+        let is_mine =
+            |it: &&PlaylistSummary| matches!(it.kind, PlaylistKind::Own | PlaylistKind::Liked);
+        let playlist = self.playlist(id).filter(is_mine);
         let place = playlist.zip(self.user_id()).map(|(it, user)| Place {
             user,
             id,

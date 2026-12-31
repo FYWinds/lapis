@@ -162,7 +162,7 @@ pub use ring::ProgressRing;
 pub use room::PageRoom;
 pub use rows::{Headings, Rows, RowsRoom};
 pub use scrim::Scrim;
-pub use scroll::{ListGuide, PageFrame, PageScroll, Place, short_bar};
+pub use scroll::{ListGuide, PageFrame, PageScroll, Place, Rolling, short_bar};
 pub use section::Section;
 pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;

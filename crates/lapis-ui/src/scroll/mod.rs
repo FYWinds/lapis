@@ -126,8 +126,7 @@ struct Inner {
     look: Cell<Look>,
     /// Extra space at the end of the page for the bar for several selected rows.
     batch_foot: Cell<f32>,
-    /// When dragging something to an end of the page last scrolled it.
-    rolled: Cell<Option<Instant>>,
+    rolling: Rolling,
     bar: RefCell<bar::Bar>,
 }
 
@@ -136,6 +135,27 @@ struct Inner {
 /// position.
 #[derive(Clone, Default)]
 pub struct PageScroll(Rc<Inner>);
+
+/// Scrolls while something is dragged close to an end of a scrolled area.
+#[derive(Default)]
+pub struct Rolling(Cell<Option<Instant>>);
+
+impl Rolling {
+    /// How far to scroll in this frame. `way` is how far the pointer is into the
+    /// area that scrolls, and negative at the top.
+    pub fn step(&self, way: f32) -> f32 {
+        let now = Instant::now();
+        // Avoids a jump on the first frame, or after a slow one.
+        let passed = (self.0.replace(Some(now)))
+            .map_or(Duration::ZERO, |last| now - last)
+            .min(Duration::from_millis(50));
+        (way * ROLL_RATE).clamp(-ROLL_MOST, ROLL_MOST) * passed.as_secs_f32()
+    }
+
+    pub fn stop(&self) {
+        self.0.set(None);
+    }
+}
 
 /// Compares identity: two pages scrolled equally far are not equal.
 impl PartialEq for PageScroll {
@@ -379,15 +399,10 @@ impl PageScroll {
         };
         let (offset, most) = (self.offset().as_f32(), self.most().max(0.));
         if way == 0. || (way < 0. && offset <= 0.) || (way > 0. && offset >= most) {
-            self.0.rolled.set(None);
+            self.0.rolling.stop();
             return false;
         }
-        let now = Instant::now();
-        // Avoids a jump on the first frame, or after a slow one.
-        let passed = (self.0.rolled.replace(Some(now)))
-            .map_or(Duration::ZERO, |last| now - last)
-            .min(Duration::from_millis(50));
-        let by = (way * ROLL_RATE).clamp(-ROLL_MOST, ROLL_MOST) * passed.as_secs_f32();
+        let by = self.0.rolling.step(way);
         self.0.glide.set(None);
         self.set((offset + by).clamp(0., most));
         true

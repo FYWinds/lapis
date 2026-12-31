@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{AsyncApp, Context, SharedString, WeakEntity};
 use lapis_model::{Error, ErrorKind, PlaylistId, PlaylistKind, Result, SongId, UserId};
@@ -11,7 +10,7 @@ use lapis_store::Verdict;
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 
 use super::Review;
-use crate::data::library::{Place, SongsChange, is_unclear};
+use crate::data::library::{PAUSE, Place, SongsChange, is_unclear, stops};
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
 use crate::text::{common, review as text};
@@ -19,7 +18,6 @@ use crate::words;
 
 /// Songs per request, for requests that take several.
 const TOGETHER: usize = 100;
-pub(super) const PAUSE: Duration = Duration::from_millis(800);
 
 pub(super) struct Applying {
     /// What the user has confirmed and is still to be done. Changing the verdict
@@ -41,15 +39,6 @@ pub struct Progress {
     pub done: usize,
     pub all: usize,
     pub is_stopping: bool,
-}
-
-/// The reasons why the requests after a failed one would fail as well.
-fn stops(error: &Error) -> bool {
-    use ErrorKind::*;
-    matches!(
-        error.kind,
-        Offline | SignedOut | Verification | PhoneNeeded | Limit | Closed
-    )
 }
 
 impl Review {

@@ -35,6 +35,8 @@ pub struct NavItem {
     grip: bool,
     /// Being dragged by the user.
     lifted: bool,
+    /// The dragged content can be dropped here, and whether it would be now.
+    target: Option<bool>,
     /// Shows only the icon, where there is no room for the label.
     bare: bool,
     tool: Option<(IconName, SharedString, ToolHandler)>,
@@ -58,6 +60,7 @@ impl NavItem {
             height: Self::HEIGHT,
             grip: false,
             lifted: false,
+            target: None,
             bare: false,
             tool: None,
             within: None,
@@ -84,6 +87,13 @@ impl NavItem {
 
     pub fn lifted(mut self, lifted: bool) -> Self {
         self.lifted = lifted;
+        self
+    }
+
+    /// Highlights the item while something is dragged that can be dropped on it,
+    /// and more strongly if the pointer is over it.
+    pub fn target(mut self, target: Option<bool>) -> Self {
+        self.target = target;
         self
     }
 
@@ -172,7 +182,10 @@ impl RenderOnce for NavItem {
         };
         let theme = cx.theme();
         // A selected item keeps its tint under the pointer.
-        let (rest, hover, pressed) = if self.selected {
+        let (rest, hover, pressed) = if self.target == Some(true) {
+            let color = theme.accent.opacity(0.3);
+            (Some(color), color, color)
+        } else if self.selected {
             (
                 Some(theme.accent_soft),
                 theme.accent_soft,
@@ -180,12 +193,21 @@ impl RenderOnce for NavItem {
             )
         } else {
             (
-                self.held.then_some(theme.pressed),
+                match self.target {
+                    Some(_) => Some(theme.hover),
+                    None => self.held.then_some(theme.pressed),
+                },
                 theme.hover,
                 theme.pressed,
             )
         };
 
+        // Unlike the item of the current page, which has a similar tint.
+        let ring = if self.target == Some(true) {
+            Some(div().absolute().border_1().border_color(theme.accent))
+        } else {
+            ring
+        };
         let ground = Ground::new(theme.radius_md).ring(ring);
         let ground = if self.lifted {
             // The item stays pressed until it is dropped.
@@ -210,6 +232,7 @@ impl RenderOnce for NavItem {
                 .child(self.label.clone())
         });
 
+        let is_lit = self.selected || self.target.is_some();
         let id = ElementId::from((self.id.clone(), "item"));
         let mut item = gpui_base::Button::new(self.id)
             .track_focus(&focus)
@@ -222,7 +245,7 @@ impl RenderOnce for NavItem {
             .when(!self.bare, |item| item.justify_start())
             .when(self.grip, |item| item.cursor_grab())
             .text_size(theme.text_body)
-            .text_color(if self.selected {
+            .text_color(if is_lit {
                 theme.text
             } else {
                 theme.text_secondary
@@ -231,11 +254,13 @@ impl RenderOnce for NavItem {
             .selected(self.selected)
             .ground(ground)
             .children(grip)
-            .child(Icon::new(self.icon).size(px(17.)).color(if self.selected {
-                theme.accent
-            } else {
-                theme.text_secondary
-            }))
+            .child(Icon::new(self.icon).size(px(17.)).color(
+                if self.selected || self.target == Some(true) {
+                    theme.accent
+                } else {
+                    theme.text_secondary
+                },
+            ))
             .children(label);
         if let Some(on_click) = self.on_click {
             item = item.on_click(on_click);

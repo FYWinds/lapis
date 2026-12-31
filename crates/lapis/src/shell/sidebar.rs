@@ -1,14 +1,19 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, Render, ScrollHandle,
-    Subscription, Window, WindowControlArea, deferred, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FontWeight, IntoElement, Pixels, Point,
+    Render, ScrollHandle, Subscription, Task, Window, WindowControlArea, canvas, deferred, div,
+    prelude::*, px,
 };
 use gpui_base::{MotionReveal, spring, transition};
-use lapis_model::{PlaylistKind, PlaylistSummary};
+use lapis_model::{PlaylistId, PlaylistKind, PlaylistSummary};
 use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
-    FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Skeleton, Slides, Wording,
-    component_meta, metrics, motion, window_size,
+    FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Rolling, Skeleton, Slides,
+    Wording, component_meta, metrics, motion, window_size,
 };
 
 use crate::data::arrangement::{self, Arrangement};
@@ -29,6 +34,13 @@ static SECTION: ComponentMeta = component_meta!("SidebarSection");
 const RADIUS: f32 = 18.;
 /// Height of the fade at the end of the list.
 const FADE: f32 = 20.;
+
+/// The parts at the top and the bottom of the list that scroll it while songs are
+/// dragged over them.
+const EDGE: f32 = 44.;
+/// How long dragged songs have to stay on the heading of the folded playlists to
+/// unfold them.
+const UNFOLD: Duration = Duration::from_millis(600);
 
 const SECTIONS: [SidebarSection; 2] = [SidebarSection::Own, SidebarSection::Subscribed];
 
@@ -117,6 +129,26 @@ impl Entry {
     }
 }
 
+/// Where songs can be dropped.
+#[derive(Default)]
+struct Targets {
+    playlists: Vec<(PlaylistId, Bounds<Pixels>)>,
+    /// The heading of the user's own playlists.
+    heading: Bounds<Pixels>,
+}
+
+/// The state of the sidebar while songs are dragged from a list.
+#[derive(Default)]
+struct Dragging {
+    /// The playlist the songs are from. They cannot be dropped there.
+    from: Option<PlaylistId>,
+    over: Option<PlaylistId>,
+    /// Unfolds the user's own playlists.
+    unfolding: Option<Task<()>>,
+    /// The playlists are unfolded, but only until the songs are dropped.
+    is_unfolded: bool,
+}
+
 fn title(section: SidebarSection) -> &'static str {
     match section {
         SidebarSection::Own => common::own_playlists(),
@@ -199,6 +231,10 @@ pub struct Sidebar {
     /// Counts drags, so that rows that made room in one drag do not carry their
     /// animation state over to the next.
     carried: usize,
+    /// As drawn last.
+    targets: Rc<RefCell<Targets>>,
+    dragging: Option<Dragging>,
+    rolling: Rolling,
     _watching: [Subscription; 3],
 }
 
@@ -231,7 +267,104 @@ impl Sidebar {
             scroll: ScrollHandle::new(),
             carry: Carry::default(),
             carried: 0,
+            targets: Rc::default(),
+            dragging: None,
+            rolling: Rolling::default(),
         }
+    }
+
+    // Songs that are dragged here from a list.
+
+    /// Highlights the playlists the songs can be dropped on, and returns the one
+    /// at the pointer. `from` is the playlist the songs are from.
+    pub fn drag_over(
+        &mut self,
+        at: Point<Pixels>,
+        from: Option<PlaylistId>,
+        cx: &mut Context<Self>,
+    ) -> Option<PlaylistId> {
+        let (over, is_on_heading) = if self.scroll.bounds().contains(&at) {
+            let targets = self.targets.borrow();
+            let mut playlists = targets.playlists.iter();
+            let over = playlists.find(|(id, bounds)| bounds.contains(&at) && Some(*id) != from);
+            (over.map(|(id, _)| *id), targets.heading.contains(&at))
+        } else {
+            (None, false)
+        };
+        let is_new = self.dragging.is_none();
+        let waits = is_on_heading && self.is_folded(SidebarSection::Own, cx);
+        let dragging = self.dragging.get_or_insert_default();
+        if is_new || dragging.over != over {
+            (dragging.from, dragging.over) = (from, over);
+            cx.notify();
+        }
+        if !waits {
+            dragging.unfolding = None;
+        } else if dragging.unfolding.is_none() {
+            dragging.unfolding = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(UNFOLD).await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(dragging) = &mut this.dragging {
+                        dragging.is_unfolded = true;
+                        cx.notify();
+                    }
+                });
+            }));
+        }
+        over
+    }
+
+    /// Call this for every frame while songs are dragged. Scrolls the list if the
+    /// pointer is close to its top or bottom, and returns whether it did.
+    pub fn roll(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let view = self.scroll.bounds();
+        let above = (view.top() - at.y).as_f32() + EDGE;
+        let below = (at.y - view.bottom()).as_f32() + EDGE;
+        let way = if at.x < view.left() || at.x >= view.right() {
+            0.
+        } else if above > 0. {
+            -above
+        } else {
+            below.max(0.)
+        };
+        let mut offset = self.scroll.offset();
+        let most = self.scroll.max_offset().y;
+        if way == 0. || (way < 0. && offset.y >= px(0.)) || (way > 0. && offset.y <= -most) {
+            self.rolling.stop();
+            return false;
+        }
+        offset.y = (offset.y - px(self.rolling.step(way))).clamp(-most, px(0.));
+        self.scroll.set_offset(offset);
+        cx.notify();
+        true
+    }
+
+    /// Where the rows are that songs can be dropped on.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn targets(&self) -> Vec<(PlaylistId, Bounds<Pixels>)> {
+        self.targets.borrow().playlists.clone()
+    }
+
+    /// The songs were dropped, here or elsewhere.
+    pub fn drag_ended(&mut self, cx: &mut Context<Self>) {
+        self.dragging = None;
+        cx.notify();
+    }
+
+    /// The playlist that songs dropped on this row go to.
+    fn target(&self, entry: &Entry) -> Option<PlaylistId> {
+        match (&entry.playlist, entry.route) {
+            (Some(playlist), _) => matches!(playlist.kind, PlaylistKind::Own | PlaylistKind::Liked)
+                .then_some(playlist.id),
+            (None, Route::Playlist(id)) if entry.pin == Pin::Liked => Some(id),
+            _ => None,
+        }
+    }
+
+    fn is_folded(&self, section: SidebarSection, cx: &App) -> bool {
+        let is_unfolded = section == SidebarSection::Own
+            && (self.dragging.as_ref()).is_some_and(|dragging| dragging.is_unfolded);
+        !is_unfolded && self.arrangement.read(cx).is_folded(section)
     }
 
     fn pins(&self, cx: &App) -> Vec<Entry> {
@@ -393,7 +526,25 @@ impl Sidebar {
         let is_pin = list == List::Pins;
         let (route, pin) = (entry.route, entry.pin);
         let (clicked, pressed) = (self.carry.clone(), self.carry.clone());
+        // The rows of a folded section are still laid out.
+        let target = self.target(entry).filter(|_| match list {
+            List::Pins => true,
+            List::Section(section) => !self.is_folded(section, cx),
+        });
+        let is_over = (self.dragging.as_ref().zip(target))
+            .filter(|(dragging, id)| dragging.from != Some(*id))
+            .map(|(dragging, id)| dragging.over == Some(id));
+        let measure = target.map(|id| {
+            let targets = self.targets.clone();
+            canvas(
+                move |bounds, _, _| targets.borrow_mut().playlists.push((id, bounds)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
         let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
+            .target(is_over)
             .low(low)
             .within(&self.scroll)
             .grip(self.editing && is_pin)
@@ -421,6 +572,7 @@ impl Sidebar {
         };
         let item = div()
             .id(ElementId::from((entry.key(), "hold")))
+            .relative()
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
@@ -428,7 +580,8 @@ impl Sidebar {
                     pressed.press((list, pin), event.position);
                 }),
             )
-            .child(item);
+            .child(item)
+            .children(measure);
         let this = cx.entity();
         let entry = entry.clone();
         ContextMenu::new(menu_id, item, move |_, cx| {
@@ -483,7 +636,7 @@ impl Sidebar {
         if entries.is_empty() && section == SidebarSection::Subscribed {
             return None;
         }
-        let folded = self.arrangement.read(cx).is_folded(section);
+        let folded = self.is_folded(section, cx);
         let shown = transition(
             named(section, "shown"),
             if folded { 0. } else { 1. },
@@ -545,9 +698,20 @@ impl Sidebar {
                         }),
                 )
         });
+        let measure = (section == SidebarSection::Own).then(|| {
+            let targets = self.targets.clone();
+            canvas(
+                move |bounds, _, _| targets.borrow_mut().heading = bounds,
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        });
         let heading = self
             .heading("", cx)
+            .relative()
             .group(title(section))
+            .children(measure)
             .child(toggle)
             .children(new);
         // `MotionReveal` lays out its child separately: without a width the
@@ -714,7 +878,7 @@ impl Sidebar {
             return lists;
         }
         for section in SECTIONS {
-            let folded = self.arrangement.read(cx).is_folded(section);
+            let folded = self.is_folded(section, cx);
             let open = spring(
                 named(section, "open"),
                 if folded { 0. } else { 1. },
@@ -850,6 +1014,11 @@ impl Render for Sidebar {
                         }),
                 ),
             );
+        let targets = self.targets.clone();
+        let forget = canvas(
+            move |_, _, _| *targets.borrow_mut() = Targets::default(),
+            |_, (), _, _| {},
+        );
         let list = div()
             .id("lists")
             .size_full()
@@ -858,6 +1027,8 @@ impl Render for Sidebar {
             .px(px(10.))
             .pt(px(4.))
             .pb(px(12.))
+            // Before the rows, which add themselves.
+            .child(forget.absolute())
             .child(self.slides.top())
             .children(lists);
         let sidebar = div()
