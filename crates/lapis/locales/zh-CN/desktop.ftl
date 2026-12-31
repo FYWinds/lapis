@@ -14,6 +14,14 @@ desktop-tray-open = 打开 lapis
 desktop-still-here = lapis 仍在运行
     .text = 点击托盘图标可打开窗口，右键点击可退出。也可以在设置中改为直接退出。
 
+# Notification after the global shortcut for liking the current track, if it
+# cannot be liked. The first two are titles, the others say why.
+desktop-cannot-like = 无法喜欢这首歌曲
+desktop-cannot-thumb = 无法为这期节目点赞
+desktop-play-first = 请先播放歌曲
+desktop-not-in-catalog = 本地文件没有对应的网易云音乐歌曲
+desktop-not-loaded-yet = 信息尚未加载，请稍后再试
+
 # Notification title when all downloads have finished: songs only, episodes only,
 # or both.
 desktop-downloaded-songs = 已下载 { $count } 首歌曲

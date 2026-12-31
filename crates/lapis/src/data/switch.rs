@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use gpui::{App, Context, Task};
-use lapis_model::{Answer, Error};
+use gpui::{App, Context, SharedString, Task};
+use lapis_model::{Answer, Error, Track};
 
 /// Something that can be turned on or off.
 pub trait Switch: Clone + 'static {
@@ -27,6 +27,17 @@ pub trait Switch: Clone + 'static {
         owner: &mut Self::Owner,
         cx: &mut Context<Self::Owner>,
     );
+}
+
+/// Emitted by the library and by the thumbs when the service rejects the like of
+/// a song or an episode, or its removal.
+pub struct LikeRefused {
+    pub track: Track,
+    /// The state that was rejected.
+    pub liked: bool,
+    /// The message to show.
+    pub title: &'static str,
+    pub why: SharedString,
 }
 
 /// Changes that are being sent to the service. A change made in the meantime is

@@ -6,13 +6,13 @@ use async_lock::Mutex;
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_model::{
     Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistKind, PlaylistSummary,
-    SongId, UserId,
+    SongId, Track, UserId,
 };
 use lapis_store::{CacheKey, Cached, Profile};
 use lapis_ui::toast;
 
 use crate::data::asked::or_kept;
-use crate::data::switch::{self, Switch, Telling};
+use crate::data::switch::{self, LikeRefused, Switch, Telling};
 use crate::text::data as text;
 use crate::{services::services, words};
 
@@ -54,6 +54,7 @@ pub enum LibraryEvent {
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
+impl EventEmitter<LikeRefused> for Library {}
 
 /// The songs of a cached playlist, if they have not changed since.
 async fn unchanged(profile: &Profile, id: PlaylistId, changed: i64) -> Option<Vec<SongId>> {
@@ -241,6 +242,11 @@ impl Library {
     pub fn set_liked(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
         switch::set(song, liked, self, cx);
     }
+
+    /// Whether the service has not yet answered the like of a song.
+    pub fn is_telling(&self, song: SongId) -> bool {
+        self.telling.contains(song)
+    }
 }
 
 impl Switch for SongId {
@@ -271,14 +277,20 @@ impl Switch for SongId {
         if !liked {
             cx.emit(LibraryEvent::StillLiked(*self));
         }
+        let title = if liked {
+            text::not_liked()
+        } else {
+            text::not_unliked()
+        };
+        cx.emit(LikeRefused {
+            track: Track::Song(*self),
+            liked,
+            title,
+            why: words::trouble(&error),
+        });
         let now = Instant::now();
         if (library.complained).is_none_or(|last| now - last > TOGETHER) {
             library.complained = Some(now);
-            let title = if liked {
-                text::not_liked()
-            } else {
-                text::not_unliked()
-            };
             toast(cx, words::failed(title, &error));
         }
         if error.kind == ErrorKind::Server {

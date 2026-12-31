@@ -37,7 +37,6 @@ use self::{
     icon::Icon,
     logo::WindowIcons,
     media::{MediaControls, MediaEvent, Playing},
-    notices::Notices,
     system::{SystemEvent, SystemWindow},
     taskbar::{Button, Does, Taskbar},
     toast::Press,
@@ -88,7 +87,6 @@ struct Running {
     media: Option<MediaControls>,
     shown: Shown,
     menu: Option<AnyWindowHandle>,
-    notices: Notices,
     /// Loads the cover for the media controls.
     cover: Task<()>,
 }
@@ -117,6 +115,16 @@ struct Track {
 }
 
 impl Track {
+    fn of(now: &Now) -> Self {
+        Self {
+            track: now.track,
+            title: now.title.text().clone(),
+            by: now.by_text().text().clone(),
+            album: now.origin(),
+            artwork: now.artwork.clone(),
+        }
+    }
+
     fn line(&self) -> String {
         if self.by.is_empty() {
             self.title.to_string()
@@ -232,7 +240,6 @@ pub fn start(cx: &mut App) {
             ..Shown::default()
         },
         menu: None,
-        notices: Notices::default(),
         cover: Task::ready(()),
     });
     let paint = looks::logo(cx);
@@ -268,7 +275,7 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
-    notices::watch_downloads(cx);
+    notices::start(cx);
     refresh(cx);
 }
 
@@ -416,7 +423,7 @@ fn handle(event: Event, cx: &mut App) {
             tell_position(true, cx);
         }
         Event::Button(button) => press(button, cx),
-        Event::Toast(Press::Song) => show_main(cx),
+        Event::Toast(Press::Song | Press::Liked) => show_main(cx),
         Event::Toast(Press::Downloads) => notices::open_downloads(cx),
         Event::Toast(Press::Like) => notices::like(cx),
         Event::Toast(Press::Back) => transport::back(cx),
@@ -446,13 +453,7 @@ fn look(cx: &App) -> Shown {
     let now = Now::get(cx);
     let liked = now.as_ref().and_then(|now| now.is_liked(cx));
     Shown {
-        now: now.map(|now| Track {
-            track: now.track,
-            title: now.title.text().clone(),
-            by: now.by_text().text().clone(),
-            album: now.origin(),
-            artwork: now.artwork.clone(),
-        }),
+        now: now.as_ref().map(Track::of),
         buttons: Buttons::get(cx),
         liked,
         lyrics: settings.desktop_lyrics.shown,

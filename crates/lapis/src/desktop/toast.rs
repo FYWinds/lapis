@@ -29,21 +29,24 @@ pub enum Press {
     Song,
     /// The download notification itself.
     Downloads,
+    /// The notification with the result of a like itself.
+    Liked,
     Like,
     Back,
     On,
 }
 
 impl Press {
-    const ALL: [(Self, &str); 5] = [
+    const ALL: [(Self, &str); 6] = [
         (Self::Song, "song"),
         (Self::Downloads, "downloads"),
+        (Self::Liked, "liked"),
         (Self::Like, "like"),
         (Self::Back, "back"),
         (Self::On, "on"),
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         let all = Self::ALL.iter();
         let mut names = all.filter_map(|(press, name)| (*press == self).then_some(*name));
         names.next().unwrap_or_default()
@@ -60,7 +63,10 @@ pub struct Toast<'a> {
     /// previous one of the same kind.
     pub about: Press,
     pub title: &'a str,
+    /// Omitted if empty.
     pub body: &'a str,
+    /// A line below the body. Omitted if empty.
+    pub note: &'a str,
     pub cover: Option<&'a Path>,
     pub buttons: &'a [(&'a str, Press)],
     /// How long it stays in the notification center.
@@ -84,6 +90,11 @@ pub fn forget(app_id: &str) -> Result<()> {
     }
 }
 
+/// Shows notifications. Tests use one that does not reach the system.
+pub trait Notifier: Send + Sync {
+    fn show(&self, toast: &Toast) -> Result<()>;
+}
+
 pub struct Toasts {
     id: HSTRING,
     notifier: ToastNotifier,
@@ -103,8 +114,10 @@ impl Toasts {
             shown: Mutex::default(),
         })
     }
+}
 
-    pub fn show(&self, toast: &Toast) -> Result<()> {
+impl Notifier for Toasts {
+    fn show(&self, toast: &Toast) -> Result<()> {
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml(toast)))?;
         let notification = ToastNotification::CreateToastNotification(&document)?;
@@ -152,12 +165,16 @@ fn after(time: Duration) -> DateTime {
 
 fn xml(toast: &Toast) -> String {
     let mut xml = format!(
-        r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text>"#,
+        r#"<toast launch="{}"><visual><binding template="ToastGeneric"><text>{}</text>"#,
         toast.about.name(),
         escape(toast.title),
-        escape(toast.body),
     );
     // Writing to a string cannot fail.
+    for line in [toast.body, toast.note] {
+        if !line.is_empty() {
+            _ = write!(xml, "<text>{}</text>", escape(line));
+        }
+    }
     if let Some(cover) = toast.cover {
         let place = r#"<image placement="appLogoOverride" src="file:///"#;
         _ = write!(xml, r#"{place}{}"/>"#, address(cover));
@@ -212,6 +229,7 @@ mod tests {
             about: Press::Song,
             title: "Q&A <\"live\">\u{1}",
             body: "",
+            note: "",
             cover: None,
             buttons: &[],
             lasts: Duration::ZERO,

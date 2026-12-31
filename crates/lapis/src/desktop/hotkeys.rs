@@ -13,12 +13,9 @@ use windows::Win32::{
     },
 };
 
-use super::{Desktop, window::Handle};
+use super::{Desktop, notices, window::Handle};
 use crate::app::keys::{self, on_layout};
-use crate::playing::{
-    now::{self, Now},
-    transport::{self, VOLUME_STEP},
-};
+use crate::playing::transport::{self, VOLUME_STEP};
 use crate::seams;
 use crate::services::services;
 
@@ -208,11 +205,7 @@ pub fn press(action: Action, cx: &mut App) {
                 window.dispatch_action(Box::new(keys::Like), cx);
             });
         }
-        Action::Like => {
-            if let Some(now) = Now::get(cx) {
-                now::like(&now, cx);
-            }
-        }
+        Action::Like => notices::like_current(cx),
         Action::DesktopLyrics => {
             transport::toggle_desktop_lyrics(cx);
         }

@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{App, Context};
+use gpui::{App, Context, EventEmitter};
 use lapis_model::{Answer, EpisodeId, Error, Reactions, Track};
 use lapis_ui::toast;
 
-use crate::data::switch::{self, Switch, Telling};
+use crate::data::switch::{self, LikeRefused, Switch, Telling};
 use crate::playing::playback::Turned;
 use crate::text::common;
 use crate::{services::services, words};
@@ -19,6 +19,8 @@ pub struct Thumbs {
     failed: HashSet<EpisodeId>,
     telling: Telling<EpisodeId>,
 }
+
+impl EventEmitter<LikeRefused> for Thumbs {}
 
 impl Thumbs {
     /// Loads the reactions to each episode that is played. Call this once the
@@ -89,6 +91,11 @@ impl Thumbs {
         switch::set(episode, liked, self, cx);
     }
 
+    /// Whether the service has not yet answered the like of an episode.
+    pub fn is_telling(&self, episode: EpisodeId) -> bool {
+        self.telling.contains(episode)
+    }
+
     /// Called when the account changes.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         *self = Self::default();
@@ -133,6 +140,12 @@ impl Switch for EpisodeId {
         } else {
             common::not_unthumbed()
         };
+        cx.emit(LikeRefused {
+            track: Track::Episode(*self),
+            liked,
+            title,
+            why: words::trouble(&error),
+        });
         toast(cx, words::failed(title, &error));
     }
 }

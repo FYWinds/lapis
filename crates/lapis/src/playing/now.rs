@@ -93,6 +93,16 @@ impl Now {
         })
     }
 
+    /// Like [`get`](Self::get), but never with the details of the previous track.
+    pub fn own(cx: &App) -> Option<Self> {
+        let playback = services(cx).playback.read(cx);
+        let is_own = match playback.track()? {
+            Track::Episode(id) => playback.episode().is_some_and(|it| it.id == id),
+            Track::Song(_) | Track::File(_) => playback.own_song().is_some(),
+        };
+        is_own.then(|| Self::get(cx))?
+    }
+
     fn episode(track: Track, episode: &Episode) -> Self {
         let podcast = &episode.podcast;
         let page = episodes::podcast_of(episode).map(Route::Podcast);
@@ -166,9 +176,7 @@ impl Now {
     pub fn like_button(&self, id: &'static str, cx: &App) -> Option<LikeButton> {
         let song = self.song?;
         let is_liked = services(cx).library.read(cx).is_liked(song);
-        let button = LikeButton::new(id, song.0, is_liked, move |_, cx| {
-            Some(give(song, cx).into())
-        });
+        let button = LikeButton::new(id, song.0, is_liked, move |_, cx| Some(give(song, cx)));
         Some(button.locked(account::locked(account::Act::Like, cx)))
     }
 
@@ -268,11 +276,19 @@ fn source_route(cx: &mut App) -> Option<Route> {
 }
 
 /// Toggles the like of a song and returns the message to show.
-fn give(song: SongId, cx: &mut App) -> &'static str {
+fn give(song: SongId, cx: &mut App) -> SharedString {
+    let liked = services(cx).library.read(cx).is_liked(song);
+    set_liked(song, !liked, cx)
+}
+
+/// Likes or unlikes a song and returns the message to show.
+pub fn set_liked(song: SongId, liked: bool, cx: &mut App) -> SharedString {
+    if let Some(why) = account::locked(account::Act::Like, cx) {
+        return why;
+    }
     let library = services(cx).library.clone();
-    let liked = !library.read(cx).is_liked(song);
     library.update(cx, |library, cx| library.set_liked(song, liked, cx));
-    song_actions::liked_words(liked)
+    song_actions::liked_words(liked).into()
 }
 
 /// Toggles the like of the current track, for shortcuts, and returns the
@@ -281,8 +297,7 @@ pub fn like(now: &Now, cx: &mut App) -> Option<SharedString> {
     if let Track::Episode(episode) = now.track {
         return like_episode(episode, cx);
     }
-    let song = now.song?;
-    Some(account::locked(account::Act::Like, cx).unwrap_or_else(|| give(song, cx).into()))
+    Some(give(now.song?, cx))
 }
 
 /// Toggles the like of an episode and returns the message to show. `None` if
