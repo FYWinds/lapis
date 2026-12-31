@@ -37,6 +37,8 @@ pub const SCHEMA: Schema = Schema {
         |file| {
             file.execute_batch("ALTER TABLE lists ADD COLUMN shuffled INTEGER NOT NULL DEFAULT 0")
         },
+        // The ID of a file that is not a song of the service.
+        |file| file.execute_batch("ALTER TABLE plays ADD COLUMN file INTEGER"),
     ],
 };
 

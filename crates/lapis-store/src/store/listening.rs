@@ -1,6 +1,6 @@
 use std::{ops::Range, time::Duration};
 
-use lapis_model::{SongId, Track};
+use lapis_model::{FileId, SongId, Track};
 use rusqlite::params;
 
 use super::{Profile, duration, millis};
@@ -29,14 +29,15 @@ impl Profile {
             if listened.is_zero() {
                 return Ok(());
             }
-            let song = match track {
-                Track::Song(id) if id.0 != 0 => Some(id.0 as i64),
-                Track::Song(_) | Track::Episode(_) | Track::File(_) => None,
+            let (song, local) = match track {
+                Track::Song(id) if id.0 != 0 => (Some(id.0 as i64), None),
+                Track::File(id) => (None, Some(id.0 as i64)),
+                Track::Song(_) | Track::Episode(_) => (None, None),
             };
             let counts = listened >= COUNTS.min(duration / 2);
             file.execute(
-                "INSERT INTO plays VALUES (?, ?, ?, ?, ?)",
-                params![owner, at, song, millis(listened), counts],
+                "INSERT INTO plays VALUES (?, ?, ?, ?, ?, ?)",
+                params![owner, at, song, millis(listened), counts, local],
             )?;
             Ok(())
         })
@@ -57,6 +58,27 @@ impl Profile {
                     query.query_row([owner, span[0], span[1]], |row| row.get(0).map(duration))
                 })
                 .collect()
+        })
+    }
+
+    /// Returns the songs and files that were played within this time until now, and
+    /// when each of them was last played. Includes those that were skipped.
+    pub fn last_played(&self, within: Duration) -> Reply<Vec<(Track, i64)>> {
+        let since = self.now() - millis(within);
+        self.run(move |file, owner| {
+            let mut query = file.prepare_cached(
+                "SELECT song, file, max(at) FROM plays
+                 WHERE owner = ? AND at >= ? AND (song IS NOT NULL OR file IS NOT NULL)
+                 GROUP BY song, file",
+            )?;
+            let rows = query.query_map([owner, since], |row| {
+                let track = match row.get::<_, Option<i64>>(0)? {
+                    Some(song) => Track::Song(SongId(song as u64)),
+                    None => Track::File(FileId(row.get::<_, i64>(1)? as u64)),
+                };
+                Ok((track, row.get(2)?))
+            })?;
+            rows.collect()
         })
     }
 

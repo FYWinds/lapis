@@ -455,6 +455,7 @@ impl Engine {
         }
         engine.hold_transfers();
         engine.recall_episodes().await;
+        engine.recall_heard().await;
         Ok((engine, told))
     }
 

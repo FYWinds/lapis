@@ -3,7 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{EpisodeId, Origin, PlayState, PodcastId, Track, UserId};
-use lapis_player::{Paused, queue::Queue};
+use lapis_player::{
+    Paused,
+    queue::{Queue, RECENT},
+};
 use lapis_store::{EpisodeProgress, ListSpot, Profile};
 
 use super::{Engine, lock};
@@ -131,6 +134,15 @@ impl Engine {
             if Some(track) != current || !plays {
                 self.player.set_start(track, Some(one.progress.resume_at()));
             }
+        }
+    }
+
+    /// Tells the player which songs were heard in the last few days, so that it
+    /// does not shuffle them to the front.
+    pub(super) async fn recall_heard(&self) {
+        match self.profile().last_played(RECENT).await {
+            Ok(heard) => self.player.recall_heard(heard),
+            Err(error) => log::error!("the last plays cannot be read: {error}"),
         }
     }
 

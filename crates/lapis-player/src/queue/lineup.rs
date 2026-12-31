@@ -66,6 +66,18 @@ pub(super) enum Round {
     Over,
 }
 
+/// The part of a shuffled list whose order was just drawn, see
+/// [`Queue::arrange`](super::Queue::arrange).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Drawn {
+    #[default]
+    Nothing,
+    /// All of `rest`.
+    Rest,
+    /// The current track as well.
+    All,
+}
+
 /// The list being played, and the position in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Lineup {
@@ -98,6 +110,8 @@ pub(super) struct Lineup {
     /// How many tracks at the end of `rest` belong to the next round.
     #[serde(default)]
     pub later: usize,
+    #[serde(default)]
+    pub drawn: Drawn,
     #[serde(default)]
     pub round: Round,
     #[serde(with = "save::pairs")]
@@ -276,6 +290,7 @@ impl Lineup {
             let others = self.list.iter().filter(|track| Some(**track) != current);
             self.rest.extend(others);
             rng.shuffle(self.rest.make_contiguous());
+            self.drawn = Drawn::Rest;
         }
     }
 

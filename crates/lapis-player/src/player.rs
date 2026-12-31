@@ -28,7 +28,7 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Source},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Shuffling, Source},
 };
 
 /// Called with what was played when a track ends or the account changes. Runs on
@@ -106,6 +106,8 @@ pub struct Settings {
     pub podcast_speed: f32,
     /// Determines what [`Player::play_next`] does.
     pub adding: Adding,
+    /// Takes effect with the next shuffle round.
+    pub shuffling: Shuffling,
     /// Determines what [`Player::play`] does in heartbeat mode.
     pub picking: Picking,
 }
@@ -121,6 +123,7 @@ impl Default for Settings {
             device: None,
             podcast_speed: 1.0,
             adding: Adding::default(),
+            shuffling: Shuffling::default(),
             picking: Picking::default(),
         }
     }
@@ -541,6 +544,15 @@ impl Player {
         self.shared.update(Core::files_changed);
     }
 
+    /// Adds when tracks were last heard before this session, in milliseconds since
+    /// the epoch, for [`Shuffling::Varied`]. Only the time within [`RECENT`]
+    /// matters. [`Player::switch_account`] discards it.
+    ///
+    /// [`RECENT`]: crate::queue::RECENT
+    pub fn recall_heard(&self, heard: impl IntoIterator<Item = (Track, i64)>) {
+        self.shared.update(|core| core.recall_heard(heard));
+    }
+
     /// Sets the position a track starts from, for resuming episodes; `None` for
     /// the beginning. Also applies when the queue advances to the track, but does
     /// not move a track that is already playing. The caller has to keep the value
@@ -703,6 +715,10 @@ impl Player {
 
     pub fn set_adding(&self, adding: Adding) {
         self.shared.update(|core| core.set_adding(adding));
+    }
+
+    pub fn set_shuffling(&self, shuffling: Shuffling) {
+        self.shared.update(|core| core.set_shuffling(shuffling));
     }
 
     pub fn set_picking(&self, picking: Picking) {

@@ -7,8 +7,11 @@ use async_channel::Receiver;
 use blocking::unblock;
 use futures_lite::future::block_on;
 use lapis_files::{AudioFile, Downloaded, Downloads, Known, Library, LocalSong, Meter};
-use lapis_model::{Error, ErrorKind, FileId, Quality, Result, Track};
-use lapis_player::{ByteSource, LocalFile, LocalFiles, Loudness, Part};
+use lapis_model::{Error, ErrorKind, FileId, Quality, Result, SongId, Track};
+use lapis_player::{
+    ByteSource, LocalFile, LocalFiles, Loudness, Part,
+    queue::{Artists, Credits},
+};
 
 use super::{Engine, Metered, lock};
 
@@ -129,6 +132,30 @@ impl LocalFiles for Files {
             Some(OwnFile::Library(song)) => self.open_song(song.id),
             None => Err(Error::new(ErrorKind::NotFound, "no local file")),
         }
+    }
+
+    fn credits(&self, files: &[FileId]) -> Vec<Option<(Credits, Option<SongId>)>> {
+        let state = self.library.state();
+        let credits = files.iter().map(|id| {
+            let local = state.songs.get(*id)?;
+            Some(match local.online.song() {
+                Some(online) => {
+                    let credits = Credits {
+                        title: online.title.clone(),
+                        artists: Artists::Catalog(online.artists.clone()),
+                    };
+                    (credits, Some(online.id))
+                }
+                None => {
+                    let credits = Credits {
+                        title: local.tags.title.clone(),
+                        artists: Artists::Tags(local.tags.artists.clone()),
+                    };
+                    (credits, None)
+                }
+            })
+        });
+        credits.collect()
     }
 
     fn loudness(&self, track: Track) -> Option<Loudness> {

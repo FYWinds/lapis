@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{App, Context, Window};
 use lapis_store::Settings;
-use lapis_store::settings::{FadeCurve, HeartbeatPick, PlayNext};
+use lapis_store::settings::{FadeCurve, HeartbeatPick, PlayNext, Shuffle};
 
 use super::blend::Blend;
 use super::fade_art;
@@ -148,6 +148,21 @@ fn queue(cx: &App) -> Group {
     })
     .words(text::play_next_words());
 
+    let shuffle = Item::segments(
+        "shuffle",
+        text::shuffle(),
+        setting!(playback.shuffle),
+        &[
+            (Shuffle::Varied, text::shuffle_varied()),
+            (Shuffle::Random, text::shuffle_random()),
+        ],
+    )
+    .hint(match now.shuffle {
+        Shuffle::Varied => text::shuffle_hint_varied(),
+        Shuffle::Random => text::shuffle_hint_random(),
+    })
+    .words(text::shuffle_words());
+
     let heartbeat = Item::segments(
         "heartbeat-pick",
         text::heartbeat_pick(),
@@ -164,7 +179,10 @@ fn queue(cx: &App) -> Group {
         HeartbeatPick::Restart => text::heartbeat_pick_hint_restart(),
     })
     .words(text::heartbeat_pick_words());
-    Group::titled(common::queue()).item(queue).item(heartbeat)
+    Group::titled(common::queue())
+        .item(queue)
+        .item(shuffle)
+        .item(heartbeat)
 }
 
 impl Shows for Content {

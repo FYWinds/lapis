@@ -10,7 +10,7 @@ use std::{
 use lapis_api::{Proxy, ProxyProtocol, ProxyServer, SignServer, SignerConfig, Ways};
 use lapis_files::DownloadSettings;
 use lapis_model::Answer;
-use lapis_player::queue::{Adding, Picking};
+use lapis_player::queue::{Adding, Picking, Shuffling};
 use lapis_player::{Curve, DeviceId, Equalizer, Fade, Settings as PlayerSettings};
 use lapis_store::{
     Settings,
@@ -156,6 +156,10 @@ pub fn player(settings: &Settings) -> PlayerSettings {
             settings::PlayNext::Next => Adding::Next,
             settings::PlayNext::Line => Adding::Line,
         },
+        shuffling: match settings.playback.shuffle {
+            settings::Shuffle::Varied => Shuffling::Varied,
+            settings::Shuffle::Random => Shuffling::Random,
+        },
         picking: match settings.playback.heartbeat_pick {
             settings::HeartbeatPick::Replace => Picking::Replace,
             settings::HeartbeatPick::CutIn => Picking::CutIn,
@@ -278,6 +282,9 @@ impl Engine {
         }
         if before.adding != now.adding {
             player.set_adding(now.adding);
+        }
+        if before.shuffling != now.shuffling {
+            player.set_shuffling(now.shuffling);
         }
         if before.picking != now.picking {
             player.set_picking(now.picking);
