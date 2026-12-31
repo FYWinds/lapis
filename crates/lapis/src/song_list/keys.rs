@@ -1,18 +1,26 @@
-//! Keyboard handling for a focused list, and the shortcuts that change the
-//! selection of the list on screen wherever the focus is.
+//! Keyboard handling for a focused list, and the keys that work on the list on
+//! screen wherever the focus is: arrow keys move the focus to it, and shortcuts
+//! change its selection.
 
 use std::collections::HashSet;
 
-use gpui::{App, Context, Global, KeyContext, KeyDownEvent, Subscription, WeakEntity, Window};
+use gpui::{
+    App, Context, Entity, Global, KeyContext, KeyDownEvent, Subscription, WeakEntity, Window,
+};
 
 use super::{SongList, row};
-use crate::app::keys::SHELL;
+use crate::app::keys::{FocusSearch, PlayNext, SHELL};
+use crate::services::services;
 use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::song_actions;
 use crate::{desktop, messages, player, settings};
 
-/// All existing lists, for the shortcuts that work without focus.
+/// All existing lists, for the keys that work without focus.
 struct Lists {
     all: Vec<WeakEntity<SongList>>,
+    /// How often the down key was pressed while the page was still loading.
+    awaited: usize,
     _keys: Subscription,
 }
 
@@ -23,9 +31,18 @@ const ELSEWHERE: [&str; 3] = ["Input", "Menu", "Dialog"];
 
 pub(super) fn listen(cx: &mut Context<SongList>) {
     let this = cx.entity().downgrade();
+    let lists = lists(cx);
+    lists.all.retain(|list| list.upgrade().is_some());
+    lists.all.push(this);
+}
+
+fn lists(cx: &mut App) -> &mut Lists {
     if !cx.has_global::<Lists>() {
         let keys = cx.intercept_keystrokes(|event, window, cx| {
             let key = &event.keystroke;
+            if key.key != "down" {
+                cx.global_mut::<Lists>().awaited = 0;
+            }
             let select_all = key.key == "a" && key.modifiers.secondary(cx);
             let escape = key.key == "escape" && !key.modifiers.modified();
             if (select_all || escape) && !is_elsewhere(window, cx) && on_page(select_all, cx) {
@@ -34,23 +51,25 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
         });
         cx.set_global(Lists {
             all: Vec::new(),
+            awaited: 0,
             _keys: keys,
         });
     }
-    let lists = cx.global_mut::<Lists>();
-    lists.all.retain(|list| list.upgrade().is_some());
-    lists.all.push(this);
+    cx.global_mut()
 }
 
 /// Whether key presses are not meant for the page on screen: they come from
 /// another window, something covers the page, or the focused element handles
 /// them itself.
 pub fn is_elsewhere(window: &Window, cx: &App) -> bool {
+    is_covered(window, cx) || !is_page(&window.context_stack())
+}
+
+fn is_covered(window: &Window, cx: &App) -> bool {
     !desktop::is_main(window, cx)
         || player::is_open(cx)
         || settings::is_open(cx)
         || messages::is_open(cx)
-        || !is_page(&window.context_stack())
 }
 
 /// Whether the focus is in the shell, but not in an [`ELSEWHERE`] context.
@@ -59,18 +78,72 @@ fn is_page(stack: &[KeyContext]) -> bool {
     is_in(SHELL) && !ELSEWHERE.into_iter().any(is_in)
 }
 
+/// The list on screen.
+fn here(cx: &App) -> Option<Entity<SongList>> {
+    let navigator = navigator::installed(cx)?;
+    let scroll = &navigator.read(cx).current().scroll;
+    let mut lists = (cx.try_global::<Lists>()?.all.iter()).filter_map(WeakEntity::upgrade);
+    lists.find(|list| list.read(cx).scroll == *scroll && list.read(cx).is_shown)
+}
+
+/// Moves the focus to the list or the first result on screen, for an arrow key
+/// that nothing else has handled. While the page is loading, this happens as
+/// soon as there is something to select. Returns whether the key was used.
+pub fn enter(down: bool, window: &mut Window, cx: &mut App) -> bool {
+    if is_elsewhere(window, cx) {
+        return false;
+    }
+    if let Some(list) = here(cx).filter(|list| !list.read(cx).view.is_empty()) {
+        list.update(cx, |list, cx| list.enter(0, window, cx));
+        return true;
+    }
+    let steer = navigator::installed(cx).map(|it| it.read(cx).current().steer.clone());
+    if steer.is_some_and(|steer| steer(down, window, cx)) {
+        return true;
+    }
+    if down {
+        lists(cx).awaited += 1;
+    }
+    down
+}
+
+/// Call this when a page draws something that can be selected, for a key that
+/// was pressed before.
+pub fn arrived(window: &Window, cx: &mut App) {
+    let is_awaited = cx.try_global::<Lists>().is_some_and(|it| it.awaited > 0);
+    if !is_awaited {
+        return;
+    }
+    // Only what has been drawn can get the focus.
+    window.defer(cx, |window, cx| {
+        let presses = std::mem::take(&mut lists(cx).awaited);
+        // The user may have clicked something in the meantime.
+        if presses == 0 || !window.last_input_was_keyboard() || !enter(true, window, cx) {
+            return;
+        }
+        if presses > 1
+            && let Some(list) = here(cx)
+        {
+            list.update(cx, |list, cx| list.enter(presses - 1, window, cx));
+        }
+    });
+}
+
+/// Selects the song again that was selected when the user left the page. Call
+/// this when the user has gone back to it.
+pub fn come_back(window: &mut Window, cx: &mut App) {
+    if is_covered(window, cx) {
+        return;
+    }
+    if let Some(list) = here(cx) {
+        list.update(cx, SongList::come_back);
+    }
+}
+
 /// Selects every row of the list on screen, or cancels its drag or selection.
 /// Returns whether there was anything to do.
 fn on_page(select_all: bool, cx: &mut App) -> bool {
-    let Some(navigator) = navigator::installed(cx) else {
-        return false;
-    };
-    let scroll = navigator.read(cx).current().scroll.clone();
-    let lists = cx.global::<Lists>().all.iter();
-    let here = lists
-        .filter_map(WeakEntity::upgrade)
-        .find(|list| list.read(cx).scroll == scroll && list.read(cx).is_shown);
-    here.is_some_and(|list| {
+    here(cx).is_some_and(|list| {
         list.update(cx, |list, cx| {
             if select_all {
                 list.pick_all(cx);
@@ -101,6 +174,13 @@ impl SongList {
         let at = self.cursor.and_then(|cursor| self.row_of(cursor));
         let screen = self.scroll.rows_in_view(cx).saturating_sub(1).max(1);
         let to = match &*event.keystroke.key {
+            "up" if at == Some(0) && !modifiers.modified() && is_search(cx) => {
+                // Holding the key to get to the top does not go further.
+                if !event.is_held {
+                    window.dispatch_action(Box::new(FocusSearch), cx);
+                }
+                return cx.stop_propagation();
+            }
             // Without a cursor, the first press goes to the first row.
             "up" => at.map_or(0, |at| at.saturating_sub(1)),
             "down" => at.map_or(0, |at| (at + 1).min(last)),
@@ -132,10 +212,17 @@ impl SongList {
             _ => return,
         };
         cx.stop_propagation();
+        self.go_to(to, modifiers.shift, window, cx);
+    }
+
+    /// Moves the cursor to a row and scrolls to it. With `extends`, selects all
+    /// rows on the way.
+    fn go_to(&mut self, to: usize, extends: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(&entry) = self.view.get(to) else {
             return;
         };
-        if modifiers.shift {
+        self.is_steered = true;
+        if extends {
             self.pick_to(entry, cx);
         } else if self.is_picking {
             // Moving the cursor does not change the checkboxes.
@@ -153,6 +240,70 @@ impl SongList {
         cx.defer(move |cx| scroll.show_row(to, cx));
     }
 
+    /// Selects the row `further` below the cursor, or below the first visible row
+    /// if the cursor is out of sight, so that the page does not jump.
+    fn enter(&mut self, further: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.scroll.first_whole_row();
+        let seen = first..first + self.scroll.rows_in_view(cx);
+        let cursor = self.cursor.and_then(|cursor| self.row_of(cursor));
+        let from = cursor.filter(|row| seen.contains(row)).unwrap_or(first);
+        self.takes_focus = true;
+        let last = self.view.len().saturating_sub(1);
+        self.go_to((from + further).min(last), false, window, cx);
+    }
+
+    /// Clears the selection because the list is no longer on screen.
+    pub(super) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.takes_focus = false;
+        if self.is_picking || !self.picked.is_empty() {
+            self.returns = (self.cursor).is_some_and(|cursor| self.picked.contains(&cursor));
+            self.drop_picks(cx);
+        }
+    }
+
+    fn come_back(&mut self, cx: &mut Context<Self>) {
+        let cursor = self.cursor.filter(|cursor| self.row_of(*cursor).is_some());
+        if std::mem::take(&mut self.returns)
+            && let Some(cursor) = cursor
+        {
+            self.pick_only(cursor, cx);
+            self.takes_focus = true;
+        }
+    }
+
+    /// Call this when the list is drawn. An element that is not on screen loses the
+    /// focus, and after going to another page, the previous one fades out first.
+    pub(super) fn drawn_again(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.takes_focus) {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| {
+                if !is_covered(window, cx) {
+                    focus.focus(window, cx);
+                }
+            });
+        }
+        if self.is_shown && !self.view.is_empty() {
+            arrived(window, cx);
+        }
+    }
+
+    /// Adds the selected songs to the queue. The same key opens the player page,
+    /// and still does after a click or on the current track.
+    pub(super) fn play_next(&mut self, _: &PlayNext, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor.filter(|_| self.is_steered);
+        let track = cursor.map(|cursor| self.entries[cursor as usize].track);
+        if track.is_none() || track == services(cx).playback.read(cx).track() {
+            return cx.propagate();
+        }
+        let picks = if self.picked.is_empty() {
+            let cursor = cursor.into_iter().collect();
+            self.picks_of(&cursor, cx).collect()
+        } else {
+            self.picks(cx)
+        };
+        song_actions::play_next(&picks, self.spec.source.clone(), cx);
+    }
+
     fn open_menu(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(&entry), Some(bounds)) = (self.view.get(at), self.scroll.row_bounds(at)) else {
             return;
@@ -168,17 +319,27 @@ impl SongList {
     }
 }
 
+#[cfg(all(test, feature = "devtools"))]
+impl SongList {
+    /// The row that was selected with the keyboard.
+    pub fn steered(&self, window: &Window) -> Option<usize> {
+        let is_steered = self.focus.is_focused(window) && self.picked.len() == 1;
+        self.row_of(
+            self.cursor
+                .filter(|it| is_steered && self.picked.contains(it))?,
+        )
+    }
+}
+
+fn is_search(cx: &App) -> bool {
+    navigator::installed(cx)
+        .is_some_and(|it| matches!(it.read(cx).current().route, Route::Search(_)))
+}
+
 /// Summarizes the list on screen as text, to check it without a screenshot.
 #[cfg(feature = "devtools")]
 pub fn report(cx: &App) -> String {
-    let lists = cx.try_global::<Lists>().into_iter().flat_map(|it| &it.all);
-    let here = navigator::installed(cx).and_then(|navigator| {
-        let scroll = navigator.read(cx).current().scroll.clone();
-        lists
-            .filter_map(WeakEntity::upgrade)
-            .find(|list| list.read(cx).scroll == scroll)
-    });
-    let Some(list) = here else {
+    let Some(list) = here(cx) else {
         return "no list".to_owned();
     };
     let list = list.read(cx);

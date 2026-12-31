@@ -258,6 +258,16 @@ impl PageScroll {
         (under >= span.row).then_some((under / span.row) as usize)
     }
 
+    /// The first row below the head of the list that is not cut off.
+    pub fn first_whole_row(&self) -> usize {
+        self.0.rows.get().map_or(0, |span| {
+            // Half a pixel is left to rounding.
+            let top = self.offset().as_f32() + TOP_BAR + span.head - span.top - 0.5;
+            let headings = self.0.headings.borrow();
+            headings.rows_above(top, span.row, span.count)
+        })
+    }
+
     /// Keeps the same rows in view after this many rows were added above them,
     /// or removed if negative.
     pub fn shift_rows(&self, rows: f32) {

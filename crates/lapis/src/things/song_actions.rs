@@ -94,10 +94,15 @@ pub fn next_words(cx: &App) -> (IconName, &'static str) {
     }
 }
 
-/// Adds songs to the queue where the user's settings say, and shows a toast.
+/// Adds songs to the queue where the user's settings say, and shows a toast. If
+/// none of them can be played, the toast says why the first one cannot.
 pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
     let playable: Vec<_> = picks.iter().filter(|pick| pick.is_playable(cx)).collect();
     let [first, rest @ ..] = &*playable else {
+        let why = (picks.first()).and_then(|pick| blocked(pick.track, &pick.song, cx));
+        if let Some(why) = why {
+            toast(cx, Toast::new(words::blocked(why)).icon(IconName::Ban));
+        }
         return;
     };
     let line = waits_in_line(cx);

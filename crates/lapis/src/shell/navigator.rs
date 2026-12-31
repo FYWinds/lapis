@@ -13,6 +13,7 @@ use crate::pages;
 use crate::seams;
 use crate::services::services;
 use crate::shell::route::Route;
+use crate::song_list;
 
 /// Maximum number of pages in the back history. Older ones are dropped.
 const KEPT: usize = 50;
@@ -33,6 +34,12 @@ pub trait Page: Render + Sized {
 
     /// Scrolls to a track, if it is on this page. Clears a search that hides it.
     fn show_track(_this: &Entity<Self>, _track: Track, _window: &mut Window, _cx: &mut App) {}
+
+    /// Handles an arrow key on a page that shows something else than a song list.
+    /// Returns whether there is anything to select.
+    fn steer(_this: &Entity<Self>, _down: bool, _window: &mut Window, _cx: &mut App) -> bool {
+        false
+    }
 
     /// Switches to `route` within the page, for example to another tab, and
     /// returns whether the page can show it. This adds no history entry.
@@ -57,6 +64,7 @@ pub const HEADLINE_COVER: f32 = 26.;
 
 type HeadlineOf = Rc<dyn Fn(&mut Window, &mut App) -> Option<Headline>>;
 type TurnTo = Rc<dyn Fn(Route, &mut App) -> bool>;
+type Steer = Rc<dyn Fn(bool, &mut Window, &mut App) -> bool>;
 type ShowTrack = Rc<dyn Fn(Track, &mut Window, &mut App)>;
 
 /// An open page with its type erased.
@@ -69,6 +77,7 @@ pub struct OpenPage {
     returned: Rc<dyn Fn(&mut App)>,
     show_playing: Rc<dyn Fn(&mut App)>,
     show_track: ShowTrack,
+    pub steer: Steer,
     turn_to: TurnTo,
 }
 
@@ -93,6 +102,10 @@ impl OpenPage {
             show_track: Rc::new({
                 let page = page.clone();
                 move |track, window, cx| P::show_track(&page, track, window, cx)
+            }),
+            steer: Rc::new({
+                let page = page.clone();
+                move |down, window, cx| P::steer(&page, down, window, cx)
             }),
             turn_to: Rc::new(move |route, cx| P::turn_to(&page, route, cx)),
         }
@@ -324,6 +337,7 @@ impl Navigator {
         // Deferred because the page may read the navigator.
         let returned = self.current.returned.clone();
         cx.defer(move |cx| returned(cx));
+        in_window(cx, song_list::come_back);
     }
 
     fn turned(&mut self, backwards: bool, cx: &mut Context<Self>) {

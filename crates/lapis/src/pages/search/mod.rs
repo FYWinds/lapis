@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Global, IntoElement, Render, Task, WeakEntity, Window,
-    div, prelude::*, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement, Render, Task,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::transition;
 use lapis_model::{
@@ -32,11 +32,13 @@ use lapis_ui::{
 pub use self::episodes::Episodes;
 use self::found::Found;
 use super::common;
+use crate::app::keys::FocusSearch;
 use crate::playing::playback::Turned;
 use crate::search::{self, Term};
 use crate::services::services;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
+use crate::song_list;
 use crate::text;
 
 static META: ComponentMeta = component_meta!("SearchPage");
@@ -142,6 +144,8 @@ pub struct SearchPage {
     user: Option<UserId>,
     shows_playing: bool,
     scroll: PageScroll,
+    /// Contains the results. Not a tab stop itself.
+    results: FocusHandle,
     asking: Task<()>,
 }
 
@@ -193,6 +197,7 @@ impl SearchPage {
             user,
             shows_playing: false,
             scroll: PageScroll::new(),
+            results: cx.focus_handle(),
             asking: Task::ready(()),
         };
         this.look_for(term, cx);
@@ -343,7 +348,19 @@ impl SearchPage {
             self.shows_playing = false;
             songs.read(cx).show_playing(cx);
         }
+        self.show_lists(cx);
         cx.notify();
+    }
+
+    /// Tells the lists whether they are on screen. While the results of the
+    /// previous search are still there, none of them counts.
+    fn show_lists(&mut self, cx: &mut App) {
+        let here = (self.term == self.shown).then_some((self.shown, self.tab));
+        for (term, found) in &mut self.found {
+            for (tab, listing) in found.listings() {
+                listing.set_shown(here == Some((*term, tab)), cx);
+            }
+        }
     }
 
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -355,6 +372,7 @@ impl SearchPage {
         self.want(tab, cx);
         // The results on screen may be from the previous search.
         self.shown = self.term;
+        self.show_lists(cx);
         self.scroll.jump(px(0.));
         cx.notify();
     }
@@ -491,6 +509,28 @@ impl Page for SearchPage {
         None
     }
 
+    /// The down key goes to the first result, and the up key back to the search
+    /// field.
+    fn steer(this: &Entity<Self>, down: bool, window: &mut Window, cx: &mut App) -> bool {
+        let page = this.read(cx);
+        if page.term != page.shown || !page.is_ready(page.term, cx) {
+            return false;
+        }
+        let results = page.results.clone();
+        // A click between the results gives the focus to the whole.
+        let is_in = results.contains_focused(window, cx) && !results.is_focused(window);
+        // In a row of a user, only the follow button takes the focus. Enter must
+        // not follow or unfollow someone by accident.
+        if down && !is_in && page.tab != Tab::Users {
+            page.scroll.to_top();
+            window.focus(&results, cx);
+            window.focus_next(cx);
+        } else if !down && is_in {
+            window.dispatch_action(Box::new(FocusSearch), cx);
+        }
+        true
+    }
+
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.turn_to(Tab::Songs, cx);
@@ -511,10 +551,14 @@ impl Render for SearchPage {
             cx,
         );
         let body = self.body(window, cx);
+        if !is_stale && self.is_ready(self.shown, cx) {
+            song_list::arrived(window, cx);
+        }
         let turned = self.turned.filter(|_| !is_stale);
         let body = common::come(div().child(body), turned, window, cx);
         let results = div()
             .relative()
+            .track_focus(&self.results)
             .when(opacity < 1., |results| results.opacity(opacity))
             .children(self.correction(cx))
             .child(body)
@@ -533,5 +577,106 @@ impl Render for SearchPage {
             };
         }
         ComponentUse::new(&META).tag(frame)
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+    use lapis_store::settings::Motion;
+
+    use super::*;
+    use crate::app::debug_panel;
+    use crate::made_up::{self, until};
+    use crate::player;
+    use crate::shell::Shell;
+    use crate::song_list::SongList;
+
+    fn page(cx: &App) -> Entity<SearchPage> {
+        let page = cx.global::<Open>().0.upgrade();
+        page.expect("the search page should be open")
+    }
+
+    fn list(cx: &App) -> Option<Entity<SongList>> {
+        let page = page(cx).read(cx);
+        let found = page.found.get(&page.term)?;
+        found.listing(page.tab)?.songs().cloned()
+    }
+
+    /// The only selected row, if the list has the focus.
+    fn selected(cx: &mut VisualTestContext) -> Option<usize> {
+        cx.update(|window, cx| list(cx)?.read(cx).steered(window))
+    }
+
+    #[gpui::test]
+    fn arrow_keys_go_from_the_field_to_the_results_and_back(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        cx.update(|cx| {
+            let preferences = services(cx).engine.preferences();
+            preferences.update(|settings| {
+                settings.remembered.welcomed = true;
+                settings.appearance.motion = Motion::Reduced;
+            });
+        });
+        until(cx, "the settings", |cx| {
+            services(cx).settings.read(cx).remembered.welcomed
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            debug_panel::attach(window, cx);
+            Shell::new(Route::Collection, window, cx)
+        });
+        cx.run_until_parked();
+
+        // The second press comes before the results.
+        cx.simulate_keystrokes("ctrl-k");
+        cx.run_until_parked();
+        cx.simulate_input("a");
+        cx.simulate_keystrokes("enter down down");
+        until(cx, "the songs", |cx| list(cx).is_some());
+        cx.run_until_parked();
+        assert_eq!(selected(cx), Some(1));
+
+        // These keys also open the player page.
+        cx.simulate_keystrokes("ctrl-enter");
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert!(!player::is_open(cx));
+            let queue = &services(cx).playback.read(cx).snapshot().queue;
+            assert!(queue.source().is_some());
+        });
+
+        // Going back restores the selection.
+        cx.update(|_, cx| navigator::go(Route::Cloud, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-left");
+        cx.run_until_parked();
+        assert_eq!(selected(cx), Some(1));
+
+        cx.simulate_keystrokes("up");
+        assert_eq!(selected(cx), Some(0));
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        let is_in_field = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.context_stack().iter().any(|it| it.contains("Input")))
+        };
+        assert!(is_in_field(cx));
+
+        // The other tabs have cards.
+        cx.simulate_keystrokes("escape enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| page(cx).update(cx, |page, cx| page.turn_to(Tab::Albums, cx)));
+        cx.simulate_keystrokes("down");
+        until(cx, "the albums", |cx| {
+            let page = page(cx).read(cx);
+            page.is_ready(page.term, cx)
+        });
+        cx.run_until_parked();
+        let is_on_card = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| page(cx).read(cx).results.contains_focused(window, cx))
+        };
+        assert!(is_on_card(cx));
+        cx.simulate_keystrokes("up");
+        cx.run_until_parked();
+        assert!(is_in_field(cx));
     }
 }

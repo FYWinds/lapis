@@ -38,6 +38,7 @@ actions!(
         ScaleUp,
         ScaleDown,
         ScaleBack,
+        PlayNext,
     ]
 );
 
@@ -47,6 +48,9 @@ pub const SHELL: &str = "Shell";
 /// Key context of the whole main window, for keys that also work outside the
 /// shell.
 pub const WINDOW: &str = "Window";
+
+/// Key context of a song list, set by its table.
+const SONG_LIST: &str = "SongList";
 
 /// Marks the bindings that come from the user's settings.
 const CHOSEN: KeyBindingMetaIndex = KeyBindingMetaIndex(1);
@@ -103,6 +107,8 @@ pub fn bind(settings: Arc<Settings>, cx: &mut App) {
         cx.bind_keys([
             KeyBinding::new("left", LeapBack, Some(SHELL)),
             KeyBinding::new("right", LeapOn, Some(SHELL)),
+            // Inside the shell, so it comes before a shortcut with these keys.
+            KeyBinding::new("ctrl-enter", PlayNext, Some(SONG_LIST)),
             // The number pad sends the same keys. On many layouts plus is
             // Shift and equals; this makes it work without Shift.
             KeyBinding::new("ctrl-=", ScaleUp, Some(WINDOW)),
