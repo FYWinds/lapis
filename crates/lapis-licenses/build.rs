@@ -60,10 +60,12 @@ fn main() {
     let crates = here.parent().expect("the crate is in a workspace");
     let workspace = crates.parent().expect("the crate is in a workspace");
     let icons = crates.join("lapis-ui/assets/LICENSE-lucide");
+    let dictionary = crates.join("lapis-find/data/LICENSE-JMdict");
     for path in [
         workspace.join("Cargo.toml"),
         workspace.join("Cargo.lock"),
         icons.clone(),
+        dictionary.clone(),
     ] {
         println!("cargo::rerun-if-changed={}", path.display());
     }
@@ -90,6 +92,18 @@ fn main() {
             texts: Vec::new(),
         },
         vec![icons],
+    );
+    let dictionary =
+        fs::read_to_string(dictionary).expect("the license of the dictionary is readable");
+    shelf.put(
+        Project {
+            name: "JMdict / KANJIDIC2 (EDRDG)".into(),
+            part: Part::Dictionary,
+            license: "CC-BY-SA-4.0".into(),
+            address: Some("https://www.edrdg.org".into()),
+            texts: Vec::new(),
+        },
+        vec![dictionary],
     );
     for package in compiled_in(metadata(workspace)) {
         shelf.put_package(package);

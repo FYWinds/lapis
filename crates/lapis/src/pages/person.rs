@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_base::input::InputState;
+use lapis_find::Query;
 use lapis_model::{
     Error, ErrorKind, Origin, Person, PlaylistKind, PlaylistSummary, RankedSong, RankingSpan,
     Scene, UserId, UserProfile,
@@ -33,6 +34,7 @@ use crate::data::asked::{Answered, Asked};
 use crate::dialogs;
 use crate::messages;
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
@@ -95,6 +97,7 @@ pub struct PersonPage {
     /// When the sections were expanded: created playlists, then saved ones.
     unfolded: [Option<Instant>; 2],
     find: Entity<InputState>,
+    query: Query,
     scroll: PageScroll,
 }
 
@@ -125,7 +128,13 @@ impl PersonPage {
         cx.observe(&playlists, |_, _, cx| cx.notify()).detach();
         let find =
             cx.new(|cx| InputState::new(window, cx).placeholder(text::person::find_follows()));
-        cx.observe(&find, |_, _, cx| cx.notify()).detach();
+        cx.observe(&find, |this: &mut Self, find, cx| {
+            if let Some(words) = search::typed(find.read(cx)) {
+                this.query = Query::new(&words);
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             id,
             is_mine: library.read(cx).is_own(id),
@@ -138,6 +147,7 @@ impl PersonPage {
             turned: None,
             unfolded: [None; 2],
             find,
+            query: Query::new(""),
             scroll: PageScroll::new(),
         }
     }
@@ -631,9 +641,8 @@ impl PersonPage {
             };
             return div().child(Message::new(IconName::Users, title));
         }
-        let words = self.find.read(cx).value().trim().to_lowercase();
         let found: Rc<[Person]> = (all.iter())
-            .filter(|it| words.is_empty() || it.user.name.to_lowercase().contains(&words))
+            .filter(|it| self.query.is_in([&*it.user.name]))
             .cloned()
             .collect();
         if found.is_empty() {

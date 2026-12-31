@@ -28,7 +28,7 @@ A third-party NetEase Cloud Music client for Windows, written in Rust with [gpui
 - **Playback**: gapless playback, crossfade, loudness normalization based on EBU R 128, 10-band equalizer, sleep timer; streaming quality depends on your membership
 - **Lyrics**: word-by-word lyrics, translation, romanization, desktop lyrics (floating or on the taskbar), lyric island, mini player
 - **Discovery**: daily recommendations, including past days and by style, private roaming, heartbeat mode, charts, search (links to NetEase Cloud Music can be pasted to open them), comments
-- **Library**: create, edit and sort playlists; saved albums and artists; recent plays; cloud drive
+- **Library**: create, edit and sort playlists; saved albums and artists; recent plays; cloud drive; find names by pinyin, initials or romaji
 - **Messages**: private messages, sending songs, playlists and more to friends, replies to your comments, mentions and notices
 - **Podcasts**: subscriptions, variable speed, resume position
 - **Local music**: scans your folders; MP3, FLAC, WAV, AAC, ALAC and Ogg Vorbis
@@ -88,3 +88,5 @@ This project is not affiliated with NetEase. Music is provided by NetEase Cloud 
 ## License
 
 [GPL-3.0-or-later](LICENSE)
+
+The Japanese readings come from [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) and [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), which are the property of the Electronic Dictionary Research and Development Group (EDRDG) and used under [CC BY-SA 4.0](crates/lapis-find/data/LICENSE-JMdict). The data was reduced and converted to another format.

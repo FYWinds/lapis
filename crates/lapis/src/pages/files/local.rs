@@ -11,6 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_files::{Group, Songs, find_groups};
+use lapis_find::Query;
 use lapis_model::Track;
 use lapis_store::Opened;
 use lapis_ui::format::{Calendar, length, size, thousands};
@@ -30,6 +31,7 @@ use super::{name_of, upgrade_button};
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -82,6 +84,8 @@ pub struct Local {
     tab: Tab,
     turned: Option<Instant>,
     pub find: Entity<InputState>,
+    /// What the lists are searched for.
+    words: SharedString,
     pub elsewhere: Entity<Elsewhere>,
     order: GroupOrder,
     sorted: Option<Sorted>,
@@ -120,10 +124,13 @@ impl Local {
         cx.observe(&network, |_, _, cx| cx.notify()).detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_local::find()));
         cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
+            let Some(words) = search::typed(find.read(cx)) else {
+                return;
+            };
             this.list
                 .update(cx, |list, cx| list.look_for(words.clone(), cx));
             let entries = this.shelf.read(cx).downloaded().clone();
+            this.words = words.trim().to_owned().into();
             (this.elsewhere).update(cx, |it, cx| it.look(words, entries, cx));
             cx.notify();
         })
@@ -136,6 +143,7 @@ impl Local {
             tab: Tab::Songs,
             turned: None,
             find,
+            words: SharedString::default(),
             elsewhere: cx.new(|_| Elsewhere::new(files_downloads::title())),
             order: GroupOrder::Added,
             sorted: None,
@@ -343,12 +351,10 @@ impl Local {
 
     fn sorted(&mut self, kind: GroupKind, cx: &App) -> Rc<[Group]> {
         let songs = self.shelf.read(cx).local().songs.clone();
-        let words = self.find.read(cx).value();
-        let words = SharedString::from(words.trim().to_owned());
         if let Some(sorted) = &self.sorted
             && Arc::ptr_eq(&sorted.songs, &songs)
             && (sorted.kind, sorted.order) == (kind, self.order)
-            && sorted.words == words
+            && sorted.words == self.words
         {
             return sorted.groups.clone();
         }
@@ -356,11 +362,7 @@ impl Local {
             GroupKind::Album => songs.albums(),
             GroupKind::Artist => songs.artists(),
         };
-        let mut groups = if words.is_empty() {
-            all.to_vec()
-        } else {
-            find_groups(&all, &words)
-        };
+        let mut groups = find_groups(&all, &Query::new(&self.words));
         sort_by_name(&mut groups, |group| &group.name);
         let order = self.order;
         groups.sort_by_key(|group| {
@@ -377,7 +379,7 @@ impl Local {
             songs,
             kind,
             order: self.order,
-            words,
+            words: self.words.clone(),
             groups: groups.clone(),
         });
         groups
@@ -386,7 +388,7 @@ impl Local {
     fn cards(&mut self, kind: GroupKind, cx: &mut Context<Self>) -> AnyElement {
         let groups = self.sorted(kind, cx);
         if groups.is_empty() {
-            if self.find.read(cx).value().trim().is_empty() {
+            if self.words.is_empty() {
                 let (icon, title) = match kind {
                     GroupKind::Album => (IconName::Album, files_local::no_albums()),
                     GroupKind::Artist => (IconName::MicVocal, files_local::no_artists()),

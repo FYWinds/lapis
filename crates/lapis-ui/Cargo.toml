@@ -19,6 +19,7 @@ gpui-base.workspace = true
 jiff.workspace = true
 kurbo.workspace = true
 lapis-experiments.workspace = true
+lapis-find.workspace = true
 lapis-text.workspace = true
 resvg.workspace = true
 
@@ -29,4 +30,4 @@ lapis-text = { workspace = true, features = ["generate"] }
 gpui = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Globalization", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }
+windows-sys = { workspace = true, features = ["Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }

@@ -8,6 +8,7 @@ use gpui::{
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_base::Scrollbar;
+use lapis_find::Query;
 use lapis_model::{Conversation, Episode, Person, Shared, Song, UserId, UserRef};
 use lapis_store::CacheKey;
 use lapis_ui::{
@@ -21,6 +22,7 @@ use super::{MessagesPanel, trouble, with_panel};
 use crate::data::artwork;
 use crate::data::asked::Asked;
 use crate::dialogs;
+use crate::search;
 use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::{installed, navigator};
@@ -136,6 +138,7 @@ pub struct Share {
     is_open: bool,
     is_sending: bool,
     find: Entity<InputState>,
+    query: Query,
     words: Entity<InputState>,
     conversations: Entity<Feed<Conversation>>,
     /// The users that the account has written to, as far as it is known.
@@ -176,7 +179,11 @@ impl Share {
             is_open: true,
             is_sending: false,
             _watching: [
-                cx.observe(&find, |this, _, cx| {
+                cx.observe(&find, |this, find, cx| {
+                    let Some(words) = search::typed(find.read(cx)) else {
+                        return;
+                    };
+                    this.query = Query::new(&words);
                     this.arrange(cx);
                     this.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
                 }),
@@ -185,6 +192,7 @@ impl Share {
                 cx.observe(&followed, |this, _, cx| this.arrange(cx)),
             ],
             find,
+            query: Query::new(""),
             words,
             conversations,
             written,
@@ -203,8 +211,7 @@ impl Share {
         if !self.is_open {
             return;
         }
-        let wanted = self.find.read(cx).value().trim().to_lowercase();
-        let fits = |user: &&UserRef| user.name.to_lowercase().contains(&wanted);
+        let fits = |user: &&UserRef| self.query.is_in([&*user.name]);
         let followed = self
             .followed
             .read(cx)
@@ -374,7 +381,7 @@ impl Share {
             }
             return Self::pending().into_any_element();
         }
-        let is_searching = !self.find.read(cx).value().trim().is_empty();
+        let is_searching = !self.query.is_empty();
         let message = if is_searching {
             Message::new(IconName::Search, common::nothing_found())
         } else {

@@ -39,7 +39,13 @@ mod tests {
     fn everything_that_has_to_be_named_is() {
         let licenses = read();
         let find = |name: &str| licenses.projects.iter().find(|it| it.name == name);
-        for name in ["gpui", "Lucide", "serde"] {
+        for name in [
+            "gpui",
+            "JMdict / KANJIDIC2 (EDRDG)",
+            "Lucide",
+            "pinyin",
+            "serde",
+        ] {
             let text = licenses.text_of(find(name).expect(name)).expect(name);
             assert!(text.len() > 500, "the text of {name} is too short: {text}");
         }

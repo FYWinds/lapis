@@ -9,6 +9,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, size,
 };
 use gpui_base::{SelectableText, transition};
+use lapis_find::Query;
 use lapis_licenses::{Licenses, Part, Project};
 use lapis_store::settings::{IS_PREVIEW, UpdateChannel};
 use lapis_ui::format::{self, Calendar};
@@ -27,6 +28,7 @@ use crate::engine::releases::{Package, Release, Trouble};
 use crate::engine::setup::is_from_source;
 use crate::onboarding;
 use crate::seams;
+use crate::search;
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
 
@@ -60,9 +62,10 @@ impl Content {
             _watching: [
                 cx.observe(&updates(cx), |_, _, cx| cx.notify()),
                 cx.observe(&find, |this, find, cx| {
-                    let query = find.read(cx).value();
-                    if let Some(page) = &mut this.page {
-                        page.search(&query);
+                    if let Some(page) = &mut this.page
+                        && let Some(query) = search::typed(find.read(cx))
+                    {
+                        page.search(&Query::new(&query));
                     }
                     cx.notify();
                 }),
@@ -141,13 +144,9 @@ impl Content {
 }
 
 impl Page {
-    fn search(&mut self, query: &str) {
-        let query = query.trim().to_lowercase();
+    fn search(&mut self, query: &Query) {
         let projects = self.licenses.projects.iter().enumerate();
-        let fits = |project: &Project| {
-            let text = format!("{} {}", project.name, project.license);
-            text.to_lowercase().contains(&query)
-        };
+        let fits = |project: &Project| query.is_in([&*project.name, &*project.license]);
         self.shown = projects
             .filter(|(_, project)| fits(project))
             .map(|(index, _)| index)
@@ -273,6 +272,7 @@ impl List {
             Part::Library => text::library(),
             Part::Icons => text::icons(),
             Part::Code => text::code(),
+            Part::Dictionary => text::dictionary(),
         };
         let this = self.this.clone();
         let small = |width: f32, color: Hsla| {

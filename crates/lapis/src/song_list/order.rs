@@ -11,6 +11,7 @@ use icu_collator::options::CollatorOptions;
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::locale;
+use lapis_find::Query;
 use lapis_model::{
     Access, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
 };
@@ -178,7 +179,7 @@ pub struct Question {
     /// One per entry, `None` if the song is not loaded.
     pub songs: Vec<Option<Arc<Song>>>,
     pub sorting: Option<Sorting>,
-    /// Keeps only songs whose title, album or artists contain this text.
+    /// Keeps only songs that match this text by title, album or artists.
     pub words: SharedString,
     /// Keeps only songs that are in all of these sets.
     pub within: Vec<Arc<HashSet<SongId>>>,
@@ -214,15 +215,15 @@ pub struct Answer {
 
 impl Question {
     pub fn answer(&self) -> Answer {
-        let words = self.words.trim().to_lowercase();
+        let query = Query::new(&self.words);
         let mut view: Vec<u32> = (self.order.iter().copied().skip(self.apart))
-            .filter(|&entry| self.is_within(entry) && self.says(entry, &words))
+            .filter(|&entry| self.is_within(entry) && self.says(entry, &query))
             .collect();
         if let Some(sorting) = self.sorting {
             self.sort(&mut view, sorting);
         }
         let places = self.places(&view);
-        let groups = self.groups(&view, &words);
+        let groups = self.groups(&view, !query.is_empty());
         Answer {
             view,
             places,
@@ -230,10 +231,10 @@ impl Question {
         }
     }
 
-    fn groups(&self, view: &[u32], words: &str) -> Vec<Group> {
+    fn groups(&self, view: &[u32], is_searched: bool) -> Vec<Group> {
         let has_them = match self.headings {
             None => false,
-            Some(Headed::Plain) => self.sorting.is_none() && words.is_empty(),
+            Some(Headed::Plain) => self.sorting.is_none() && !is_searched,
             Some(Headed::ByTime) => self
                 .sorting
                 .is_none_or(|sorting| sorting.by == TrackColumn::Played),
@@ -264,13 +265,13 @@ impl Question {
             }
     }
 
-    fn says(&self, entry: u32, words: &str) -> bool {
-        if words.is_empty() {
+    fn says(&self, entry: u32, query: &Query) -> bool {
+        if query.is_empty() {
             return true;
         }
         self.songs[entry as usize]
             .as_ref()
-            .is_some_and(|song| says(song, words))
+            .is_some_and(|song| says(song, query))
     }
 
     /// Rows without a value for the sort column come last, and equal rows keep
@@ -356,20 +357,22 @@ impl Question {
     }
 }
 
-/// Whether the title, album or an artist contains `words`, given in lower case.
-fn says(song: &Song, words: &str) -> bool {
-    let says = |text: &str| text.to_lowercase().contains(words);
-    says(&song.title)
-        || says(&song.album.name)
-        || song.artists.iter().any(|artist| says(&artist.name))
+fn says(song: &Song, query: &Query) -> bool {
+    let names = [
+        Some(&song.title),
+        song.subtitle.as_ref(),
+        Some(&song.album.name),
+    ];
+    let artists = song.artists.iter().map(|artist| &artist.name);
+    query.is_in(names.into_iter().flatten().chain(artists).map(|it| &**it))
 }
 
 /// Counts the search results in a list that is not on screen. Entries without
 /// their song are not counted.
 pub fn count_found(entries: &[Entry], words: &str) -> usize {
-    let words = words.trim().to_lowercase();
+    let query = Query::new(words);
     let songs = entries.iter().filter_map(|entry| entry.song.as_ref());
-    songs.filter(|song| says(song, &words)).count()
+    songs.filter(|song| says(song, &query)).count()
 }
 
 fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) -> Option<K>) {

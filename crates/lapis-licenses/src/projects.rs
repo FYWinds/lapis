@@ -9,6 +9,7 @@ pub enum Part {
     Icons,
     /// Code that was ported to another language.
     Code,
+    Dictionary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

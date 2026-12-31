@@ -38,6 +38,7 @@ use crate::pages::common::{come, failure};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::pages::pieces::{renewal_failed, rest_failed};
 use crate::playing::playback::Turned;
+use crate::search;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
@@ -266,7 +267,9 @@ impl CloudPage {
         .detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_cloud::find()));
         cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
+            let Some(words) = search::typed(find.read(cx)) else {
+                return;
+            };
             for list in [&this.all, &this.unmatched] {
                 list.update(cx, |list, cx| list.look_for(words.clone(), cx));
             }

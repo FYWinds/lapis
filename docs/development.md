@@ -32,6 +32,7 @@ send nothing.
 | `lapis-player` | Play queue, play modes, and loading the audio of the current song |
 | `lapis-audio` | Audio decoding and output: gapless playback, crossfade, loudness normalization, equalizer, output devices. Knows nothing about songs or the network |
 | `lapis-files` | Local music library, tags and lyrics, downloads, and cloud drive uploads. Try a download with `cargo run -p lapis-files --example download` |
+| `lapis-find` | Matches names against typed text by spelling, pinyin or romaji, see [Searching](#searching) |
 | `lapis-store` | Persistent data: settings in a text file; search history, play history and caches in a database |
 | `lapis-text` | Generates functions from the messages in `locales/` at build time, see [Texts](#texts) |
 | `lapis-ui` | Design tokens and components. Behavior comes from `gpui-base`, styling is defined here |
@@ -115,6 +116,21 @@ in several places belong in `common.ftl`.
 To add a language, add a directory with the same files. Missing messages fall
 back to Chinese and are listed by the build. Chinese is currently the only
 language, so there is no language setting yet.
+
+## Searching
+
+Every search in data on this computer uses `lapis_find::Query`, which also matches
+pinyin and romaji and returns the ranges to highlight. Read the text of a search
+field with `search::typed`, so that the first letters in an input method do not
+clear the list.
+
+The Japanese readings in `crates/lapis-find/data/readings.txt` come from JMdict and
+KANJIDIC2 of the [EDRDG](https://www.edrdg.org). Their license asks for regular
+updates. Before a stable release, download the current files and run:
+
+```
+cargo run -p lapis-find --example update-readings -- <JMdict_e> <kanjidic2.xml>
+```
 
 ## Experiments
 

@@ -28,7 +28,7 @@
 - **播放**：无缝播放、交叉淡化、基于 EBU R 128 的响度均衡、10 段均衡器、定时关闭；在线音质取决于账号的会员等级
 - **歌词**：逐字歌词、翻译、音译、桌面歌词（悬浮或显示在任务栏）、歌词岛、迷你播放器
 - **发现**：每日推荐、历史日推、风格日推、私人漫游、心动模式、排行榜、搜索（可粘贴网易云音乐链接直接打开）、评论
-- **音乐库**：歌单的创建、编辑和排序，收藏，最近播放，云盘上传和管理
+- **音乐库**：歌单的创建、编辑和排序，收藏，最近播放，云盘上传和管理；可用拼音、首字母或罗马音查找
 - **消息**：收发私信，把歌曲和歌单等发送给朋友，查看评论回复、@我和通知
 - **播客**：订阅、倍速播放、记忆播放位置
 - **本地音乐**：扫描本地文件夹，支持 MP3、FLAC、WAV、AAC、ALAC 和 Ogg Vorbis
@@ -88,3 +88,5 @@ lapis 不收集遥测数据，播放记录上报可以关闭。会连接的服�
 ## 许可证
 
 [GPL-3.0-or-later](LICENSE)
+
+日语读音数据取自 [JMdict](https://www.edrdg.org/wiki/index.php/JMdict-EDICT_Dictionary_Project) 和 [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project)，版权归 Electronic Dictionary Research and Development Group（EDRDG）所有，按 [CC BY-SA 4.0](crates/lapis-find/data/LICENSE-JMdict) 使用，数据经过筛选和格式转换。
