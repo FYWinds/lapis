@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use gpui::{App, WeakEntity, Window};
-use lapis_model::Track;
+use lapis_model::{PlaylistId, SongId, Track};
 use lapis_store::settings::MiniView;
 use lapis_ui::{IconName, Menu, MenuItem, clipboard};
 
 use super::{Mini, has_queue};
-use crate::dialogs::{self, Kept};
+use crate::data::library::Added;
 use crate::playing::transport;
 use crate::services::services;
 use crate::shell::{account::needs_account, navigator, route::Route, side_panel};
 use crate::text::{common, desktop_mini as text};
 use crate::things::song_actions;
-use crate::{desktop, words};
+use crate::{desktop, player, words};
 
 type This = WeakEntity<Mini>;
 
@@ -96,25 +96,45 @@ fn copy_title(this: &This, title: &Arc<str>) -> MenuItem {
         .on_select(copy)
 }
 
-/// A submenu for saving the song to one of the user's playlists.
-fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
+/// Adds the song to a playlist and shows the result on the card.
+fn put_into(this: This, playlist: PlaylistId, title: Arc<str>, song: SongId, cx: &mut App) {
+    let library = services(cx).library.clone();
+    let answer = library.update(cx, |it, cx| it.add_songs(playlist, vec![song], cx));
+    cx.spawn(async move |cx| {
+        let (icon, said) = match answer.await {
+            Ok(Added {
+                doubt: Some(error), ..
+            })
+            | Err(error) => {
+                let why = words::trouble(&error);
+                (IconName::CircleAlert, text::not_saved(why))
+            }
+            Ok(added) if added.songs.is_empty() => (IconName::Check, common::saved_already(title)),
+            Ok(_) => (IconName::Check, common::saved_to(title)),
+        };
+        let _ = this.update(cx, |this, cx| this.say(icon, said, cx));
+    })
+    .detach();
+}
+
+/// A submenu for saving the song to one of the user's playlists. Those that
+/// contain it already are checked.
+fn keep(this: &This, song: SongId, cx: &App) -> MenuItem {
     let library = services(cx).library.read(cx);
-    let menu = library.own_playlists().fold(Menu::new(), |menu, playlist| {
-        let (id, title) = (playlist.id, playlist.title.clone());
-        let this = this.clone();
-        menu.item(MenuItem::new(title.clone()).on_select(move |_, cx| {
-            let (this, title) = (this.clone(), title.clone());
-            dialogs::keep(id, vec![song], cx, move |kept, cx| {
-                let (icon, said) = match kept {
-                    Kept::Yes => (IconName::Check, common::saved_to(title)),
-                    Kept::Already => (IconName::Check, common::saved_already(title)),
-                    Kept::No(error) => {
-                        let why = words::trouble(&error);
-                        (IconName::CircleAlert, text::not_saved(why))
-                    }
-                };
-                let _ = this.update(cx, |this, cx| this.say(icon, said, cx));
-            });
+    let menu = Menu::new();
+    let menu = library.choices().into_iter().fold(menu, |menu, id| {
+        let Some(playlist) = library.playlist(id) else {
+            return menu;
+        };
+        let (this, title) = (this.clone(), playlist.title.clone());
+        let item = MenuItem::new(title.clone());
+        let item = match library.songs_in(id) {
+            Some(songs) => item.checked(songs.contains(&song)),
+            None if library.has_missed(id) => item.checked(false),
+            None => item.checked(false).hint(common::loading()),
+        };
+        menu.item(item.on_select(move |_, cx| {
+            put_into(this.clone(), id, title.clone(), song, cx);
         }))
     });
     let item = needs_account(
@@ -150,7 +170,17 @@ fn about(this: &This, menu: Menu, cx: &App) -> Menu {
         }
         (Some(track), Some(song), _) => {
             let menu = match track {
-                Track::Song(id) => menu.item(keep(this, id, cx)).item(link(this, "song", id.0)),
+                Track::Song(id) => {
+                    let see = move |playlist, cx: &mut App| {
+                        desktop::show_main(cx);
+                        player::leave(cx);
+                        navigator::show_track(Route::Playlist(playlist), track, cx);
+                    };
+                    let playlists = song_actions::playlists_item(id, see, cx);
+                    let menu = menu.item(keep(this, id, cx));
+                    let menu = playlists.into_iter().fold(menu, Menu::item);
+                    menu.item(link(this, "song", id.0))
+                }
                 _ => menu,
             };
             let menu = menu.item(copy_title(this, &song.title));

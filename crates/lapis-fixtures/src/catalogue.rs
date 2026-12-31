@@ -125,6 +125,9 @@ const FIRST: u64 = 100_000;
 const SONGS: u64 = 12_000;
 const PLAIN: u64 = 200_000;
 
+/// When the songs of the own playlists last changed before the start.
+const CHANGED: i64 = 1_700_000_000_000;
+
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 
@@ -450,7 +453,7 @@ fn summary(index: usize, outline: &Outline, count: usize) -> PlaylistSummary {
         kind: outline.kind,
         private: outline.title == "深夜写代码",
         song_count: Some(count as u32),
-        songs_changed_at: None,
+        songs_changed_at: (outline.kind == PlaylistKind::Own).then_some(CHANGED),
         play_count: outline.plays,
     }
 }

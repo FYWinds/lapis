@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, ClickEvent, Context, Entity, SharedString, Window, px};
+use lapis_model::Track;
 use lapis_ui::{
     Button, ButtonVariant, CoverArt, FindField, IconButton, IconName, InputState, PageFrame,
     PageScroll, Wording,
@@ -91,6 +92,16 @@ impl Listing {
         match &self.songs {
             Some(songs) => songs.read(cx).show_playing(cx),
             None => self.shows_playing = true,
+        }
+    }
+
+    /// Scrolls to a track, and clears the search if it hides the track.
+    pub fn show_track(&self, track: Track, window: &mut Window, cx: &mut App) {
+        if let Some(find) = &self.find {
+            find.update(cx, |find, cx| find.set_value("", window, cx));
+        }
+        if let Some(songs) = &self.songs {
+            songs.update(cx, |songs, cx| songs.show_track(track, cx));
         }
     }
 

@@ -181,9 +181,9 @@ pub use theme::{
     on_dark_or_light, set_appearance_mode, set_color_scheme, set_looks, system_appearance_changed,
 };
 pub use tip::{Tipped, tipped};
-#[cfg(feature = "devtools")]
-pub use toast::toast_titles;
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
+#[cfg(feature = "devtools")]
+pub use toast::{last_toast, toast_titles, toasts};
 pub use toggle::Toggle;
 pub use toned::{Toned, with_theme};
 pub use track::{Cell, Picked, TrackColumn, TrackRow, TrackTable};

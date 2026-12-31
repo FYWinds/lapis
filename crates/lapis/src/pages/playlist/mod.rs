@@ -13,7 +13,7 @@ use gpui::{
     WeakEntity, Window, div, prelude::*, px,
 };
 use lapis_model::{
-    ErrorKind, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup, Thread,
+    ErrorKind, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup, Thread, Track,
 };
 use lapis_store::{CacheKey, Pin, SongChange};
 use lapis_ui::format::{self, Calendar, thousands};
@@ -87,6 +87,8 @@ pub struct PlaylistPage {
     /// Songs that became unavailable or available again, for the account's own
     /// playlists.
     changes: Rc<[SongChange]>,
+    /// The track to scroll to again when the songs are up to date.
+    sought: Option<Track>,
     scroll: PageScroll,
 }
 
@@ -106,9 +108,17 @@ impl PlaylistPage {
         cx.observe(&changes, |this, _, cx| this.find_changes(cx))
             .detach();
         let scroll = PageScroll::new();
+        let asked = common::ask(|cx| Asked::playlist(id, cx), Self::look, cx);
+        cx.subscribe(&asked, move |_, asked, _: &Answered, cx| {
+            let load = asked.read(cx).load();
+            if let (Phase::Ready, Some(playlist)) = (load.phase(), load.value().cloned()) {
+                library.update(cx, |library, cx| library.note_contents(&playlist, cx));
+            }
+        })
+        .detach();
         Self {
             id,
-            asked: common::ask(|cx| Asked::playlist(id, cx), Self::look, cx),
+            asked,
             playlist: None,
             completing: Task::ready(()),
             listing: Listing::new(&scroll).searched(text::playlist::find(), window, cx),
@@ -119,6 +129,7 @@ impl PlaylistPage {
             turned: None,
             unliked: HashMap::new(),
             changes: Rc::new([]),
+            sought: None,
             scroll,
         }
     }
@@ -150,7 +161,11 @@ impl PlaylistPage {
                     songs.update(cx, |songs, cx| songs.put_back(&gone, cx));
                 }
             }
-            LibraryEvent::Songs(_) | LibraryEvent::Kept | LibraryEvent::Edited(_) => {}
+            LibraryEvent::Songs(_)
+            | LibraryEvent::Kept
+            | LibraryEvent::Contents
+            | LibraryEvent::Leaving(_)
+            | LibraryEvent::Edited(_) => {}
         }
     }
 
@@ -167,6 +182,9 @@ impl PlaylistPage {
             Some(playlist) => self.show(&playlist, before.as_ref(), cx),
             // The playlist is no longer available.
             None => self.listing.clear(),
+        }
+        if !self.asked.read(cx).load().is_loading() {
+            self.sought = None;
         }
         cx.notify();
     }
@@ -196,7 +214,21 @@ impl PlaylistPage {
             let entries = playlist.entries.iter().map(Entry::from).collect();
             self.listing
                 .show(entries, |cx| Self::spec(playlist, cx), cx);
+            if let (Some(track), Some(songs)) = (self.sought, self.listing.songs()) {
+                songs.update(cx, |songs, cx| songs.show_track(track, cx));
+            }
         }
+    }
+
+    /// Scrolls to a track, whatever tab, search or filter hides it.
+    fn show_track(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
+        // The rows may still change, or be missing.
+        self.sought = (self.asked.read(cx).load().is_loading()).then_some(track);
+        self.turn_to(Tab::Songs, cx);
+        if let Some(filter) = &self.filter {
+            filter.picker.update(cx, |it, cx| it.clear(cx));
+        }
+        self.listing.show_track(track, window, cx);
     }
 
     /// Finds the changed songs that are in this playlist.
@@ -267,26 +299,20 @@ impl PlaylistPage {
             cx,
             said.action(text::common::undo(), move |_, cx| {
                 let _ = back.update(cx, |list, cx| list.put_back(&restored, cx));
-                // The page may have been closed, or reopened with a new list.
-                let order = (back.read_with(cx, |list, _| list.ids()))
-                    .unwrap_or_else(|_| restored.all.clone());
-                let change = SongsChange::Restore {
-                    songs: restored.songs.clone(),
-                    order,
-                };
                 let library = services(cx).library.clone();
-                let answer = library.update(cx, |library, cx| library.change_songs(id, change, cx));
+                let answer = library.update(cx, |library, cx| {
+                    let (songs, before) = (restored.songs.clone(), restored.all.clone());
+                    library.restore_songs(id, songs, before, cx)
+                });
                 let (list, gone) = (back.clone(), restored.clone());
                 cx.spawn(async move |cx| {
                     let answer = answer.await;
-                    cx.update(|cx| match answer {
-                        Ok(()) if list.upgrade().is_none() => {
-                            library.update(cx, |library, cx| library.tell_songs(id, cx));
+                    cx.update(|cx| {
+                        if let Err(error) = &answer {
+                            toast(cx, words::failed(text::common::not_undone(), error));
                         }
-                        Ok(()) => {}
-                        Err(error) => {
-                            toast(cx, words::failed(text::common::not_undone(), &error));
-                            let _ = list.update(cx, |list, cx| list.leave_out(&gone, cx));
+                        if answer.is_err() || !gone.fits(&list, cx) {
+                            library.update(cx, |library, cx| library.tell_songs(id, cx));
                         }
                     });
                 })
@@ -294,13 +320,18 @@ impl PlaylistPage {
             }),
         );
         cx.spawn(async move |_, cx| {
-            if let Err(error) = answer.await {
-                cx.update(|cx| {
+            let answer = answer.await;
+            cx.update(|cx| {
+                if let Err(error) = answer {
                     said.withdraw(cx);
                     let _ = list.update(cx, |list, cx| list.put_back(&gone, cx));
                     toast(cx, words::failed(text::playlist::not_removed(), &error));
-                });
-            }
+                }
+                // The list may have been loaded before the songs were removed.
+                if !gone.fits(&list, cx) {
+                    library.update(cx, |library, cx| library.tell_songs(id, cx));
+                }
+            });
         })
         .detach();
     }
@@ -330,6 +361,16 @@ impl PlaylistPage {
                     }
                 });
                 let _ = list.update(cx, |list, cx| list.put_back(&back, cx));
+                if !back.fits(&list, cx) {
+                    let songs = back.songs.clone();
+                    let sent = library.update(cx, |library, cx| library.likes_sent(songs, cx));
+                    let page = page.clone();
+                    cx.spawn(async move |cx| {
+                        sent.await;
+                        page.update(cx, Self::ask_again)
+                    })
+                    .detach();
+                }
                 let _ = page.update(cx, |page, _| {
                     page.unliked
                         .retain(|_, (other, _)| !Rc::ptr_eq(other, &back));
@@ -377,14 +418,17 @@ impl PlaylistPage {
         let library = services(cx).library.clone();
         let change = SongsChange::Order(moved.back.clone());
         let answer = library.update(cx, |library, cx| library.change_songs(id, change, cx));
-        let page = page.clone();
+        let (list, moved, page) = (list.clone(), moved.clone(), page.clone());
         cx.spawn(async move |cx| {
-            if let Err(error) = answer.await {
-                cx.update(|cx| {
-                    toast(cx, words::failed(text::common::not_undone(), &error));
+            let answer = answer.await;
+            cx.update(|cx| {
+                if let Err(error) = &answer {
+                    toast(cx, words::failed(text::common::not_undone(), error));
+                }
+                if answer.is_err() || !moved.fits(&list, cx) {
                     let _ = page.update(cx, |page, cx| page.ask_again(cx));
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -936,6 +980,10 @@ impl Page for PlaylistPage {
             this.turn_to(Tab::Songs, cx);
             this.listing.show_playing(cx);
         });
+    }
+
+    fn show_track(this: &Entity<Self>, track: Track, window: &mut Window, cx: &mut App) {
+        this.update(cx, |this, cx| this.show_track(track, window, cx));
     }
 }
 

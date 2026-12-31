@@ -6,6 +6,8 @@ song-actions-see-album = 查看专辑
 song-actions-see-artist = 查看歌手
 song-actions-see-download = 查看下载
 song-actions-see-file = 在本地音乐中查看
+# A submenu with the user's playlists that contain the song.
+song-actions-in-playlists = 所在歌单
 
 song-actions-liked = 已添加到我喜欢的音乐
 song-actions-unliked = 已取消喜欢

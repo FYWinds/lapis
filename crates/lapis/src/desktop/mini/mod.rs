@@ -18,7 +18,8 @@ use gpui_base::Root;
 use lapis_model::Track;
 use lapis_store::settings::MiniView;
 use lapis_ui::{
-    FloatRegion, FloatRoom, IconName, Toast, close_menu, hide_tip, is_anything_open, motion, toast,
+    FloatRegion, FloatRoom, IconName, Toast, close_menu, hide_tip, is_anything_open, motion,
+    refresh_menu, toast,
 };
 use windows::Win32::Foundation::RECT;
 
@@ -33,6 +34,7 @@ use super::{
     window::{Handle, cursor, later, popup},
 };
 use crate::app::scale::{self, Scale};
+use crate::data::library::LibraryEvent;
 use crate::lyrics::{Island, LyricsView, Metrics};
 use crate::playing::{controls::Controls, queue_pane::QueuePane};
 use crate::seams;
@@ -290,6 +292,12 @@ impl Mini {
                 this.lay_out(window, cx);
             }),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            // The menu shows which playlists contain the current song.
+            cx.subscribe_in(&library, window, |_, _, event, window, cx| {
+                if matches!(event, LibraryEvent::Contents) {
+                    window.defer(cx, refresh_menu);
+                }
+            }),
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&controls, |_, _, cx| cx.notify()),
             cx.observe(&ground, |_, _, cx| cx.notify()),

@@ -17,8 +17,12 @@ use crate::text::data as text;
 use crate::{services::services, words};
 
 mod changes;
+mod contents;
+mod place;
 
-pub use changes::{SongsChange, Swap, Swapped, check_account, is_unclear};
+pub use changes::{SongsChange, Swap, Swapped};
+use contents::Contents;
+pub use place::{Added, Place, Removed, account_changed, is_unclear};
 
 /// Likes that fail within this time are reported to the user only once.
 const TOGETHER: Duration = Duration::from_millis(1500);
@@ -40,6 +44,16 @@ pub struct Library {
     asking: [Task<()>; 2],
     /// Makes changes to the same playlist wait for each other.
     turns: HashMap<PlaylistId, Arc<Mutex<()>>>,
+    contents: Contents,
+    /// The playlists that songs were added to, latest first.
+    recent: Vec<PlaylistId>,
+    /// When the service last answered with the playlists.
+    checked_at: Option<Instant>,
+    checking: Task<()>,
+    /// Counts how often a change to the playlists was sent or answered, and those
+    /// without an answer.
+    changes: usize,
+    open_changes: usize,
     complained: Option<Instant>,
 }
 
@@ -49,6 +63,12 @@ pub enum LibraryEvent {
     Songs(PlaylistId),
     /// The songs of a playlist were written to the cache.
     Kept,
+    /// It has become known which songs some of the playlists contain, or that
+    /// this cannot be loaded.
+    Contents,
+    /// The user removes these songs from a playlist or unlikes them. This does not
+    /// include undoing an addition.
+    Leaving(Vec<SongId>),
     /// The service refused to unlike a song.
     StillLiked(SongId),
     /// The user edited the details of a playlist.
@@ -60,7 +80,7 @@ impl EventEmitter<LikeRefused> for Library {}
 
 /// The songs of a cached playlist, if they have not changed since.
 async fn unchanged(profile: &Profile, id: PlaylistId, changed: i64) -> Option<Vec<SongId>> {
-    let kept = profile.cached_playlist(id).await.ok()??.value;
+    let kept = profile.cached_entries(id).await.ok()??;
     let is_same = kept.summary.songs_changed_at == Some(changed);
     is_same.then(|| kept.entries.iter().map(|entry| entry.song).collect())
 }
@@ -80,6 +100,12 @@ impl Library {
             telling: Telling::default(),
             asking: nothing(),
             turns: HashMap::new(),
+            contents: Contents::default(),
+            recent: Vec::new(),
+            checked_at: None,
+            checking: Task::ready(()),
+            changes: 0,
+            open_changes: 0,
             complained: None,
         }
     }
@@ -137,8 +163,13 @@ impl Library {
             self.playlists.clear();
             self.liked.clear();
             self.telling.clear();
+            self.recent.clear();
+            self.checked_at = None;
+            self.checking = Task::ready(());
             self.seen_at = None;
         }
+        // The answers to requests from an earlier era do not get here.
+        self.contents.follow(services(cx).era());
         self.account = account;
         self.last = self.user_id().or(self.last);
         cx.notify();
@@ -156,7 +187,11 @@ impl Library {
         let profile = services(cx).engine.profile();
         let known = self.playlists.value().is_some();
         let kept = (!known).then(|| profile.cached(CacheKey::my_playlists()));
+        let additions = profile.additions();
         let asking = cx.spawn(async move |this, cx| {
+            if let Ok(additions) = additions.await {
+                let _ = this.update(cx, |this, _| this.recent = additions);
+            }
             let playlists = or_kept(kept, playlists, |kept| {
                 let _ = this.update(cx, |this, cx| {
                     this.playlists = Load::kept(kept.value);
@@ -172,7 +207,11 @@ impl Library {
                 Some((liked.id, liked.songs_changed_at?))
             });
             let _ = this.update(cx, |this, cx| {
+                if playlists.is_ok() {
+                    this.confirmed();
+                }
                 this.playlists.finish(playlists);
+                this.retry_contents(cx);
                 cx.notify();
             });
             let known = match liked {
@@ -242,7 +281,24 @@ impl Library {
     /// Likes or unlikes a song. The change is shown at once and reverted if the
     /// service rejects it.
     pub fn set_liked(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
+        if !liked {
+            cx.emit(LibraryEvent::Leaving(vec![song]));
+        }
         switch::set(song, liked, self, cx);
+    }
+
+    /// Waits until the service has answered all likes of these songs.
+    pub fn likes_sent(&self, songs: Vec<SongId>, cx: &Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            for song in songs {
+                // Another change may follow the first.
+                while let Ok(Some(answered)) =
+                    this.read_with(cx, |this, _| this.telling.answered(song))
+                {
+                    let _ = answered.recv().await;
+                }
+            }
+        })
     }
 
     /// Whether the service has not yet answered the like of a song.

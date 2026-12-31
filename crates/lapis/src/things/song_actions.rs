@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::App;
 use lapis_files::Item;
-use lapis_model::{Playability, PodcastId, Song, SongId, Track};
+use lapis_model::{Playability, PlaylistId, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
 use lapis_ui::{IconName, ItemBuilder, Menu, MenuItem, OnDisk, Toast, clipboard, toast};
@@ -298,7 +298,7 @@ pub fn copying(label: &'static str, name: &Arc<str>) -> ItemBuilder {
 
 /// The menu item that saves songs to a playlist, which only works for those in
 /// the catalog. `why_not` is the hint shown if there are none.
-pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
+fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
     let ids: Vec<SongId> = picks.iter().filter_map(Pick::id).collect();
     let keep = MenuItem::new(common::save_to_playlist()).icon(IconName::ListPlus);
     if ids.is_empty() {
@@ -309,6 +309,53 @@ pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> Men
         };
     }
     needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
+}
+
+/// The menu item that lists the user's playlists with this song. `see` opens one
+/// of them. `None` if no playlist contains it.
+pub fn playlists_item(
+    song: SongId,
+    see: impl Fn(PlaylistId, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Option<MenuItem> {
+    let library = services(cx).library.clone();
+    // Not during this call, because a menu cannot change anything while it is
+    // built.
+    cx.spawn(async move |cx| {
+        library.update(cx, |library, cx| library.look_over_contents(cx));
+    })
+    .detach();
+    let mut playlists = services(cx)
+        .library
+        .read(cx)
+        .playlists_with(song)
+        .peekable();
+    playlists.peek()?;
+    let menu = playlists.fold(Menu::new(), |menu, playlist| {
+        let (id, see) = (playlist.id, see.clone());
+        let item = MenuItem::new(playlist.title.clone());
+        menu.item(item.on_select(move |_, cx| see(id, cx)))
+    });
+    let item = MenuItem::new(text::in_playlists()).icon(IconName::ListMusic);
+    Some(item.submenu(menu))
+}
+
+/// Adds the items that save songs to playlists and, for a single song, show the
+/// playlists it is in. `why_not` is passed to [`keep_item`].
+pub fn keep_items(menu: Menu, picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> Menu {
+    let song = match picks {
+        [one] => one.id(),
+        _ => None,
+    };
+    let playlists = song.and_then(|song| {
+        let see = move |id, cx: &mut App| {
+            player::leave(cx);
+            navigator::show_track(Route::Playlist(id), Track::Song(song), cx);
+        };
+        playlists_item(song, see, cx)
+    });
+    let menu = menu.item(keep_item(picks, why_not, cx));
+    playlists.into_iter().fold(menu, Menu::item)
 }
 
 /// Opens `page` when selected, or is disabled if there is no such page.
@@ -345,14 +392,12 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
         [one] => see_file_item(one.track, cx),
         _ => None,
     };
-    let menu = menu
-        .item(keep_item(picks, None, cx))
-        .item(see.unwrap_or_else(|| {
-            MenuItem::new(common::download())
-                .icon(IconName::Download)
-                .disabled(songs.is_empty())
-                .on_select(move |_, cx| download(songs.clone(), cx))
-        }));
+    let menu = keep_items(menu, picks, None, cx).item(see.unwrap_or_else(|| {
+        MenuItem::new(common::download())
+            .icon(IconName::Download)
+            .disabled(songs.is_empty())
+            .on_select(move |_, cx| download(songs.clone(), cx))
+    }));
     let [Pick { track, song, .. }] = picks else {
         return menu;
     };

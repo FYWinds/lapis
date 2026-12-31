@@ -1,6 +1,7 @@
 //! History, playback positions, the seen state of the collection, the availability
 //! of songs, and the cache.
 
+mod additions;
 mod availability;
 mod cache;
 mod layout;
@@ -49,6 +50,17 @@ pub const SCHEMA: Schema = Schema {
         |file| file.execute_batch(include_str!("availability.sql")),
         |file| file.execute_batch(include_str!("past_queues.sql")),
         |file| file.execute_batch(include_str!("reviews.sql")),
+        |file| {
+            file.execute_batch(
+                "-- When the user last added songs to a playlist.
+                 CREATE TABLE additions (
+                     owner INTEGER NOT NULL,
+                     playlist INTEGER NOT NULL,
+                     at INTEGER NOT NULL,
+                     PRIMARY KEY (owner, playlist)
+                 ) WITHOUT ROWID;",
+            )
+        },
     ],
 };
 

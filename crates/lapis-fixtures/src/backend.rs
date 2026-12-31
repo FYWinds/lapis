@@ -169,6 +169,10 @@ impl Scene {
     }
 }
 
+/// Decides how the next request about the account's songs is answered. It is told
+/// whether that request changes something.
+pub type Fate = Box<dyn FnMut(&FakeBackend, bool) -> Scene + Send>;
+
 /// Answers like the service, with similar delays, but with generated data.
 #[derive(Default)]
 pub struct FakeBackend(Arc<Mutex<State>>);
@@ -180,6 +184,7 @@ struct State {
     trials: Arc<Trials>,
     devices: SignedIn,
     scene: Scene,
+    fate: Option<Fate>,
     /// Number of requested batches of suggestions. Each batch is different.
     batches: u64,
     /// There is no listening history on this machine from before this run.
@@ -263,6 +268,30 @@ impl FakeBackend {
         let mut state = self.state();
         state.scene = scene;
         state.is_new = scene == Scene::Empty;
+    }
+
+    /// Asked before each request about the account, its playlists and its likes,
+    /// instead of using the same scene for all of them.
+    pub fn set_fate(&self, fate: Option<Fate>) {
+        self.state().fate = fate;
+    }
+
+    /// The scene for a request that is made now.
+    fn fated(&self, is_change: bool) -> Scene {
+        let Some(mut fate) = self.state().fate.take() else {
+            return self.scene();
+        };
+        let scene = fate(self, is_change);
+        self.state().fate = Some(fate);
+        scene
+    }
+
+    /// What is in a playlist, whatever the scene is.
+    pub fn songs_in(&self, id: PlaylistId) -> Vec<SongId> {
+        let playlist = self.state().shelf.get(id, Size::Usual, now());
+        let playlist = playlist.map(|playlist| self.with_hearts(playlist));
+        let entries = playlist.iter().flat_map(|playlist| &*playlist.entries);
+        entries.map(|entry| entry.song).collect()
     }
 
     /// Whether this machine has listening history from before this run.
@@ -380,7 +409,11 @@ impl FakeBackend {
 
     /// The account that is signed in.
     pub fn me(&self) -> Option<Account> {
-        let user = match self.scene() {
+        self.me_in(self.scene())
+    }
+
+    fn me_in(&self, scene: Scene) -> Option<Account> {
+        let user = match scene {
             Scene::SignedOut => return None,
             Scene::SomebodyElse => catalogue::somebody_else(),
             _ => catalogue::me(),
@@ -445,12 +478,12 @@ impl FakeBackend {
 
     /// Applies a change, unless the scene makes it fail.
     fn change<T: Send + 'static>(&self, change: impl FnOnce(&mut State) -> Made<T>) -> Answer<T> {
-        let mut state = self.state();
-        let answer = match state.scene.failure() {
+        let scene = self.fated(true);
+        let answer = match scene.failure() {
             Some(kind) => Err(kind),
-            None => change(&mut state),
+            None => change(&mut self.state()),
         };
-        let is_lost = state.scene == Scene::LostAnswers;
+        let is_lost = scene == Scene::LostAnswers;
         after(300, move || match is_lost {
             true => Err(failed(ErrorKind::Server)),
             false => answer.map_err(failed),
@@ -559,7 +592,7 @@ impl FakeBackend {
 
 impl Accounts for FakeBackend {
     fn account(&self) -> Answer<Option<Account>> {
-        let me = self.me();
+        let me = self.me_in(self.fated(false));
         after(10, || Ok(me))
     }
 
@@ -677,7 +710,7 @@ impl Library for FakeBackend {
     }
 
     fn liked_songs(&self) -> Answer<Vec<SongId>> {
-        let scene = self.scene();
+        let scene = self.fated(false);
         let liked = self.state().shelf.get(LIKED, scene.size(), now());
         let liked = liked.map(|liked| self.with_hearts(liked));
         after(200, move || {
@@ -822,7 +855,7 @@ impl Library for FakeBackend {
 
 impl Catalog for FakeBackend {
     fn playlist(&self, id: PlaylistId) -> Answer<Playlist> {
-        let scene = self.scene();
+        let scene = self.fated(false);
         if scene == Scene::Loading {
             return Box::pin(future::pending());
         }

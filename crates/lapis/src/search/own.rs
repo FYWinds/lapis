@@ -456,8 +456,9 @@ impl Sources {
             if !is_liked && playlist.kind != PlaylistKind::Own {
                 continue;
             }
-            let entries = or_empty(profile.cached_entries(playlist.id)).await;
-            let ids = entries.iter().flat_map(|it| it.iter()).map(|it| it.song);
+            let kept = or_empty(profile.cached_entries(playlist.id)).await;
+            let ids = kept.iter().flat_map(|it| it.entries.iter());
+            let ids = ids.map(|it| it.song);
             let place = Arc::new(playlist.clone());
             let mut want = |id: SongId| {
                 if seen.insert(id) {

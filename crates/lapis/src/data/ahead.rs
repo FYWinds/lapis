@@ -243,7 +243,7 @@ async fn check(era: usize, checked: &mut Checked, cx: &mut AsyncApp) -> Result<(
         let mut is_whole = true;
         for (id, _) in &own {
             match profile.cached_entries(*id).await? {
-                Some(entries) => songs.extend(entries.iter().map(|entry| entry.song)),
+                Some(playlist) => songs.extend(playlist.entries.iter().map(|it| it.song)),
                 None => is_whole = false,
             }
         }
@@ -329,6 +329,10 @@ async fn keep(
             asked += 1;
             let playlist = cx.update(|cx| services(cx).ask(|it| it.playlist(id)));
             let playlist = playlist.await?;
+            cx.update(|cx| {
+                let library = services(cx).library.clone();
+                library.update(cx, |library, cx| library.note_contents(&playlist, cx));
+            });
             let entries = playlist.entries.clone();
             drop(profile.cache_playlist(playlist));
             entries

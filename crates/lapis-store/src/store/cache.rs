@@ -12,7 +12,7 @@ use lapis_model::{
     CloudFiles, DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played,
     Playlist, PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
     PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, StyleDaily, StyleGroup,
-    TagGroup, TrackEntry, UserId, UserProfile,
+    TagGroup, UserId, UserProfile,
 };
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -270,11 +270,11 @@ impl Profile {
         })
     }
 
-    /// The entries of a cached playlist, without looking up the songs.
-    pub fn cached_entries(&self, id: PlaylistId) -> Reply<Option<Arc<[TrackEntry]>>> {
+    /// A cached playlist with its entries, without looking up the songs.
+    pub fn cached_entries(&self, id: PlaylistId) -> Reply<Option<Playlist>> {
         self.read_cache(move |cache| {
             let playlist = cache.get::<Playlist>(&playlist_key(id))?;
-            Ok(playlist.map(|playlist| playlist.value.entries))
+            Ok(playlist.map(|playlist| playlist.value))
         })
     }
 

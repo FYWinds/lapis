@@ -14,10 +14,19 @@ dialogs-unsubscribed = 已取消收藏
 dialogs-subscribe-failed = 收藏失败
 dialogs-unsubscribe-failed = 取消收藏失败
 
-# Adding songs to a playlist. `add-songs` is the title above the list of
+# Adding songs to playlists. `add-songs` is the title above the list of
 # playlists.
 dialogs-add-songs = 把 { $count } 首歌收藏到
 dialogs-add-failed = 收藏到歌单失败
+dialogs-find-playlist = 搜索歌单
+
+# Shown instead of common-new-playlist while searching. $name is the typed text.
+dialogs-new-named = 新建歌单「{ $name }」
+
+# Shown after the number of songs in a playlist: it contains only some of the
+# selected songs, or its songs could not be loaded.
+dialogs-holds-some = 已有其中 { $count } 首
+dialogs-holds-unknown = 无法确认是否已收藏
 
 # Creating a playlist.
 dialogs-create = 创建
