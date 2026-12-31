@@ -23,6 +23,7 @@ use lapis_audio::{
 use lapis_disk::{Signal, Watch};
 use lapis_model::{
     DislikeReason, Error, FileId, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
+    UserId,
 };
 
 use self::core::{Core, Reporter};
@@ -31,7 +32,7 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Shuffling, Source},
+    queue::{Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source},
 };
 
 /// Called with what was played when a track ends or the account changes. Runs on
@@ -48,6 +49,32 @@ pub type OnBetter = Box<dyn Fn(Better) + Send + Sync>;
 /// [`Player::set_equalizer`] afterwards, so that they are in the snapshot. Runs on
 /// the audio engine's thread, and playback on the device waits for it.
 pub type OnDevice = Box<dyn FnMut(&Device) -> Option<OutputSettings> + Send>;
+
+/// Called with a queue that another one has replaced, if it is
+/// [worth keeping](Queue::is_worth_keeping); see also [`Player::restore`]. Runs
+/// before [`Player::watch`] reports the change, and must return immediately.
+pub type OnReplaced = Box<dyn Fn(Replaced) + Send + Sync>;
+
+/// A queue that is no longer playing because another one was started.
+#[derive(Debug, Clone)]
+pub struct Replaced {
+    /// If the user had cleared the list, this still has all of its tracks.
+    pub left: Paused,
+    pub by: ReplacedBy,
+    /// The user the queue belongs to.
+    pub user: Option<UserId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplacedBy {
+    /// Another list, or roaming.
+    List,
+    /// [`Player::restore`].
+    Restoring,
+    /// Heartbeat mode, after the user had cleared the list. Otherwise the list
+    /// comes back when the mode ends and is not replaced.
+    Heartbeat,
+}
 
 /// A track that was played, regardless of whether it is reported to the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +119,7 @@ pub struct Config {
     pub on_heard: Option<OnHeard>,
     /// If `None`, all devices use the same settings.
     pub on_device: Option<OnDevice>,
+    pub on_replaced: Option<OnReplaced>,
     pub queue: Paused,
     pub settings: Settings,
 }
@@ -316,6 +344,7 @@ struct Shared {
     core: Mutex<Core>,
     on_heard: Option<OnHeard>,
     on_better: Option<OnBetter>,
+    on_replaced: Option<OnReplaced>,
     signal: Signal,
 }
 
@@ -326,7 +355,7 @@ impl Shared {
 
     /// Runs `work`, then calls the callbacks and notifies watchers of any change.
     fn update<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
-        let (result, changed, heard, better) = {
+        let (result, changed, heard, better, replaced) = {
             let mut core = self.core();
             let result = work(&mut core);
             let changed = core.settle();
@@ -335,8 +364,12 @@ impl Shared {
                 changed,
                 core.reporter.take_heard(),
                 core.take_better(),
+                core.take_replaced(),
             )
         };
+        if let Some(on_replaced) = &self.on_replaced {
+            replaced.into_iter().for_each(on_replaced);
+        }
         if let Some(on_better) = &self.on_better {
             better.into_iter().for_each(on_better);
         }
@@ -421,6 +454,7 @@ impl Player {
             )),
             on_heard: config.on_heard,
             on_better: config.on_better,
+            on_replaced: config.on_replaced,
             signal: Signal::new(),
         });
 
@@ -512,6 +546,16 @@ impl Player {
         self.shared.update(|core| core.step(step));
     }
 
+    /// Returns to a queue that was replaced earlier; see [`Queue::restore`]. It
+    /// continues at its saved position, or stays paused if playback is paused. An
+    /// episode continues where it was last listened to, even if that was in
+    /// another queue. If `keeps_current` is set, the current queue is passed to
+    /// [`OnReplaced`] even if it was only tried out.
+    pub fn restore(&self, queue: Paused, keeps_current: bool) {
+        self.shared
+            .update(|core| core.restore(queue, keeps_current));
+    }
+
     pub fn pause(&self) {
         self.shared.update(Core::pause);
     }
@@ -550,10 +594,23 @@ impl Player {
         self.shared.update(|core| core.add(tracks, source));
     }
 
-    /// See [`Queue::remove`].
-    pub fn remove(&self, section: Section, tracks: impl IntoIterator<Item = Track>) {
-        let edit = |queue: &mut Queue| queue.remove(section, tracks);
-        self.shared.update(|core| core.edit(edit));
+    /// See [`Queue::remove`]. Returns the tracks that were in the section.
+    pub fn remove(&self, section: Section, tracks: impl IntoIterator<Item = Track>) -> Removed {
+        self.shared.update(|core| core.remove(section, tracks))
+    }
+
+    /// Returns removed tracks to their places. Other changes to the queue since
+    /// are kept, and the current track keeps playing. Has no effect on tracks for
+    /// which [`Player::can_undo`] returns false.
+    pub fn undo(&self, removed: &Removed) {
+        self.shared.update(|core| core.undo(removed));
+    }
+
+    /// Whether [`Player::undo`] would return any track. Not the case if another
+    /// list was started or another account has signed in since, or if the tracks
+    /// have been added again.
+    pub fn can_undo(&self, removed: &Removed) -> bool {
+        self.shared.core().can_undo(removed)
     }
 
     /// See [`Queue::move_upcoming`].
@@ -562,9 +619,9 @@ impl Player {
         self.shared.update(|core| core.edit(edit));
     }
 
-    /// See [`Queue::clear`].
-    pub fn clear(&self, section: Section) {
-        self.shared.update(|core| core.clear(section));
+    /// See [`Queue::clear`]. Returns the tracks that were removed.
+    pub fn clear(&self, section: Section) -> Removed {
+        self.shared.update(|core| core.clear(section))
     }
 
     /// See [`Queue::set_mode`].

@@ -5,6 +5,7 @@ mod availability;
 mod cache;
 mod layout;
 mod listening;
+mod past_queues;
 mod progress;
 mod queue;
 mod searches;
@@ -25,6 +26,7 @@ pub use availability::{Asker, Availability, SongChange};
 pub use cache::{CacheKey, Cached};
 pub use layout::{HomeShelf, HomeTile, Layout, Pin, ShelfPlace, SidebarSection};
 pub use listening::SongPlays;
+pub use past_queues::{PastQueue, QueueSummary};
 pub use progress::{EpisodeProgress, ListFace, ListProgress, ListSpot, UnfinishedEpisode};
 pub use queue::SavedQueue;
 pub use searches::PastSearch;
@@ -43,6 +45,7 @@ pub const SCHEMA: Schema = Schema {
         // The ID of a file that is not a song of the service.
         |file| file.execute_batch("ALTER TABLE plays ADD COLUMN file INTEGER"),
         |file| file.execute_batch(include_str!("availability.sql")),
+        |file| file.execute_batch(include_str!("past_queues.sql")),
     ],
 };
 

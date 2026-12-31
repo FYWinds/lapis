@@ -37,13 +37,16 @@ use self::{
     timer::Chapters,
 };
 use super::{
-    Fade, Heard, OtherSound, Paused, Position, Setback, Settings, Shared, Snapshot, Timer,
+    Fade, Heard, OtherSound, Paused, Position, Replaced, ReplacedBy, Setback, Settings, Shared,
+    Snapshot, Timer,
 };
 use crate::{
     Listener, LocalFiles,
     clock::Clock,
     fetch::{Better, Fetcher, Kind, Sound},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Section, Shuffling, Source, Step},
+    queue::{
+        Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source, Step,
+    },
 };
 
 /// The target of loudness normalization, in LUFS.
@@ -59,6 +62,8 @@ const RESUME_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// How long a pause for another program can last before the music no longer
 /// resumes by itself, for the same reason.
 pub(super) const MAKE_WAY_FOR: Duration = Duration::from_secs(2 * 60 * 60);
+/// A list that was played for less than this was only tried out.
+const TRIED: Duration = Duration::from_secs(60);
 
 mod dimmer;
 #[cfg(test)]
@@ -123,8 +128,15 @@ pub(super) struct Core {
     disliked: Vec<Disliked>,
 
     pub reporter: Reporter,
-    /// Not yet passed to the callback.
+    /// Not yet passed to the callbacks.
     better: Vec<Better>,
+    replaced: Vec<Replaced>,
+    /// Set after the user has cleared the list, until they add something else to
+    /// the queue. If another list starts first, the tracks are kept with the old
+    /// one.
+    cleared: Option<Removed>,
+    /// Increases with every change of the account. See [`Removed::session`].
+    session: u64,
 
     last_number: u64,
     /// The last snapshot that watchers were notified about.
@@ -213,6 +225,9 @@ impl Core {
             disliked: Vec::new(),
             reporter,
             better: Vec::new(),
+            replaced: Vec::new(),
+            cleared: None,
+            session: 0,
             last_number: 0,
             told: None,
         }
@@ -241,6 +256,9 @@ impl Core {
         self.mind_other_sound();
         let sounds = self.engine_state == State::Playing && !self.paused;
         self.reporter.follow(sounds, self.queue.mode());
+        if self.reporter.since_start >= TRIED && !self.queue.is_heard() {
+            self.queue().set_heard();
+        }
         // Watchers compare queues by pointer, and redraw and save the whole queue
         // when it changes. Keep the old one if the content is the same.
         if let Some(told) = &self.told
@@ -442,9 +460,11 @@ impl Core {
         let list = list.into_iter();
         let list = list.map(|candidate| knowledge.judge(candidate));
         let origin = source.origin;
+        let left = self.leaving(ReplacedBy::List, false);
         let step = Arc::make_mut(&mut self.queue).play(list, start, source)?;
         let step = self.arrange().map_or(step, Step::Play);
         self.reporter.list_started(origin, start.is_some());
+        self.replaced(left);
         self.obey(step, By::User);
         Ok(())
     }
@@ -469,6 +489,60 @@ impl Core {
         }
     }
 
+    /// The current queue if it has to be kept once another one has replaced it.
+    /// Otherwise `None`, unless `keeps` is set and it has more than one track.
+    pub(super) fn leaving(&self, by: ReplacedBy, keeps: bool) -> Option<Replaced> {
+        let mut left = self.left();
+        let cleared = self.cleared.as_ref();
+        if let Some(cleared) = cleared.filter(|cleared| self.queue.can_undo(cleared)) {
+            Arc::make_mut(&mut left.queue).undo(cleared);
+        } else if !self.queue.is_worth_keeping() && !(keeps && self.queue.has_several()) {
+            return None;
+        }
+        Some(Replaced {
+            left,
+            by,
+            user: self.listener.map(|listener| listener.user),
+        })
+    }
+
+    /// Must be called after another queue has started. `left` is the old one.
+    pub(super) fn replaced(&mut self, left: Option<Replaced>) {
+        self.replaced.extend(left);
+        self.cleared = None;
+        self.reporter.since_start = Duration::ZERO;
+    }
+
+    fn left(&self) -> Paused {
+        Paused {
+            queue: self.queue.clone(),
+            at: self.at(),
+        }
+    }
+
+    pub fn restore(&mut self, Paused { queue, at }: Paused, keeps_current: bool) {
+        let Some(track) = queue.current().map(|entry| entry.track) else {
+            return;
+        };
+        let at = match track {
+            Track::Episode(_) if self.track() == Some(track) => self.at(),
+            _ => self.starts.get(&track).copied().unwrap_or(at),
+        };
+        let left = self.leaving(ReplacedBy::Restoring, keeps_current);
+        self.queue().restore(Arc::unwrap_or_clone(queue));
+        self.reporter.ended(PlayEnd::Replaced);
+        self.replaced(left);
+        if self.paused {
+            self.cut_off = None;
+            self.close();
+            self.from = at;
+        } else {
+            self.start(track, at, By::User);
+        }
+        // Songs may have become playable or blocked since.
+        self.files_changed();
+    }
+
     pub fn step(&mut self, step: impl FnOnce(&mut Queue) -> Step) {
         let step = step(self.queue());
         self.obey(step, By::User);
@@ -480,18 +554,52 @@ impl Core {
         let tracks = tracks.into_iter();
         let tracks = tracks.map(|track| knowledge.judge(track));
         let queue = Arc::make_mut(&mut self.queue);
+        let edits = queue.edits();
         let step = match self.settings.adding {
             Adding::Next => queue.play_next(tracks, source),
             Adding::Line => queue.line_up(tracks, source),
         };
+        if queue.edits() != edits {
+            self.cleared = None;
+        }
         self.obey(step, By::User);
         self.plan();
     }
 
-    pub fn clear(&mut self, section: Section) {
+    pub fn clear(&mut self, section: Section) -> Removed {
         self.cut_off = None;
+        let before = self.queue.clone();
         self.edit(|queue| queue.clear(section));
         self.stay_paused();
+        let removed = self.removed(before, section, true);
+        if section == Section::List && !removed.is_empty() {
+            self.cleared = Some(removed.clone());
+        }
+        removed
+    }
+
+    pub fn remove(&mut self, section: Section, tracks: impl IntoIterator<Item = Track>) -> Removed {
+        let before = self.queue.clone();
+        self.edit(|queue| queue.remove(section, tracks));
+        self.removed(before, section, false)
+    }
+
+    fn removed(&self, before: Arc<Queue>, section: Section, is_clear: bool) -> Removed {
+        Removed::new(before, self.queue.clone(), section, is_clear, self.session)
+    }
+
+    pub fn undo(&mut self, removed: &Removed) {
+        if removed.session == self.session {
+            self.queue().undo(removed);
+            let queue = &self.queue;
+            self.cleared.take_if(|cleared| !queue.can_undo(cleared));
+            // The tracks may have become playable or blocked since.
+            self.files_changed();
+        }
+    }
+
+    pub fn can_undo(&self, removed: &Removed) -> bool {
+        removed.session == self.session && self.queue.can_undo(removed)
     }
 
     pub fn edit(&mut self, edit: impl FnOnce(&mut Queue)) {
@@ -511,6 +619,10 @@ impl Core {
 
     pub fn take_better(&mut self) -> Vec<Better> {
         mem::take(&mut self.better)
+    }
+
+    pub fn take_replaced(&mut self) -> Vec<Replaced> {
+        mem::take(&mut self.replaced)
     }
 
     pub fn files_changed(&mut self) {
@@ -535,10 +647,9 @@ impl Core {
     pub fn switch_account(&mut self, listener: Option<Listener>, new: Paused) -> Paused {
         self.reporter.forget_account();
         self.reporter.stop();
-        let left = Paused {
-            queue: self.queue.clone(),
-            at: self.at(),
-        };
+        self.session += 1;
+        self.replaced(None);
+        let left = self.left();
         self.close();
         self.queue = new.queue;
         let now = self.clock.wall();

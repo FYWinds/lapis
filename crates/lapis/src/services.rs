@@ -40,7 +40,11 @@ use crate::desktop;
 use crate::engine::{Change, Engine, Notice};
 use crate::lyrics::CurrentLyrics;
 use crate::pages::files::download_folder;
-use crate::playing::{playback::Playback, roaming};
+use crate::playing::{
+    past_queues::{self, PastQueues},
+    playback::Playback,
+    roaming,
+};
 use crate::search::History;
 use crate::settings::equalizer_name;
 use crate::text::{app as text, settings_equalizer};
@@ -93,6 +97,7 @@ pub struct Services {
     pub listened: Entity<Listened>,
     pub artwork: Entity<ArtworkCache>,
     pub playback: Entity<Playback>,
+    pub past_queues: Entity<PastQueues>,
     /// The lyrics of the current track.
     pub lyrics: Entity<CurrentLyrics>,
     /// Which texts are Japanese; see [`scripts`](crate::data::scripts).
@@ -166,6 +171,7 @@ impl Services {
             listened: cx.new(|_| Listened::default()),
             artwork: cx.new(|_| artwork),
             playback: cx.new(|_| playback),
+            past_queues: cx.new(|_| PastQueues::new()),
             lyrics: cx.new(|_| lyrics),
             scripts: cx.new(|_| Scripts::default()),
             network: cx.new(|_| Network::new()),
@@ -244,6 +250,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         listened: cx.new(|_| Listened::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
+        past_queues: cx.new(|_| PastQueues::new()),
         lyrics: lyrics.clone(),
         scripts: scripts.clone(),
         network: network.clone(),
@@ -266,6 +273,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     let inbox = services.inbox.clone();
     let listened = services.listened.clone();
     let song_changes = services.song_changes.clone();
+    let past_queues = services.past_queues.clone();
     cx.set_global(services);
 
     keep_records(&engine, cx);
@@ -300,12 +308,20 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         }
     })
     .detach();
+    let replaced = engine.replaced_queues();
+    cx.spawn(async move |cx| {
+        while let Ok(replaced) = replaced.recv().await {
+            cx.update(|cx| past_queues::replaced(replaced, cx));
+        }
+    })
+    .detach();
     library.update(cx, |library, cx| library.reload(cx));
     let user = engine.account().map(|account| account.user.id);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
     song_changes.update(cx, SongChanges::follow);
+    past_queues.update(cx, PastQueues::start);
     collection::watch(cx);
     charts.update(cx, Charts::recall);
     ahead::start(cx);
@@ -361,12 +377,14 @@ pub fn reload(cx: &mut App) {
     let inbox = services.inbox.clone();
     let listened = services.listened.clone();
     let searches = services.searches.clone();
+    let past_queues = services.past_queues.clone();
     let lyrics = services.lyrics.clone();
     let song_changes = services.song_changes.clone();
     let drive = services.drive.clone();
     roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
+    past_queues.update(cx, PastQueues::follow);
     songs.update(cx, Songs::clear);
     song_changes.update(cx, SongChanges::restart);
     drive.update(cx, |drive, _| drive.clear());

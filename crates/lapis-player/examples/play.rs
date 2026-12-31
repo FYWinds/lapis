@@ -138,6 +138,7 @@ fn run(options: &Options) -> Outcome<()> {
         on_better: None,
         on_heard: None,
         on_device: None,
+        on_replaced: None,
         queue: Queue::new(seed()).into(),
         settings: Settings {
             volume: options.volume,

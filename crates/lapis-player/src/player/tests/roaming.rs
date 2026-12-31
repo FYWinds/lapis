@@ -11,7 +11,7 @@ fn alg(song: u64) -> Option<Arc<str>> {
 
 /// Every song has an artist with the same number, except that songs from 100 on
 /// are by artist 7.
-fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
+pub(super) fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
     let (picks, songs) = songs
         .into_iter()
         .map(|id| {

@@ -112,10 +112,36 @@ pub(super) struct Lineup {
     pub later: usize,
     #[serde(default)]
     pub drawn: Drawn,
+    /// The number of the current shuffle round. Also increases when the play mode
+    /// changes.
+    #[serde(default)]
+    pub turn: u32,
+    /// Tracks in `rest` that returned to a random place, see
+    /// [`Queue::arrange`](super::Queue::arrange).
+    #[serde(skip)]
+    pub returned: Vec<Track>,
     #[serde(default)]
     pub round: Round,
+    /// The `turn` in which `round` became [`Round::Over`].
+    #[serde(default)]
+    pub completed: u32,
+    /// Tells apart the lists that were started in a queue.
+    #[serde(default)]
+    pub number: u32,
+    /// How many tracks the user has added, moved or removed since the list was
+    /// started, including those in the line.
+    #[serde(default)]
+    pub edits: usize,
+    /// The list was played for more than a moment. Assumed for lists saved by
+    /// versions that did not record it.
+    #[serde(default = "yes")]
+    pub is_heard: bool,
     #[serde(with = "save::pairs")]
     pub notes: HashMap<Track, Note>,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Lineup {
@@ -148,18 +174,30 @@ impl Lineup {
         })
     }
 
+    /// The number of playable tracks after the current one in this round, and in
+    /// the whole list. The current track always counts as playable.
+    pub fn counts(&self, order: Order, blocked: &Blocked) -> (usize, usize) {
+        let current = self.current();
+        let plays = |track: &&Track| Some(**track) == current || !blocked.contains_key(track);
+        let ahead = match order {
+            Order::Shuffle => self.due().filter(plays).count(),
+            _ => self.ahead().iter().filter(plays).count(),
+        };
+        (ahead, self.list.iter().filter(plays).count())
+    }
+
     /// Whether the user added the track to the list.
-    fn is_added(&self, track: &Track) -> bool {
+    pub fn is_added(&self, track: &Track) -> bool {
         let note = self.notes.get(track);
         note.is_some_and(|note| note.source.is_some())
     }
 
     /// The number of tracks in `rest` that belong to the current round.
-    fn due_count(&self) -> usize {
+    pub fn due_count(&self) -> usize {
         self.rest.len() - self.later
     }
 
-    fn due(&self) -> impl Iterator<Item = &Track> {
+    pub fn due(&self) -> impl Iterator<Item = &Track> {
         self.rest.iter().take(self.due_count())
     }
 
@@ -190,7 +228,7 @@ impl Lineup {
     }
 
     /// The parts of the list before and after the current position.
-    fn halves(&self) -> (&[Track], &[Track]) {
+    pub fn halves(&self) -> (&[Track], &[Track]) {
         let (until, from) = match self.next {
             Some(next) => (next, next),
             None => (self.at, self.at + 1),
@@ -273,7 +311,8 @@ impl Lineup {
                 if due == 0 {
                     // The next round has started.
                     self.later = 0;
-                    self.round = Round::Over;
+                    self.complete();
+                    self.turn += 1;
                 } else if at >= due {
                     self.later -= 1;
                 }
@@ -281,8 +320,21 @@ impl Lineup {
         }
     }
 
+    /// Records that the list was played to its end.
+    pub fn complete(&mut self) {
+        if self.round != Round::Over {
+            self.round = Round::Over;
+            self.completed = self.turn;
+        }
+    }
+
     /// Starts a new round with the current track.
     pub fn start_round(&mut self, order: Order, rng: &mut Rng) {
+        self.turn += 1;
+        self.shuffle(order, rng);
+    }
+
+    fn shuffle(&mut self, order: Order, rng: &mut Rng) {
         self.rest.clear();
         self.later = 0;
         if order == Order::Shuffle {
@@ -302,7 +354,7 @@ impl Lineup {
         let current = self.current();
         let mut others = self.list.iter().filter(|track| Some(**track) != current);
         if !self.rest.iter().any(plays) && others.any(plays) {
-            self.start_round(Order::Shuffle, rng);
+            self.shuffle(Order::Shuffle, rng);
             self.later = self.rest.len();
         }
     }

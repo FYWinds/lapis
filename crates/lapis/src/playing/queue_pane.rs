@@ -9,16 +9,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels,
-    Render, ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas, deferred,
-    div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Entity, EntityId, FocusHandle, IntoElement, KeyDownEvent,
+    Pixels, Render, ScrollHandle, SharedString, Subscription, Task, Window, anchored, canvas,
+    deferred, div, point, prelude::*, px,
 };
 use gpui_base::{Easing, transition};
-use lapis_model::Track;
-use lapis_player::queue::Section;
+use lapis_model::{Song, Track};
+use lapis_player::{
+    Player,
+    queue::{Removed, Section},
+};
 use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton,
-    Icon, IconName, QueueEntry, QueueRow, format, motion,
+    Icon, IconName, Popover, QueueEntry, QueueRow, ShownToast, Toast, format, motion, show_toast,
 };
 
 use self::plan::{BOTTOM, Fixed, Key, Line, Plan, TOP};
@@ -49,6 +52,12 @@ struct Glide {
     since: Instant,
 }
 
+/// The tracks that the toast on screen can bring back.
+struct Undoable {
+    removed: Removed,
+    said: ShownToast,
+}
+
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct QueuePane {
@@ -69,9 +78,10 @@ pub struct QueuePane {
     rolling: Option<(f32, Instant)>,
     lit: Option<Instant>,
     removing: Task<()>,
+    undoable: Option<Undoable>,
     /// Closes the view that shows the queue, if it has no other close button.
     close: Option<Close>,
-    _watching: [Subscription; 3],
+    _watching: [Subscription; 4],
 }
 
 impl QueuePane {
@@ -82,12 +92,13 @@ impl QueuePane {
     }
 
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (playback, songs, episodes) = {
+        let (playback, songs, episodes, past_queues) = {
             let services = services(cx);
             (
                 services.playback.clone(),
                 services.songs.clone(),
                 services.episodes.clone(),
+                services.past_queues.clone(),
             )
         };
         let queue = playback.read(cx).snapshot().queue.clone();
@@ -96,6 +107,7 @@ impl QueuePane {
                 cx.observe(&playback, |this, _, cx| this.follow(cx)),
                 cx.observe(&songs, |_, _, cx| cx.notify()),
                 cx.observe(&episodes, |_, _, cx| cx.notify()),
+                cx.observe(&past_queues, |_, _, cx| cx.notify()),
             ],
             playback,
             plan: Plan::new(queue, false, QueueRow::HEIGHT),
@@ -110,6 +122,7 @@ impl QueuePane {
             rolling: None,
             lit: None,
             removing: Task::ready(()),
+            undoable: None,
             close: None,
         }
     }
@@ -142,14 +155,20 @@ impl QueuePane {
                 });
                 self.leaving = None;
             }
+            // The button must not stay when it has become useless.
+            let player = services(cx).engine.player();
+            let useless = |undoable: &mut Undoable| !player.can_undo(&undoable.removed);
+            if let Some(undoable) = self.undoable.take_if(useless) {
+                undoable.said.withdraw(cx);
+            }
         }
         cx.notify();
     }
 
     /// Changes the queue and animates the rows to their new positions.
-    fn edit(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&lapis_player::Player)) {
+    fn edit<T>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&Player) -> T) -> T {
         self.before = Some(self.plan.places());
-        edit(services(cx).engine.player());
+        edit(services(cx).engine.player())
     }
 
     pub fn remove(&mut self, key: Key, cx: &mut Context<Self>) {
@@ -163,10 +182,36 @@ impl QueuePane {
                 cx.background_executor().timer(motion::paced(LEAVE)).await;
             }
             let _ = this.update(cx, |this, cx| {
-                this.edit(cx, |player| player.remove(key.0, [key.1]));
+                let (section, track) = key;
+                let title = title(track, cx).map_or(text::removed().into(), common::removed_song);
+                let removed = this.edit(cx, |player| player.remove(section, [track]));
+                this.offer_undo(removed, title, cx);
             });
         });
         cx.notify();
+    }
+
+    /// Offers to undo a removal. As long as the toast is on screen, further tracks
+    /// are added to it, so that all of them return together.
+    fn offer_undo(&mut self, removed: Removed, title: String, cx: &mut Context<Self>) {
+        if removed.is_empty() {
+            return;
+        }
+        if let Some(Undoable { removed: all, said }) = &mut self.undoable {
+            all.join(removed.clone());
+            let title = text::removed_many(all.tracks().count());
+            if said.replace(undoable(title, all.clone(), cx), cx) {
+                return;
+            }
+        }
+        let toast = undoable(title, removed.clone(), cx);
+        let said = show_toast(cx, toast);
+        self.undoable = Some(Undoable { removed, said });
+    }
+
+    fn undo(&mut self, removed: &Removed, cx: &mut Context<Self>) {
+        self.undoable = None;
+        self.edit(cx, |player| player.undo(removed));
     }
 
     pub fn play(&self, (section, track): Key, cx: &App) {
@@ -193,7 +238,12 @@ impl QueuePane {
     }
 
     fn clear(&mut self, section: Section, cx: &mut Context<Self>) {
-        self.edit(cx, |player| player.clear(section));
+        let removed = self.edit(cx, |player| player.clear(section));
+        let title = match section {
+            Section::Line => text::added_cleared(),
+            Section::List => text::cleared(),
+        };
+        self.offer_undo(removed, title.into(), cx);
     }
 
     fn put_down(&mut self, carried: Carried<Key>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
@@ -267,67 +317,6 @@ impl QueuePane {
         cx.notify();
     }
 
-    /// Requests missing details for the rows on screen.
-    fn want(&self, tracks: &[Track], cx: &mut Context<Self>) {
-        let (list, services) = (cx.entity_id(), services(cx));
-        let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
-        songs.update(cx, |songs, cx| {
-            let ids = tracks.iter().filter_map(|track| match track {
-                Track::Song(id) => Some(*id),
-                Track::Episode(_) | Track::File(_) => None,
-            });
-            songs.want_on_screen(list, ids, cx);
-        });
-        episodes.update(cx, |episodes, cx| {
-            let ids = tracks.iter().filter_map(|track| match track {
-                Track::Episode(id) => Some(*id),
-                Track::Song(_) | Track::File(_) => None,
-            });
-            episodes.want_on_screen(list, ids, cx);
-        });
-    }
-
-    fn entry(&self, track: Track, window: &mut Window, cx: &mut App) -> Option<QueueEntry> {
-        let size = px(40.);
-        let song = match track {
-            Track::Song(id) => {
-                let services = services(cx);
-                let known = services.songs.read(cx).shown(id);
-                known.or_else(|| services.engine.player().picked_song(id).map(Arc::new))
-            }
-            Track::File(id) => services(cx).engine.local_song(id).map(Arc::new),
-            Track::Episode(id) => {
-                let episode = services(cx).episodes.read(cx).item(id)?.clone();
-                return Some(QueueEntry {
-                    cover: artwork::cover(
-                        episodes::picture(&episode),
-                        episode.id.0,
-                        size,
-                        window,
-                        cx,
-                    ),
-                    title: episode.title.clone().into(),
-                    by: now::issue(&episode, &self.calendar).into(),
-                    length: episode.duration,
-                    mark: None,
-                });
-            }
-        }?;
-        Some(QueueEntry {
-            cover: artwork::cover(
-                &song.album.artwork,
-                artwork::seed(&song.album),
-                size,
-                window,
-                cx,
-            ),
-            title: song_marks::title(&song, cx),
-            by: song_marks::by(&song, cx),
-            length: song.duration,
-            mark: None,
-        })
-    }
-
     fn fixed(&self, line: Line, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let counted = |count: usize| {
             let count = format::thousands(count);
@@ -342,6 +331,14 @@ impl QueuePane {
                 let split = !self.plan.line.is_empty();
                 let clear = (!split && !self.plan.list.is_empty())
                     .then(|| self.clear_button("clear", Section::List, cx));
+                let past = services(cx).past_queues.clone();
+                let past = (!past.read(cx).is_empty()).then(|| {
+                    let button = BarButton::new("past-queues", IconName::History)
+                        .size(px(28.))
+                        .icon_size(px(15.))
+                        .tooltip(text::past());
+                    Popover::new("past-queues-panel", button, move |_, _, _| past.clone())
+                });
                 let theme = cx.theme();
                 div()
                     .h(px(34.))
@@ -361,6 +358,7 @@ impl QueuePane {
                         title.child(counted(self.plan.count() + 1))
                     })
                     .child(div().flex_1())
+                    .children(past)
                     .children(clear)
                     .children(self.close.clone().map(|close| {
                         BarButton::new("close-queue", IconName::X)
@@ -499,7 +497,7 @@ impl QueuePane {
         let light = self.lit.map_or(0., |since| {
             1. - motion::since(since, LIGHT, Easing::EaseOut, window, cx)
         });
-        let entry = self.entry(track, window, cx);
+        let entry = entry(track, &self.calendar, window, cx);
         let row = QueueRow::new("current", entry)
             .current(self.playback.read(cx).is_playing())
             .light(light)
@@ -517,7 +515,7 @@ impl QueuePane {
         let track = self.plan.tracks(section)[at];
         let key = (section, track);
         let carried = self.carry.carried();
-        let mut entry = self.entry(track, window, cx);
+        let mut entry = entry(track, &self.calendar, window, cx);
         if let Some(entry) = &mut entry
             && section == Section::List
         {
@@ -584,7 +582,7 @@ impl QueuePane {
             window.request_animation_frame();
         }
         let gap = self.plan.gap(y + self.scrolled());
-        let entry = self.entry(carried.what.1, window, cx);
+        let entry = entry(carried.what.1, &self.calendar, window, cx);
         let theme = cx.theme();
         let line = gap.map(|(_, _, gap)| {
             div()
@@ -682,6 +680,94 @@ impl QueuePane {
                 .into_any_element(),
         )
     }
+}
+
+/// A toast with a button that undoes a removal.
+fn undoable(title: String, removed: Removed, cx: &Context<QueuePane>) -> Toast {
+    let this = cx.weak_entity();
+    let said = Toast::new(title).icon(IconName::Trash);
+    said.action(common::undo(), move |_, cx| {
+        let undone = this.update(cx, |this, cx| this.undo(&removed, cx));
+        if undone.is_err() {
+            services(cx).engine.player().undo(&removed);
+        }
+    })
+}
+
+/// Requests missing details for the tracks that a view has on screen.
+pub fn want(view: EntityId, tracks: &[Track], cx: &mut App) {
+    let services = services(cx);
+    let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
+    songs.update(cx, |songs, cx| {
+        let ids = tracks.iter().filter_map(|track| match track {
+            Track::Song(id) => Some(*id),
+            Track::Episode(_) | Track::File(_) => None,
+        });
+        songs.want_on_screen(view, ids, cx);
+    });
+    episodes.update(cx, |episodes, cx| {
+        let ids = tracks.iter().filter_map(|track| match track {
+            Track::Episode(id) => Some(*id),
+            Track::Song(_) | Track::File(_) => None,
+        });
+        episodes.want_on_screen(view, ids, cx);
+    });
+}
+
+fn song(track: Track, cx: &App) -> Option<Arc<Song>> {
+    let services = services(cx);
+    match track {
+        Track::Song(id) => {
+            let known = services.songs.read(cx).shown(id);
+            known.or_else(|| services.engine.player().picked_song(id).map(Arc::new))
+        }
+        Track::File(id) => services.engine.local_song(id).map(Arc::new),
+        Track::Episode(_) => None,
+    }
+}
+
+fn title(track: Track, cx: &App) -> Option<Arc<str>> {
+    match track {
+        Track::Episode(id) => {
+            let episodes = services(cx).episodes.read(cx);
+            episodes.item(id).map(|episode| episode.title.clone())
+        }
+        Track::Song(_) | Track::File(_) => song(track, cx).map(|song| song.title.clone()),
+    }
+}
+
+/// The contents of a row for a track. `None` until its details are loaded.
+pub fn entry(
+    track: Track,
+    calendar: &format::Calendar,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<QueueEntry> {
+    let size = px(40.);
+    if let Track::Episode(id) = track {
+        let episode = services(cx).episodes.read(cx).item(id)?.clone();
+        return Some(QueueEntry {
+            cover: artwork::cover(episodes::picture(&episode), episode.id.0, size, window, cx),
+            title: episode.title.clone().into(),
+            by: now::issue(&episode, calendar).into(),
+            length: episode.duration,
+            mark: None,
+        });
+    }
+    let song = song(track, cx)?;
+    Some(QueueEntry {
+        cover: artwork::cover(
+            &song.album.artwork,
+            artwork::seed(&song.album),
+            size,
+            window,
+            cx,
+        ),
+        title: song_marks::title(&song, cx),
+        by: song_marks::by(&song, cx),
+        length: song.duration,
+        mark: None,
+    })
 }
 
 fn kind(track: Track) -> &'static str {
@@ -784,7 +870,7 @@ impl Render for QueuePane {
                 });
             }
         }
-        self.want(&wanted, cx);
+        want(cx.entity_id(), &wanted, cx);
 
         let view = cx.entity_id();
         let drawn = (page, from);

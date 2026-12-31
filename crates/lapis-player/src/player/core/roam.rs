@@ -16,7 +16,12 @@ pub(super) struct Disliked {
 
 impl Core {
     pub fn start_roam(&mut self, like: Vec<SongId>) {
+        let was_roaming = self.queue.is_roaming();
+        let left = self.leaving(ReplacedBy::List, false);
         self.step(|queue| queue.start_roam(like));
+        if !was_roaming && self.queue.is_roaming() {
+            self.replaced(left);
+        }
         if matches!(self.now, Now::OutOfSongs { failed: Some(_) }) {
             // An earlier request for more songs failed. Try again.
             self.resume();
@@ -46,7 +51,11 @@ impl Core {
         let (picks, error) = self.take_in(answer);
         let now = self.clock.wall();
         let was_roaming = self.queue.is_roaming();
+        let left = self.leaving(ReplacedBy::List, false);
         let step = self.queue().restock(picks, now);
+        if !was_roaming && self.queue.is_roaming() {
+            self.replaced(left);
+        }
         match step {
             Step::Restock => self.ask_for_songs(),
             Step::Stop => {
@@ -224,8 +233,16 @@ impl Core {
         let work = async move { backend.heartbeat(seed.song).await };
         self.later(Errand::Heartbeat, work, move |core, answer| {
             let (picks, error) = core.take_in(answer);
-            if core.queue().finish_heartbeat(seed, picks) == Heartbeat::Failed {
-                core.set_back(SetbackKind::Heartbeat, error.unwrap_or_else(nothing));
+            let cleared = core.cleared.as_ref();
+            let cleared = cleared.is_some_and(|cleared| core.can_undo(cleared));
+            let left = cleared.then(|| core.leaving(ReplacedBy::Heartbeat, false));
+            match core.queue().finish_heartbeat(seed, picks) {
+                // The tracks can still return to the list the mode started from.
+                Heartbeat::Started => core.replaced.extend(left.flatten()),
+                Heartbeat::Failed => {
+                    core.set_back(SetbackKind::Heartbeat, error.unwrap_or_else(nothing));
+                }
+                Heartbeat::Outdated => {}
             }
             core.plan();
         });

@@ -27,6 +27,6 @@ pub use lapis_audio::{
 pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{
-    Config, Fade, Heard, OnBetter, OnDevice, OnHeard, OtherSound, Paused, Player, Position,
-    Setback, SetbackKind, Settings, Snapshot, Timer, Window,
+    Config, Fade, Heard, OnBetter, OnDevice, OnHeard, OnReplaced, OtherSound, Paused, Player,
+    Position, Replaced, ReplacedBy, Setback, SetbackKind, Settings, Snapshot, Timer, Window,
 };

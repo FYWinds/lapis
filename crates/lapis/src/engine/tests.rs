@@ -6,7 +6,7 @@ use lapis_model::{
 };
 use lapis_player::{
     LocalFile, Part,
-    queue::{Candidate, Source as List},
+    queue::{Candidate, Section, Source as List},
 };
 use lapis_store::{Settings, settings::Output};
 
@@ -323,6 +323,147 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     assert_eq!(current(&engine), Some(track));
     assert_eq!(engine.player().snapshot().state, PlayState::Paused);
     assert!(engine.player().position().at.as_millis() >= at.as_millis());
+    Ok(())
+}
+
+#[test]
+fn a_replaced_queue_is_kept_for_its_account() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("no account")?;
+    let track = play(&engine, &backend)?;
+    let queue = engine.player().snapshot().queue;
+    let next = queue.upcoming().next().ok_or("no next song")?.track;
+    engine.player().remove(Section::List, [next]);
+    let at = engine.player().position().at;
+    let other = Candidate::from(SongId(100_050));
+    let search = List {
+        origin: Origin::Search,
+        name: "rain".into(),
+        scene: Scene::Elsewhere,
+    };
+    let played = engine.player().play([other], None, search);
+    assert_eq!(played, Ok(()));
+    // Nothing has saved the queues yet.
+    Engine::close(engine);
+
+    let engine = open(dir.path(), &backend)?;
+    backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
+    let friend = backend.me().ok_or("no account")?;
+    let _ = block_on(engine.change(Change::SignedIn(friend)));
+    assert!(block_on(engine.profile().past_queues())?.is_empty());
+    backend.set_scene(lapis_fixtures::Scene::Usual);
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+
+    let past = block_on(engine.profile().past_queues())?;
+    let [past] = &past[..] else {
+        return Err(format!("{past:?}").into());
+    };
+    let about = &past.about;
+    assert_eq!((about.origin, &*about.name), (PLAYLIST, "通勤路上"));
+    assert_eq!((about.track, about.index, about.count), (track, 3, 5));
+    block_on(engine.restore_past_queue(past.id))?;
+    assert_eq!(current(&engine), Some(track));
+    let snapshot = engine.player().snapshot();
+    assert_eq!(snapshot.state, PlayState::Paused);
+    assert_eq!(snapshot.queue.upcoming().count(), 4);
+    assert!(engine.player().position().at.as_millis() >= at.as_millis());
+    // A single song is not worth keeping.
+    engine.keep_queue();
+    assert!(block_on(engine.profile().past_queues())?.is_empty());
+    Ok(())
+}
+
+/// Replaces the queue with a list of two songs.
+fn play_other(engine: &Engine) {
+    let songs = [100_050, 100_051].map(|id| Candidate::from(SongId(id)));
+    let search = List {
+        origin: Origin::Search,
+        name: "rain".into(),
+        scene: Scene::Elsewhere,
+    };
+    let played = engine.player().play(songs, None, search);
+    assert_eq!(played, Ok(()));
+}
+
+/// The origins and lengths of the queues that were replaced.
+fn past(engine: &Engine) -> std::result::Result<Vec<(Origin, u32)>, Box<dyn Error>> {
+    let past = block_on(engine.profile().past_queues())?;
+    let past = past.into_iter().map(|it| (it.about.origin, it.about.count));
+    Ok(past.collect())
+}
+
+#[test]
+fn a_cleared_queue_can_be_restored_after_another_one() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let track = play(&engine, &backend)?;
+    engine.player().clear(Section::List);
+    play_other(&engine);
+    Engine::close(engine);
+
+    let engine = open(dir.path(), &backend)?;
+    assert_eq!(past(&engine)?, [(PLAYLIST, 6)]);
+    let id = block_on(engine.profile().past_queues())?[0].id;
+    block_on(engine.restore_past_queue(id))?;
+    assert_eq!(current(&engine), Some(track));
+    let queue = engine.player().snapshot().queue;
+    assert_eq!(queue.upcoming().count(), 5);
+    Ok(())
+}
+
+#[test]
+fn restoring_a_queue_keeps_a_newer_one_of_the_same_list() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let remove = |count| {
+        let queue = engine.player().snapshot().queue;
+        let tracks: Vec<_> = queue.upcoming().map(|entry| entry.track).collect();
+        let _ = engine
+            .player()
+            .remove(Section::List, tracks.into_iter().take(count));
+    };
+    play(&engine, &backend)?;
+    remove(1);
+    play_other(&engine);
+    remove(1);
+    engine.keep_queue();
+    assert_eq!(past(&engine)?, [(PLAYLIST, 5)]);
+    let id = block_on(engine.profile().past_queues())?[0].id;
+
+    play(&engine, &backend)?;
+    remove(2);
+    block_on(engine.restore_past_queue(id))?;
+    assert_eq!(engine.player().snapshot().queue.upcoming().count(), 4);
+    assert_eq!(past(&engine)?, [(PLAYLIST, 4)]);
+    Ok(())
+}
+
+#[test]
+fn a_queue_cannot_be_restored_for_another_account() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("no account")?;
+    play(&engine, &backend)?;
+    engine.player().clear(Section::List);
+    play_other(&engine);
+    backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
+    let friend = backend.me().ok_or("no account")?;
+    // The queue was not saved before.
+    let _ = block_on(engine.change(Change::SignedIn(friend)));
+    engine.keep_queue();
+    let replaced = block_on(engine.replaced_queues().recv())?;
+    engine.undo_replace(replaced);
+    assert_eq!(current(&engine), None);
+    assert!(past(&engine)?.is_empty());
+
+    backend.set_scene(lapis_fixtures::Scene::Usual);
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    assert_eq!(past(&engine)?, [(PLAYLIST, 6)]);
     Ok(())
 }
 

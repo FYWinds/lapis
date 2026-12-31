@@ -5,6 +5,7 @@ mod loading;
 mod other_sound;
 mod playing;
 mod reporting;
+mod returning;
 mod roaming;
 mod timer;
 
@@ -33,6 +34,8 @@ struct Rig {
     clock: Arc<TestClock>,
     /// What was passed to the `on_heard` callback.
     heard: Arc<Mutex<Vec<Heard>>>,
+    /// What was passed to the `on_replaced` callback.
+    replaced: Arc<Mutex<Vec<Replaced>>>,
 }
 
 struct Setup {
@@ -81,6 +84,8 @@ impl Setup {
         let desk = Desk::new(&self.devices);
         let heard = Arc::new(Mutex::new(Vec::new()));
         let told = heard.clone();
+        let replaced = Arc::new(Mutex::new(Vec::new()));
+        let left = replaced.clone();
         let config = Config {
             backend: Arc::new(self.backend.clone()),
             listener: self.listener,
@@ -89,6 +94,7 @@ impl Setup {
             on_better: self.on_better,
             on_heard: Some(Box::new(move |heard| told.lock().unwrap().push(heard))),
             on_device: self.on_device,
+            on_replaced: Some(Box::new(move |queue| left.lock().unwrap().push(queue))),
             queue: self.queue,
             settings: self.settings,
         };
@@ -115,6 +121,7 @@ impl Setup {
             backend: self.backend,
             clock,
             heard,
+            replaced,
         }
     }
 }
