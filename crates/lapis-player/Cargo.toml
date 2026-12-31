@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A controllable clock for the tests of other crates.
+testing = ["lapis-audio/testing"]
+
 [dependencies]
 async-channel.workspace = true
 async-executor.workspace = true
@@ -30,4 +34,5 @@ serde_json.workspace = true
 bytes.workspace = true
 futures-core.workspace = true
 lapis-api.workspace = true
+lapis-audio = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

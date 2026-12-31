@@ -22,6 +22,10 @@ impl Core {
         self.load().is_some_and(Load::is_complete)
     }
 
+    pub fn is_next_complete(&self) -> bool {
+        self.next.as_ref().is_some_and(Load::is_complete)
+    }
+
     pub fn is_cached(&self) -> bool {
         matches!(self.kind(), Some(Kind::Cached(_)))
     }
@@ -56,6 +60,12 @@ impl Core {
         Some((load.number, load.sound()?.clone()))
     }
 
+    /// Whether the engine has opened the track of the preview.
+    pub fn is_preview_open(&self) -> bool {
+        let position = self.engine.preview_position();
+        position.is_some_and(|position| position.duration.is_some())
+    }
+
     /// What the task that looks for the source does at the end.
     pub fn deliver_preview(&mut self, (number, sound): (u64, Sound)) {
         self.sampled(number, Ok((sound, None)));
@@ -74,10 +84,9 @@ impl Core {
         self.jobs.contains_key(&Errand::Skip)
     }
 
-    /// Makes the engine process the state of the output immediately, and tells
-    /// its decoders how much has been played.
-    pub fn nudge_engine(&self) {
-        self.engine.set_speed(self.speed());
+    /// Whether the engine has the current track.
+    pub fn is_given(&self) -> bool {
+        self.load().is_some_and(|load| load.id().is_some())
     }
 
     pub fn engine_is_silent(&self) -> bool {

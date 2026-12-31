@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A controllable clock for the tests of other crates.
+testing = []
+
 [dependencies]
 cpal = { version = "0.18.2", features = ["realtime"] }
 ebur128.workspace = true

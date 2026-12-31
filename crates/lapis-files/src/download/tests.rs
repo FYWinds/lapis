@@ -1,9 +1,4 @@
-use std::{
-    fs,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, time::Duration};
 
 use futures_lite::future::block_on;
 use lapis_model::{
@@ -1281,14 +1276,10 @@ fn a_file_that_is_needed_stays_where_it_is() {
 
     // The move and the other task both wait for the file, the move first.
     tell(true);
+    let held_up = home.downloads().worker.ask(|hub| hub.held_up.watch());
+    let mut held_up = block_on(held_up).unwrap();
     home.downloads().move_files(vec![id]);
-    let target = home.settings.folder.join("sub");
-    let begun = Instant::now();
-    while !target.exists() {
-        assert!(begun.elapsed() < Duration::from_secs(10));
-        thread::sleep(Duration::from_millis(5));
-    }
-    thread::sleep(Duration::from_millis(100));
+    assert!(block_on(held_up.changed()));
     let kept = home.downloads().worker.ask_async(async move |hub| {
         hub.keep_from_moving(&[id]).await;
         Ok(hub.file(id).map(|file| file.path.clone()))

@@ -10,7 +10,7 @@ mod returning;
 mod roaming;
 mod timer;
 
-use std::{cell::Cell, collections::VecDeque};
+use std::collections::VecDeque;
 
 use lapis_audio::{Engine, OutputSettings};
 use lapis_model::{
@@ -101,23 +101,12 @@ impl Setup {
         };
         let host = DeskHost(desk.clone());
         let handle = Arc::new(ClockHandle(clock.clone()));
+        let time = desk.time.clone();
         let player = Player::build(config, handle, |on_device, on_event| {
-            Engine::with_host(move || Ok(host), on_device, on_event)
+            Engine::with_test_time(time, move || Ok(host), on_device, on_event)
         });
-        let player = player.unwrap();
-        let (executor, shared) = (player.executor.clone(), Arc::downgrade(&player.shared));
-        let nudge = move || {
-            let shared = shared.clone();
-            let work = async move {
-                if let Some(shared) = shared.upgrade() {
-                    shared.core().nudge_engine();
-                }
-            };
-            executor.spawn(work).detach();
-        };
-        let _ = desk.on_played.set(Box::new(nudge));
         Rig {
-            player,
+            player: player.unwrap(),
             desk,
             backend: self.backend,
             clock,
@@ -158,12 +147,28 @@ impl Rig {
         self.settle();
     }
 
-    /// Lets the player finish all pending work. Its thread runs one task after
-    /// another, and follow-up tasks run in the next round.
-    fn settle(&self) {
-        for _ in 0..3 {
-            block_on(self.player.executor.spawn(async {}));
+    /// Plays the current song and advances the clock by the same time.
+    #[track_caller]
+    fn play_for(&self, seconds: f64) {
+        let step = 0.01;
+        for _ in 0..(seconds / step).round() as u32 {
+            self.hear(step);
+            self.pass(Duration::from_secs_f64(step));
         }
+    }
+
+    /// Replaces the devices and waits until the engine knows them.
+    fn set_devices(&self, devices: &[&str]) {
+        self.desk.set_devices(devices);
+        self.settle();
+        // Changes are collected for a moment.
+        self.desk.time.pass(Duration::from_secs(1));
+        self.settle();
+    }
+
+    /// Lets the player and the engine finish all pending work.
+    fn settle(&self) {
+        self.player.settle();
     }
 
     /// Waits until a condition is true for the player. Every such condition
@@ -195,18 +200,32 @@ impl Rig {
         );
     }
 
-    /// Plays a little audio at a time until the current song is known to be
-    /// playing. At first, this may still be the end of the previous one.
+    /// Waits until the current song is playing.
     #[track_caller]
     fn until_playing(&self) {
-        let looks = Cell::new(0);
-        self.until("the song to play", |core| {
-            // The state is updated slightly after the audio was played.
-            looks.set(looks.get() + 1);
-            if self.desk.is_done() && looks.get() % 5 == 1 {
+        // Before the engine has the song, the previous one may still play.
+        self.play_until("the song to play", Core::is_given, |core| {
+            core.has_started() && core.snapshot().state == PlayState::Playing
+        });
+    }
+
+    /// Plays a little audio at a time until a condition is true, but only while
+    /// `may_play` returns true.
+    #[track_caller]
+    fn play_until(&self, what: &str, may_play: impl Fn(&Core) -> bool, is: impl Fn(&Core) -> bool) {
+        let is_so = || {
+            // The engine has to know what was played before more is allowed.
+            self.settle();
+            let core = self.player.shared.core();
+            let is_so = is(&core);
+            if !is_so && may_play(&core) && self.desk.is_done() {
                 self.desk.allow(Duration::from_millis(10));
             }
-            core.has_started() && core.snapshot().state == PlayState::Playing
+            is_so
+        };
+        until(is_so, || {
+            let state = self.player.snapshot().state;
+            format!("{what}. State: {state:?}, calls: {:?}", self.calls())
         });
     }
 
@@ -218,6 +237,7 @@ impl Rig {
             let next = core.next_in_engine().map(|(next, _)| number(next));
             next == Some(song) && core.is_next_open()
         });
+        self.settle();
     }
 
     fn song(&self) -> u64 {
@@ -230,7 +250,10 @@ impl Rig {
 
     #[track_caller]
     fn hear(&self, seconds: f64) {
+        // Everything requested before applies to what is heard now.
+        self.settle();
         self.desk.hear(Duration::from_secs_f64(seconds));
+        self.settle();
     }
 }
 

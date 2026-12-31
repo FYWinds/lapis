@@ -112,7 +112,7 @@ fn another_device_continues_the_fade_at_its_own_volume() {
     rig.pass(HALF_FADE);
     rig.hear(0.1);
     assert_eq!(volume(&rig, 1), 0.25);
-    rig.desk.set_devices(&["headphones"]);
+    rig.set_devices(&["headphones"]);
     rig.until("the headphones", |core| {
         let output = core.snapshot().output;
         output.is_some_and(|output| &*output.name == "headphones")
@@ -204,14 +204,11 @@ fn an_episode_plays_to_the_end_of_the_chapter() {
 
     // The chapter ends sooner after a jump.
     rig.player.seek(secs(3));
-    let step = Duration::from_millis(10);
-    for _ in 0..100 {
-        if rig.player.snapshot().state == PlayState::Paused {
-            break;
-        }
-        rig.desk.hear(step);
-        rig.pass(step);
+    rig.until_playing();
+    while rig.player.snapshot().state == PlayState::Playing && rig.player.position().at < secs(5) {
+        rig.play_for(0.01);
     }
+    assert_eq!(rig.player.snapshot().state, PlayState::Paused);
     let at = rig.player.position().at;
     assert!(at.abs_diff(secs(4)) < Duration::from_millis(100), "{at:?}");
     assert_eq!(rig.player.snapshot().timer, None);

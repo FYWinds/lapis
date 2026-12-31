@@ -294,6 +294,28 @@ impl Renderer {
         is_ready && is_preview_ready
     }
 
+    /// Whether another track or a preview interrupts the current track as soon as
+    /// it has enough data. How far the current track gets until then depends on
+    /// the speed of the computer. Used by outputs that do not run in real time.
+    pub fn awaits_start(&self) -> bool {
+        let next = self.next.as_ref().filter(|next| next.is_told_to_start());
+        let next = next.map(|next| &next.voice);
+        let preview = self.preview.voice().filter(|voice| voice.played() == 0);
+        next.into_iter()
+            .chain(preview)
+            .any(|voice| !voice.is_ready())
+    }
+
+    /// Returns how much was played since the current track or the preview started
+    /// or was sought. `None` if nothing is playing, or if another track is about to
+    /// replace the current one. Used by outputs that do not run in real time.
+    pub fn played(&self) -> Option<Duration> {
+        let is_replaced = self.next.as_ref().is_some_and(Next::is_told_to_start);
+        let current = self.current.as_ref().filter(|_| !is_replaced);
+        let played = self.preview.voice().or(current)?.played();
+        Some(Duration::from_secs(1).mul_f64(played as f64 / f64::from(self.rate)))
+    }
+
     fn is_halted(&self) -> bool {
         is_zero(&self.transport) || is_zero(&self.hold)
     }

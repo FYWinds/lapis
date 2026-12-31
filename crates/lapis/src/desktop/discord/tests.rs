@@ -185,6 +185,8 @@ fn it_finds_its_way_through_a_pipe_of_windows() {
         };
         let pace = Pace {
             settle: Duration::ZERO,
+            // This pipe needs the real clock, and the test may be slow.
+            answer: Duration::from_secs(60 * 60),
             ..Pace::USUAL
         };
         let presence = Presence::start(place, pace);

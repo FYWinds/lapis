@@ -13,6 +13,24 @@ pub(crate) trait Clock: Send + Sync + 'static {
     fn sleep(&self, time: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>>;
 }
 
+#[cfg(feature = "testing")]
+pub(crate) struct TestClock(pub std::sync::Arc<lapis_audio::TestTime>);
+
+#[cfg(feature = "testing")]
+impl Clock for TestClock {
+    fn now(&self) -> Instant {
+        self.0.now()
+    }
+
+    fn wall(&self) -> i64 {
+        SystemClock.wall()
+    }
+
+    fn sleep(&self, time: Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(self.0.clone().sleep(time))
+    }
+}
+
 pub(crate) struct SystemClock;
 
 impl Clock for SystemClock {

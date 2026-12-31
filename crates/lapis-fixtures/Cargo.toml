@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Outputs whose time is controlled by a test.
+testing = ["lapis-audio/testing"]
+
 [dependencies]
 async-channel.workspace = true
 blocking.workspace = true

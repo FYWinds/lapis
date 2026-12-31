@@ -584,9 +584,9 @@ mod tests {
         });
 
         world.backend.set_scene(Scene::Usual);
-        // Wait for the retry.
-        cx.executor().advance_clock(Duration::from_secs(16));
-        made_up::until(cx, "all the answers", |cx| {
+        // Failed requests are only retried after a while.
+        let second = Duration::from_secs(1);
+        made_up::until_in_time(cx, "all the answers", second, |cx| {
             let library = services(cx).library.read(cx);
             library.playlists().value().is_some()
                 && library.liked().next().is_some()

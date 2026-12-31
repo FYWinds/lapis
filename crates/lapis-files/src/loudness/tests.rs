@@ -1,4 +1,7 @@
-use std::time::SystemTime;
+use std::{
+    task::{Context, Poll},
+    time::SystemTime,
+};
 
 use super::*;
 use crate::testing::{self, PATIENCE};
@@ -122,22 +125,75 @@ fn another_method_measures_everything_again() {
     assert!(is_near(told(meter.loudness(&path)), -20.0));
 }
 
+/// Tells when it is read for the first time, and then blocks until the test
+/// continues.
+struct Stuck {
+    is_read: Sender<()>,
+    goes_on: Receiver<()>,
+}
+
+impl ByteSource for Stuck {
+    fn size(&self) -> u64 {
+        1000
+    }
+
+    fn poll_read_at(&self, _: &mut Context, _: u64, _: &mut [u8]) -> Poll<io::Result<usize>> {
+        let _ = self.is_read.try_send(());
+        let _ = block_on(self.goes_on.recv());
+        Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()))
+    }
+}
+
+/// A WAV file with 37 hours of silence.
+struct Endless {
+    is_read: Sender<()>,
+    header: Vec<u8>,
+}
+
+impl ByteSource for Endless {
+    fn size(&self) -> u64 {
+        u64::from(u32::MAX)
+    }
+
+    fn poll_read_at(&self, _: &mut Context, at: u64, buf: &mut [u8]) -> Poll<io::Result<usize>> {
+        let _ = self.is_read.try_send(());
+        let header = self.header.get(at as usize..).unwrap_or_default();
+        let count = header.len().min(buf.len());
+        buf[..count].copy_from_slice(&header[..count]);
+        buf[count..].fill(0);
+        Poll::Ready(Ok(buf.len()))
+    }
+}
+
 #[test]
 fn what_is_about_to_be_played_goes_first_and_the_end_waits_for_nothing() {
     let mut home = Home::new();
-    let long = sound(-20.0, 60);
-    let files: Vec<_> = (0..8)
-        .map(|n| home.put(&format!("{n}.wav"), &long))
+    let mut files: Vec<_> = (0..3)
+        .map(|n| home.put(&format!("{n}.wav"), &sound(-20.0, 1)))
         .collect();
     let next = home.put("next.wav", &sound(-10.0, 1));
+    files.push(next.clone());
     let meter = home.open();
-    meter.set_files(files.iter().chain([&next]).cloned().collect());
-    until(meter, "the first file", |state| !state.known.is_empty());
-    assert!(is_near(told(meter.loudness(&next)), -10.0));
+    let (is_read, reads) = async_channel::bounded(1);
+    let (go_on, goes_on) = async_channel::bounded(1);
+    let _stuck = meter.measure(Arc::new(Stuck { is_read, goes_on }));
+    block_on(reads.recv()).unwrap();
+
+    // The meter is busy while all of this is requested.
+    meter.set_files(files);
+    let (is_read, reads) = async_channel::bounded(1);
+    let mut header = testing::tone(0.0, 0);
+    let size = u32::MAX - 44;
+    header[4..8].copy_from_slice(&(size + 36).to_le_bytes());
+    header[40..44].copy_from_slice(&size.to_le_bytes());
+    let endless = meter.measure(Arc::new(Endless { is_read, header }));
+    let first = meter.loudness(&next);
+    drop(go_on);
+    assert!(is_near(told(first), -10.0));
+    block_on(reads.recv()).unwrap();
     home.meter = None;
-    let recorded = home.recorded();
-    assert!(recorded.contains(&"next.wav".to_owned()));
-    assert!(recorded.len() < files.len(), "{recorded:?}");
+    assert!(block_on(endless.recv()).is_err());
+    assert_eq!(home.recorded(), ["next.wav"]);
 }
 
 #[test]

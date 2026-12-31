@@ -5,7 +5,7 @@ use std::{
     ops::Range,
     pin::Pin,
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, OnceLock,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Waker},
@@ -16,7 +16,8 @@ use std::{
 use bytes::Bytes;
 use futures_core::Stream;
 use lapis_audio::{
-    self as audio, Device, DeviceId, Host, Listener, MakeRenderer, OutputError, Program,
+    self as audio, Device, DeviceId, Host, Listener, MakeRenderer, OutputError, Program, Renderer,
+    TestTime,
 };
 use lapis_model::{
     Answer, AudioRequest, AudioStream, DailySong, DislikeReason, Download, Error, ErrorKind, Media,
@@ -659,9 +660,8 @@ const SILENCE: usize = 2 * BLOCK;
 pub struct Desk {
     pub sound: Watched<Heard>,
     state: Mutex<DeskState>,
-    /// Called after every block. The engine and its decoders normally check the
-    /// progress at intervals, which is too slow for this device.
-    pub on_played: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The clock of the engine. It only advances while a sound is played.
+    pub time: Arc<TestTime>,
 }
 
 #[derive(Default)]
@@ -673,11 +673,13 @@ pub struct Heard {
     /// The number of non-silent frames played, and the maximum allowed.
     pub count: u64,
     pub allowed: u64,
+    is_rendering: bool,
 }
 
 #[derive(Default)]
 struct DeskState {
     devices: Vec<Device>,
+    changed: Option<Box<dyn Fn() + Send + Sync>>,
     lost: Option<Box<dyn Fn() + Send>>,
     listens: bool,
 }
@@ -687,7 +689,7 @@ impl Desk {
         let desk = Arc::new(Self {
             sound: Watched::new(Heard::default()),
             state: Mutex::default(),
-            on_played: OnceLock::new(),
+            time: TestTime::new(),
         });
         desk.state.lock().unwrap().devices = devices.iter().map(|name| device(name)).collect();
         desk
@@ -701,6 +703,9 @@ impl Desk {
 
     /// Revokes what was allowed but has not been played yet.
     pub fn forbid(&self) {
+        self.sound.change(|sound| sound.allowed = sound.count);
+        self.sound
+            .until("the end of the block", |sound| !sound.is_rendering);
         self.sound.change(|sound| sound.allowed = sound.count);
     }
 
@@ -740,13 +745,16 @@ impl Desk {
         first.map_or(Vec::new(), |first| samples[first..=last.unwrap()].to_vec())
     }
 
-    /// Replaces the devices and reports the current one as lost. The engine looks
-    /// up the new ones when it needs a device.
+    /// Replaces the devices and reports the current one as lost. Without one, the
+    /// engine looks up the new ones after a moment, see [`Desk::time`].
     pub fn set_devices(&self, devices: &[&str]) {
         let mut state = self.state.lock().unwrap();
         state.devices = devices.iter().map(|name| device(name)).collect();
         if let Some(lost) = state.lost.take() {
             lost();
+        }
+        if let Some(changed) = &state.changed {
+            changed();
         }
     }
 }
@@ -787,7 +795,9 @@ impl Host for DeskHost {
         Ok(self.0.state.lock().unwrap().devices.clone())
     }
 
-    fn watch(&mut self, _: Box<dyn Fn() + Send + Sync>) {}
+    fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
+        self.0.state.lock().unwrap().changed = Some(changed);
+    }
 
     fn open(
         &mut self,
@@ -807,28 +817,40 @@ impl Host for DeskHost {
             let mut silence = 0;
             while !stopped.load(Ordering::Relaxed) {
                 // This also processes pending engine commands.
-                let ready = renderer.is_ready(BLOCK);
+                let is_ready =
+                    |renderer: &mut Renderer| renderer.is_ready(BLOCK) && !renderer.awaits_start();
+                let ready = is_ready(&mut renderer);
                 desk.sound.until_told(|sound| {
                     sound.count < sound.allowed || stopped.load(Ordering::Relaxed)
                 });
-                if !ready || !renderer.is_ready(BLOCK) {
+                if !ready || !is_ready(&mut renderer) {
                     silence = 0;
                     sleep(LOOK);
+                    continue;
+                }
+                let is_allowed = desk.sound.change(|sound| {
+                    sound.is_rendering = sound.count < sound.allowed;
+                    sound.is_rendering
+                });
+                if !is_allowed {
                     continue;
                 }
                 renderer.render(&mut block, 2, Duration::ZERO);
                 let left = block.iter().step_by(2).copied();
                 let count = left.clone().filter(|sample| *sample != 0.0).count();
                 silence = if count == 0 { silence + BLOCK } else { 0 };
-                if silence <= SILENCE {
-                    desk.sound.change(|sound| {
+                let is_long = silence > SILENCE;
+                if !is_long {
+                    desk.time.pass(Duration::from_secs(BLOCK as u64) / RATE);
+                }
+                desk.sound.change(|sound| {
+                    if !is_long {
                         sound.samples.extend(left);
                         sound.count += count as u64;
-                    });
-                    if let Some(on_played) = desk.on_played.get() {
-                        on_played();
                     }
-                } else {
+                    sound.is_rendering = false;
+                });
+                if is_long {
                     sleep(LOOK);
                 }
             }

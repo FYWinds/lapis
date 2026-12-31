@@ -534,8 +534,6 @@ impl Sources<'_> {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
-    use std::thread;
-
     use gpui::TestAppContext;
     use lapis_fixtures::{Scene, Verses};
     use lapis_model::{CloudFile, Quality};
@@ -546,19 +544,19 @@ mod tests {
     /// Adds tags to all files and returns the result.
     #[track_caller]
     fn tag_all(cx: &mut TestAppContext) -> Report {
-        cx.update(|cx| {
+        let work = cx.update(|cx| {
             ask_for_all(cx);
-            tagging(cx).update(cx, |this, cx| this.start(cx));
+            let work = tagging(cx);
+            work.update(cx, |this, cx| this.start(cx));
+            work
         });
-        for _ in 0..4000 {
-            cx.executor().advance_clock(PACE);
-            cx.run_until_parked();
-            if let State::Done(report) = cx.update(|cx| tagging(cx).read(cx).state().clone()) {
-                return report;
-            }
-            thread::sleep(Duration::from_millis(5));
+        made_up::until_in_time(cx, "the end of the work", PACE, |cx| {
+            matches!(work.read(cx).state(), State::Done(_))
+        });
+        match cx.read(|cx| work.read(cx).state().clone()) {
+            State::Done(report) => report,
+            _ => unreachable!(),
         }
-        panic!("the work did not end");
     }
 
     #[gpui::test]

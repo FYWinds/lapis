@@ -24,10 +24,30 @@ fn until(what: &str, mut watch: Watch, is: impl Fn() -> bool) {
         .enable_time()
         .build();
     let came = runtime.expect("a runtime with a timer").block_on(async {
-        let came = async { while !is() && watch.changed().await {} };
+        // The condition may be false again by the time this returns.
+        let came = async {
+            while !is() {
+                assert!(watch.changed().await, "{what} can no longer happen");
+            }
+        };
         tokio::time::timeout(PATIENCE, came).await
     });
-    assert!(came.is_ok() && is(), "timed out waiting for {what}");
+    assert!(came.is_ok(), "timed out waiting for {what}");
+}
+
+/// Waits until the current track plays. Only the start of it is played, so it
+/// then stays there.
+#[track_caller]
+fn until_playing(engine: &Engine) {
+    // Until a skip or a seek has taken effect, the state is the old one.
+    engine.player().settle();
+    until("playback", engine.player().watch(), || {
+        engine.player().snapshot().state == PlayState::Playing
+    });
+}
+
+fn pass(backend: &FakeBackend, time: Duration) {
+    backend.silence().test_time().pass(time);
 }
 
 fn open(
@@ -66,7 +86,7 @@ fn current(engine: &Engine) -> Option<Track> {
 
 const PLAYLIST: Origin = Origin::Playlist(PlaylistId(2));
 
-/// Plays the fourth of six songs until a bit of it has been heard.
+/// Plays the start of the fourth of six songs, and listens to it for a while.
 fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Box<dyn Error>> {
     let songs = lapis_fixtures::picks(SongId(100_000), 6).songs;
     let track = Track::Song(songs[3].id);
@@ -80,14 +100,11 @@ fn play(engine: &Engine, backend: &FakeBackend) -> std::result::Result<Track, Bo
         .player()
         .play(list, Some(3), source)
         .map_err(|why| format!("{why:?}"))?;
-    until("playback", engine.player().watch(), || {
-        engine.player().snapshot().state == PlayState::Playing
-    });
-    // Records are in whole milliseconds, so play enough for at least one.
-    let further = engine.player().position().at + Duration::from_millis(20);
+    until_playing(engine);
     until("sound", backend.silence().watch(), || {
-        engine.player().position().at > further
+        !engine.player().position().at.is_zero()
     });
+    pass(backend, Duration::from_millis(20));
     assert_eq!(current(engine), Some(track));
     Ok(track)
 }
@@ -197,9 +214,15 @@ fn the_volume_is_the_one_of_the_device_in_use() -> Outcome {
     // They are new, so nothing has changed.
     assert_eq!(volume(&engine), 60);
     change(|settings| settings.remembered.volume = 25);
-    backend.silence().set_unplugged(true);
+    let set_unplugged = |is_unplugged| {
+        backend.silence().set_unplugged(is_unplugged);
+        // The engine waits a moment for more changes.
+        engine.player().settle();
+        pass(&backend, Duration::from_secs(1));
+    };
+    set_unplugged(true);
     is_changed(SPEAKERS, 60);
-    backend.silence().set_unplugged(false);
+    set_unplugged(false);
     is_changed(HEADPHONES, 25);
     assert!(notices.is_empty());
     Engine::close(engine);
@@ -232,6 +255,43 @@ fn the_progress_through_a_shuffled_list_is_that_of_the_round() -> Outcome {
 }
 
 #[test]
+fn a_list_that_was_played_through_cannot_be_resumed() -> Outcome {
+    let is_saved = |engine: &Engine| -> std::result::Result<bool, Box<dyn Error>> {
+        until_playing(engine);
+        engine.keep_queue();
+        engine.keep_position();
+        Ok(!block_on(engine.profile().lists(5))?.is_empty())
+    };
+    for mode in [PlayMode::LoopAll, PlayMode::Shuffle] {
+        let dir = tempfile::tempdir()?;
+        let backend = as_scene(lapis_fixtures::Scene::Usual);
+        let engine = open(dir.path(), &backend)?;
+        engine.player().set_mode(mode);
+        play(&engine, &backend)?;
+        assert!(is_saved(&engine)?);
+        while !engine.player().snapshot().queue.is_last() {
+            engine.player().next();
+            assert!(is_saved(&engine)?);
+        }
+        // The last seconds of the list.
+        let length = engine.player().position().length.ok_or("no length")?;
+        engine.player().seek(length - Duration::from_secs(10));
+        assert!(!is_saved(&engine)?, "{mode:?}");
+        // The next round.
+        engine.player().next();
+        assert!(!is_saved(&engine)?, "{mode:?}");
+        Engine::close(engine);
+
+        let engine = open(dir.path(), &backend)?;
+        engine.player().resume();
+        assert!(!is_saved(&engine)?, "{mode:?}");
+        play(&engine, &backend)?;
+        assert!(is_saved(&engine)?);
+    }
+    Ok(())
+}
+
+#[test]
 fn an_episode_goes_on_where_it_was_left() -> Outcome {
     const LEFT: Duration = Duration::from_secs(120);
     let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {
@@ -250,9 +310,7 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
             .player()
             .play([episode], None, source)
             .map_err(|why| format!("{why:?}"))?;
-        until("the episode", engine.player().watch(), || {
-            engine.player().snapshot().state == PlayState::Playing
-        });
+        until_playing(engine);
         Ok(engine.player().position().at)
     };
     let dir = tempfile::tempdir()?;
@@ -261,9 +319,6 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     let me = backend.me().ok_or("no account")?;
     assert!(start(&engine)? < LEFT);
     engine.player().seek(LEFT);
-    until("the seek", backend.silence().watch(), || {
-        engine.player().position().at >= LEFT
-    });
     let spot = engine.episode_spot().ok_or("no episode")?;
     play(&engine, &backend)?;
     engine.leave_episode(&spot, None);

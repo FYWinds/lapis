@@ -28,14 +28,9 @@ fn seeking_loads_from_there_and_nothing_twice() {
     // skipped part is loaded.
     let far = Duration::from_secs(15);
     rig.player.seek(far);
-    // Some audio from before the seek may still be played.
-    rig.until("playback at the new position", |core| {
-        if rig.desk.is_done() {
-            rig.desk.allow(Duration::from_millis(10));
-        }
-        core.position().at > far
-    });
+    rig.until_playing();
     let from = rig.player.position().at;
+    assert!(from >= far, "{from:?}");
     rig.hear(0.4);
     let moved = rig.player.position().at - from;
     assert!(moved.abs_diff(Duration::from_millis(400)) < Duration::from_millis(50));

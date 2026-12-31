@@ -3,13 +3,14 @@
 use std::future::poll_fn;
 use std::pin::pin;
 use std::sync::Arc;
-use std::task::Poll;
-use std::thread;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use futures_lite::future::block_on;
 use gpui::{App, TestAppContext, VisualTestContext};
+use lapis_disk::Watch;
 use lapis_store::settings::{Appearance, Motion};
 use tempfile::TempDir;
 
@@ -133,7 +134,7 @@ impl Drop for Wanted<'_> {
 
 /// Runs the application until `is` returns true. It is checked again after every
 /// event, including those from threads the test does not control. The test clock
-/// does not advance; do that separately if something waits for a timer.
+/// does not advance; use [`until_in_time`] if something waits for a timer.
 #[track_caller]
 pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
     let is_so = poll_fn(|_| {
@@ -146,18 +147,64 @@ pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
     come(cx, what, is_so);
 }
 
+/// Like [`until`], but the test clock advances by `step` whenever the
+/// application has nothing else to do.
+#[track_caller]
+pub fn until_in_time(
+    cx: &mut TestAppContext,
+    what: &str,
+    step: Duration,
+    is: impl Fn(&App) -> bool,
+) {
+    let _wanted = Wanted(what);
+    let begun = Instant::now();
+    loop {
+        cx.executor().advance_clock(step);
+        cx.run_until_parked();
+        if cx.read(&is) {
+            return;
+        }
+        assert!(begun.elapsed() < PATIENCE, "timed out waiting for {what}");
+        // Other threads may still be working.
+        thread::park_timeout(Duration::from_millis(5));
+    }
+}
+
+/// Waits for a change that the application is not notified of.
+#[track_caller]
+pub fn until_told(cx: &TestAppContext, what: &str, mut watch: Watch, is: impl Fn() -> bool) {
+    come(cx, what, async {
+        while !is() {
+            assert!(watch.changed().await, "{what} can no longer happen");
+        }
+    });
+}
+
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
 /// Runs the application until `something` completes.
 #[track_caller]
 fn come(cx: &TestAppContext, what: &str, something: impl Future<Output = ()>) {
     let _wanted = Wanted(what);
     let begun = Instant::now();
     let mut something = pin!(something);
-    cx.foreground_executor().block_test(poll_fn(|context| {
-        let come = something.as_mut().poll(context);
-        assert!(
-            come.is_ready() || begun.elapsed() < PATIENCE,
-            "timed out waiting for {what}"
-        );
-        come
-    }));
+    let waker = Waker::from(Arc::new(Unpark(thread::current())));
+    // `block_test` would advance the test clock by the time it has to wait.
+    while something
+        .as_mut()
+        .poll(&mut Context::from_waker(&waker))
+        .is_pending()
+    {
+        if !cx.dispatcher.tick(false) {
+            assert!(begun.elapsed() < PATIENCE, "timed out waiting for {what}");
+            // Every event for the application wakes this thread.
+            thread::park_timeout(Duration::from_millis(100));
+        }
+    }
 }

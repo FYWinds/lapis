@@ -12,11 +12,18 @@ use std::{
 
 use bytes::Bytes;
 use lapis_audio::{Device, DeviceId, Host, Listener, MakeRenderer, OutputError, Program, Stream};
+#[cfg(feature = "testing")]
+use lapis_audio::{Renderer, TestTime};
 use lapis_disk::{Signal, Watch};
 
 /// Samples per second in a file.
 const RATE: u32 = 8_000;
 const HEADER: u64 = 44;
+
+/// Samples per second of an output, and the size of a block.
+const OUTPUT_RATE: u32 = 48_000;
+const FRAMES: u32 = 480;
+const BLOCK: Duration = Duration::from_millis(10);
 
 /// The size in bytes of a file with this duration.
 pub fn size(length: Duration) -> u64 {
@@ -59,6 +66,8 @@ struct Outputs {
     /// The name of the other program that plays sound.
     program: Option<&'static str>,
     program_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(feature = "testing")]
+    time: Option<Arc<TestTime>>,
 }
 
 impl Silence {
@@ -73,6 +82,15 @@ impl Silence {
 
     pub fn is_unplugged(&self) -> bool {
         self.outputs().is_unplugged
+    }
+
+    /// Returns a clock for the player. Outputs opened after that play only 100 ms
+    /// of each track, and again after every seek. The clock advances meanwhile,
+    /// and otherwise only when the test advances it.
+    #[cfg(feature = "testing")]
+    pub fn test_time(&self) -> Arc<TestTime> {
+        let mut outputs = self.outputs();
+        outputs.time.get_or_insert_with(TestTime::new).clone()
     }
 
     /// Unplugs the headphones, or plugs them back in.
@@ -121,6 +139,29 @@ impl Listener for Silence {
     }
 }
 
+/// Plays the start of each track, see [`Silence::test_time`].
+#[cfg(feature = "testing")]
+fn play_starts(renderer: &mut Renderer, time: &TestTime, played: &Signal, goes_on: &AtomicBool) {
+    const START: Duration = Duration::from_millis(100);
+    /// How often to check for another track.
+    const LOOK: Duration = Duration::from_millis(1);
+    let mut block = [0.0; 2 * FRAMES as usize];
+    while goes_on.load(Ordering::Relaxed) {
+        // This also processes the commands of the engine.
+        let is_ready = renderer.is_ready(FRAMES as usize) && !renderer.awaits_start();
+        let before = renderer.played();
+        if is_ready && before.is_none_or(|before| before < START) {
+            renderer.render(&mut block, 2, Duration::ZERO);
+            if renderer.played().is_some_and(|now| Some(now) != before) {
+                time.pass(BLOCK);
+                played.notify();
+                continue;
+            }
+        }
+        thread::sleep(LOOK);
+    }
+}
+
 struct Running(Arc<AtomicBool>);
 
 impl Stream for Running {}
@@ -159,12 +200,15 @@ impl Host for Silence {
         renderer: MakeRenderer<'_>,
         _: Box<dyn Fn() + Send>,
     ) -> Result<Box<dyn Stream>, OutputError> {
-        const RATE: u32 = 48_000;
-        const FRAMES: u32 = 480;
-        let mut renderer = renderer(RATE);
+        let mut renderer = renderer(OUTPUT_RATE);
         let running = Arc::new(AtomicBool::new(true));
         let goes_on = running.clone();
         let played = self.outputs().played.clone();
+        #[cfg(feature = "testing")]
+        if let Some(time) = self.outputs().time.clone() {
+            thread::spawn(move || play_starts(&mut renderer, &time, &played, &goes_on));
+            return Ok(Box::new(Running(running)));
+        }
         thread::spawn(move || {
             let mut block = [0.0; 2 * FRAMES as usize];
             let mut due = Instant::now();
@@ -173,7 +217,7 @@ impl Host for Silence {
                 played.notify();
                 // Do not catch up after a delay, so that playback is never
                 // faster than real time.
-                due = (due + Duration::from_secs(1) * FRAMES / RATE).max(Instant::now());
+                due = (due + BLOCK).max(Instant::now());
                 thread::sleep(due.saturating_duration_since(Instant::now()));
             }
         });

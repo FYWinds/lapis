@@ -463,8 +463,7 @@ mod tests {
 
 #[cfg(all(test, feature = "devtools"))]
 mod window_tests {
-    use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use futures_lite::future::block_on;
     use gpui::TestAppContext;
@@ -474,7 +473,7 @@ mod window_tests {
     use lapis_player::queue::Source;
 
     use super::*;
-    use crate::made_up::{self, until};
+    use crate::made_up::{self, until, until_in_time, until_told};
 
     #[gpui::test]
     fn words_heard_once_do_without_the_service(cx: &mut TestAppContext) {
@@ -519,8 +518,7 @@ mod window_tests {
         });
         // The network is back.
         world.backend.set_scene(Scene::Usual);
-        cx.executor().advance_clock(Duration::from_secs(15));
-        until(cx, "an answer", |cx| {
+        until_in_time(cx, "an answer", Duration::from_secs(1), |cx| {
             is_there(cx) && !lyrics.read(cx).is_old
         });
     }
@@ -555,12 +553,9 @@ mod window_tests {
         std::fs::copy(&file.path, dir.path().join("a.mp3")).expect("a copy");
         let local = engine.local();
         drop(local.add_folder(dir.path()));
-        // The application is not notified of this.
-        let begun = Instant::now();
-        while local.state().songs.all().is_empty() {
-            assert!(begun.elapsed() < Duration::from_secs(20));
-            thread::sleep(Duration::from_millis(5));
-        }
+        until_told(cx, "the file", local.watch(), || {
+            !local.state().songs.all().is_empty()
+        });
         let file = local.state().songs.all()[0].clone();
         assert_eq!(file.online.song().map(|song| song.id), Some(id));
 
