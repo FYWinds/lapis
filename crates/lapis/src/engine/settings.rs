@@ -3,17 +3,20 @@
 use std::{
     io, mem,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
+use async_channel::Sender;
 use lapis_api::{Proxy, ProxyProtocol, ProxyServer, SignServer, SignerConfig, Ways};
 use lapis_files::DownloadSettings;
 use lapis_model::Answer;
 use lapis_player::queue::{Adding, Picking, Shuffling};
-use lapis_player::{Curve, DeviceId, Equalizer, Fade, Settings as PlayerSettings};
+use lapis_player::{
+    Curve, DeviceId, Equalizer, Fade, OnDevice, OutputSettings, Settings as PlayerSettings,
+};
 use lapis_store::{
-    Settings,
+    Preferences, Settings,
     settings::{self, FadeCurve, ProxyMode, Service},
 };
 use reqwest::Client;
@@ -200,9 +203,56 @@ pub fn downloads(
 /// The state that was applied last.
 pub struct Applied {
     pub settings: Arc<Settings>,
+    /// The audio engine has applied the volume and equalizer of another device,
+    /// so `settings` no longer has the ones in use.
+    pub output_changed: bool,
     /// The backup of a damaged settings file that was already reported.
     pub backup: Option<PathBuf>,
     pub display_scale: f32,
+}
+
+/// Switches the settings to those of the output device that is used next.
+pub fn follow_output(
+    preferences: Arc<Preferences>,
+    applied: Arc<Mutex<Applied>>,
+    notices: Sender<Notice>,
+) -> OnDevice {
+    let mut is_start = true;
+    Box::new(move |device| {
+        // Without the lock, `Engine::follow_settings` could still be about to set
+        // the volume of the previous device.
+        let mut applied = lock(&applied);
+        applied.output_changed = true;
+        let mut now = None;
+        let mut notice = None;
+        preferences.update(|settings| {
+            let old_volume = settings.remembered.volume;
+            let old_equalizer = equalizer(&settings.equalizer);
+            settings.use_output(&device.id.0);
+            let new_volume = settings.remembered.volume;
+            let new_equalizer = equalizer(&settings.equalizer);
+            now = Some(OutputSettings {
+                volume: volume(settings),
+                equalizer: new_equalizer,
+            });
+            let equalizer_changed = new_equalizer != old_equalizer;
+            if new_volume != old_volume || equalizer_changed {
+                notice = Some(Notice::OutputChanged {
+                    device: device.name.clone(),
+                    volume: (new_volume != old_volume).then_some(new_volume),
+                    equalizer: equalizer_changed.then(|| settings.equalizer.clone()),
+                });
+            }
+        });
+        // The first device is not a change that the user has to know about.
+        if !mem::take(&mut is_start)
+            && let Some(notice) = notice
+        {
+            // Fails only when the receiver is gone.
+            let _ = notices.try_send(notice);
+        }
+        now
+    })
 }
 
 impl Engine {
@@ -223,7 +273,8 @@ impl Engine {
         let before = mem::replace(&mut applied.settings, now.clone());
         let mut work = Vec::new();
 
-        self.follow_player(&player(&before), &player(&now));
+        let output_changed = mem::take(&mut applied.output_changed);
+        self.follow_player(&player(&before), &player(&now), output_changed);
         let (limits, old) = (&now.cache, &before.cache);
         if old.limit_gb != limits.limit_gb {
             // Takes effect whether or not the result is awaited.
@@ -259,9 +310,9 @@ impl Engine {
         work
     }
 
-    fn follow_player(&self, before: &PlayerSettings, now: &PlayerSettings) {
+    fn follow_player(&self, before: &PlayerSettings, now: &PlayerSettings, output_changed: bool) {
         let player = &self.player;
-        if before.volume != now.volume {
+        if output_changed || before.volume != now.volume {
             player.set_volume(now.volume);
         }
         if before.quality != now.quality {
@@ -270,7 +321,7 @@ impl Engine {
         if before.normalize != now.normalize {
             player.set_normalize(now.normalize);
         }
-        if before.equalizer != now.equalizer {
+        if output_changed || before.equalizer != now.equalizer {
             player.set_equalizer(now.equalizer);
         }
         if before.fade != now.fade {

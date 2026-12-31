@@ -37,6 +37,8 @@ struct DeskState {
     open: Option<(DeviceId, Box<dyn Fn() + Send>)>,
     renderer: Option<(u32, Renderer)>,
     recorded: Vec<f32>,
+    /// The length of `recorded` when the device was opened.
+    opened_at: usize,
 }
 
 struct DeskHost(Arc<Desk>);
@@ -89,6 +91,7 @@ impl Host for DeskHost {
             lost();
         }
         state.open = Some((id.clone(), lost));
+        state.opened_at = state.recorded.len();
         state.renderer = Some((rate, renderer(rate)));
         Ok(Box::new(DeskStream(self.0.clone())))
     }
@@ -114,6 +117,13 @@ fn device(name: &str, is_default: bool) -> Device {
 
 impl Rig {
     fn new(devices: &[(&str, u32)]) -> Self {
+        Self::with_settings(devices, |_| None)
+    }
+
+    fn with_settings(
+        devices: &[(&str, u32)],
+        on_device: impl FnMut(&Device) -> Option<OutputSettings> + Send + 'static,
+    ) -> Self {
         let desk = Arc::new(Desk::default());
         desk.state.lock().unwrap().devices = devices
             .iter()
@@ -125,6 +135,7 @@ impl Rig {
         let engine = Engine::with_time(
             time.clone(),
             move || Ok(DeskHost(host)),
+            on_device,
             move |event| {
                 let _ = sender.send(event);
             },
@@ -608,6 +619,86 @@ fn losing_the_chosen_device_pauses_and_it_is_used_again_when_it_is_back() {
     rig.change_devices(|devices| devices.push((headset, RATE)));
     rig.until_output("headset");
     rig.until_state(State::Playing);
+}
+
+/// The equalizer of the headset boosts the tone by 6 dB, which is a factor of 2.
+#[test]
+fn a_device_never_plays_with_the_settings_of_another() {
+    const SPEAKERS: f64 = 0.8;
+    const HEADSET: f64 = 0.1 * 2.0;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let on_device = {
+        let told = told.clone();
+        move |device: &Device| {
+            told.lock().unwrap().push(device.name.to_string());
+            let mut settings = OutputSettings {
+                volume: 0.8,
+                equalizer: Equalizer::default(),
+            };
+            if &*device.name == "headset" {
+                settings.volume = 0.1;
+                settings.equalizer.gains[5] = 20.0 * 2f32.log10();
+            }
+            Some(settings)
+        }
+    };
+    let rig = Rig::with_settings(&[("speakers", RATE), ("headset", RATE)], on_device);
+    // Checks everything that was played since the device was opened.
+    let check = |device: &str, wanted: f64| {
+        rig.until_output(device);
+        rig.run(Duration::from_millis(200));
+        let state = rig.desk.state.lock().unwrap();
+        let heard = left(&state.recorded[state.opened_at..]);
+        let loudest = heard.iter().fold(0.0, |most: f64, it| most.max(it.abs()));
+        let line = format!("{loudest} on {device}");
+        assert!(loudest < wanted * 0.5 * 1.03, "{line}");
+        let tone = fit(&heard[heard.len() - RATE as usize / 10..], TONE, RATE);
+        assert!((tone.amplitude / 0.5 / wanted - 1.0).abs() < 0.03, "{line}");
+    };
+    let headset = device("headset", false);
+
+    rig.engine.play(track(1, sound(TONE, 0.5, 20_000)), None);
+    check("speakers", SPEAKERS);
+    // The user selects the other device, and the default one again.
+    rig.engine.select_device(Some(headset.id.clone()));
+    check("headset", HEADSET);
+    rig.engine.select_device(None);
+    check("speakers", SPEAKERS);
+    // The default device changes.
+    let make_default = |name: &str| {
+        rig.change_devices(|devices| {
+            for (device, _) in devices {
+                device.is_default = &*device.name == name;
+            }
+        });
+    };
+    make_default("headset");
+    check("headset", HEADSET);
+    make_default("speakers");
+    check("speakers", SPEAKERS);
+    // The default device is unplugged and comes back.
+    make_default("headset");
+    check("headset", HEADSET);
+    rig.change_devices(|devices| {
+        devices.truncate(1);
+        devices[0].0.is_default = true;
+    });
+    check("speakers", SPEAKERS);
+    // The selected device is connected again.
+    rig.engine.select_device(Some(headset.id.clone()));
+    rig.change_devices(|devices| devices.push((headset, RATE)));
+    check("headset", HEADSET);
+
+    // Also without an open output.
+    rig.engine.pause();
+    rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+    told.lock().unwrap().clear();
+    rig.engine.select_device(None);
+    rig.time.settle(&rig.engine.orders);
+    assert_eq!(*told.lock().unwrap(), ["speakers"]);
+    rig.engine.resume();
+    check("speakers", SPEAKERS);
+    assert_eq!(told.lock().unwrap().len(), 1);
 }
 
 #[test]

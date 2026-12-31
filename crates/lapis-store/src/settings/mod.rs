@@ -3,6 +3,7 @@
 //! The names of the fields are also the names in the file.
 
 mod color;
+mod devices;
 mod secret;
 mod shortcuts;
 #[cfg(test)]
@@ -15,6 +16,7 @@ use lapis_model::Quality;
 use toml_edit::{Array, DocumentMut, TableLike};
 
 pub use color::{Color, InvalidColor};
+pub use devices::DeviceSound;
 pub use secret::Secret;
 pub(crate) use secret::{mask, seal};
 pub use shortcuts::{Action, InvalidShortcut, NoShortcut, Reach, Shortcut, Shortcuts};
@@ -423,6 +425,9 @@ group! {
         quality: Quality = Quality::ExHigh;
         /// The device to use whenever it is available. `None` follows the system.
         output: Option<Output> = None;
+        /// Every output device has its own volume and equalizer. Change it with
+        /// [`Settings::set_per_device`].
+        per_device: bool = true;
         /// Plays all songs at the same loudness.
         normalize: bool = true;
         volume_curve: VolumeCurve = VolumeCurve::Linear;
@@ -477,12 +482,16 @@ impl VolumeCurve {
 }
 
 impl Settings {
-    /// Adjusts the volume so that it is as loud as it was on the previous curve.
+    /// Adjusts the volume on every device so that it is as loud as it was on the
+    /// previous curve.
     pub fn keep_loudness(&mut self, before: VolumeCurve) {
         let now = self.sound.volume_curve;
         if now != before {
-            let volume = &mut self.remembered.volume;
-            *volume = now.percent(before.gain(*volume));
+            let devices = self.remembered.devices.iter_mut();
+            let volumes = devices.map(|device| &mut device.volume);
+            for volume in volumes.chain([&mut self.remembered.volume]) {
+                *volume = now.percent(before.gain(*volume));
+            }
         }
     }
 }
@@ -750,7 +759,14 @@ group! {
         welcomed: bool = false;
         /// In percent.
         volume: u8 = 100, within 0..=100;
+        /// For all devices, so that switching them never unmutes.
         muted: bool = false;
+        /// The identifier of the output device that `volume` and the equalizer
+        /// belong to.
+        output: Option<Arc<str>> = None;
+        /// The values for other devices, last used first. While
+        /// `Sound::per_device` is off, also those of the current device.
+        devices: Vec<DeviceSound> = Vec::new();
         /// Only for podcasts.
         podcast_speed: f32 = 1.0, within 0.5..=3.0;
         /// When the sleep timer runs out, the current song still plays to its end.

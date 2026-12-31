@@ -13,7 +13,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global};
 use lapis_disk::Watch;
 use lapis_model::{Answer, Backend, Track};
 use lapis_store::Settings;
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_ui::{IconName, ShownToast, Toast, ToastTone, show_toast, toast};
 
 use crate::app::{
     keys, looks,
@@ -40,7 +40,8 @@ use crate::lyrics::CurrentLyrics;
 use crate::pages::files::download_folder;
 use crate::playing::{playback::Playback, roaming};
 use crate::search::History;
-use crate::text::app as text;
+use crate::settings::equalizer_name;
+use crate::text::{app as text, settings_equalizer};
 use crate::things::episodes::Episodes;
 
 /// The engine, for immediate use. Do not keep a strong reference: it would
@@ -273,8 +274,19 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     updates::start(cx);
     download_folder::follow_moves(cx);
     cx.spawn(async move |cx| {
+        let mut output_changed: Option<ShownToast> = None;
         while let Ok(notice) = notices.recv().await {
-            cx.update(|cx| toast(cx, words(notice)));
+            let is_output = matches!(notice, Notice::OutputChanged { .. });
+            let words = words(notice);
+            cx.update(|cx| {
+                if !is_output {
+                    return toast(cx, words);
+                }
+                // Going through several devices only leaves the last message.
+                if !output_changed.is_some_and(|shown| shown.replace(words.clone(), cx)) {
+                    output_changed = Some(show_toast(cx, words));
+                }
+            });
         }
     })
     .detach();
@@ -460,6 +472,25 @@ fn words(notice: Notice) -> Toast {
             Toast::new(text::records_unusable()).description(text::records_unusable_text())
         }
         Notice::BadProxy => Toast::new(text::bad_proxy()).description(text::bad_proxy_text()),
+        Notice::OutputChanged {
+            device,
+            volume,
+            equalizer,
+        } => {
+            let equalizer = equalizer.map(|it| {
+                if it.enabled {
+                    equalizer_name(&it)
+                } else {
+                    settings_equalizer::turned_off().into()
+                }
+            });
+            let words = match (volume, equalizer) {
+                (Some(volume), Some(name)) => text::output_changed(device, volume, name),
+                (Some(volume), None) => text::output_volume(device, volume),
+                (None, name) => text::output_equalizer(device, name.unwrap_or_default()),
+            };
+            return Toast::new(words).icon(IconName::Volume2);
+        }
     };
     toast.tone(ToastTone::Error)
 }

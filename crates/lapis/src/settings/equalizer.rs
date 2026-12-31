@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -11,7 +12,10 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, relative,
 };
 use gpui_base::{spring, transition};
-use lapis_store::settings::{BANDS, Equalizer, Gains, MAX_BAND_GAIN, Preset};
+use lapis_store::{
+    Settings,
+    settings::{BANDS, Equalizer, Gains, MAX_BAND_GAIN, Preset},
+};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, Dialog, InputState, TextField, Toast, focus, format,
     hide_tip, motion, point_tip, toast,
@@ -20,7 +24,7 @@ use lapis_ui::{
 use super::Shows;
 use super::blend::Blend;
 use super::eq_plot;
-use super::item::{Group, Item, setting};
+use super::item::{Group, Item, Setting, setting};
 use super::parts::{self, button, change, switch};
 use crate::services::services;
 use crate::text::{Say, common, settings_equalizer as text};
@@ -120,10 +124,30 @@ fn signed(gain: f32) -> String {
     format!("{sign}{}", decibels(gain))
 }
 
+/// The curve of the current device.
+struct Curve;
+
+impl Setting for Curve {
+    fn differs(&self, one: &Settings, other: &Settings) -> bool {
+        let (one, other) = (&one.equalizer, &other.equalizer);
+        one.enabled != other.enabled || one.gains != other.gains
+    }
+
+    fn copy(&self, from: &Settings, to: &mut Settings) {
+        to.equalizer.enabled = from.equalizer.enabled;
+        to.equalizer.gains = from.equalizer.gains;
+    }
+
+    fn undo(&self, before: &Settings, to: &mut Settings) {
+        to.undo_equalizers(before);
+    }
+}
+
 /// The band that is being dragged.
-#[derive(Clone, Copy)]
 struct Held {
     band: usize,
+    /// The settings at the start of the drag.
+    before: Arc<Settings>,
     /// Vertical distance from the pointer to the point. It stays the same during
     /// the drag.
     off: Pixels,
@@ -167,12 +191,17 @@ impl Content {
         }
     }
 
-    /// Also turns the equalizer on, so that the change is audible.
+    /// Also turns the equalizer on, so that the change is audible. Does nothing if
+    /// the output device has changed during a drag, because the new one has an
+    /// equalizer of its own.
     fn turn(&mut self, band: usize, gain: f32, cx: &mut Context<Self>) {
         let gain = (gain / STEP).round() * STEP;
+        let held = self.held.as_ref();
         change(cx, |settings| {
-            settings.equalizer.gains.0[band] = gain.clamp(-MAX_BAND_GAIN, MAX_BAND_GAIN);
-            settings.equalizer.enabled = true;
+            if held.is_none_or(|held| settings.has_sound_of(&held.before)) {
+                settings.equalizer.gains.0[band] = gain.clamp(-MAX_BAND_GAIN, MAX_BAND_GAIN);
+                settings.equalizer.enabled = true;
+            }
         });
         cx.notify();
     }
@@ -208,17 +237,25 @@ impl Content {
             return self.turn(band, 0., cx);
         }
         let off = if is_on_point { from.y } else { px(0.) };
-        self.held = Some(Held { band, off });
+        self.held = Some(Held {
+            band,
+            before: parts::now(cx),
+            off,
+        });
         self.pull(event.position, window, cx);
     }
 
     fn pull(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Held { band, off }) = self.held else {
+        let Some(Held { band, off, .. }) = self.held else {
             return;
         };
         let (_, gain) = self.at(position + point(px(0.), off));
         self.turn(band, gain, cx);
-        let gain = parts::now(cx).equalizer.gains.0[band];
+        let now = parts::now(cx);
+        if (self.held.as_ref()).is_some_and(|held| !now.has_sound_of(&held.before)) {
+            return hide_tip(window, cx);
+        }
+        let gain = now.equalizer.gains.0[band];
         let at = self.place(band, gain) - point(px(0.), px(REACH / 2.));
         let text = format!("{} Hz　{} dB", NAMES[band], signed(gain));
         point_tip(&"equalizer-tip".into(), at, text.into(), window, cx);
@@ -654,7 +691,7 @@ impl Shows for Content {
             equalizer: equalizer.clone(),
             preset: chosen,
             shown: self.shown,
-            held: self.held.map(|held| held.band),
+            held: self.held.as_ref().map(|held| held.band),
             hovered: self.hovered,
             points: self.points.clone(),
             plot: self.plot.clone(),
@@ -664,8 +701,7 @@ impl Shows for Content {
         })
         .flush()
         .words(text::curve_words())
-        .of(setting!(equalizer.enabled))
-        .of(setting!(equalizer.gains));
+        .of(Curve);
         let presets = Item::block("equalizer-presets", text::presets(), move |_, _| {
             presets(&equalizer, chosen)
         })
@@ -684,5 +720,72 @@ impl Shows for Content {
     fn over(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let over = div().child(self.following(cx)).child(self.naming(cx));
         Some(over.into_any_element())
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{Modifiers, TestAppContext, size};
+
+    use super::*;
+    use crate::made_up;
+
+    struct Page(Entity<Content>);
+
+    impl gpui::Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn a_drag_ends_when_the_output_device_changes(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        made_up::until(cx, "the output device", |cx| {
+            let settings = services(cx).engine.preferences().get();
+            settings.remembered.output.is_some()
+        });
+        let (page, cx) =
+            cx.add_window_view(|window, cx| Page(cx.new(|cx| Content::new(window, cx))));
+        let content = cx.read(|cx| page.read(cx).0.clone());
+        let equalizer = |cx: &App| parts::now(cx).equalizer.clone();
+        let at = |down: f32| point(px(40.), px(down));
+        let press = |down, cx: &mut gpui::VisualTestContext| {
+            content.update_in(cx, |content, window, cx| {
+                let event = MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at(down),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                };
+                content.press(&event, window, cx);
+            });
+        };
+        cx.update(|_, cx| {
+            let plot = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(240.)));
+            content.read(cx).plot.set(plot);
+        });
+
+        press(60., cx);
+        let speakers = cx.read(equalizer);
+        assert!(speakers.enabled && speakers.gains != Gains::default());
+        cx.update(|_, cx| {
+            change(cx, |settings| {
+                settings.use_output(&"headphones".into());
+                settings.equalizer.enabled = false;
+                settings.equalizer.gains = Gains::default();
+            });
+        });
+        content.update_in(cx, |content, window, cx| content.pull(at(20.), window, cx));
+        let headphones = cx.read(equalizer);
+        assert!(!headphones.enabled && headphones.gains == Gains::default());
+
+        // The next drag works again.
+        content.update_in(cx, |content, window, cx| content.let_go(window, cx));
+        press(20., cx);
+        assert!(cx.read(equalizer).enabled);
+        let current = cx.read(|cx| parts::now(cx).remembered.devices[0].gains);
+        assert_eq!(current, speakers.gains);
     }
 }

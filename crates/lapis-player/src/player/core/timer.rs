@@ -188,14 +188,9 @@ impl Core {
             self.paused = false;
             self.dimmer.level = 1.0;
             self.restart_fade();
-            self.apply_volume();
+            self.engine.set_dimming(self.dimmer.level);
         }
         self.cut_off = None;
-    }
-
-    pub(super) fn apply_volume(&self) {
-        let volume = self.settings.volume * self.dimmer.level;
-        self.engine.set_volume(volume);
     }
 
     fn restart_fade(&mut self) {
@@ -251,6 +246,6 @@ impl Core {
         } else {
             *level + most.copysign(wanted - *level)
         };
-        self.apply_volume();
+        self.engine.set_dimming(*level);
     }
 }

@@ -16,7 +16,9 @@ use async_channel::Sender;
 use async_executor::Executor;
 use blocking::unblock;
 use futures_lite::future::{self, block_on};
-use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError};
+use lapis_audio::{
+    self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError, OutputSettings,
+};
 use lapis_disk::{Signal, Watch};
 use lapis_model::{
     DislikeReason, Error, FileId, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
@@ -38,6 +40,13 @@ pub type OnHeard = Box<dyn Fn(Heard) + Send + Sync>;
 /// Called when a song that is streamed in a better quality than its local file
 /// has been fully loaded. Must return immediately.
 pub type OnBetter = Box<dyn Fn(Better) + Send + Sync>;
+
+/// Called with the first output device and with every other one that replaces it,
+/// even while nothing plays. Returns the settings for the device, or `None` to
+/// keep the current ones. Pass the same values to [`Player::set_volume`] and
+/// [`Player::set_equalizer`] afterwards, so that they are in the snapshot. Runs on
+/// the audio engine's thread, and playback on the device waits for it.
+pub type OnDevice = Box<dyn FnMut(&Device) -> Option<OutputSettings> + Send>;
 
 /// A track that was played, regardless of whether it is reported to the service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +89,8 @@ pub struct Config {
     pub on_better: Option<OnBetter>,
     /// For local listening statistics.
     pub on_heard: Option<OnHeard>,
+    /// If `None`, all devices use the same settings.
+    pub on_device: Option<OnDevice>,
     pub queue: Paused,
     pub settings: Settings,
 }
@@ -320,8 +331,8 @@ impl Shared {
 impl Player {
     /// Creates a player that uses the audio devices of this computer.
     pub fn new(config: Config) -> Result<Self, OutputError> {
-        Self::build(config, Arc::new(SystemClock), |on_event| {
-            Engine::new(on_event)
+        Self::build(config, Arc::new(SystemClock), |on_device, on_event| {
+            Engine::new(on_device, on_event)
         })
     }
 
@@ -331,21 +342,26 @@ impl Player {
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
         config: Config,
     ) -> Result<Self, OutputError> {
-        Self::build(config, Arc::new(SystemClock), |on_event| {
-            Engine::with_host(host, on_event)
+        Self::build(config, Arc::new(SystemClock), |on_device, on_event| {
+            Engine::with_host(host, on_device, on_event)
         })
     }
 
     fn build(
         config: Config,
         clock: Arc<dyn Clock>,
-        engine: impl FnOnce(Box<dyn FnMut(audio::Event) + Send>) -> Result<Engine, OutputError>,
+        engine: impl FnOnce(
+            OnDevice,
+            Box<dyn FnMut(audio::Event) + Send>,
+        ) -> Result<Engine, OutputError>,
     ) -> Result<Self, OutputError> {
         let (sender, events) = async_channel::unbounded();
-        let engine = engine(Box::new(move |event| {
+        let on_event = move |event| {
             // Fails only while the player is being dropped.
             let _ = sender.try_send(event);
-        }))?;
+        };
+        let on_device = config.on_device.unwrap_or_else(|| Box::new(|_| None));
+        let engine = engine(on_device, Box::new(on_event))?;
         let executor = Arc::new(Executor::new());
         let cache = config.cache.map(|cache| Arc::new(Cache::new(cache)));
         if let Some(cache) = cache.clone() {

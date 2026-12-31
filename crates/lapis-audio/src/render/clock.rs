@@ -12,6 +12,7 @@ use crate::time::Time;
 /// the engine.
 pub(crate) struct Shared {
     volume: AtomicU32,
+    dimming: AtomicU32,
     speed: AtomicU32,
     clock: Clock,
     pub starved: AtomicU32,
@@ -22,6 +23,7 @@ impl Shared {
     pub fn new(time: Arc<dyn Time>) -> Self {
         Self {
             volume: AtomicU32::new(1f32.to_bits()),
+            dimming: AtomicU32::new(1f32.to_bits()),
             speed: AtomicU32::new(1f32.to_bits()),
             clock: Clock {
                 epoch: time.now(),
@@ -37,12 +39,18 @@ impl Shared {
         }
     }
 
+    /// Returns the volume with the dimming applied.
     pub fn volume(&self) -> f32 {
-        f32::from_bits(self.volume.load(Ordering::Relaxed))
+        let volume = f32::from_bits(self.volume.load(Ordering::Relaxed));
+        volume * f32::from_bits(self.dimming.load(Ordering::Relaxed))
     }
 
     pub fn set_volume(&self, volume: f32) {
         self.volume.store(volume.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn set_dimming(&self, level: f32) {
+        self.dimming.store(level.to_bits(), Ordering::Relaxed);
     }
 
     pub fn speed(&self) -> f32 {

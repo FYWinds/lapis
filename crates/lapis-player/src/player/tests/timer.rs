@@ -9,7 +9,11 @@ const HALF_FADE: Duration = Duration::from_secs(15);
 
 /// Song 1 plays for a long time, and the timer expires in half a minute.
 fn fading() -> Rig {
-    let rig = Setup::default().start();
+    fading_with(Setup::default())
+}
+
+fn fading_with(setup: Setup) -> Rig {
+    let rig = setup.start();
     rig.sell(1..=2, 20.0);
     rig.play(1..=2);
     rig.until_next_is(2);
@@ -91,6 +95,48 @@ fn the_volume_returns_when_the_timer_changes_during_the_fade() {
         assert_eq!(volume(&rig, 1), 1.0);
         assert_eq!(clicks(&rig), 0);
     }
+}
+
+#[test]
+fn another_device_continues_the_fade_at_its_own_volume() {
+    let rig = fading_with(Setup {
+        on_device: Some(Box::new(|device| {
+            let is_new = &*device.name == "headphones";
+            Some(OutputSettings {
+                volume: if is_new { 0.8 } else { 1.0 },
+                equalizer: Equalizer::default(),
+            })
+        })),
+        ..Setup::default()
+    });
+    rig.pass(HALF_FADE);
+    rig.hear(0.1);
+    assert_eq!(volume(&rig, 1), 0.25);
+    rig.desk.set_devices(&["headphones"]);
+    rig.until("the headphones", |core| {
+        let output = core.snapshot().output;
+        output.is_some_and(|output| &*output.name == "headphones")
+    });
+    rig.hear(0.1);
+    assert_eq!(volume(&rig, 1), 0.2);
+    let loudest = {
+        let sound = rig.desk.sound.get();
+        sound.samples[sound.opened_at..]
+            .iter()
+            .copied()
+            .fold(0.0, f32::max)
+    };
+    assert!(loudest < 0.21 * level(1), "{loudest}");
+
+    // The player has not been told about the new volume yet.
+    rig.pass(HALF_FADE / 2);
+    rig.hear(0.1);
+    assert_eq!(volume(&rig, 1), 0.05);
+    rig.player.pause();
+    rig.until("the pause", Core::engine_is_paused);
+    rig.player.resume();
+    rig.hear(0.1);
+    assert_eq!(volume(&rig, 1), 0.8);
 }
 
 #[test]

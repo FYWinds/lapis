@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent,
-    Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Task, Window, black, div,
+    Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Task, Window, black, canvas, div,
     prelude::*, px, white,
 };
 use gpui_base::slider::SliderState;
 use gpui_base::transition;
 
 use crate::Spinner;
+use crate::field::HoldHandler;
 use crate::press::{Manner, Under};
 use crate::rim::ProgressRim;
 use crate::scrub::{Dragged, Grip, Naming, SeekHandler};
@@ -882,6 +883,7 @@ pub struct VolumeButton {
     color: Option<Hsla>,
     is_muted: Rc<dyn Fn(&App) -> bool>,
     on_mute: MuteHandler,
+    on_hold: Option<HoldHandler>,
     usage: ComponentUse,
 }
 
@@ -906,6 +908,7 @@ impl VolumeButton {
             color: None,
             is_muted: Rc::new(is_muted),
             on_mute: Rc::new(on_mute),
+            on_hold: None,
             usage: ComponentUse::new(&VOLUME),
         }
     }
@@ -923,6 +926,12 @@ impl VolumeButton {
     /// Replaces the default color, which is that of text on glass.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// See [`Slider::on_hold`].
+    pub fn on_hold(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hold = Some(Rc::new(handler));
         self
     }
 }
@@ -982,14 +991,22 @@ impl RenderOnce for VolumeButton {
         };
         let muted = (self.is_muted)(cx);
         let now = shown(muted, &self.level, cx);
-        let button = BarButton::new((self.id.clone(), "button"), volume_icon(now))
+        let tip = if muted {
+            SharedString::from(text::volume_muted())
+        } else {
+            text::volume(format_args!("{now:.0}")).into()
+        };
+        let id = ElementId::from((self.id.clone(), "button"));
+        let button = BarButton::new(id.clone(), volume_icon(now))
             .size(self.size)
             .icon_size(self.icon_size)
-            .tooltip(if muted {
-                SharedString::from(text::volume_muted())
-            } else {
-                text::volume(format_args!("{now:.0}")).into()
-            });
+            .tooltip(tip.clone());
+        // The volume also changes without the pointer, for example with the output
+        // device.
+        let correct = canvas(
+            move |at, window, cx| floating::correct_tip(&id, at, &tip.into(), window, cx),
+            |_, (), _, _| {},
+        );
         let button = match self.color {
             Some(color) => button.color(color),
             None => button,
@@ -1000,6 +1017,7 @@ impl RenderOnce for VolumeButton {
             self.is_muted.clone(),
             self.on_mute.clone(),
         );
+        let on_hold = self.on_hold;
         let popover = Popover::new(self.id, button, move |_, _, cx| {
             let muted = is_muted(cx);
             let now = shown(muted, &level, cx);
@@ -1009,6 +1027,7 @@ impl RenderOnce for VolumeButton {
             let theme = cx.theme();
             div()
                 .id("volume-strip")
+                .debug_selector(|| "volume-strip".into())
                 .h(px(48.))
                 .pl(px(8.))
                 .pr(px(14.))
@@ -1054,7 +1073,7 @@ impl RenderOnce for VolumeButton {
                             };
                             step(up, &stepped, &by_key, window, cx);
                         })
-                        .child(Slider::new(&level)),
+                        .child(Slider::new(&level).held_by(on_hold.clone())),
                 )
                 .child(
                     div()
@@ -1075,6 +1094,7 @@ impl RenderOnce for VolumeButton {
         let at = bounds.clone();
         let button = div()
             .id("volume-wheel")
+            .relative()
             .on_scroll(move |event, window, cx| {
                 // An open strip already shows the volume.
                 let is_told = floating::is_anything_open(window, cx);
@@ -1084,7 +1104,8 @@ impl RenderOnce for VolumeButton {
                     floating::flash_tip(&"volume-wheel".into(), at.get(), text, window, cx);
                 }
             })
-            .child(popover);
+            .child(popover)
+            .child(correct.absolute().inset_0());
         self.usage
             .props(|| format!("level={now:.0}"))
             .tag(floating::measured(button, bounds))

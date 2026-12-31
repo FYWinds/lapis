@@ -8,6 +8,7 @@ use lapis_player::{
     LocalFile, Part,
     queue::{Candidate, Source as List},
 };
+use lapis_store::{Settings, settings::Output};
 
 use super::{local::Files, *};
 
@@ -33,6 +34,13 @@ fn open(
     dir: &Path,
     backend: &Arc<FakeBackend>,
 ) -> std::result::Result<Arc<Engine>, Box<dyn Error>> {
+    Ok(open_with_notices(dir, backend)?.0)
+}
+
+fn open_with_notices(
+    dir: &Path,
+    backend: &Arc<FakeBackend>,
+) -> std::result::Result<(Arc<Engine>, Receiver<Notice>), Box<dyn Error>> {
     lapis_fixtures::answer_at_once();
     let source = Source::MadeUp {
         backend: backend.clone(),
@@ -41,8 +49,8 @@ fn open(
     let Taken::Ours(ground) = Ground::take(&source)? else {
         return Err("the directory is locked".into());
     };
-    let (engine, _notices) = block_on(Engine::open(Arc::new(ground), source))?;
-    Ok(Arc::new(engine))
+    let (engine, notices) = block_on(Engine::open(Arc::new(ground), source))?;
+    Ok((Arc::new(engine), notices))
 }
 
 fn as_scene(scene: lapis_fixtures::Scene) -> Arc<FakeBackend> {
@@ -146,6 +154,65 @@ fn everything_is_saved_before_windows_ends_the_process() -> Outcome {
     assert!(engine.player().position().at.as_millis() >= at.as_millis());
     assert_eq!(engine.player().snapshot().settings.volume, 0.4);
     assert!(heard(&engine.profile())? > 0);
+    Ok(())
+}
+
+#[test]
+fn the_volume_is_the_one_of_the_device_in_use() -> Outcome {
+    const SPEAKERS: &str = "扬声器（板载声卡）";
+    const HEADPHONES: &str = "耳机（HP-210）";
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
+    let (engine, notices) = open_with_notices(dir.path(), &backend)?;
+    let change = |change: fn(&mut Settings)| {
+        engine.preferences().update(change);
+        drop(engine.follow_settings());
+    };
+    let volume = |engine: &Engine| engine.preferences().get().remembered.volume;
+    let is_changed = |name: &str, to| {
+        let watch = engine.preferences().watch();
+        until(name, watch, || volume(&engine) == to);
+        drop(engine.follow_settings());
+        let applied = engine.player().snapshot().settings.volume;
+        assert_eq!(applied, f32::from(to) / 100.0);
+        let notice = Notice::OutputChanged {
+            device: name.into(),
+            volume: Some(to),
+            equalizer: None,
+        };
+        assert_eq!(block_on(notices.recv()), Ok(notice));
+    };
+    play(&engine, &backend)?;
+    change(|settings| settings.remembered.volume = 60);
+    change(|settings| {
+        settings.sound.output = Some(Output {
+            id: "headphones".into(),
+            name: HEADPHONES.into(),
+        });
+    });
+    until("the headphones", engine.player().watch(), || {
+        let output = engine.player().snapshot().output;
+        output.is_some_and(|output| &*output.name == HEADPHONES)
+    });
+    // They are new, so nothing has changed.
+    assert_eq!(volume(&engine), 60);
+    change(|settings| settings.remembered.volume = 25);
+    backend.silence().set_unplugged(true);
+    is_changed(SPEAKERS, 60);
+    backend.silence().set_unplugged(false);
+    is_changed(HEADPHONES, 25);
+    assert!(notices.is_empty());
+    Engine::close(engine);
+
+    // Unplugged while the program was not running.
+    backend.silence().set_unplugged(true);
+    let (engine, notices) = open_with_notices(dir.path(), &backend)?;
+    let watch = engine.preferences().watch();
+    until("the volume of the speakers", watch, || {
+        volume(&engine) == 60
+    });
+    play(&engine, &backend)?;
+    assert!(notices.is_empty());
     Ok(())
 }
 

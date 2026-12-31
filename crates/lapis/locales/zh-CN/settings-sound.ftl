@@ -22,6 +22,10 @@ settings-sound-unplugged = 设备断开时
     .waits = 暂停，重新连接后切回
     .words = 拔掉 耳机 蓝牙 断开 暂停
 
+settings-sound-per-device = 按设备记住音量和均衡器
+    .hint = 切换输出设备时恢复它上次的音量和均衡器；关闭后所有设备共用当前的值
+    .words = 输出设备 耳机 扬声器 音箱 蓝牙 切换 分别 单独 EQ
+
 settings-sound-normalize = { common-normalize }
     .hint = 统一不同歌曲的音量；按顺序播放专辑时，保留曲目之间的强弱
     .words = 音量平衡 标准化 忽大忽小

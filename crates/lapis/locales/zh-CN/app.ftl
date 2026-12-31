@@ -16,6 +16,13 @@ app-records-unusable = 本机记录无法使用
 app-bad-proxy = 代理地址或端口无效
     .text = 修正之前不会连接网络
 
+# Shown when the sound comes from another output device and its volume or
+# equalizer is different. $volume is a percentage. $equalizer is the name of a
+# preset or settings-equalizer-turned-off.
+app-output-changed = { $device }：音量 { $volume }，均衡器 { $equalizer }
+app-output-volume = { $device }：音量 { $volume }
+app-output-equalizer = { $device }：均衡器 { $equalizer }
+
 # A setting could not be changed and keeps its old value.
 app-not-changed = 更改失败
 
