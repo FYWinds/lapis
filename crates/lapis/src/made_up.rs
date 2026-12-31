@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
 use futures_lite::future::block_on;
-use gpui::{App, TestAppContext};
-use lapis_store::settings::Appearance;
+use gpui::{App, TestAppContext, VisualTestContext};
+use lapis_store::settings::{Appearance, Motion};
 use tempfile::TempDir;
 
-use crate::app::{looks, scale::Scale};
+use crate::app::{debug_panel, looks, scale::Scale};
 use crate::engine::{Engine, Ground, Notice, Source, Taken};
-use crate::services::{self, Services};
+use crate::services::{self, Services, services};
+use crate::shell::{Shell, route::Route};
 use lapis_fixtures::{FakeBackend, Scene};
 
 /// Keep this alive for the whole test, and create it before anything that may
@@ -95,6 +96,25 @@ pub fn engine(scene: Scene, cx: &mut TestAppContext) -> (World, Arc<Engine>, Rec
         _dir: dir,
     };
     (world, engine, notices)
+}
+
+/// Opens the main window without animations. Its shortcuts work.
+pub fn shell(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    cx.update(|cx| {
+        services(cx).engine.preferences().update(|settings| {
+            settings.remembered.welcomed = true;
+            settings.appearance.motion = Motion::Reduced;
+        });
+    });
+    until(cx, "the settings", |cx| {
+        services(cx).settings.read(cx).remembered.welcomed
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        debug_panel::attach(window, cx);
+        Shell::new(Route::Collection, window, cx)
+    });
+    cx.run_until_parked();
+    cx
 }
 
 /// Timeout for waiting. Nothing in the tests takes this long normally.

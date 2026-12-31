@@ -1,6 +1,7 @@
 //! Search from anywhere in the app.
 
 mod history;
+mod own;
 mod panel;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +11,9 @@ use lapis_model::SearchQuery;
 use lapis_ui::InputState;
 
 pub use self::history::History;
-pub use self::panel::SearchPanel;
+pub use self::own::{All as AllOwn, read as read_own};
+pub use self::panel::{SearchPanel, describe};
+use crate::pages;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -91,6 +94,12 @@ pub fn open(query: SearchQuery, cx: &mut App) {
     navigator::in_window(cx, move |window: &mut Window, cx| {
         panel.update(cx, |panel, cx| panel.leave(window, cx));
     });
+}
+
+/// Opens the results in the user's own music.
+fn open_own(query: SearchQuery, cx: &mut App) {
+    open(query, cx);
+    navigator::in_window(cx, |_, cx| pages::show_own_results(cx));
 }
 
 /// Whether the user just started this search, rather than going back to it.

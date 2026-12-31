@@ -1012,6 +1012,10 @@ impl SongList {
         self.row_with(services(cx).playback.read(cx).track()?)
     }
 
+    pub fn has_playing(&self, cx: &App) -> bool {
+        self.playing_row(cx).is_some()
+    }
+
     /// The scroll bar labels and the current row, for the page frame.
     pub fn guide(&self, cx: &App) -> ListGuide {
         ListGuide {

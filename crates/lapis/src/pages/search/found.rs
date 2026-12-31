@@ -11,6 +11,7 @@ use lapis_model::{
 use super::super::listing::Listing;
 use super::super::pieces::{AnyPieces, Pieces};
 use super::episodes::Episodes;
+use super::own::Things;
 use super::{SearchPage, Tab, source};
 use crate::search::Term;
 use crate::services::services;
@@ -21,6 +22,11 @@ type Question<T> = fn(&dyn Backend, SearchQuery, Option<Cursor>) -> Answer<Items
 pub(super) struct Found {
     pub overview: Load<Arc<SearchOverview>>,
     pub first_songs: Listing,
+    /// Matches in the user's own music that are not songs. `None` until it has
+    /// been searched.
+    pub own: Option<Things>,
+    pub own_list: Listing,
+    pub finding_own: Task<()>,
     pub songs: Entity<Pieces<Song>>,
     pub song_list: Listing,
     pub lyrics: Entity<Pieces<LyricMatch>>,
@@ -45,7 +51,7 @@ impl Found {
     /// The results of a tab. `None` for the overview, which mixes several kinds.
     pub fn pieces(&self, tab: Tab) -> Option<&dyn AnyPieces> {
         Some(match tab {
-            Tab::All => return None,
+            Tab::All | Tab::Own => return None,
             Tab::Songs => &self.songs,
             Tab::Playlists => &self.playlists,
             Tab::Albums => &self.albums,
@@ -61,6 +67,7 @@ impl Found {
     pub fn listing(&self, tab: Tab) -> Option<&Listing> {
         match tab {
             Tab::All => Some(&self.first_songs),
+            Tab::Own => Some(&self.own_list),
             Tab::Songs => Some(&self.song_list),
             Tab::Lyrics => Some(&self.lyric_list),
             Tab::Episodes => Some(&self.episode_list),
@@ -68,9 +75,10 @@ impl Found {
         }
     }
 
-    pub fn listings(&mut self) -> [(Tab, &mut Listing); 4] {
+    pub fn listings(&mut self) -> [(Tab, &mut Listing); 5] {
         [
             (Tab::All, &mut self.first_songs),
+            (Tab::Own, &mut self.own_list),
             (Tab::Songs, &mut self.song_list),
             (Tab::Lyrics, &mut self.lyric_list),
             (Tab::Episodes, &mut self.episode_list),
@@ -101,6 +109,9 @@ impl SearchPage {
         Found {
             overview: Load::default(),
             first_songs: list(),
+            own: None,
+            own_list: list(),
+            finding_own: Task::ready(()),
             songs: Self::ask_for(
                 term,
                 |it| it.id.0,
