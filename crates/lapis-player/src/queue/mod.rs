@@ -35,7 +35,7 @@ pub use roam::Roam;
 pub use track::{Candidate, Entry, Source};
 
 use line::{Added, Line};
-use lineup::{Blocked, Lineup, Note, Order};
+use lineup::{Blocked, Lineup, Note, Order, Round};
 use roam::{Stopover, Waiting};
 
 /// How many played tracks are remembered for "previous".
@@ -277,6 +277,21 @@ impl Queue {
         self.lineup.place(self.flow(), &self.blocked)
     }
 
+    /// Whether the current track is the last playable one of the list passed to
+    /// [`Queue::play`], or of the current shuffle round. Never in
+    /// [`PlayMode::LoopOne`], which does not lead to the end of the list.
+    pub fn is_last(&self) -> bool {
+        let flow = self.flow();
+        flow != Order::LoopOne && self.lineup.is_last(flow, &self.blocked)
+    }
+
+    /// Whether the list passed to [`Queue::play`] has been played to its end since
+    /// it was started. Stays true while the list repeats.
+    pub fn is_played_through(&self) -> bool {
+        // Only a list that was passed to `play` has an origin.
+        self.lineup.round == Round::Over && !self.lineup.origin.is_empty()
+    }
+
     /// The tracks waiting in the line, in playback order. They play after the
     /// current track and before [`Queue::upcoming`], even while roaming.
     pub fn line(&self) -> impl Iterator<Item = Entry<'_>> {
@@ -504,10 +519,12 @@ impl Queue {
             return Step::Stay;
         };
         if self.starts_over() {
-            Step::Play(track)
-        } else {
-            self.advance(Left::Heard).unwrap_or(Step::Stop)
+            return Step::Play(track);
         }
+        self.advance(Left::Heard).unwrap_or_else(|| {
+            self.lineup.round = Round::Over;
+            Step::Stop
+        })
     }
 
     /// Call this when the current track cannot be played or was interrupted. Do
@@ -568,7 +585,13 @@ impl Queue {
         }
         let track = back.track();
         match back {
-            Past::List(track) => self.lineup.go(track),
+            Past::List(track) => {
+                let wraps = flow != Order::Shuffle && self.lineup.ahead().contains(&track);
+                if wraps && self.lineup.round == Round::First {
+                    self.lineup.round = Round::Before;
+                }
+                self.lineup.go(track);
+            }
             Past::Line(added) => self.line.current = Some(added),
         }
         self.settle();
@@ -592,7 +615,12 @@ impl Queue {
                 self.line.skip_to(track);
                 self.go_in_line(track, Left::Heard);
             }
-            Section::List => self.go(track, Left::Heard),
+            Section::List => {
+                if self.lineup.round == Round::Before {
+                    self.lineup.round = Round::First;
+                }
+                self.go(track, Left::Heard);
+            }
         }
         Step::Play(track)
     }
@@ -1198,6 +1226,17 @@ impl Queue {
 
     /// `None` if there is no next track.
     fn advance(&mut self, left: Left) -> Option<Step> {
+        let (is_last, at) = (self.is_last(), self.lineup.at);
+        let step = self.go_on(left)?;
+        match self.lineup.round {
+            Round::First if is_last => self.lineup.round = Round::Over,
+            Round::Before if self.lineup.at < at => self.lineup.round = Round::First,
+            _ => {}
+        }
+        Some(step)
+    }
+
+    fn go_on(&mut self, left: Left) -> Option<Step> {
         if let Some(track) = self.next_in_line() {
             self.go_in_line(track, left);
             return Some(Step::Play(track));

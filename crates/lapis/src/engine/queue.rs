@@ -51,14 +51,21 @@ pub struct EpisodeSpot {
 }
 
 impl Engine {
-    /// Saves the queue if it has changed. Call when the player reports a change.
-    /// Do not call on the UI thread, because a long queue takes a moment.
+    /// Saves the queue if it has changed, and forgets the position in a list that
+    /// was played to its end. Call when the player reports a change. Do not call
+    /// on the UI thread, because a long queue takes a moment.
     pub fn keep_queue(&self) {
         let mut kept = lock(&self.kept);
         let queue = self.player.snapshot().queue;
         if !kept.as_ref().is_some_and(|old| Arc::ptr_eq(old, &queue)) {
             let at = self.player.position().at;
-            save(&self.profile(), &queue, at);
+            let profile = self.profile();
+            save(&profile, &queue, at);
+            if queue.is_played_through()
+                && let Some(source) = queue.source()
+            {
+                drop(profile.forget_list(source.origin));
+            }
             *kept = Some(queue);
         }
     }
@@ -87,6 +94,8 @@ impl Engine {
         // about the progress through it.
         if let (Some(place), Some(source)) = (snapshot.queue.place(), current.source)
             && matches!(source.origin, Origin::Playlist(_) | Origin::Album(_))
+            // `keep_queue` removes these.
+            && !snapshot.queue.is_played_through()
         {
             let spot = ListSpot {
                 track: current.track,
@@ -95,10 +104,9 @@ impl Engine {
                 shuffled: place.shuffled,
                 position: position.at,
             };
-            let is_over = position.length.is_some_and(|length| {
-                position.at + EpisodeProgress::REST > length
-                    && snapshot.queue.upcoming().next().is_none()
-            });
+            let is_over = snapshot.queue.is_last()
+                && (position.length)
+                    .is_some_and(|length| position.at + EpisodeProgress::REST > length);
             drop(if is_over {
                 profile.forget_list(source.origin)
             } else {
