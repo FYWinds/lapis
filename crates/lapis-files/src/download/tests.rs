@@ -849,6 +849,27 @@ fn a_file_that_cannot_go_stays() {
     home.all_here();
 }
 
+/// If the original cannot be deleted, the copy is deleted again. In between, the
+/// list still shows the copy.
+#[test]
+fn a_file_is_not_missing_while_its_move_is_undone() {
+    let home = Home::new();
+    home.sell(1);
+    home.add([1]);
+    let id = home.done(1).files()[0].id;
+    let copy: Arc<Path> = home.dir.path().join("deleted.mp3").into();
+    let missing = home.downloads().worker.ask_async(async move |hub| {
+        for file in hub.lists().files.edit() {
+            let file = Arc::make_mut(file);
+            file.moving = Some(mover::Step::To(copy.clone()));
+            file.path = copy.clone();
+        }
+        hub.clone().check_files().await;
+        Ok(hub.file(id).unwrap().missing)
+    });
+    assert!(!block_on(missing).unwrap());
+}
+
 #[test]
 fn a_move_goes_on_after_a_restart() {
     let mut home = Home::new();
