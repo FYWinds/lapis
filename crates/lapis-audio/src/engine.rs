@@ -202,6 +202,9 @@ struct Status {
     devices: Vec<Device>,
     current: Option<Place>,
     next: Option<Place>,
+    /// The track passed to [`Engine::play`] that the engine's thread has not
+    /// received yet.
+    asked: Option<TrackId>,
     /// The target of a seek that the engine's thread has not processed yet.
     sought: Option<(TrackId, Duration)>,
 }
@@ -334,6 +337,7 @@ impl Engine {
                     lost_chosen: false,
                     current: None,
                     next: None,
+                    received: None,
                     sought: None,
                     leaving: Vec::new(),
                     playing: false,
@@ -374,6 +378,7 @@ impl Engine {
     /// Plays this track instead of the current and the next one. With a
     /// crossfade, the old track keeps playing until the new one is ready.
     pub fn play(&self, track: Track, crossfade: Option<Crossfade>) {
+        lock(&self.status).asked = Some(track.id);
         self.send(Message::Play(track, crossfade));
     }
 
@@ -411,7 +416,8 @@ impl Engine {
     pub fn seek(&self, to: Duration) {
         {
             let mut status = lock(&self.status);
-            status.sought = status.current.map(|current| (current.track, to));
+            let current = status.current.map(|current| current.track);
+            status.sought = status.asked.or(current).map(|track| (track, to));
         }
         self.send(Message::Seek(to));
     }
@@ -617,6 +623,8 @@ struct Control {
     lost_chosen: bool,
     current: Option<Loaded>,
     next: Option<Loaded>,
+    /// The last track that was received.
+    received: Option<TrackId>,
     /// The last seek that was processed.
     sought: Option<Duration>,
     /// Tracks that are still fading out.
@@ -681,7 +689,10 @@ impl Control {
 
     fn handle(&mut self, message: Message) {
         match message {
-            Message::Play(track, crossfade) => self.play(track, crossfade),
+            Message::Play(track, crossfade) => {
+                self.received = Some(track.id);
+                self.play(track, crossfade);
+            }
             Message::SetNext(next) => self.set_next(next),
             Message::Pause(pace) => self.pause(pace),
             Message::Resume(pace) => self.resume(pace),
@@ -1547,6 +1558,11 @@ impl Control {
             let mut status = lock(&self.status);
             status.current = self.current.as_ref().map(Loaded::place);
             status.next = self.next.as_ref().map(Loaded::place);
+            if let Some(received) = self.received.take()
+                && status.asked == Some(received)
+            {
+                status.asked = None;
+            }
             // There may have been another seek in the meantime.
             if let Some(done) = self.sought.take()
                 && status.sought.is_some_and(|(_, to)| to == done)
