@@ -49,6 +49,7 @@ use lapis_ui::{
 
 pub use self::equalizer::name as equalizer_name;
 use self::item::Group;
+pub use self::keys::cap;
 pub use self::look::{home_name, style_name};
 pub use self::parts::{change, now};
 use self::put_back::{reset_all, usual};

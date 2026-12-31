@@ -33,6 +33,7 @@ use crate::data::{
     listened::Listened,
     messages::Inbox,
     own_files::OwnFiles,
+    reviews::Reviews,
     scripts::Scripts,
     songs::Songs,
     thumbs::Thumbs,
@@ -85,6 +86,7 @@ pub struct Services {
     pub collection: Entity<Collection>,
     pub charts: Entity<Charts>,
     pub choruses: Entity<Choruses>,
+    pub reviews: Entity<Reviews>,
     /// The songs and episodes loaded so far.
     pub songs: Entity<Songs>,
     pub episodes: Entity<Episodes>,
@@ -165,6 +167,7 @@ impl Services {
             collection: cx.new(|_| Collection::default()),
             charts: cx.new(|_| charts),
             choruses: cx.new(|_| Choruses::default()),
+            reviews: cx.new(|_| Reviews::default()),
             songs: cx.new(|_| songs),
             episodes: cx.new(|_| Episodes::new()),
             song_changes: cx.new(|_| SongChanges::new()),
@@ -245,6 +248,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         collection: cx.new(|_| Collection::default()),
         charts: cx.new(|_| Charts::default()),
         choruses: cx.new(|_| Choruses::default()),
+        reviews: cx.new(|_| Reviews::default()),
         songs: cx.new(|_| Songs::new()),
         episodes: cx.new(|_| Episodes::new()),
         song_changes: cx.new(|_| SongChanges::new()),
@@ -385,6 +389,8 @@ pub fn reload(cx: &mut App) {
     let lyrics = services.lyrics.clone();
     let song_changes = services.song_changes.clone();
     let drive = services.drive.clone();
+    let reviews = services.reviews.clone();
+    reviews.update(cx, |reviews, _| reviews.clear());
     roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);

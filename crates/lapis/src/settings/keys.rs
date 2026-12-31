@@ -382,7 +382,7 @@ impl Cell {
 }
 
 /// A key, drawn as a keycap.
-fn cap(name: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub fn cap(name: impl Into<SharedString>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
         .min_w(px(20.))

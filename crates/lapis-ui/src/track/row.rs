@@ -118,6 +118,8 @@ struct Act {
     tip: SharedString,
     locked: Option<SharedString>,
     does: Does,
+    /// Whether it is shown without the pointer over the row.
+    is_steady: bool,
 }
 
 type OpensMenu = Box<dyn Fn(&mut Window, &mut App) -> Menu>;
@@ -441,6 +443,26 @@ impl TrackRow {
             tip: tip.into(),
             locked,
             does: Does::Click(Box::new(handler)),
+            is_steady: false,
+        });
+        self
+    }
+
+    /// Like [`act`](Self::act), but the button is always visible, at the end.
+    pub fn steady_act(
+        mut self,
+        name: &'static str,
+        icon: IconName,
+        tip: impl Into<SharedString>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.acts.push(Act {
+            name,
+            icon,
+            tip: tip.into(),
+            locked: None,
+            does: Does::Click(Box::new(handler)),
+            is_steady: true,
         });
         self
     }
@@ -460,6 +482,7 @@ impl TrackRow {
             tip: tip.into(),
             locked,
             does: Does::Opens(Box::new(menu)),
+            is_steady: false,
         });
         self
     }
@@ -545,7 +568,9 @@ impl TrackRow {
             TrackColumn::Like => self.heart(cx),
             TrackColumn::Artists => Cell::Links(self.artists.clone()).draw(ink, theme),
             TrackColumn::Reason => {
-                Cell::from(self.reason.clone().unwrap_or_default()).draw(ink, theme)
+                let reason = Cell::from(self.reason.clone().unwrap_or_default());
+                let line = div().min_w_0().truncate();
+                line.child(reason.draw(ink, theme)).into_any_element()
             }
             _ => {
                 let at = self.cells.iter().position(|(other, _)| *other == column);
@@ -878,27 +903,30 @@ impl TrackRow {
         8. + 28. * (acts + usize::from(self.menu.is_some())) as f32
     }
 
-    /// The buttons after the title. They are only shown on hover or while a menu
-    /// of the row is open; otherwise the title gets their space.
+    /// The buttons after the title. Most are only shown on hover or while a menu of
+    /// the row is open; otherwise the title gets their space.
     fn buttons(&mut self, all: Option<bool>, window: &mut Window, cx: &App) -> Option<AnyElement> {
-        let all = all?;
         let id = self.menu_id("more");
         let open = self.has_open(window, cx);
-        let mut acts = std::mem::take(&mut self.acts);
-        if !all {
+        let acts = std::mem::take(&mut self.acts);
+        let (steady, mut acts): (Vec<_>, Vec<_>) = acts.into_iter().partition(|act| act.is_steady);
+        if all != Some(true) {
             acts.clear();
         }
         let button =
             |name: &'static str, icon| IconButton::new(name, icon).size(px(28.)).icon_size(px(15.));
-        let more = self.menu.clone().map(|menu| {
+        let more = self.menu.clone().filter(|_| all.is_some()).map(|menu| {
             DropdownMenu::new(
                 id,
                 button("more", IconName::Ellipsis).tooltip(text::more()),
                 move |window, cx| menu(window, cx),
             )
         });
+        if all.is_none() && steady.is_empty() {
+            return None;
+        }
         let owner = self.id.clone();
-        let acts = acts.into_iter().map(|act| {
+        let draw = move |act: Act| {
             let button = button(act.name, act.icon)
                 .tooltip(act.tip)
                 .locked(act.locked);
@@ -910,20 +938,24 @@ impl TrackRow {
                         .into_any_element()
                 }
             }
-        });
-        let buttons = div()
-            .id("buttons")
-            .on_click(keep)
-            .flex_none()
-            .ml(px(8.))
+        };
+        let hovered = div()
             .flex()
             .when(!open, |buttons| {
                 buttons
                     .invisible()
                     .group_hover(GROUP, |style| style.visible())
             })
-            .children(acts)
+            .children(acts.into_iter().map(&draw))
             .children(more);
+        let buttons = div()
+            .id("buttons")
+            .on_click(keep)
+            .flex_none()
+            .ml(px(8.))
+            .flex()
+            .child(hovered)
+            .children(steady.into_iter().map(draw));
         Some(buttons.into_any_element())
     }
 

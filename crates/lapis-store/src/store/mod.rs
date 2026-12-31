@@ -8,6 +8,7 @@ mod listening;
 mod past_queues;
 mod progress;
 mod queue;
+mod reviews;
 mod searches;
 mod seen;
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub use listening::SongPlays;
 pub use past_queues::{PastQueue, QueueSummary};
 pub use progress::{EpisodeProgress, ListFace, ListProgress, ListSpot, UnfinishedEpisode};
 pub use queue::SavedQueue;
+pub use reviews::Verdict;
 pub use searches::PastSearch;
 pub use seen::{Collected, CollectedState, Update};
 
@@ -46,6 +48,7 @@ pub const SCHEMA: Schema = Schema {
         |file| file.execute_batch("ALTER TABLE plays ADD COLUMN file INTEGER"),
         |file| file.execute_batch(include_str!("availability.sql")),
         |file| file.execute_batch(include_str!("past_queues.sql")),
+        |file| file.execute_batch(include_str!("reviews.sql")),
     ],
 };
 

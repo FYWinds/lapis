@@ -172,6 +172,7 @@ fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec 
         icon: IconName::Trash,
         label: files_cloud::delete(),
         short: common::delete(),
+        is_harmless: false,
         run: {
             let known = known.clone();
             TakingOutRun::Asks(Rc::new(move |picks: Vec<Pick>, cx| {

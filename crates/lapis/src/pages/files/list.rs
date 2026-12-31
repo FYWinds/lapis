@@ -81,6 +81,7 @@ pub fn library(source: Source) -> ListSpec {
         icon: IconName::Trash,
         label: files_local::remove(),
         short: common::remove(),
+        is_harmless: false,
         run: TakingOutRun::Asks(Rc::new(|picks: Vec<Pick>, cx: &mut App| {
             let songs = LocalKind::songs(&picks, cx);
             remove_local(songs, cx);

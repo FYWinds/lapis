@@ -28,6 +28,7 @@ use crate::messages::{
     self,
     share::{self, Parcel},
 };
+use crate::pages::review;
 use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
@@ -540,6 +541,11 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
             }))
             .item(on(next, icon, play_next))
             .separator();
+    }
+    if let Kind::Playlist(id) = thing.kind
+        && review::is_possible(kind_of(id, cx))
+    {
+        menu = menu.item(review::item(id)).separator();
     }
     if let Kind::Person(id) = thing.kind
         && !people::is_me(id, cx)
