@@ -16,12 +16,22 @@ playing-controls-sleep = { common-sleep-timer }
     .stops = { $time } 后停止播放
 playing-controls-after-episode = 播完当前节目
     .said = 播完当前节目后停止播放
+playing-controls-after-chapter = 播完当前章节
+    .said = 播完当前章节后停止播放
 playing-controls-after-song = 播完当前歌曲
     .said = 播完当前歌曲后停止播放
 playing-controls-after-minutes = { $minutes } 分钟后
     .said = { $minutes } 分钟后停止播放
 playing-controls-cancel-sleep = 取消定时
     .said = 已取消定时关闭
+
+# When the time is up, the song that plays then is not cut off.
+playing-controls-finish-episode = 播完当时的节目再停止
+    .said = { $minutes } 分钟后，播完当时的节目再停止
+playing-controls-finish-chapter = 播完当时的章节再停止
+    .said = { $minutes } 分钟后，播完当时的章节再停止
+playing-controls-finish-song = 播完当时的歌曲再停止
+    .said = { $minutes } 分钟后，播完当时的歌曲再停止
 
 # Output device and sound effects.
 playing-controls-sound = 输出设备与音效

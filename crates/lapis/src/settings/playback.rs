@@ -185,12 +185,24 @@ fn queue(cx: &App) -> Group {
         .item(heartbeat)
 }
 
+fn timer() -> Group {
+    let fades = Item::switch(
+        "timer-fades",
+        text::timer_fades(),
+        setting!(playback.timer_fades),
+    )
+    .hint(text::timer_fades_hint())
+    .words(text::timer_fades_words());
+    Group::titled(common::sleep_timer()).item(fades)
+}
+
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         vec![
             Group::titled(common::quality()).item(quality::online(cx)),
             queue(cx),
             self.fades(cx),
+            timer(),
         ]
     }
 

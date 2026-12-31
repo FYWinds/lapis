@@ -394,7 +394,7 @@ pub fn sleep_button(fit: &Fit, cx: &App) -> DropdownMenu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
     let tip = match timer {
         None => text::sleep().into(),
-        Some(Timer::TrackEnd) => text::after_episode_said().into(),
+        Some(timer @ (Timer::TrackEnd | Timer::ChapterEnd)) => stops_after(timer, cx).into(),
         Some(Timer::At(at)) => text::sleep_stops(rest(at)),
     };
     let sleep = fit
@@ -418,8 +418,18 @@ pub fn sleep_text(cx: &App) -> Option<String> {
     Some(match timer {
         Timer::TrackEnd if is_episode(cx) => text::after_episode().to_owned(),
         Timer::TrackEnd => text::after_song().to_owned(),
+        Timer::ChapterEnd => text::after_chapter().to_owned(),
         Timer::At(at) => rest(at),
     })
+}
+
+/// What the sleep timer waits for, if not for a point in time.
+pub fn stops_after(timer: Timer, cx: &App) -> &'static str {
+    match timer {
+        Timer::ChapterEnd => text::after_chapter_said(),
+        _ if is_episode(cx) => text::after_episode_said(),
+        _ => text::after_song_said(),
+    }
 }
 
 fn rest(at: Instant) -> String {
@@ -429,11 +439,27 @@ fn rest(at: Instant) -> String {
 /// The sleep timer menu. Episodes have a button for it, songs have it in the
 /// three-dot menu.
 pub fn sleep_menu(cx: &App) -> Menu {
-    let timer = services(cx).playback.read(cx).snapshot().timer;
-    let (track_end, till_then) = if is_episode(cx) {
-        (text::after_episode(), text::after_episode_said())
+    let playback = services(cx).playback.read(cx);
+    let timer = playback.snapshot().timer;
+    let track_end = if playback.is_episode() {
+        text::after_episode()
     } else {
-        (text::after_song(), text::after_song_said())
+        text::after_song()
+    };
+    type Said = fn(u64) -> String;
+    let has_chapters = playback.chapters().is_some_and(|it| it.is_cut());
+    let (finish, finish_said): (_, Said) = if has_chapters {
+        (text::finish_chapter(), |it| text::finish_chapter_said(it))
+    } else if playback.is_episode() {
+        (text::finish_episode(), |it| text::finish_episode_said(it))
+    } else {
+        (text::finish_song(), |it| text::finish_song_said(it))
+    };
+    let finishes = services(cx).settings.read(cx).remembered.timer_finishes;
+    let said: Said = if finishes {
+        finish_said
+    } else {
+        |it| text::after_minutes_said(it)
     };
     let title = match timer {
         Some(Timer::At(at)) => text::sleep_left(rest(at)),
@@ -445,7 +471,7 @@ pub fn sleep_menu(cx: &App) -> Menu {
             .chosen(timer == Some(Timer::TrackEnd))
             .on_select(move |_, cx| {
                 player(cx).stop_after_track();
-                say(till_then.to_owned(), cx);
+                say(stops_after(Timer::TrackEnd, cx).to_owned(), cx);
             }),
     );
     let menu = SLEEPS.into_iter().fold(menu, |menu, minutes| {
@@ -454,10 +480,20 @@ pub fn sleep_menu(cx: &App) -> Menu {
                 .chosen(false)
                 .on_select(move |_, cx| {
                     player(cx).stop_in(Duration::from_secs(minutes * 60));
-                    say(text::after_minutes_said(minutes), cx);
+                    say(said(minutes), cx);
                 }),
         )
     });
+    let menu =
+        menu.separator().item(
+            MenuItem::new(finish)
+                .switch(finishes)
+                .on_select(move |_, cx| {
+                    settings::change(cx, |settings| {
+                        settings.remembered.timer_finishes = !finishes;
+                    });
+                }),
+        );
     if timer.is_none() {
         return menu;
     }
@@ -465,7 +501,7 @@ pub fn sleep_menu(cx: &App) -> Menu {
         player(cx).cancel_timer();
         say(text::cancel_sleep_said().to_owned(), cx);
     });
-    menu.separator().item(cancel)
+    menu.item(cancel)
 }
 
 /// Toggles the desktop lyrics. A right click opens a menu that also has the

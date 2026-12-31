@@ -156,6 +156,8 @@ pub fn player(settings: &Settings) -> PlayerSettings {
             settings::PlayNext::Next => Adding::Next,
             settings::PlayNext::Line => Adding::Line,
         },
+        timer_fades: settings.playback.timer_fades,
+        timer_finishes: settings.remembered.timer_finishes,
         shuffling: match settings.playback.shuffle {
             settings::Shuffle::Varied => Shuffling::Varied,
             settings::Shuffle::Random => Shuffling::Random,
@@ -282,6 +284,12 @@ impl Engine {
         }
         if before.adding != now.adding {
             player.set_adding(now.adding);
+        }
+        if before.timer_fades != now.timer_fades {
+            player.set_timer_fades(now.timer_fades);
+        }
+        if before.timer_finishes != now.timer_finishes {
+            player.set_timer_finishes(now.timer_finishes);
         }
         if before.shuffling != now.shuffling {
             player.set_shuffling(now.shuffling);

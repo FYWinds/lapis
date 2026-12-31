@@ -45,15 +45,10 @@ home-today-no-network =
 home-today-not-loaded = 推荐加载失败
     .hint = 其他内容不受影响
 
-# The sleep timer menu.
-home-today-sleep = 定时关闭
-home-today-stop-in = { $minutes } 分钟后停止
-home-today-stop-after-song = 播完当前歌曲
-home-today-stop-never = 取消定时
-
-# When playback will stop. $time is a time of day, e.g. 23:05.
-home-today-stops-after-song = 播完当前歌曲后停止
+# When the sleep timer stops playback: at $time, or at the end of the song that
+# plays then. $time is a time of day, e.g. 23:05.
 home-today-stops-at = { $time } 停止
+home-today-stops-later = { $time } 后停止
 
 # Tile types. The names of those with only a `.hint` or `.none` are in common.ftl.
 home-today-daily =

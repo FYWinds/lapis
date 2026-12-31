@@ -127,6 +127,31 @@ fn the_last_song_goes_on_until_there_is_another() {
 }
 
 #[test]
+fn songs_that_come_after_the_timer_do_not_start() {
+    let rig = Rig::with_songs(1..=9);
+    rig.answer(picks([1]));
+    rig.answer(failure(ErrorKind::Server));
+    rig.player.set_timer_finishes(true);
+    rig.player.start_roam(vec![]);
+    rig.until_song(1);
+    rig.until_playing();
+    rig.desk.allow(Duration::from_secs(60));
+    rig.until("the end of the song", |core| {
+        core.engine_is_silent() && core.snapshot().state == PlayState::Loading
+    });
+    let second = Duration::from_secs(1);
+    rig.player.stop_in(second);
+    rig.pass(second);
+    let snapshot = rig.player.snapshot();
+    assert_eq!((snapshot.state, snapshot.timer), (PlayState::Paused, None));
+
+    rig.answer(picks(4..=6));
+    rig.until_song(4);
+    rig.until("the engine to have the song", Core::engine_is_paused);
+    assert_eq!(rig.player.snapshot().state, PlayState::Paused);
+}
+
+#[test]
 fn the_service_learns_what_is_skipped_and_disliked() {
     let rig = Rig::with_songs((1..=9).chain(100..=101));
     rig.answer(picks([1, 2, 7, 100, 4, 101, 5, 6]));

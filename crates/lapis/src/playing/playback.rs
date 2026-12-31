@@ -147,7 +147,9 @@ fn is_time_up(before: &Snapshot, now: &Snapshot) -> bool {
     match before.timer {
         Some(_) if now.timer.is_some() => false,
         Some(Timer::At(at)) => at <= Instant::now(),
-        Some(Timer::TrackEnd) => is_moving(&before.state) && now.state == PlayState::Paused,
+        Some(Timer::TrackEnd | Timer::ChapterEnd) => {
+            is_moving(&before.state) && now.state == PlayState::Paused
+        }
         None => false,
     }
 }
@@ -450,7 +452,7 @@ impl Playback {
                         this.set_episode(Arc::new(episode), cx);
                     }
                     Err(_) if is_kept => return,
-                    Err(_) => this.details = Details::Lost,
+                    Err(_) => this.lose_episode(id, cx),
                 }
                 cx.emit(Turned);
                 cx.notify();
@@ -510,10 +512,18 @@ impl Playback {
     fn set_episode(&mut self, episode: Arc<Episode>, cx: &mut Context<Self>) {
         let known = services(cx).episodes.clone();
         known.update(cx, |known, cx| known.add([episode.clone()], cx));
-        self.details = Details::Episode {
-            chapters: Chapters::of(&episode),
-            episode,
-        };
+        let chapters = Chapters::of(&episode);
+        let starts = chapters.iter().map(|chapter| chapter.start).collect();
+        let player = services(cx).engine.player();
+        player.set_chapters(Track::Episode(episode.id), starts);
+        self.details = Details::Episode { chapters, episode };
+    }
+
+    /// Called when the details of the current episode could not be loaded.
+    fn lose_episode(&mut self, id: EpisodeId, cx: &App) {
+        self.details = Details::Lost;
+        let player = services(cx).engine.player();
+        player.set_chapters(Track::Episode(id), Vec::new());
     }
 
     /// The chapters of the current episode.

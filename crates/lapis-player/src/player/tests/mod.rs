@@ -5,6 +5,7 @@ mod loading;
 mod playing;
 mod reporting;
 mod roaming;
+mod timer;
 
 use std::{cell::Cell, collections::VecDeque};
 
