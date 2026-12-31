@@ -47,6 +47,8 @@ pub struct Library {
 pub enum LibraryEvent {
     /// The songs of a playlist were changed from outside its page.
     Songs(PlaylistId),
+    /// The songs of a playlist were written to the cache.
+    Kept,
     /// The service refused to unlike a song.
     StillLiked(SongId),
     /// The user edited the details of a playlist.

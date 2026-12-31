@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement, Render, Task,
-    WeakEntity, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Global, IntoElement, Render, Subscription,
+    Task, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::transition;
 use lapis_model::{
@@ -32,6 +32,7 @@ use lapis_ui::{
 
 pub use self::episodes::Episodes;
 use self::found::Found;
+use self::own::Why;
 use super::common;
 use super::listing::Listing;
 use crate::app::keys::FocusSearch;
@@ -41,7 +42,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
-use crate::song_list;
+use crate::song_list::{self, SongList};
 use crate::text;
 
 static META: ComponentMeta = component_meta!("SearchPage");
@@ -154,6 +155,9 @@ pub struct SearchPage {
     /// Contains the results. Not a tab stop itself.
     results: FocusHandle,
     asking: Task<()>,
+    /// Waits for more changes to the user's own music.
+    own_changing: Option<Task<()>>,
+    _watching: [Subscription; 4],
 }
 
 struct Open(WeakEntity<SearchPage>);
@@ -183,6 +187,14 @@ pub fn show_own(cx: &mut App) {
     }
 }
 
+/// Searches the user's own music for the same words again.
+pub fn search_own_again(cx: &mut App) {
+    let open = cx.try_global::<Open>().and_then(|open| open.0.upgrade());
+    if let Some(page) = open {
+        page.update(cx, |page, cx| page.find_own(page.term, Why::Asked, cx));
+    }
+}
+
 fn me(cx: &App) -> Option<UserId> {
     let library = services(cx).library.read(cx);
     library.user_id()
@@ -202,6 +214,10 @@ impl SearchPage {
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let weak = cx.weak_entity();
+        let watching = search::watch_own(cx, move |cx| {
+            let _ = weak.update(cx, Self::own_changed);
+        });
         let mut this = Self {
             term,
             shown: term,
@@ -214,8 +230,11 @@ impl SearchPage {
             scroll: PageScroll::new(),
             results: cx.focus_handle(),
             asking: Task::ready(()),
+            own_changing: None,
+            _watching: watching,
         };
-        this.look_for(term, cx);
+        search::take_asked(term);
+        this.look_for(term, Why::Asked, cx);
         this
     }
 
@@ -223,17 +242,29 @@ impl SearchPage {
 
     /// Switches to another search, which may be one from the history.
     fn turn(&mut self, term: Term, cx: &mut Context<Self>) {
+        let is_asked_anew = search::take_asked(term);
+        let why = if is_asked_anew {
+            Why::Asked
+        } else {
+            Why::Returned
+        };
         if term == self.term {
-            return;
+            if is_asked_anew && self.tab == Tab::Own {
+                self.turn_to(Tab::All, cx);
+            }
+            return self.find_own(term, why, cx);
         }
         if self.term == self.shown {
             let left_at = (self.tab, self.scroll.offset());
             if let Some(found) = self.found.get_mut(&self.term) {
                 found.left_at = Some(left_at);
+                // For the list, this is still the same page.
+                if let Some(songs) = found.listing(self.tab).and_then(Listing::songs) {
+                    songs.update(cx, SongList::leave);
+                }
             }
         }
         self.term = term;
-        let is_asked_anew = search::take_asked(term);
         if is_asked_anew && self.tab == Tab::Own {
             // A new search is for everything.
             self.tab = Tab::All;
@@ -252,15 +283,15 @@ impl SearchPage {
             let is_open = |term: &Term| routes.contains(&Route::Search(*term));
             (self.found).retain(|term, _| *term == shown || is_open(term));
         }
-        self.look_for(term, cx);
+        self.look_for(term, why, cx);
     }
 
-    fn look_for(&mut self, term: Term, cx: &mut Context<Self>) {
+    fn look_for(&mut self, term: Term, why: Why, cx: &mut Context<Self>) {
         if !self.found.contains_key(&term) {
             let found = self.begin(term, cx);
             self.found.insert(term, found);
-            self.find_own(term, cx);
         }
+        self.find_own(term, why, cx);
         self.ask(term, cx);
         self.want(self.tab, cx);
         self.settle(cx);
@@ -390,8 +421,11 @@ impl SearchPage {
         if self.tab == tab {
             return;
         }
-        self.tab = tab;
+        let before = std::mem::replace(&mut self.tab, tab);
         self.turned = Some(Instant::now());
+        if before == Tab::Own {
+            self.catch_up_on_own(cx);
+        }
         self.want(tab, cx);
         // The results on screen may be from the previous search.
         self.shown = self.term;
@@ -424,8 +458,8 @@ impl SearchPage {
                 move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         let own = self.found.get(&self.shown).and_then(|found| {
-            let things = found.own.as_ref()?.len();
-            Some(things + found.own_list.len(cx)).filter(|count| *count > 0)
+            let count = found.own.as_ref()?.len();
+            Some(count).filter(|count| *count > 0)
         });
         let row = match own {
             Some(count) => row.count(Tab::Own, thousands(count)),
@@ -550,7 +584,7 @@ impl Page for SearchPage {
             return false;
         }
         let results = page.results.clone();
-        // A click between the results gives the focus to the whole.
+        // A click between the results focuses the container itself.
         let is_in = results.contains_focused(window, cx) && !results.is_focused(window);
         // In a row of a user, only the follow button takes the focus. Enter must
         // not follow or unfollow someone by accident.
@@ -566,13 +600,9 @@ impl Page for SearchPage {
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
-            // Both lists are the same source for the player.
-            let is_own = (this.found.get(&this.term)).is_some_and(|found| {
-                let has = |list: &Listing| {
-                    (list.songs()).is_some_and(|songs| songs.read(cx).has_playing(cx))
-                };
-                has(&found.own_list) && !has(&found.song_list)
-            });
+            let queue = &services(cx).playback.read(cx).snapshot().queue;
+            let source = queue.current().and_then(|it| it.source);
+            let is_own = source.is_some_and(|it| it.origin == Origin::OwnSearch);
             this.turn_to(if is_own { Tab::Own } else { Tab::Songs }, cx);
             this.shows_playing = true;
             this.settle(cx);
@@ -622,12 +652,14 @@ impl Render for SearchPage {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
+    use futures_lite::future::block_on;
     use gpui::{TestAppContext, VisualTestContext};
+    use lapis_model::{Playability, PlaylistId, Song, SongId, Track, TrackEntry};
 
     use super::*;
-    use crate::made_up::{self, until};
+    use crate::data::library::SongsChange;
+    use crate::made_up::{self, until, until_in_time};
     use crate::player;
-    use crate::song_list::SongList;
 
     fn page(cx: &App) -> Entity<SearchPage> {
         let page = cx.global::<Open>().0.upgrade();
@@ -700,5 +732,124 @@ mod tests {
         cx.simulate_keystrokes("up");
         cx.run_until_parked();
         assert!(is_in_field(cx));
+    }
+
+    const SONGS_START: u64 = 9_000_000;
+
+    /// A song that can be played. `place` tells it apart from the others.
+    fn song(place: u64, title: &str) -> Song {
+        let mut song = lapis_fixtures::picks(SongId(SONGS_START), 1)
+            .songs
+            .remove(0);
+        song.id = SongId(SONGS_START + place);
+        song.title = title.into();
+        song.access.play = Playability::Playable;
+        song
+    }
+
+    /// Fills an own playlist in the cache with songs that have these titles.
+    fn keep(titles: &[&str], cx: &mut VisualTestContext) {
+        until(cx, "the playlists", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlist(PlaylistId(2)).is_some()
+        });
+        let (answer, profile) = cx.read(|cx| {
+            let services = services(cx);
+            let answer = services.ask(|it| it.playlist(PlaylistId(2)));
+            (answer, services.engine.profile())
+        });
+        let mut playlist = block_on(answer).unwrap();
+        let entry = playlist.entries[0];
+        let songs = (0..).zip(titles);
+        playlist.songs = songs.map(|(place, title)| song(place, title)).collect();
+        let entries = playlist.songs.iter().map(|song| TrackEntry {
+            song: song.id,
+            ..entry
+        });
+        playlist.entries = entries.collect();
+        block_on(profile.cache_playlist(playlist)).unwrap();
+    }
+
+    /// The places of the own results among the songs from [`keep`].
+    fn own(cx: &App) -> Option<Vec<u64>> {
+        let page = page(cx).read(cx);
+        let songs = page.found.get(&page.term)?.own.as_ref()?.songs();
+        let place = |track| match track {
+            Track::Song(id) => id.0 - SONGS_START,
+            _ => unreachable!(),
+        };
+        Some(songs.map(place).collect())
+    }
+
+    #[gpui::test]
+    fn own_results_follow_the_music_but_keep_the_rows_in_place(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let cx = made_up::shell(cx);
+        keep(&["Other"], cx);
+        cx.simulate_keystrokes("ctrl-k");
+        cx.run_until_parked();
+        cx.simulate_input("quartz");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        until(cx, "no results", |cx| own(cx) == Some(vec![]));
+
+        // The same search again, on this page and from another one.
+        keep(&["Other", "The Quartz"], cx);
+        cx.simulate_keystrokes("ctrl-k enter");
+        until(cx, "the first song", |cx| own(cx) == Some(vec![1]));
+        cx.update(|_, cx| navigator::go(Route::Cloud, cx));
+        cx.run_until_parked();
+        keep(&["Other", "The Quartz", "A Quartz"], cx);
+        cx.update(|_, cx| search::go("quartz", cx));
+        until(cx, "the second song", |cx| own(cx) == Some(vec![1, 2]));
+
+        // A better match is added to the playlist while a row is selected.
+        cx.update(|_, cx| page(cx).update(cx, |page, cx| page.turn_to(Tab::Own, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down");
+        assert_eq!(selected(cx), Some(1));
+        let best = song(3, "Quartz");
+        let profile = cx.read(|cx| services(cx).engine.profile());
+        block_on(profile.cache_songs(vec![best.clone()])).unwrap();
+        let library = cx.read(|cx| services(cx).library.clone());
+        let change = SongsChange::Add(vec![best.id]);
+        let _adding = library.update(cx, |library, cx| {
+            library.change_songs(PlaylistId(2), change, cx)
+        });
+        until_in_time(cx, "the best song", own::TOGETHER, |cx| {
+            own(cx) == Some(vec![1, 2, 3])
+        });
+        cx.run_until_parked();
+        assert_eq!(selected(cx), Some(1));
+
+        // It takes its place once nobody is looking.
+        cx.update(|_, cx| page(cx).update(cx, |page, cx| page.turn_to(Tab::All, cx)));
+        until(cx, "the new order", |cx| own(cx) == Some(vec![3, 1, 2]));
+    }
+
+    #[gpui::test]
+    fn the_songs_play_after_one_from_the_own_music(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let cx = made_up::shell(cx);
+        keep(&["Quartz"], cx);
+        cx.update(|_, cx| search::go("quartz", cx));
+        cx.run_until_parked();
+        until(cx, "the own song", |cx| own(cx) == Some(vec![0]));
+        let play = |tab, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| page(cx).update(cx, |page, cx| page.turn_to(tab, cx)));
+            until(cx, "the list", |cx| list(cx).is_some());
+            let list = cx.read(list).unwrap();
+            list.update(cx, |list, cx| list.play_all(cx));
+        };
+        let origin = |cx: &App| {
+            let queue = &services(cx).playback.read(cx).snapshot().queue;
+            queue.source().map(|source| source.origin)
+        };
+        play(Tab::Own, cx);
+        until(cx, "the own music", |cx| {
+            origin(cx) == Some(Origin::OwnSearch)
+        });
+        play(Tab::Songs, cx);
+        until(cx, "the results", |cx| origin(cx) == Some(Origin::Search));
     }
 }

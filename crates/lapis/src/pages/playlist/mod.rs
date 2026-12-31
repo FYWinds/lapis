@@ -150,7 +150,7 @@ impl PlaylistPage {
                     songs.update(cx, |songs, cx| songs.put_back(&gone, cx));
                 }
             }
-            LibraryEvent::Songs(_) | LibraryEvent::Edited(_) => {}
+            LibraryEvent::Songs(_) | LibraryEvent::Kept | LibraryEvent::Edited(_) => {}
         }
     }
 

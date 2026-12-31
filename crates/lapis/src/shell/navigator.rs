@@ -35,7 +35,7 @@ pub trait Page: Render + Sized {
     /// Scrolls to a track, if it is on this page. Clears a search that hides it.
     fn show_track(_this: &Entity<Self>, _track: Track, _window: &mut Window, _cx: &mut App) {}
 
-    /// Handles an arrow key on a page that shows something else than a song list.
+    /// Handles an arrow key on a page that shows something other than a song list.
     /// Returns whether there is anything to select.
     fn steer(_this: &Entity<Self>, _down: bool, _window: &mut Window, _cx: &mut App) -> bool {
         false

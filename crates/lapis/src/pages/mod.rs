@@ -25,7 +25,7 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 use lapis_store::settings::Home;
 
 pub use self::home::{Given as HomeGiven, HomeData, Past as HomePast};
-pub use self::search::show_own as show_own_results;
+pub use self::search::{search_own_again, show_own as show_own_results};
 use crate::shell::navigator::{OpenPage, Page};
 use crate::shell::route::Route;
 

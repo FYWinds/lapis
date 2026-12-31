@@ -119,6 +119,8 @@ pub enum Origin {
     Roam,
     /// Search results.
     Search,
+    /// Search results in the user's own music.
+    OwnSearch,
     /// Recently played.
     Recent,
     /// The user's cloud drive.
@@ -136,7 +138,10 @@ impl Origin {
     /// Whether different lists can have this origin, so that only their names
     /// tell them apart.
     pub fn is_shared(self) -> bool {
-        matches!(self, Self::StyleDaily | Self::Search | Self::Other)
+        matches!(
+            self,
+            Self::StyleDaily | Self::Search | Self::OwnSearch | Self::Other
+        )
     }
 }
 

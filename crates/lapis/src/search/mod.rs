@@ -11,7 +11,7 @@ use lapis_model::SearchQuery;
 use lapis_ui::InputState;
 
 pub use self::history::History;
-pub use self::own::{All as AllOwn, read as read_own};
+pub use self::own::{All as AllOwn, OwnSong, read as read_own, watch as watch_own};
 pub use self::panel::{SearchPanel, describe};
 use crate::pages;
 use crate::services::services;
@@ -85,8 +85,13 @@ pub fn open(query: SearchQuery, cx: &mut App) {
     let history = services(cx).searches.clone();
     history.update(cx, |history, cx| history.add(&query.words, cx));
     let term = Term::of(query);
-    *ASKED_ANEW.lock().unwrap_or_else(PoisonError::into_inner) = Some(term);
-    navigator::go(Route::Search(term), cx);
+    let route = Route::Search(term);
+    if navigator::is_at(route, cx) {
+        navigator::in_window(cx, |_, cx| pages::search_own_again(cx));
+    } else {
+        *ASKED_ANEW.lock().unwrap_or_else(PoisonError::into_inner) = Some(term);
+    }
+    navigator::go(route, cx);
     let Some(Panel(panel)) = cx.try_global() else {
         return;
     };

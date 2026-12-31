@@ -258,10 +258,11 @@ impl PageScroll {
         (under >= span.row).then_some((under / span.row) as usize)
     }
 
-    /// The first row below the head of the list that is not cut off.
+    /// The first row below the head of the list that is not cut off. This is the
+    /// number of rows if all of them are scrolled out of view at the top.
     pub fn first_whole_row(&self) -> usize {
         self.0.rows.get().map_or(0, |span| {
-            // Half a pixel is left to rounding.
+            // Allow half a pixel for rounding.
             let top = self.offset().as_f32() + TOP_BAR + span.head - span.top - 0.5;
             let headings = self.0.headings.borrow();
             headings.rows_above(top, span.row, span.count)

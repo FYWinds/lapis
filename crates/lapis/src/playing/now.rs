@@ -247,7 +247,9 @@ pub fn source_name(origin: Origin, name: &Arc<str>, cx: &App) -> (&'static str, 
         Origin::Album(_) => (common::album(), scripts::titled(name, &[], cx).title),
         Origin::Artist(_) => (common::artist(), scripts::name(name, cx)),
         Origin::Podcast(_) => (common::podcast(), Script::Usual),
-        Origin::Search => return (common::search(), common::quoted(name).into()),
+        Origin::Search | Origin::OwnSearch => {
+            return (common::search(), common::quoted(name).into());
+        }
         _ => ("", Script::Usual),
     };
     (kind, Wording::new(name.clone(), script))
@@ -273,7 +275,7 @@ fn source_route(cx: &mut App) -> Option<Route> {
         Origin::PastDaily(_) => Some(Route::PastDaily),
         Origin::StyleDaily => Some(Route::StyleDaily),
         Origin::Roam => Some(Route::Roam),
-        Origin::Search => Some(Route::Search(Term::named(&source.name))),
+        Origin::Search | Origin::OwnSearch => Some(Route::Search(Term::named(&source.name))),
         Origin::Recent => Some(Route::Recent),
         Origin::Ranking(id, _) => Some(Route::Person(id)),
         Origin::Other => None,

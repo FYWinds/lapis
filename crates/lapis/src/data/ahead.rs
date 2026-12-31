@@ -15,6 +15,7 @@ use lapis_model::{
 use lapis_store::{Pin, Profile};
 
 use crate::data::availability;
+use crate::data::library::LibraryEvent;
 use crate::services::services;
 
 /// How many songs to request at once.
@@ -361,6 +362,12 @@ async fn keep(
             cx.update(|cx| availability::compare(missing, songs, profile, cx));
         }
         lot.took(count, since.elapsed());
+    }
+    if asked > 0 {
+        cx.update(|cx| {
+            let library = services(cx).library.clone();
+            library.update(cx, |_, cx| cx.emit(LibraryEvent::Kept));
+        });
     }
     Ok(asked)
 }
