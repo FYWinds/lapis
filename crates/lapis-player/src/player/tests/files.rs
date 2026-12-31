@@ -501,3 +501,36 @@ fn a_guess_at_the_loudness_makes_way_for_what_is_measured() {
     let mut steps = heard[..4 * RATE as usize - 500].windows(2);
     assert!(steps.all(|pair| (pair[1] - pair[0]).abs() < 1e-4));
 }
+
+#[test]
+fn a_file_can_be_measured_before_its_preview() {
+    let folder = Folder::new(vec![(1, "1.wav", Part::default(), None)]);
+    fs::write(folder.path("1.wav"), wav(level(5), RATE, 8.0)).unwrap();
+    let files = Arc::new(Measuring {
+        folder,
+        answers: Mutex::default(),
+    });
+    let rig = Setup {
+        files: Some(files.clone()),
+        settings: Settings::default(),
+        ..Setup::default()
+    }
+    .start();
+    rig.player.prepare_preview(file(1));
+    rig.until("the file to be measured", |_| {
+        files.answers.lock().unwrap().len() == 1
+    });
+    // It arrives after the file has been opened.
+    rig.settle();
+    files.answer(-12.0);
+    rig.settle();
+    let preview = rig.player.preview(file(1), PreviewStart::Beginning);
+    rig.desk.allow(Duration::from_millis(100));
+    rig.until("the preview", |core| {
+        core.preview_state(preview.number) == Some(PreviewState::Playing)
+    });
+    rig.hear(1.0);
+    let expected = level(5) * 10f32.powf(-4.0 / 20.0);
+    let heard = *rig.desk.heard().last().unwrap();
+    assert!((heard - expected).abs() < 2e-3, "{heard}");
+}

@@ -54,6 +54,7 @@ playing-resumed = 从 { $time } 继续播放
 
 # Playback errors.
 playing-offline = 网络已断开，无法播放
+playing-not-previewed = 试听失败
 playing-next-not-loaded = 下一首加载失败
 playing-nothing-playable = 没有可播放的内容
 playing-heartbeat-failed = 心动模式开启失败，已改用列表循环

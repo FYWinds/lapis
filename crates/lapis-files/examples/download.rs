@@ -7,7 +7,7 @@
 //! first error and sends nothing after that.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     env,
     future::Future,
     io::{self, BufReader, Cursor, Write},
@@ -659,6 +659,10 @@ impl Catalog for OneStrike {
     }
 
     fn songs(&self, _: Vec<SongId>) -> Answer<Vec<Song>> {
+        self.never()
+    }
+
+    fn choruses(&self, _: Vec<SongId>) -> Answer<HashMap<SongId, Duration>> {
         self.never()
     }
 

@@ -1,14 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, IntoElement, MouseButton, Pixels, RenderOnce, SharedString, Window, black, div,
-    prelude::*, px, white,
+    App, ElementId, IntoElement, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString,
+    Window, black, div, prelude::*, px, white,
 };
 
 use crate::focus::{focus_of, is_reached};
 use crate::press::{ClickHandler, Manner};
 use crate::text::parts as text;
-use crate::{Cover, CoverArt, Icon, IconName, Levels};
+use crate::{Cover, CoverArt, Icon, IconName, Levels, Spinner, tipped};
 
 /// The cover of a playable item. Shows a play button on hover, and otherwise
 /// the level bars if the item is the current one.
@@ -24,8 +24,13 @@ pub(crate) struct PlayCover {
     look: (IconName, SharedString),
     playing: Option<bool>,
     in_table: bool,
+    /// Set while the track is previewed; `false` while it is loading.
+    previewing: Option<bool>,
     on_play: Option<ClickHandler>,
+    on_hold: Option<PressHandler>,
 }
+
+pub(crate) type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
 /// Icon and tooltip of a play button.
 pub(crate) fn play_look(
@@ -61,7 +66,9 @@ impl PlayCover {
             look: play_look(blocked, playing),
             playing,
             in_table: false,
+            previewing: None,
             on_play: None,
+            on_hold: None,
         }
     }
 
@@ -80,6 +87,17 @@ impl PlayCover {
     /// keyboard navigation.
     pub fn in_table(mut self) -> Self {
         self.in_table = true;
+        self
+    }
+
+    pub fn previewing(mut self, previewing: Option<bool>) -> Self {
+        self.previewing = previewing;
+        self
+    }
+
+    /// Called when the cover is pressed, for a song that plays while it is held.
+    pub fn on_hold(mut self, on_hold: Option<PressHandler>) -> Self {
+        self.on_hold = on_hold;
         self
     }
 
@@ -102,16 +120,31 @@ impl RenderOnce for PlayCover {
                 .rounded(radius)
                 .bg(black().opacity(0.45))
         };
+        let color = white();
+        let preview = self.previewing.map(|is_playing| {
+            over().child(if is_playing {
+                Levels::new(px(self.signs.1), color, true).into_any_element()
+            } else {
+                Spinner::new(px(self.signs.0), color).into_any_element()
+            })
+        });
+        let can_hold = self.on_hold.is_some();
         let id = ElementId::from("play");
         let focus = focus_of(&id, window, cx);
         let is_reached = is_reached(&focus, window);
-        let levels = self.playing.filter(|_| !is_reached).map(|moving| {
+        let is_playing = self.playing.filter(|_| !is_reached && preview.is_none());
+        let levels = is_playing.map(|moving| {
             over()
                 .group_hover(group, |style| style.invisible())
                 .child(Levels::new(px(self.signs.1), white(), moving))
         });
-        let play = self.on_play.map(|on_play| {
+        let play = self.on_play.filter(|_| preview.is_none()).map(|on_play| {
             let (icon, tip) = self.look;
+            let tip = if can_hold && icon == IconName::PlayFilled {
+                text::play_or_preview().into()
+            } else {
+                tip
+            };
             let button = gpui_base::Button::new(id.clone())
                 .size_full()
                 .cursor_pointer()
@@ -142,7 +175,8 @@ impl RenderOnce for PlayCover {
                 .child(button)
         });
         let cover = Cover::new(self.art, self.side).radius(radius);
-        div()
+        let has_tip = can_hold && play.is_none() && preview.is_none();
+        let cover = div()
             .relative()
             .flex_none()
             .child(
@@ -152,5 +186,14 @@ impl RenderOnce for PlayCover {
             )
             .children(levels)
             .children(play)
+            .children(preview)
+            .when_some(self.on_hold, |cover, on_hold| {
+                cover.on_mouse_down(MouseButton::Left, on_hold)
+            });
+        if has_tip {
+            tipped("hold", text::hold_to_preview(), cover).into_any_element()
+        } else {
+            cover.into_any_element()
+        }
     }
 }

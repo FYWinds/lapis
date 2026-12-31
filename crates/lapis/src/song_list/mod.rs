@@ -6,6 +6,7 @@
 
 mod batch;
 mod drag;
+mod hold;
 mod keys;
 mod kind;
 mod order;
@@ -34,6 +35,7 @@ use lapis_ui::{
 };
 
 use self::drag::Drag;
+use self::hold::Hold;
 pub use self::keys::{arrived, come_back, enter, is_elsewhere};
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
@@ -315,6 +317,9 @@ pub struct SongList {
     /// The track to scroll to once the rows are arranged.
     sought: Option<Track>,
     drag: Option<Drag>,
+    hold: Option<Hold>,
+    /// The click that is about to arrive ends a preview.
+    ignores_click: bool,
     focus: FocusHandle,
     /// The page currently shows this list, and not another tab.
     is_shown: bool,
@@ -395,6 +400,8 @@ impl SongList {
             slide: None,
             sought: None,
             drag: None,
+            hold: None,
+            ignores_click: false,
             focus: cx.focus_handle().tab_stop(true),
             is_shown: true,
             following: None,
@@ -431,6 +438,7 @@ impl SongList {
         self.anchor = self.anchor.as_ref().and_then(moved);
         self.cursor = self.cursor.as_ref().and_then(moved);
         (self.leaving, self.slide, self.drag) = (None, None, None);
+        self.silence(cx);
         self.order = (0..entries.len() as u32).collect();
         self.entries = entries;
         self.at = at;
@@ -512,6 +520,7 @@ impl SongList {
         self.view = self.view.iter().filter_map(moved).collect();
         (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
         (self.leaving, self.slide, self.drag) = (None, None, None);
+        self.silence(cx);
         self.rows = rows;
         self.held = held;
         self.order = (0..entries.len() as u32).collect();
@@ -587,6 +596,18 @@ impl SongList {
             return Some(song);
         }
         entry.song.as_ref()
+    }
+
+    /// The song of a row in the catalog, if it is there.
+    fn catalog_id(&self, entry: u32, cx: &App) -> Option<SongId> {
+        match self.entries[entry as usize].track {
+            Track::Song(id) => Some(id),
+            Track::File(_) => {
+                let id = self.song(entry, cx)?.id;
+                (id != SongId(0)).then_some(id)
+            }
+            Track::Episode(_) => None,
+        }
     }
 
     fn count(&mut self, cx: &App) {
@@ -1295,15 +1316,16 @@ impl SongList {
 
     // Rendering.
 
-    /// The overlays the page draws for the list: the batch bar and the dragged
-    /// rows.
+    /// What the page draws above the list: the batch bar and the dragged rows.
     pub fn above(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let bar = batch::bar(this, window, cx);
         let dragged = drag::layer(this, window, cx);
-        bar.into_iter().chain(dragged).collect()
+        let held = hold::layer(this, cx);
+        bar.into_iter().chain(dragged).chain(held).collect()
     }
 
-    /// Clears the selection when the user goes to another page.
+    /// Ends a preview and clears the selection when the user goes to another
+    /// page.
     fn follow_pages(&mut self, cx: &mut Context<Self>) {
         if self.following.is_none()
             && let Some(navigator) = navigator::installed(cx)
@@ -1414,6 +1436,7 @@ impl Render for SongList {
         let list = div()
             .id("song-list")
             .on_action(cx.listener(Self::play_next))
+            .on_key_up(cx.listener(|this, event, _, cx| this.key_released(event, cx)))
             .children(status);
         if self.view.is_empty() {
             return list.child(self.nothing_found());

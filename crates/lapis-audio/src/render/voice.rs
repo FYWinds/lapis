@@ -121,6 +121,9 @@ pub(super) struct Lengths {
     /// The change from the gain of the previous track to its own, for a track
     /// that continues the music of the previous one.
     pub joined_gain: u32,
+    /// The fades of the other tracks at the start and the end of a preview.
+    pub hold: u32,
+    pub release: u32,
     /// Data to buffer before playback continues after running out of data.
     pub refill: usize,
 }

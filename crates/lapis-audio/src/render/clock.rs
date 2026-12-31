@@ -15,6 +15,8 @@ pub(crate) struct Shared {
     dimming: AtomicU32,
     speed: AtomicU32,
     clock: Clock,
+    /// The same for the preview.
+    preview: Clock,
     pub starved: AtomicU32,
     pub underruns: AtomicU32,
 }
@@ -25,15 +27,8 @@ impl Shared {
             volume: AtomicU32::new(1f32.to_bits()),
             dimming: AtomicU32::new(1f32.to_bits()),
             speed: AtomicU32::new(1f32.to_bits()),
-            clock: Clock {
-                epoch: time.now(),
-                time,
-                sequence: AtomicU64::new(0),
-                serial: AtomicU64::new(0),
-                position: AtomicI64::new(0),
-                speed: AtomicU32::new(1f32.to_bits()),
-                at: AtomicI64::new(0),
-            },
+            clock: Clock::new(time.clone()),
+            preview: Clock::new(time),
             starved: AtomicU32::new(0),
             underruns: AtomicU32::new(0),
         }
@@ -65,6 +60,10 @@ impl Shared {
         &self.clock
     }
 
+    pub fn preview_clock(&self) -> &Clock {
+        &self.preview
+    }
+
     pub fn time(&self) -> &dyn Time {
         &*self.clock.time
     }
@@ -85,6 +84,18 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    fn new(time: Arc<dyn Time>) -> Self {
+        Self {
+            epoch: time.now(),
+            time,
+            sequence: AtomicU64::new(0),
+            serial: AtomicU64::new(0),
+            position: AtomicI64::new(0),
+            speed: AtomicU32::new(1f32.to_bits()),
+            at: AtomicI64::new(0),
+        }
+    }
+
     /// Records that `position` will be heard in `ahead` nanoseconds. Until then
     /// the position moves at `speed`.
     pub fn write(&self, serial: u64, position: i64, speed: f32, ahead: i64) {

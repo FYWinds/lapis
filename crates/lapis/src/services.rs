@@ -26,6 +26,7 @@ use crate::data::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
     availability::SongChanges,
+    choruses::Choruses,
     collection::{self, Collection},
     drive::Drive,
     library::Library,
@@ -83,6 +84,7 @@ pub struct Services {
     /// The account's albums, artists and podcasts. Loaded on first use.
     pub collection: Entity<Collection>,
     pub charts: Entity<Charts>,
+    pub choruses: Entity<Choruses>,
     /// The songs and episodes loaded so far.
     pub songs: Entity<Songs>,
     pub episodes: Entity<Episodes>,
@@ -162,6 +164,7 @@ impl Services {
             library: cx.new(|_| library),
             collection: cx.new(|_| Collection::default()),
             charts: cx.new(|_| charts),
+            choruses: cx.new(|_| Choruses::default()),
             songs: cx.new(|_| songs),
             episodes: cx.new(|_| Episodes::new()),
             song_changes: cx.new(|_| SongChanges::new()),
@@ -241,6 +244,7 @@ pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
         library: cx.new(|_| Library::new(engine.account())),
         collection: cx.new(|_| Collection::default()),
         charts: cx.new(|_| Charts::default()),
+        choruses: cx.new(|_| Choruses::default()),
         songs: cx.new(|_| Songs::new()),
         episodes: cx.new(|_| Episodes::new()),
         song_changes: cx.new(|_| SongChanges::new()),

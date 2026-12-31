@@ -34,6 +34,12 @@ impl Drag {
     }
 }
 
+/// Whether the pointer has moved far enough to drag something.
+pub(super) fn is_away(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let way = to - from;
+    way.x.as_f32().hypot(way.y.as_f32()) >= START
+}
+
 impl SongList {
     pub(super) fn pressed(&mut self, entry: u32, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let modifiers = event.modifiers;
@@ -71,8 +77,7 @@ impl SongList {
         };
         drag.at = to;
         if drag.rows.is_empty() {
-            let way = to - drag.from;
-            if way.x.as_f32().hypot(way.y.as_f32()) < START {
+            if !is_away(drag.from, to) {
                 return;
             }
             drag.rows = if self.picked.contains(&drag.entry) {

@@ -5,6 +5,7 @@ mod clock;
 mod equalizer;
 mod fade;
 mod limiter;
+mod preview;
 mod tempo;
 mod voice;
 
@@ -24,6 +25,7 @@ use self::{
     equalizer::Filters,
     fade::{Fade, Ramp},
     limiter::Limiter,
+    preview::Preview,
     tempo::Tempo,
     voice::Lengths,
 };
@@ -49,6 +51,14 @@ pub(crate) enum Command {
     /// With `Pace::Slow`, the music fades out and in.
     Pause(Pace),
     Resume(Pace),
+    /// Plays this voice as a preview. As soon as it is ready, all others fade out
+    /// and stop where they are.
+    Preview(Voice),
+    PausePreview(bool),
+    /// Silences the other voices at once, until the preview ends.
+    Hold,
+    /// Removes the preview and continues with the other voices.
+    EndPreview,
     Equalizer(Tuning),
     /// Sets the maximum output amplitude.
     Ceiling(f32),
@@ -106,6 +116,17 @@ pub(crate) enum Notice {
     Starved(u64),
     /// The current voice has enough data again.
     Flowing(u64),
+    /// The same for the preview.
+    Preview(u64, PreviewNotice),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewNotice {
+    /// It is audible, for the first time or after it ran out of data.
+    Flowing,
+    Starved,
+    Ended,
+    Broken,
 }
 
 /// The renderer's ends of the queues to and from the engine.
@@ -134,6 +155,9 @@ pub struct Renderer {
     tempo: Tempo,
     /// Zero when paused.
     transport: Ramp,
+    preview: Preview,
+    /// Zero while the other voices are silent because of `preview`.
+    hold: Ramp,
     volume: Ramp,
     filters: Filters,
     limiter: Limiter,
@@ -159,6 +183,8 @@ impl Renderer {
             last_gain: 1.0,
             tempo: Tempo::new(rate),
             transport: Ramp::at(1.0),
+            preview: Preview::new(),
+            hold: Ramp::at(1.0),
             volume: Ramp::at(shared.volume()),
             filters: Filters::new(rate, tuning),
             limiter: Limiter::new(rate, ceiling),
@@ -169,6 +195,8 @@ impl Renderer {
                 gain: rate / 10,
                 slow_gain: 2 * rate,
                 joined_gain: 3 * rate,
+                hold: rate * 3 / 10,
+                release: rate / 2,
                 refill: rate as usize,
             },
             shared,
@@ -183,6 +211,7 @@ impl Renderer {
             .current
             .as_ref()
             .map(|voice| (voice.serial, voice.played()));
+        let preview_before = self.preview.played();
 
         let mut mixed = [0.0; 2 * BLOCK];
         let mut rest = &mut *out;
@@ -200,6 +229,8 @@ impl Renderer {
             rest = later;
         }
 
+        let length = (out.len() / channels) as u64 * 1_000_000_000 / u64::from(self.rate);
+        let ahead = latency.as_nanos() as i64 + length as i64;
         // Only written if the position moved. While nothing plays, the last
         // position stays.
         if let Some(voice) = &self.current
@@ -210,13 +241,17 @@ impl Renderer {
         {
             let speed = self.tempo.speed();
             let late = self.tempo.pending() + f64::from(self.limiter.delay()) * f64::from(speed);
-            let length = (out.len() / channels) as u64 * 1_000_000_000 / u64::from(self.rate);
-            self.shared.clock().write(
-                voice.serial,
-                voice.position(self.rate, late),
-                speed,
-                latency.as_nanos() as i64 + length as i64,
-            );
+            let position = voice.position(self.rate, late);
+            self.shared
+                .clock()
+                .write(voice.serial, position, speed, ahead);
+        }
+        if self.preview.played() != preview_before
+            && let Some(voice) = self.preview.voice()
+        {
+            let position = voice.position(self.rate, self.limiter.delay().into());
+            let clock = self.shared.preview_clock();
+            clock.write(voice.serial, position, 1.0, ahead);
         }
     }
 
@@ -229,6 +264,7 @@ impl Renderer {
     /// Used by outputs that do not run in real time.
     pub fn is_ready(&mut self, frames: usize) -> bool {
         self.obey();
+        let preview_frames = frames;
         let frames = self.tempo.intake(frames);
         // The next voice may itself be waiting for the current one to get close
         // to its end.
@@ -242,7 +278,8 @@ impl Renderer {
             })
         });
         let next = next.map(|next| &next.voice);
-        self.is_halted()
+        let is_preview_ready = self.preview.is_ready(preview_frames, self.lengths);
+        let is_ready = self.is_halted()
             || self
                 .current
                 .iter()
@@ -253,22 +290,23 @@ impl Renderer {
                     .fading
                     .iter()
                     .flatten()
-                    .all(|voice| voice.is_abandoned() || voice.can_play(frames, self.lengths))
+                    .all(|voice| voice.is_abandoned() || voice.can_play(frames, self.lengths));
+        is_ready && is_preview_ready
     }
 
     fn is_halted(&self) -> bool {
-        self.transport.value() == 0.0 && self.transport.target() == 0.0
+        is_zero(&self.transport) || is_zero(&self.hold)
     }
 
     /// Returns the length of the next block. A block ends where a pause takes
     /// effect, so that the pause does not swallow any frames.
     fn block_size(&self, wanted: usize) -> usize {
-        let block = wanted.min(BLOCK);
-        if self.transport.target() == 0.0 && self.transport.left() > 0 {
-            block.min(self.transport.left() as usize)
-        } else {
-            block
-        }
+        [&self.transport, &self.hold, self.preview.level()]
+            .into_iter()
+            .filter(|ramp| ramp.target() == 0.0 && ramp.left() > 0)
+            .fold(wanted.min(BLOCK), |block, ramp| {
+                block.min(ramp.left() as usize)
+            })
     }
 
     fn block(&mut self, out: &mut [f32]) {
@@ -277,7 +315,11 @@ impl Renderer {
             if self.transport.left() > 0 {
                 scale(out, &mut self.transport);
             }
+            if self.hold.left() > 0 {
+                scale(out, &mut self.hold);
+            }
         }
+        self.play_preview(out);
         self.filters.process(out);
         let volume = self.shared.volume();
         if volume != self.volume.target() {
@@ -285,6 +327,23 @@ impl Renderer {
         }
         scale(out, &mut self.volume);
         self.limiter.process(out);
+    }
+
+    fn play_preview(&mut self, out: &mut [f32]) {
+        let lines = &mut self.lines;
+        match self.preview.mix(out, self.lengths, lines) {
+            preview::Mixed::Nothing => {}
+            preview::Mixed::Sound => self.hold(0.0, self.lengths.hold),
+            preview::Mixed::End => self.hold(1.0, self.lengths.release),
+        }
+    }
+
+    fn hold(&mut self, level: f32, frames: u32) {
+        if self.hold.target() != level {
+            // While paused, there is nothing to fade.
+            let is_paused = is_zero(&self.transport);
+            self.hold.go(level, if is_paused { 0 } else { frames });
+        }
     }
 
     /// Mixes as many frames as it takes to fill `out` at the current speed.
@@ -467,11 +526,23 @@ impl Renderer {
                     }
                     self.transport.go(1.0, self.transport_length(pace));
                 }
+                Command::Preview(voice) => {
+                    self.preview.start(voice, self.lengths, &mut self.lines);
+                }
+                Command::Hold => self.hold = Ramp::at(0.0),
+                Command::PausePreview(is_paused) => {
+                    self.preview.pause(is_paused, self.lengths);
+                }
+                Command::EndPreview => {
+                    self.preview.end(self.lengths, &mut self.lines);
+                    self.hold(1.0, self.lengths.release);
+                }
                 Command::Equalizer(tuning) => self.filters.set(&tuning),
                 Command::Ceiling(ceiling) => self.limiter.set_ceiling(ceiling),
                 Command::Gain { serial, gain, pace } => {
                     let next = self.next.as_mut().map(|next| &mut next.voice);
-                    let mut voices = self.current.iter_mut().chain(next);
+                    let voices = self.current.iter_mut().chain(next);
+                    let mut voices = voices.chain(self.preview.voice_mut());
                     if let Some(voice) = voices.find(|voice| voice.serial == serial) {
                         let frames = match pace {
                             _ if voice.played() == 0 => 0,
@@ -487,6 +558,8 @@ impl Renderer {
 
     fn transport_length(&self, pace: Pace) -> u32 {
         match pace {
+            // Nothing is heard, and the ramp would not advance.
+            _ if is_zero(&self.hold) => 0,
             Pace::Quick => self.lengths.edge,
             Pace::Slow => self.lengths.slow_edge,
         }
@@ -508,6 +581,11 @@ impl Renderer {
             }
         }
     }
+}
+
+/// Whether the value is zero and stays there.
+fn is_zero(ramp: &Ramp) -> bool {
+    ramp.value() == 0.0 && ramp.target() == 0.0
 }
 
 fn scale(frames: &mut [f32], gain: &mut Ramp) {

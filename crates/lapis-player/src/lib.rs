@@ -28,5 +28,6 @@ pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{
     Config, Fade, Heard, OnBetter, OnDevice, OnHeard, OnReplaced, OtherSound, Paused, Player,
-    Position, Replaced, ReplacedBy, Setback, SetbackKind, Settings, Snapshot, Timer, Window,
+    Position, Preview, PreviewStart, PreviewState, Replaced, ReplacedBy, Setback, SetbackKind,
+    Settings, Snapshot, Timer, Window,
 };

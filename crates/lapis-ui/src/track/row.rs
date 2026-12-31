@@ -11,7 +11,7 @@ use super::columns::{GAP, PADDING, TrackColumn, TrackColumns};
 use super::table::{Picked, is_dense, tick};
 use crate::marks::{self, Kept, Marks, OnDisk};
 use crate::measure::text_width;
-use crate::play_cover::{PlayCover, play_look};
+use crate::play_cover::{PlayCover, PressHandler, play_look};
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu, Ground,
@@ -28,7 +28,6 @@ const LEAST_TITLE: f32 = 90.;
 const LEAST_BY: f32 = 48.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
-type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type LikeHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
@@ -163,10 +162,13 @@ pub struct TrackRow {
     coming: f32,
     /// Set for the current track; `true` while it is playing.
     playing: Option<bool>,
+    /// Set while the track is previewed; `false` while it is loading.
+    previewing: Option<bool>,
     light: f32,
     menu: Option<MenuBuilder>,
     acts: Vec<Act>,
     on_press: Option<PressHandler>,
+    on_hold: Option<PressHandler>,
     on_click: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
     on_like: Option<(LikeHandler, Option<SharedString>)>,
@@ -211,10 +213,12 @@ impl TrackRow {
             leaving: 0.,
             coming: 1.,
             playing: None,
+            previewing: None,
             light: 0.,
             menu: None,
             acts: Vec::new(),
             on_press: None,
+            on_hold: None,
             on_click: None,
             on_play: None,
             on_like: None,
@@ -403,6 +407,12 @@ impl TrackRow {
         self
     }
 
+    /// Marks the track that is previewed; `false` while it is loading.
+    pub fn previewing(mut self, previewing: Option<bool>) -> Self {
+        self.previewing = previewing;
+        self
+    }
+
     /// Highlights the row after `scroll` has revealed it.
     pub fn lit_by(mut self, scroll: &PageScroll, window: &mut Window, cx: &App) -> Self {
         self.light = scroll.light(self.index, window, cx);
@@ -461,6 +471,17 @@ impl TrackRow {
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_press = Some(Box::new(handler));
+        self
+    }
+
+    /// Called when the left mouse button is pressed on the cover, in addition to
+    /// [`on_press`](Self::on_press). The tooltip says that holding it plays the
+    /// track.
+    pub fn on_hold(
+        mut self,
+        handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_hold = Some(Box::new(handler));
         self
     }
 
@@ -681,6 +702,8 @@ impl TrackRow {
         )
         .greyed(self.is_greyed())
         .in_table()
+        .previewing(self.previewing)
+        .on_hold(self.on_hold.take())
         .on_play(self.on_play.take_if(|_| plays_here).map(Rc::from))
         .into_any_element()
     }
@@ -787,11 +810,20 @@ impl TrackRow {
             });
             cell.children(artists).children(note)
         };
+        let preview = self.previewing.map(|is_playing| {
+            let said = if is_playing {
+                text::previewing()
+            } else {
+                text::preview_loading()
+            };
+            let said = div().text_size(theme.text_small).child(said);
+            said.text_color(theme.accent).into_any_element()
+        });
         let line = || div().min_w_0().flex().items_center();
         let first = line().gap(px(6.)).child(title).children(alias);
         let text = if missing {
             first
-        } else if let Some(under) = self.under.take() {
+        } else if let Some(under) = preview.or(self.under.take()) {
             let second = line().gap(px(5.));
             let (first, second) = if one_line {
                 (first.children(marks), second)

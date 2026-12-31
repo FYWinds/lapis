@@ -21,6 +21,7 @@ use lapis_audio::{
     self as audio, ByteSource, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, Loudness,
     MAX_SPEED, MIN_SPEED, Program, State, TrackId,
 };
+use lapis_disk::Signal;
 use lapis_model::{
     AlbumRef, Error, ErrorKind, Media, MediaRequest, Origin, PlayEnd, PlayReport, PlayState,
     Playability, PlaylistId, Purpose, Quality, Result, Song, SongId, Track,
@@ -33,6 +34,7 @@ use self::{
     load::Load,
     other_sound::Way,
     playing::{By, Now},
+    preview::Preview,
     roam::Disliked,
     timer::Chapters,
 };
@@ -72,6 +74,7 @@ mod knowledge;
 mod load;
 mod other_sound;
 mod playing;
+mod preview;
 mod report;
 mod roam;
 mod timer;
@@ -81,6 +84,9 @@ pub(super) struct Core {
     executor: Arc<Executor<'static>>,
     clock: Arc<dyn Clock>,
     fetcher: Arc<Fetcher>,
+    /// For previews. It has its own recent answers, so that those of the queue
+    /// are not displaced.
+    sampler: Arc<Fetcher>,
     engine: Engine,
     engine_state: State,
     devices: Arc<[Device]>,
@@ -104,6 +110,12 @@ pub(super) struct Core {
     /// it. Cleared when there is sound again, or when the user takes over.
     cut_off: Option<Instant>,
     jobs: HashMap<Errand, Job>,
+
+    preview: Option<Preview>,
+    /// The track of a preview that is likely to follow.
+    prepared: Option<Load>,
+    /// The queue continues after a preview, and watchers have to be notified.
+    has_waited: bool,
 
     timer: Option<Timer>,
     /// Whether the time was up, and only the rest of the track or chapter plays.
@@ -192,11 +204,16 @@ impl Core {
         Arc::make_mut(&mut queue).expire_roam(clock.wall());
         let knowledge = Knowledge::new(fetcher.files.clone());
         let dimmer = Dimmer::new(clock.now());
+        let sampler = Fetcher {
+            recent: Arc::default(),
+            ..fetcher.clone()
+        };
         Self {
             me,
             executor,
             clock,
             fetcher: Arc::new(fetcher),
+            sampler: Arc::new(sampler),
             devices: engine.devices().into(),
             engine,
             engine_state: State::Stopped,
@@ -212,6 +229,9 @@ impl Core {
             paused: true,
             cut_off: None,
             jobs: HashMap::new(),
+            preview: None,
+            prepared: None,
+            has_waited: false,
             timer: None,
             is_time_up: false,
             chapters: None,
@@ -236,6 +256,7 @@ impl Core {
     /// Stops playback and accepts no further reports. The end of the current
     /// track is not reported, because the service does not expect that on exit.
     pub fn quit(&mut self) {
+        self.replace_preview();
         self.reporter.close();
         self.from = self.at();
         self.close();
@@ -254,7 +275,8 @@ impl Core {
     pub fn settle(&mut self) -> bool {
         self.arrange();
         self.mind_other_sound();
-        let sounds = self.engine_state == State::Playing && !self.paused;
+        let is_playing = self.engine_state == State::Playing && !self.paused;
+        let sounds = is_playing && !self.is_held();
         self.reporter.follow(sounds, self.queue.mode());
         if self.reporter.since_start >= TRIED && !self.queue.is_heard() {
             self.queue().set_heard();
@@ -281,7 +303,8 @@ impl Core {
         if snapshot.state == PlayState::Playing && self.reporter.is_outdated() {
             self.hear();
         }
-        let changed = self.told.as_ref() != Some(&snapshot);
+        let has_waited = mem::take(&mut self.has_waited);
+        let changed = has_waited || self.told.as_ref() != Some(&snapshot);
         self.told = Some(snapshot);
         changed
     }
@@ -645,6 +668,8 @@ impl Core {
     }
 
     pub fn switch_account(&mut self, listener: Option<Listener>, new: Paused) -> Paused {
+        self.replace_preview();
+        self.prepared = None;
         self.reporter.forget_account();
         self.reporter.stop();
         self.session += 1;
@@ -657,6 +682,7 @@ impl Core {
         self.listener = listener;
         self.knowledge.forget();
         self.fetcher.recent.clear();
+        self.sampler.recent.clear();
         self.from = new.at;
         self.paused = true;
         self.stay_paused();
@@ -690,6 +716,7 @@ impl Core {
 
     pub fn pause(&mut self) {
         self.stay_paused();
+        self.replace_preview();
         self.from = self.at();
         self.paused = true;
         self.jobs.remove(&Errand::Skip);
@@ -697,6 +724,7 @@ impl Core {
     }
 
     pub fn resume(&mut self) {
+        self.replace_preview();
         self.start_afresh();
         self.play_on(Engine::resume);
     }
@@ -743,12 +771,13 @@ impl Core {
             return;
         };
         if self.clock.now().saturating_duration_since(at) < RESUME_WITHIN {
-            self.resume();
+            self.play_on(Engine::resume);
             self.cut_off = Some(at);
         }
     }
 
     pub fn seek(&mut self, to: Duration) {
+        self.replace_preview();
         self.from = to;
         self.recheck_chapter();
         if self.load().is_some_and(|load| load.id().is_some()) {

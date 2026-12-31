@@ -7,7 +7,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 
 impl Rig {
     /// A rig that plays a long song and does this for other programs.
-    fn beside_others(other_sound: OtherSound) -> Self {
+    pub(super) fn beside_others(other_sound: OtherSound) -> Self {
         Self::beside_others_with(other_sound, Setup::default())
     }
 
@@ -22,7 +22,7 @@ impl Rig {
     }
 
     /// Reports a program that plays sound, or that all are quiet.
-    fn others(&self, name: Option<&str>) {
+    pub(super) fn others(&self, name: Option<&str>) {
         let program = name.map(|name| Program {
             file: name.into(),
             name: name.into(),
@@ -47,7 +47,7 @@ impl Rig {
         self.until_paused();
     }
 
-    fn makes_way_for(&self) -> Option<Arc<str>> {
+    pub(super) fn makes_way_for(&self) -> Option<Arc<str>> {
         let program = self.player.snapshot().makes_way_for?;
         Some(program.name)
     }

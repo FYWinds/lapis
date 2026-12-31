@@ -376,10 +376,18 @@ impl Playback {
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.ticking = if self.snapshot.state == PlayState::Playing {
             cx.spawn(async move |this, cx| {
-                for second in 1_u32.. {
+                let (mut second, mut last) = (0_u32, None);
+                loop {
                     let Ok(at) = this.read_with(cx, |this, cx| this.position(cx).at) else {
                         return;
                     };
+                    if last.replace(at) == Some(at) {
+                        // The track waits during a preview. The player reports
+                        // when it continues.
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        continue;
+                    }
+                    second = second.wrapping_add(1);
                     let rest =
                         Duration::from_secs(1) - Duration::from_nanos(at.subsec_nanos().into());
                     cx.background_executor().timer(rest).await;

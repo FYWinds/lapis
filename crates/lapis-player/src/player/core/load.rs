@@ -1,6 +1,7 @@
 //! A track that is being loaded and handed to the engine.
 
 use super::*;
+use crate::fetch::Bad;
 
 /// The requested track and quality, and the listener they are requested for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,6 +116,21 @@ impl Load {
 
     pub fn is_complete(&self) -> bool {
         self.sound().is_some_and(Sound::is_complete)
+    }
+
+    /// Returns what to avoid when the track is opened again after the engine has
+    /// failed to play it. `None` if there is no other source.
+    pub fn other_source(&self, error: &audio::Error) -> Option<Bad> {
+        // The file may have been damaged on disk. If a cached file has an unknown
+        // format, downloading it again would not help.
+        let is_unknown = matches!(error, audio::Error::Unsupported(_));
+        match &self.sound()?.kind {
+            Kind::Cached(entry) if !is_unknown => Some(Bad::Cached(entry.clone())),
+            Kind::File(_) if !matches!(self.wish.track, Track::File(_)) => Some(Bad::File),
+            // The local file has a lower quality but does not need the network.
+            Kind::Download(_) if self.sound()?.over.is_some() => Some(Bad::Online),
+            _ => None,
+        }
     }
 }
 

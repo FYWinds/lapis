@@ -4,7 +4,7 @@
 //! Every account has its own cache, because it determines what can be played.
 //! Content in a format that this version does not know is treated as missing.
 
-use std::{marker::PhantomData, sync::Arc, time::Duration};
+use std::{collections::HashMap, marker::PhantomData, sync::Arc, time::Duration};
 
 use jiff::civil::Date;
 use lapis_model::{
@@ -23,6 +23,9 @@ use crate::Reply;
 /// How often the use of an entry is recorded, in milliseconds. This is precise
 /// enough to decide which entries to evict first.
 const NOTED: i64 = 60 * 60 * 1000;
+
+/// How long to trust that a song has no known chorus.
+const NO_CHORUS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cached<T> {
@@ -215,6 +218,33 @@ impl Profile {
         self.read_cache(move |cache| cache.get_all(ids.into_iter().map(song_key)))
     }
 
+    /// `None` for songs that have no known chorus.
+    pub fn cache_choruses(&self, starts: HashMap<SongId, Option<Duration>>) -> Reply<()> {
+        self.write_cache(move |cache| {
+            (starts.iter()).try_for_each(|(song, start)| {
+                let millis = start.map(|start| start.as_millis() as u64);
+                cache.put(&chorus_key(*song), &millis)
+            })
+        })
+    }
+
+    /// Returns where the choruses of songs start, without the songs that are
+    /// missing.
+    pub fn cached_choruses(&self, songs: Vec<SongId>) -> Reply<HashMap<SongId, Option<Duration>>> {
+        self.read_cache(move |cache| {
+            let mut starts = HashMap::new();
+            for song in songs {
+                let Some(start) = cache.get::<Option<u64>>(&chorus_key(song))? else {
+                    continue;
+                };
+                if start.value.is_some() || start.is_within(NO_CHORUS) {
+                    starts.insert(song, start.value.map(Duration::from_millis));
+                }
+            }
+            Ok(starts)
+        })
+    }
+
     /// Must be called at least for episodes that are played, because
     /// [`Self::unfinished_episodes`] reads them from the cache.
     pub fn cache_episodes(&self, episodes: Vec<Episode>) -> Reply<()> {
@@ -332,6 +362,10 @@ fn note_use(file: &mut Connection, now: i64, used: &[i64]) -> rusqlite::Result<(
 
 fn song_key(id: SongId) -> String {
     format!("song/{id}")
+}
+
+fn chorus_key(id: SongId) -> String {
+    format!("chorus/{id}")
 }
 
 pub(super) fn episode_key(id: EpisodeId) -> String {

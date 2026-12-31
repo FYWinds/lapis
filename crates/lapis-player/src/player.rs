@@ -1,12 +1,14 @@
 //! The public interface of the player. The implementation is in [`core`].
 
 mod core;
+mod preview;
 #[cfg(test)]
 mod tests;
 
 use std::{
     io,
     ops::Range,
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -27,6 +29,7 @@ use lapis_model::{
 };
 
 use self::core::{Core, Reporter};
+pub use self::preview::{Preview, PreviewStart, PreviewState};
 use crate::{
     Better, CacheConfig, Listener, LocalFiles, Stream,
     cache::Cache,
@@ -584,6 +587,29 @@ impl Player {
     /// this.
     pub fn close(&self) {
         self.shared.update(Core::quit);
+    }
+
+    // Previews.
+
+    /// Plays a track in place of the queue until the returned value is dropped.
+    /// Replaces the previous preview. The volume, the equalizer and loudness
+    /// normalization apply as usual. Uses files on this computer if there are any,
+    /// and otherwise loads only what is played, in a low quality.
+    pub fn preview(&self, track: Track, start: PreviewStart) -> Preview {
+        let signal = Arc::new(Signal::new());
+        let told = signal.clone();
+        Preview {
+            shared: Arc::downgrade(&self.shared),
+            number: self.shared.update(|core| core.preview(track, start, told)),
+            track,
+            signal,
+        }
+    }
+
+    /// Prepares the track that is likely to be previewed next, so that it starts
+    /// sooner.
+    pub fn prepare_preview(&self, track: Track) {
+        self.shared.update(|core| core.prepare_preview(track));
     }
 
     // Editing the queue.

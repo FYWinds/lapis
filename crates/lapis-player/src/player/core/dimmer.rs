@@ -42,6 +42,15 @@ impl Core {
         self.cut_off = None;
     }
 
+    /// Raises the volume for a preview while the queue is paused. The user has just
+    /// started it, so nothing keeps it low.
+    pub(super) fn undim(&mut self) {
+        if self.paused {
+            self.dimmer.level = 1.0;
+            self.engine.set_dimming(1.0);
+        }
+    }
+
     /// If the timer is about to expire, its fade starts again at full volume.
     pub(super) fn restart_fade(&mut self) {
         self.dimmer.after = self.clock.now();
