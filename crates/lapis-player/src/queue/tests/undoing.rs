@@ -10,11 +10,18 @@ const MODES: [PlayMode; 3] = [PlayMode::Sequence, PlayMode::LoopAll, PlayMode::S
 fn removed(queue: &mut Queue, section: Section, tracks: Option<&[u64]>) -> Removed {
     let before = Arc::new(queue.clone());
     match tracks {
-        Some(tracks) => queue.remove(section, tracks.iter().map(|id| song(*id))),
+        Some(tracks) => {
+            let spots = tracks.iter().map(|id| match section {
+                Section::Line => in_line(queue, *id),
+                Section::List => in_list(*id),
+            });
+            let spots: Vec<_> = spots.collect();
+            queue.remove(spots);
+        }
         None => queue.clear(section),
     }
     let after = Arc::new(queue.clone());
-    Removed::new(before, after, section, tracks.is_none(), 0)
+    Removed::new(before, after, tracks.is_none(), 0)
 }
 
 fn take_out(queue: &mut Queue, tracks: &[u64]) -> Removed {
@@ -27,10 +34,6 @@ fn clear(queue: &mut Queue) -> Removed {
 
 fn ids(tracks: impl IntoIterator<Item = Track>) -> Vec<u64> {
     tracks.into_iter().map(id).collect()
-}
-
-fn line(queue: &Queue) -> Vec<u64> {
-    ids(queue.line().map(|entry| entry.track))
 }
 
 /// Tells the queue that the current list was arranged, as the player does.
@@ -164,8 +167,8 @@ fn undoing_several_removals_keeps_the_order_the_user_chose() {
         let mut queue = playing(mode, 1..=6, 0);
         let order = upcoming(&queue);
         let mut all = take_out(&mut queue, &order[..1]);
-        let (last, list) = (order[4], Section::List);
-        queue.move_upcoming(list, song(last), list, 0);
+        let last = order[4];
+        queue.move_upcoming(in_list(last), Section::List, 0);
         all.join(take_out(&mut queue, &[last]));
         queue.undo(&all);
         let expected = [order[0], last, order[1], order[2], order[3]];
@@ -318,9 +321,8 @@ impl Model {
             10..13 if !shown.is_empty() => {
                 let track = shown[rng.usize(..shown.len())];
                 let place = rng.usize(..=shown.len());
-                let list = Section::List;
                 self.does(("move", track, place), |queue| {
-                    queue.move_upcoming(list, song(track), list, place);
+                    queue.move_upcoming(in_list(track), Section::List, place);
                 });
             }
             13 => {

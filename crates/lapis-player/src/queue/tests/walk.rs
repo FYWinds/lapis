@@ -19,11 +19,8 @@ struct Walk {
     seed: Option<Seed>,
 }
 
-fn shown(queue: &Queue, section: Section) -> Vec<Track> {
-    match section {
-        Section::Line => queue.line().map(|entry| entry.track).collect(),
-        Section::List => queue.upcoming().map(|entry| entry.track).collect(),
-    }
+fn tracks(spots: &[Spot]) -> Vec<Track> {
+    spots.iter().map(|spot| spot.track()).collect()
 }
 
 impl Walk {
@@ -51,7 +48,18 @@ impl Walk {
         picks(ids).unwrap()
     }
 
-    /// The candidates the queue must accept, without duplicates.
+    /// The entries that the line must get for these candidates.
+    fn lined_up(&self, candidates: &[Candidate]) -> Vec<Spot> {
+        let good = candidates.iter().filter(|candidate| {
+            candidate.play != Some(BLOCKED) && !self.queue.is_blocked(candidate.track)
+        });
+        let numbers = self.queue.line.last + 1..;
+        let new = good.zip(numbers);
+        new.map(|(candidate, number)| Spot::Line(candidate.track, number))
+            .collect()
+    }
+
+    /// The candidates the list must accept, without duplicates.
     fn usable(&self, candidates: &[Candidate], without: Option<Track>) -> Vec<Track> {
         let mut seen: Tracks = without.into_iter().collect();
         let good = candidates.iter().filter(|candidate| {
@@ -68,10 +76,14 @@ impl Walk {
     }
 
     /// Usually a track shown in the section, occasionally any other.
-    fn any(&mut self, section: Section) -> Track {
-        let shown = shown(&self.queue, section);
+    fn any(&mut self, section: Section) -> Spot {
+        let shown = self.queue.spots(section);
         if shown.is_empty() || self.rng.u8(..5) == 0 {
-            return song(self.rng.u64(1..30));
+            let track = song(self.rng.u64(1..30));
+            return match section {
+                Section::Line => Spot::Line(track, 0),
+                Section::List => Spot::List(track),
+            };
         }
         shown[self.rng.usize(..shown.len())]
     }
@@ -80,15 +92,15 @@ impl Walk {
         self.now += 1000;
         let old = self.queue.clone();
         let (current, stands_at) = (old.track(), old.stands_at());
-        let listed = shown(&old, Section::List);
-        let mut line = shown(&old, Section::Line);
+        let listed = old.spots(Section::List);
+        let mut line = old.spots(Section::Line);
         let first = line.first().copied();
         let mut goes_on = false;
         match self.rng.u8(..100) {
             0..15 => {
                 let step = self.queue.next(self.now);
-                if let Some(track) = first.or(listed.first().copied()) {
-                    assert_eq!(step, Step::Play(track));
+                if let Some(next) = first.or(listed.first().copied()) {
+                    assert_eq!(step, Step::Play(next.track()));
                 }
                 line.drain(..first.map_or(0, |_| 1));
             }
@@ -113,9 +125,8 @@ impl Walk {
                 assert_eq!(step, back.map_or(Step::Stay, Step::Play));
                 let left = current.filter(|track| back.is_some() && !old.is_blocked(*track));
                 if let Some(left) = left {
-                    if old.is_from_line() {
-                        line.retain(|track| *track != left);
-                        line.insert(0, left);
+                    if let Some(added) = &old.line.current {
+                        line.insert(0, added.spot());
                     } else {
                         assert_eq!(self.queue.next_track(), Some(left));
                     }
@@ -123,53 +134,54 @@ impl Walk {
             }
             37..47 => {
                 let tracks = self.some(3);
-                let new = self.usable(&tracks, None);
-                let new = new.iter().filter(|track| old.line.find(**track).is_none());
-                line.extend(new);
+                line.extend(self.lined_up(&tracks));
                 if let Step::Play(track) = self.queue.line_up(tracks, playlist(2)) {
-                    assert_eq!(track, line.remove(0));
+                    assert_eq!(track, line.remove(0).track());
                 }
             }
             47..54 => self.play_next(&old, &mut line),
             54..60 => {
                 let section = self.section();
-                let track = self.any(section);
-                let step = self.queue.jump(section, track);
+                let spot = self.any(section);
+                let track = spot.track();
+                let step = self.queue.jump(spot);
                 let is_there = match section {
-                    Section::Line => line.contains(&track),
+                    Section::Line => line.contains(&spot),
                     Section::List => self.list.contains(&track) && !old.is_blocked(track),
                 };
                 assert_eq!(step == Step::Play(track), is_there);
-                if let Some(at) = line.iter().position(|other| *other == track)
-                    && section == Section::Line
-                {
+                if let Some(at) = line.iter().position(|other| *other == spot) {
                     line.drain(..=at);
                 }
             }
             60..64 => {
                 let section = self.section();
                 let track = current.unwrap_or(song(1));
-                let tracks = [self.any(section), track];
-                self.queue.remove(section, tracks);
-                match section {
-                    Section::Line => line.retain(|track| !tracks.contains(track)),
-                    Section::List => self
-                        .list
-                        .retain(|track| !tracks.contains(track) || stands_at == Some(*track)),
-                }
+                let spots = [self.any(section), Spot::List(track)];
+                self.queue.remove(spots);
+                line.retain(|spot| !spots.contains(spot));
+                self.list.retain(|track| {
+                    !spots.contains(&Spot::List(*track)) || stands_at == Some(*track)
+                });
             }
             64..74 => {
                 let (from, to) = (self.section(), self.section());
-                let (track, place) = (self.any(from), self.rng.usize(..8));
-                self.queue.move_upcoming(from, track, to, place);
-                let mut there = shown(&old, to);
+                let (spot, place) = (self.any(from), self.rng.usize(..8));
+                let track = spot.track();
+                self.queue.move_upcoming(spot, to, place);
+                let mut there = old.spots(to);
                 let has_place = to == Section::Line || !old.roaming && stands_at != Some(track);
-                if has_place && shown(&old, from).contains(&track) {
-                    there.retain(|other| *other != track);
-                    there.insert(place.min(there.len()), track);
+                if has_place && old.spots(from).contains(&spot) {
+                    let moved = match (from, to) {
+                        (Section::List, Section::Line) => Spot::Line(track, old.line.last + 1),
+                        (_, Section::List) => Spot::List(track),
+                        _ => spot,
+                    };
+                    there.retain(|other| *other != moved);
+                    there.insert(place.min(there.len()), moved);
                     match (from, to) {
                         (Section::Line, Section::List) => {
-                            line.retain(|other| *other != track);
+                            line.retain(|other| *other != spot);
                             self.list.insert(track);
                             self.add_to_heart([track]);
                         }
@@ -182,7 +194,7 @@ impl Walk {
                 if to == Section::Line {
                     line = there;
                 } else {
-                    assert_eq!(shown(&self.queue, to), there);
+                    assert_eq!(self.queue.spots(to), there);
                 }
                 goes_on = true;
             }
@@ -224,7 +236,7 @@ impl Walk {
                 });
                 self.queue.update(known);
                 assert_eq!(self.queue.line.waiting, old.line.waiting);
-                line = shown(&self.queue, Section::Line);
+                line = self.queue.spots(Section::Line);
                 goes_on = true;
             }
             94 if self.rng.u8(..3) == 0 => {
@@ -237,7 +249,7 @@ impl Walk {
                     .queue
                     .dislike(self.now, |track| id(track).is_multiple_of(5));
                 // Either call may have advanced to a track from the line.
-                line = shown(&self.queue, Section::Line);
+                line = self.queue.spots(Section::Line);
             }
             97 => {
                 let list = self.some(20);
@@ -267,14 +279,14 @@ impl Walk {
             _ => {
                 let json = serde_json::to_string(&self.queue).unwrap();
                 self.queue = serde_json::from_str(&json).unwrap();
-                assert_eq!(shown(&self.queue, Section::List), listed);
+                assert_eq!(self.queue.spots(Section::List), listed);
                 goes_on = true;
             }
         }
         if goes_on {
             assert_eq!(self.queue.track(), current);
         }
-        assert_eq!(shown(&self.queue, Section::Line), line);
+        assert_eq!(self.queue.spots(Section::Line), line);
         if self.queue.roaming && !old.roaming {
             self.list.clear();
             self.before = None;
@@ -291,19 +303,14 @@ impl Walk {
         }
     }
 
-    fn play_next(&mut self, old: &Queue, line: &mut Vec<Track>) {
+    fn play_next(&mut self, old: &Queue, line: &mut Vec<Spot>) {
         let to_line = !old.line.waiting.is_empty();
-        let stays = if to_line {
-            old.track()
-        } else {
-            old.stands_at()
-        };
         let tracks = self.some(3);
-        let new = self.usable(&tracks, stays);
+        let new = self.usable(&tracks, old.stands_at());
+        let lined_up = self.lined_up(&tracks);
         let step = self.queue.play_next(tracks, playlist(2));
         if to_line {
-            line.retain(|track| !new.contains(track));
-            line.splice(..0, new);
+            line.splice(..0, lined_up);
         } else if old.track().is_none() {
             assert_eq!(step, new.first().map_or(Step::Stay, |t| Step::Play(*t)));
             self.list = new.into_iter().collect();
@@ -316,11 +323,11 @@ impl Walk {
         }
     }
 
-    fn replace(&mut self, old: &Queue, line: &mut Vec<Track>) {
+    fn replace(&mut self, old: &Queue, line: &mut [Spot]) {
         let section = self.section();
-        let shown = self.any(section);
+        let shown = self.any(section).track();
         let gone = old.track().filter(|_| self.rng.bool()).unwrap_or(shown);
-        let new = self.any(Section::List);
+        let new = self.any(Section::List).track();
         if old.is_blocked(gone) {
             return;
         }
@@ -331,10 +338,12 @@ impl Walk {
         }
         let was_current = old.track() == Some(gone);
         assert_eq!(step == Step::Play(new), was_current);
-        if line.contains(&gone) {
-            line.retain(|track| *track != new);
-            let at = line.iter().position(|track| *track == gone).unwrap();
-            line[at] = new;
+        for spot in line {
+            if let Spot::Line(track, _) = spot
+                && *track == gone
+            {
+                *track = new;
+            }
         }
         if self.list.remove(&gone) {
             self.list.insert(new);
@@ -356,7 +365,7 @@ impl Walk {
         match self.queue.finish_heartbeat(seed, Some(picks)) {
             Heartbeat::Started => {
                 assert_eq!(old.asked, Some(seed));
-                assert_eq!(shown(&self.queue, Section::List), usable);
+                assert_eq!(tracks(&self.queue.spots(Section::List)), usable);
                 let list = usable.into_iter().chain(old.stands_at()).collect();
                 let before = mem::replace(&mut self.list, list);
                 self.before = Some((before, Tracks::new()));
@@ -383,7 +392,7 @@ impl Walk {
         assert_eq!(list, self.list, "a track was lost or unexpectedly added");
         assert_eq!(queue.heart.is_some(), self.before.is_some());
 
-        let upcoming = shown(queue, Section::List);
+        let upcoming = tracks(&queue.spots(Section::List));
         if queue.roaming {
             assert!(upcoming.is_empty() && list.is_empty());
             let roam: Tracks = queue.roam.tracks().collect();
@@ -419,7 +428,10 @@ impl Walk {
 
         // The tracks are played exactly in the order shown.
         let mut ahead = queue.clone();
-        let line = shown(queue, Section::Line);
+        let spots = queue.spots(Section::Line);
+        let line = tracks(&spots);
+        let different: HashSet<_> = spots.into_iter().collect();
+        assert_eq!(different.len(), line.len(), "two entries look the same");
         for (track, seconds) in line.into_iter().chain(upcoming).zip(1..) {
             let step = ahead.next(self.now + 1000 * seconds);
             assert_eq!(step, Step::Play(track));

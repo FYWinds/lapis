@@ -47,7 +47,7 @@ use crate::{
     clock::Clock,
     fetch::{Better, Fetcher, Kind, Sound},
     queue::{
-        Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source, Step,
+        Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source, Spot, Step,
     },
 };
 
@@ -600,21 +600,21 @@ impl Core {
         let before = self.queue.clone();
         self.edit(|queue| queue.clear(section));
         self.stay_paused();
-        let removed = self.removed(before, section, true);
+        let removed = self.removed(before, true);
         if section == Section::List && !removed.is_empty() {
             self.cleared = Some(removed.clone());
         }
         removed
     }
 
-    pub fn remove(&mut self, section: Section, tracks: impl IntoIterator<Item = Track>) -> Removed {
+    pub fn remove(&mut self, spots: impl IntoIterator<Item = Spot>) -> Removed {
         let before = self.queue.clone();
-        self.edit(|queue| queue.remove(section, tracks));
-        self.removed(before, section, false)
+        self.edit(|queue| queue.remove(spots));
+        self.removed(before, false)
     }
 
-    fn removed(&self, before: Arc<Queue>, section: Section, is_clear: bool) -> Removed {
-        Removed::new(before, self.queue.clone(), section, is_clear, self.session)
+    fn removed(&self, before: Arc<Queue>, is_clear: bool) -> Removed {
+        Removed::new(before, self.queue.clone(), is_clear, self.session)
     }
 
     pub fn undo(&mut self, removed: &Removed) {

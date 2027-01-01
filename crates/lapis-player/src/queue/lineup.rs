@@ -257,10 +257,11 @@ impl Lineup {
         }
     }
 
-    /// Converts a track of the list into one for the line.
-    pub fn added(&self, track: Track) -> Option<Added> {
+    /// Converts a track of the list into an entry for the line.
+    pub fn added(&self, track: Track, number: u64) -> Option<Added> {
         let note = self.notes.get(&track).cloned().unwrap_or_default();
         Some(Added {
+            number,
             track,
             source: note.source.or_else(|| self.source.clone())?,
             recommended: note.recommended,

@@ -6,6 +6,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    hash::Hash,
     mem,
     sync::Arc,
 };
@@ -14,7 +15,7 @@ use fastrand::Rng;
 use lapis_model::Track;
 
 use super::{
-    Past, Queue, Section,
+    Past, Queue, Section, Spot,
     lineup::{Blocked, Lineup, Order, Round},
 };
 
@@ -37,30 +38,27 @@ pub struct Removed {
 struct Step {
     before: Arc<Queue>,
     section: Section,
-    tracks: Vec<Track>,
+    /// All of them are in `section`.
+    spots: Vec<Spot>,
     is_clear: bool,
 }
 
 impl Removed {
     /// Compares the queue from before and after tracks were removed.
-    pub(crate) fn new(
-        before: Arc<Queue>,
-        after: Arc<Queue>,
-        section: Section,
-        is_clear: bool,
-        session: u64,
-    ) -> Self {
-        let left: HashSet<_> = after.tracks(section).collect();
-        let tracks = before.tracks(section);
-        let tracks: Vec<_> = tracks.filter(|track| !left.contains(track)).collect();
-        let step = Step {
-            before,
-            section,
-            tracks,
-            is_clear,
-        };
+    pub(crate) fn new(before: Arc<Queue>, after: Arc<Queue>, is_clear: bool, session: u64) -> Self {
+        let steps = [Section::Line, Section::List].map(|section| {
+            let left: HashSet<_> = after.all_spots(section).collect();
+            let spots = before.all_spots(section);
+            Step {
+                before: before.clone(),
+                section,
+                spots: spots.filter(|spot| !left.contains(spot)).collect(),
+                is_clear,
+            }
+        });
+        let steps = steps.into_iter().filter(|step| !step.spots.is_empty());
         Self {
-            steps: Vec::from_iter(Some(step).filter(|step| !step.tracks.is_empty())),
+            steps: steps.collect(),
             after,
             session,
         }
@@ -68,7 +66,7 @@ impl Removed {
 
     pub fn tracks(&self) -> impl Iterator<Item = Track> {
         let steps = self.steps.iter();
-        steps.flat_map(|step| step.tracks.iter().copied())
+        steps.flat_map(|step| step.spots.iter().map(|spot| spot.track()))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -83,7 +81,7 @@ impl Removed {
             && last.section == next.section
             && !next.is_clear
         {
-            last.tracks.extend(&next.tracks);
+            last.spots.extend(&next.spots);
             steps.next();
         }
         self.steps.extend(steps);
@@ -94,10 +92,10 @@ impl Removed {
 impl Queue {
     /// All tracks of a section, including the current one and those that were
     /// already played or are blocked.
-    fn tracks(&self, section: Section) -> Box<dyn Iterator<Item = Track> + '_> {
+    fn all_spots(&self, section: Section) -> Box<dyn Iterator<Item = Spot> + '_> {
         match section {
-            Section::Line => Box::new(self.line.waiting.iter().map(|added| added.track)),
-            Section::List => Box::new(self.lineup.list.iter().copied()),
+            Section::Line => Box::new(self.line.waiting.iter().map(|added| added.spot())),
+            Section::List => Box::new(self.lineup.list.iter().copied().map(Spot::List)),
         }
     }
 
@@ -121,21 +119,21 @@ impl Queue {
     }
 
     /// The tracks of a step that can return.
-    fn missing(&self, step: &Step) -> HashSet<Track> {
+    fn missing(&self, step: &Step) -> HashSet<Spot> {
         let here: HashSet<_> = match step.section {
-            Section::Line => self.tracks(Section::Line).collect(),
+            Section::Line => self.all_spots(Section::Line).collect(),
             Section::List => {
                 let lineups = [Some(&self.lineup), self.heart.as_ref().map(|it| &it.before)];
                 let mut lineups = lineups.into_iter().flatten();
                 let same = lineups.find(|it| it.number == step.before.lineup.number);
                 match same.filter(|_| !self.roaming) {
-                    Some(lineup) => lineup.list.iter().copied().collect(),
+                    Some(lineup) => lineup.list.iter().copied().map(Spot::List).collect(),
                     None => return HashSet::new(),
                 }
             }
         };
-        let tracks = step.tracks.iter().copied();
-        tracks.filter(|track| !here.contains(track)).collect()
+        let spots = step.spots.iter().copied();
+        spots.filter(|spot| !here.contains(spot)).collect()
     }
 
     fn undo_step(&mut self, step: &Step) {
@@ -144,8 +142,9 @@ impl Queue {
             return;
         }
         let before = &*step.before;
+        let tracks: HashSet<_> = missing.iter().map(|spot| spot.track()).collect();
         // Starting another list drops what is known about removed tracks.
-        for track in &missing {
+        for track in &tracks {
             if let Some(block) = before.blocked.get(track) {
                 self.blocked.entry(*track).or_insert(*block);
             }
@@ -156,7 +155,7 @@ impl Queue {
         if step.section == Section::Line {
             let now = mem::take(&mut self.line.waiting).into();
             let before = before.line.waiting.iter().cloned();
-            self.line.waiting = merge(before, now, &missing, |it| it.track, New::Last).into();
+            self.line.waiting = merge(before, now, &missing, |it| it.spot(), New::Last).into();
         }
         let flow = self.flow();
         let (lineup, order) = match &mut self.heart {
@@ -175,7 +174,7 @@ impl Queue {
         lineup.put_back(
             (&before.lineup, before.flow()),
             order,
-            &missing,
+            &tracks,
             &self.blocked,
             &mut self.rng,
         );
@@ -361,21 +360,21 @@ enum New {
     Last,
 }
 
-/// Inserts those items of `before` whose track is in `missing` into `now`, each
+/// Inserts those items of `before` whose key is in `missing` into `now`, each
 /// after the item that preceded it, or the nearest one that is still there.
-fn merge<T>(
+fn merge<T, K: Copy + Eq + Hash>(
     before: impl Iterator<Item = T>,
     now: Vec<T>,
-    missing: &HashSet<Track>,
-    track: impl Fn(&T) -> Track,
+    missing: &HashSet<K>,
+    key: impl Fn(&T) -> K,
     new: New,
 ) -> Vec<T> {
-    let there: HashSet<_> = now.iter().map(&track).collect();
+    let there: HashSet<_> = now.iter().map(&key).collect();
     let mut known = HashSet::new();
-    let mut groups: HashMap<Option<Track>, Vec<T>> = HashMap::new();
+    let mut groups: HashMap<Option<K>, Vec<T>> = HashMap::new();
     let mut front = None;
     for item in before {
-        let this = track(&item);
+        let this = key(&item);
         if missing.contains(&this) {
             groups.entry(front).or_default().push(item);
         } else if there.contains(&this) {
@@ -387,7 +386,7 @@ fn merge<T>(
     let mut group = groups.remove(&None).unwrap_or_default();
     let mut has_front = known.is_empty();
     for item in now {
-        let this = track(&item);
+        let this = key(&item);
         if known.contains(&this) {
             merged.append(&mut group);
             group = groups.remove(&Some(this)).unwrap_or_default();

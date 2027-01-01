@@ -48,7 +48,7 @@ fn a_replaced_queue_comes_back_where_it_was_left() {
     rig.sell(1..=9, 30.0);
     rig.start_list(1..=3);
     rig.hear(2.0);
-    rig.player.remove(Section::List, [track(3)]);
+    rig.player.remove([Spot::List(track(3))]);
     rig.start_list(4..=6);
     let left = rig.left().remove(0);
     let at = left.left.at;
@@ -57,7 +57,7 @@ fn a_replaced_queue_comes_back_where_it_was_left() {
         "{at:?}"
     );
 
-    rig.player.remove(Section::List, [track(6)]);
+    rig.player.remove([Spot::List(track(6))]);
     rig.player.restore(left.left.clone(), false);
     rig.until_playing();
     assert_eq!(rig.song(), 1);
@@ -141,7 +141,7 @@ fn a_cleared_list_is_whole_once_another_one_replaces_it() {
     // Undoing leaves nothing special behind.
     let cleared = rig.player.clear(Section::List);
     rig.player.undo(&cleared);
-    rig.player.remove(Section::List, [track(2)]);
+    rig.player.remove([Spot::List(track(2))]);
     rig.start_list(4..=6);
     assert_eq!(list(&rig.left()[0].left.queue), [1, 3]);
 }
@@ -171,7 +171,7 @@ fn a_cleared_list_is_whole_once_heartbeat_mode_starts() {
 fn songs_do_not_return_to_the_queue_of_another_account() {
     let rig = Rig::with_songs(1..=9);
     rig.start_list(1..=3);
-    let removed = rig.player.remove(Section::List, [track(2)]);
+    let removed = rig.player.remove([Spot::List(track(2))]);
     let mine = rig.switch_to(None);
     assert!(!rig.player.can_undo(&removed));
     // Nor to this queue, once it is back.

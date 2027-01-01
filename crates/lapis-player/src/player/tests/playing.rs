@@ -213,7 +213,7 @@ fn changing_what_comes_next_drops_what_was_loaded_for_it() {
     rig.player.set_mode(PlayMode::Sequence);
     rig.play(1..=3);
     rig.until_next_is(2);
-    rig.player.remove(Section::List, [track(2)]);
+    rig.player.remove([Spot::List(track(2))]);
     rig.until_next_is(3);
     rig.player.play_next([SongId(4).into()], source());
     rig.until_next_is(4);

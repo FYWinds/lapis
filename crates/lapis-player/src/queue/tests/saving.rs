@@ -59,6 +59,24 @@ fn a_file_of_an_earlier_version_can_be_read() {
         (now(&queue), upcoming(&queue))
     );
     assert_eq!(loaded.preceding(), Some(song(2)));
+
+    // The entries of the line had no numbers.
+    let queue = saved(PlayMode::Shuffle);
+    let mut value = serde_json::to_value(&queue).unwrap();
+    let object = |value: &mut Value, old: &str| {
+        value.as_object_mut().unwrap().remove(old).unwrap();
+    };
+    object(&mut value["line"], "last");
+    object(&mut value["line"]["current"], "number");
+    object(&mut value["line"]["waiting"][0], "number");
+    object(&mut value["past"][1], "number");
+    let mut loaded: Queue = serde_json::from_value(value).unwrap();
+    let _ = loaded.line_up(candidates([13, 13]), playlist(2));
+    assert_eq!((now(&loaded), line(&loaded)), (12, vec![13, 13, 13]));
+    loaded.remove([in_line(&loaded, 13)]);
+    assert_eq!(line(&loaded), [13, 13]);
+    assert_eq!(loaded.previous(), play(11));
+    assert_eq!(line(&loaded), [12, 13, 13]);
 }
 
 /// Loads a queue from a modified file and plays through it. The upcoming tracks
@@ -106,7 +124,9 @@ fn a_damaged_file_does_not_make_an_impossible_queue() {
         let twice = v["line"]["waiting"][0].clone();
         v["line"]["waiting"].as_array_mut().unwrap().push(twice);
     });
-    assert_eq!(queue.line().count(), 1);
+    // The song can wait twice, but not as the same entry.
+    let spots: HashSet<_> = queue.spots(Section::Line).into_iter().collect();
+    assert_eq!(spots.len(), 2);
     // If nothing else is left, the first track in the line becomes current.
     let queue = load_damaged(&good, |v| {
         v["line"]["current"] = json!(null);

@@ -17,14 +17,14 @@ use gpui_base::{Easing, transition};
 use lapis_model::{Song, Track};
 use lapis_player::{
     Player,
-    queue::{Removed, Section},
+    queue::{Removed, Section, Spot},
 };
 use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton,
     Icon, IconName, Popover, QueueEntry, QueueRow, ShownToast, Toast, format, motion, show_toast,
 };
 
-use self::plan::{BOTTOM, Fixed, Key, Line, Plan, TOP};
+use self::plan::{BOTTOM, Fixed, Line, Plan, TOP};
 use crate::data::artwork;
 use crate::playing::now;
 use crate::playing::playback::Playback;
@@ -48,7 +48,7 @@ const EDGE: f32 = 40.;
 
 /// Rows that are moving to new positions.
 struct Glide {
-    from: HashMap<Key, f32>,
+    from: HashMap<Spot, f32>,
     since: Instant,
 }
 
@@ -65,14 +65,14 @@ pub struct QueuePane {
     plan: Plan,
     scroll: ScrollHandle,
     focus: FocusHandle,
-    carry: Carry<Key>,
+    carry: Carry<Spot>,
     calendar: format::Calendar,
     /// The row selected with the keyboard.
-    selected: Option<Key>,
+    selected: Option<Spot>,
     /// The row that is being removed.
-    leaving: Option<(Key, Instant)>,
+    leaving: Option<(Spot, Instant)>,
     /// Where the rows were before the user's last change to them.
-    before: Option<HashMap<Key, f32>>,
+    before: Option<HashMap<Spot, f32>>,
     glide: Option<Glide>,
     /// The animated scroll back to the top: start offset and start time.
     rolling: Option<(f32, Instant)>,
@@ -171,20 +171,21 @@ impl QueuePane {
         edit(services(cx).engine.player())
     }
 
-    pub fn remove(&mut self, key: Key, cx: &mut Context<Self>) {
-        if self.selected == Some(key) {
-            let next = self.plan.step(self.selected, 1).filter(|next| *next != key);
+    pub fn remove(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        if self.selected == Some(spot) {
+            let next = self.plan.step(self.selected, 1);
+            let next = next.filter(|next| *next != spot);
             self.selected = next.or_else(|| self.plan.step(self.selected, -1));
         }
-        self.leaving = Some((key, Instant::now()));
+        self.leaving = Some((spot, Instant::now()));
         self.removing = cx.spawn(async move |this, cx| {
             if !cx.update(|cx| cx.reduce_motion()) {
                 cx.background_executor().timer(motion::paced(LEAVE)).await;
             }
             let _ = this.update(cx, |this, cx| {
-                let (section, track) = key;
-                let title = title(track, cx).map_or(text::removed().into(), common::removed_song);
-                let removed = this.edit(cx, |player| player.remove(section, [track]));
+                let title = title(spot.track(), cx);
+                let title = title.map_or(text::removed().into(), common::removed_song);
+                let removed = this.edit(cx, |player| player.remove([spot]));
                 this.offer_undo(removed, title, cx);
             });
         });
@@ -214,27 +215,22 @@ impl QueuePane {
         self.edit(cx, |player| player.undo(removed));
     }
 
-    pub fn play(&self, (section, track): Key, cx: &App) {
-        services(cx).engine.player().jump(section, track);
+    pub fn play(&self, spot: Spot, cx: &App) {
+        services(cx).engine.player().jump(spot);
     }
 
     /// Moves a track before all other upcoming ones.
-    pub fn move_first(&mut self, (section, track): Key, cx: &mut Context<Self>) {
+    pub fn move_first(&mut self, spot: Spot, cx: &mut Context<Self>) {
         let to = if self.plan.line.is_empty() {
             Section::List
         } else {
             Section::Line
         };
-        self.edit(cx, |player| player.move_upcoming(section, track, to, 0));
+        self.edit(cx, |player| player.move_upcoming(spot, to, 0));
     }
 
-    pub fn is_first(&self, (section, track): Key) -> bool {
-        let first = if self.plan.line.is_empty() {
-            Section::List
-        } else {
-            Section::Line
-        };
-        section == first && self.plan.tracks(first).first() == Some(&track)
+    pub fn is_first(&self, spot: Spot) -> bool {
+        self.plan.step(None, 0) == Some(spot)
     }
 
     fn clear(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -246,15 +242,15 @@ impl QueuePane {
         self.offer_undo(removed, title.into(), cx);
     }
 
-    fn put_down(&mut self, carried: Carried<Key>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        let (from, track) = carried.what;
+    fn put_down(&mut self, carried: Carried<Spot>, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let spot = carried.what;
         let y = (carried.now.y - bounds.top()).as_f32() + self.scrolled();
         let Some((to, mut place, _)) = self.plan.gap(y) else {
             return;
         };
-        if from == to {
-            let tracks = self.plan.tracks(from);
-            let Some(at) = tracks.iter().position(|&other| other == track) else {
+        if spot.section() == to {
+            let rows = self.plan.rows(to);
+            let Some(at) = rows.iter().position(|&other| other == spot) else {
                 return;
             };
             if place == at || place == at + 1 {
@@ -265,7 +261,7 @@ impl QueuePane {
                 place -= 1;
             }
         }
-        self.edit(cx, |player| player.move_upcoming(from, track, to, place));
+        self.edit(cx, |player| player.move_upcoming(spot, to, place));
     }
 
     fn scrolled(&self) -> f32 {
@@ -287,9 +283,10 @@ impl QueuePane {
             "up" | "down" => {
                 let by = if keystroke.key == "up" { -1 } else { 1 };
                 self.selected = self.plan.step(self.selected, by);
-                if let Some((section, track)) = self.selected {
-                    let tracks = self.plan.tracks(section);
-                    let at = tracks.iter().position(|&other| other == track);
+                if let Some(spot) = self.selected {
+                    let section = spot.section();
+                    let rows = self.plan.rows(section);
+                    let at = rows.iter().position(|&other| other == spot);
                     let y = self.plan.start(section) + at.unwrap_or(0) as f32 * self.plan.row;
                     let page = self.scroll.bounds().size.height.as_f32();
                     let seen = self.scrolled();
@@ -302,13 +299,13 @@ impl QueuePane {
                 }
             }
             "enter" => {
-                if let Some(key) = self.selected {
-                    self.play(key, cx);
+                if let Some(spot) = self.selected {
+                    self.play(spot, cx);
                 }
             }
             "delete" => {
-                if let Some(key) = self.selected {
-                    self.remove(key, cx);
+                if let Some(spot) = self.selected {
+                    self.remove(spot, cx);
                 }
             }
             _ => return,
@@ -374,7 +371,7 @@ impl QueuePane {
             }
             Line::Now => self.heading(text::now().into(), None, cx),
             Line::Heading(section) => {
-                let count = counted(self.plan.tracks(section).len());
+                let count = counted(self.plan.rows(section).len());
                 let split = !self.plan.line.is_empty();
                 let title = match section {
                     Section::Line => text::added().to_owned(),
@@ -505,35 +502,25 @@ impl QueuePane {
         ContextMenu::new("current-menu", row, track_menu::current).into_any_element()
     }
 
-    fn row(
-        &self,
-        section: Section,
-        at: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let track = self.plan.tracks(section)[at];
-        let key = (section, track);
+    fn row(&self, spot: Spot, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let track = spot.track();
         let carried = self.carry.carried();
         let mut entry = entry(track, &self.calendar, window, cx);
         if let Some(entry) = &mut entry
-            && section == Section::List
+            && spot.section() == Section::List
         {
             let is_recommended =
                 self.plan.queue.heartbeat().is_some() && self.plan.recommended.contains(&track);
             entry.mark =
                 is_recommended.then(|| Badge::new(text::recommended()).tone(BadgeTone::Line));
         }
-        let of = match section {
-            Section::Line => 0_usize,
-            Section::List => 1,
+        let id = match spot {
+            Spot::Line(_, number) => format!("queued-line-{number}"),
+            Spot::List(Track::Song(id)) => format!("queued-song-{}", id.0),
+            Spot::List(Track::Episode(id)) => format!("queued-episode-{}", id.0),
+            Spot::List(Track::File(id)) => format!("queued-file-{}", id.0),
         };
-        let number = match track {
-            Track::Song(id) => id.0,
-            Track::Episode(id) => id.0,
-            Track::File(id) => id.0,
-        };
-        let id = SharedString::from(format!("queued-{of}-{}-{number}", kind(track)));
+        let id = SharedString::from(id);
         let menu_id = SharedString::from(format!("{id}-menu"));
         let (carry, clicked) = (self.carry.clone(), self.carry.clone());
         let this = cx.entity().downgrade();
@@ -542,23 +529,23 @@ impl QueuePane {
         let focus = self.focus.clone();
         let row = QueueRow::new(id, entry)
             .held(ContextMenu::is_open(menu_id.clone(), window, cx))
-            .selected(self.selected == Some(key) && self.focus.is_focused(window))
-            .faint(carried.as_ref().is_some_and(|carried| carried.what == key))
+            .selected(self.selected == Some(spot) && self.focus.is_focused(window))
+            .faint(carried.as_ref().is_some_and(|carried| carried.what == spot))
             .still(carried.is_some())
             .on_press(move |event, window, cx| {
-                carry.press(key, event.position);
+                carry.press(spot, event.position);
                 window.focus(&focus, cx);
             })
             .on_click(move |_, cx| {
                 if !clicked.is_spent() {
-                    let _ = played.update(cx, |this, cx| this.play(key, cx));
+                    let _ = played.update(cx, |this, cx| this.play(spot, cx));
                 }
             })
             .on_remove(move |_, cx| {
-                let _ = remove.update(cx, |this, cx| this.remove(key, cx));
+                let _ = remove.update(cx, |this, cx| this.remove(spot, cx));
             });
         ContextMenu::new(menu_id, row, move |window, cx| {
-            track_menu::queued(this.clone(), key, window, cx)
+            track_menu::queued(this.clone(), spot, window, cx)
         })
         .into_any_element()
     }
@@ -582,7 +569,7 @@ impl QueuePane {
             window.request_animation_frame();
         }
         let gap = self.plan.gap(y + self.scrolled());
-        let entry = entry(carried.what.1, &self.calendar, window, cx);
+        let entry = entry(carried.what.track(), &self.calendar, window, cx);
         let theme = cx.theme();
         let line = gap.map(|(_, _, gap)| {
             div()
@@ -770,14 +757,6 @@ pub fn entry(
     })
 }
 
-fn kind(track: Track) -> &'static str {
-    match track {
-        Track::Song(_) => "song",
-        Track::Episode(_) => "episode",
-        Track::File(_) => "file",
-    }
-}
-
 impl Render for QueuePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row_height = window.box_length(px(QueueRow::HEIGHT)).as_f32();
@@ -837,32 +816,30 @@ impl Render for QueuePane {
             (0., 0.)
         };
         for section in [Section::Line, Section::List] {
-            if self.plan.tracks(section).is_empty() {
+            if self.plan.rows(section).is_empty() {
                 continue;
             }
             for at in self.plan.seen(section, from - above, to + below) {
-                let track = self.plan.tracks(section)[at];
-                let key = (section, track);
-                wanted.push(track);
+                let spot = self.plan.rows(section)[at];
+                wanted.push(spot.track());
                 let y = self.plan.start(section) + at as f32 * row_height;
                 let was = self.glide.as_ref().and_then(|glide| {
-                    let other = match section {
-                        Section::Line => Section::List,
-                        Section::List => Section::Line,
-                    };
                     let from = &glide.from;
-                    from.get(&key)
-                        .or_else(|| from.get(&(other, track)))
-                        .copied()
+                    // It may have come from the other section.
+                    let is_it =
+                        |other: &Spot| other.section() != section && other.track() == spot.track();
+                    let moved = || from.iter().find(|(other, _)| is_it(other));
+                    let was = from.get(&spot);
+                    was.or_else(|| moved().map(|(_, y)| y)).copied()
                 });
                 let y = match (was, glide) {
                     (Some(was), Some(done)) => was + (y - was) * done,
                     _ => y,
                 };
-                let row = self.row(section, at, window, cx);
+                let row = self.row(spot, window, cx);
                 let row = place(y, row).h(px(row_height));
                 lines.push(match left {
-                    Some((leaving, done)) if leaving == key => row
+                    Some((leaving, done)) if leaving == spot => row
                         .opacity(1. - done)
                         .left(px(SIDE + 12. * done))
                         .right(px(SIDE - 12. * done)),
