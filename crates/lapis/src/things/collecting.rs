@@ -332,10 +332,20 @@ impl Undo {
         let undo = Rc::new_cyclic(|this: &Weak<Self>| {
             let this = this.clone();
             let watch = cx.subscribe(&library, move |_, event: &LibraryEvent, cx| {
-                if let LibraryEvent::Leaving(songs) = event
-                    && let Some(this) = this.upgrade()
-                    && this.transfer.takes_any(songs)
-                {
+                let Some(this) = this.upgrade() else {
+                    return;
+                };
+                let transfer = &this.transfer;
+                let is_over = match event {
+                    LibraryEvent::Leaving(songs) => transfer.takes_any(songs),
+                    // Undoing the earlier changes only leads back to how it was
+                    // before the undone ones.
+                    LibraryEvent::TakenBack(songs, number) => {
+                        transfer.is_later(*number) && transfer.takes_any(songs)
+                    }
+                    _ => false,
+                };
+                if is_over {
                     this.is_over.set(true);
                     if let Some(shown) = this.shown.take() {
                         shown.withdraw(cx);
@@ -992,6 +1002,43 @@ mod tests {
             }
         }
         trial.world.backend.set_fate(None);
+    }
+
+    #[gpui::test]
+    fn undoing_in_any_order_leaves_the_song_somewhere(cx: &mut TestAppContext) {
+        let (world, cx) = start(cx);
+        let song = world.backend.songs_in(ONE)[0];
+        let has = |id| world.backend.songs_in(id).contains(&song);
+        // Moves it away and adds it again, and returns what undoes that.
+        let both = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| move_songs(ONE, TWO, &[song], cx));
+            // The toast from the time before may still be on screen.
+            settle(cx);
+            let moved = said(text::moved_to(title(TWO, cx)), cx);
+            cx.update(|_, cx| change(vec![(ONE, true)], vec![song], cx));
+            settle(cx);
+            let added = said(common::saved_to(title(ONE, cx)), cx);
+            assert!(has(ONE) && has(TWO));
+            (moved, added)
+        };
+        let undo = |toast: &Toast, cx: &mut VisualTestContext| {
+            press(toast, common::undo(), cx);
+            settle(cx);
+        };
+        let (moved, added) = both(cx);
+        undo(&added, cx);
+        assert!(!has(ONE) && has(TWO));
+        undo(&moved, cx);
+        assert!(has(ONE) && !has(TWO));
+
+        // The other way around, the song is no longer where it was when it was
+        // added.
+        let (moved, added) = both(cx);
+        undo(&moved, cx);
+        assert!(has(ONE) && !has(TWO));
+        undo(&added, cx);
+        assert!(has(ONE));
+        said(common::not_undone(), cx);
     }
 
     #[gpui::test]

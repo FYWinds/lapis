@@ -165,6 +165,7 @@ impl PlaylistPage {
             | LibraryEvent::Kept
             | LibraryEvent::Contents
             | LibraryEvent::Leaving(_)
+            | LibraryEvent::TakenBack(..)
             | LibraryEvent::Edited(_) => {}
         }
     }
