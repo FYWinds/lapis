@@ -1250,7 +1250,11 @@ fn a_preview_leaves_a_paused_track_alone() {
         from,
         ..track(2, other)
     };
-    play_preview(&rig, other_track);
+    // The deck of the first track stops for good once it notices that the output
+    // is closed.
+    rig.time.pass(RING);
+    rig.engine.play_preview(other_track);
+    rig.time.until_parked(1);
     until_preview(&rig, 2, |event| matches!(event, PreviewEvent::Ended));
     rig.run(Duration::from_millis(500));
     assert!(left(&rig.heard()).iter().all(|sample| *sample <= 0.0));
