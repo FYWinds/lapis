@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
+use crate::measure::redraw_view;
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, Ground, Grounded, Icon, IconName, Wording,
     component_meta, metrics::centering,
@@ -164,8 +165,7 @@ fn seen(
                 return;
             }
             within.set_offset(offset);
-            // gpui drops a refresh that is requested while drawing.
-            window.on_next_frame(|window, _| window.refresh());
+            redraw_view(window);
         },
         |_, _, _, _| {},
     );

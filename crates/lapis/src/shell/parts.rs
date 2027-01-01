@@ -192,11 +192,13 @@ impl Parts {
             cx,
         );
         let covers = SidePanel::covers(all);
-        PageRoom::update(cx, |room| {
-            let taken = (side_panel::room(width) * out).round();
-            room.right = if covers { px(0.) } else { taken };
-            room.covered = if covers { taken } else { px(0.) };
-        });
+        let taken = (side_panel::room(width) * out).round();
+        let (right, covered) = if covers {
+            (px(0.), taken)
+        } else {
+            (taken, px(0.))
+        };
+        PageRoom::set_side(cx, right, covered);
         (out > 0.).then(|| {
             div()
                 .absolute()
@@ -227,12 +229,11 @@ impl Parts {
             .child(Wash::new(self.palette))
             .child(PageTint::new(&self.navigator.read(cx).current().scroll))
             .child(part(1).absolute().inset_0().child(page))
-            .child(
-                part(4)
-                    .absolute()
-                    .inset_0()
-                    .child(kept(self.capsule.clone(), window, cx)),
-            )
+            .child(part(4).absolute().inset_0().child(if still {
+                kept(self.capsule.clone(), window, cx)
+            } else {
+                self.capsule.clone().into_any_element()
+            }))
             .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
             // After the page, so that the top bar sees the current scroll
             // position.

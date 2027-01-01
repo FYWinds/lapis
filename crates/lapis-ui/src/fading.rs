@@ -6,6 +6,8 @@ use gpui::{
     div, mask_stop, point, prelude::*, px, with_effect,
 };
 
+use crate::measure::redraw_view;
+
 /// Fades its child out towards the bottom edge instead of clipping it there. It
 /// fills its parent.
 #[derive(IntoElement)]
@@ -44,8 +46,7 @@ impl RenderOnce for FadingEnd {
             canvas(
                 move |bounds: Bounds<Pixels>, window, _| {
                     if measured.replace(bounds.size.height) != bounds.size.height {
-                        // Refresh requests made while drawing are dropped.
-                        window.on_next_frame(|window, _| window.refresh());
+                        redraw_view(window);
                     }
                 },
                 |_, _, _, _| {},

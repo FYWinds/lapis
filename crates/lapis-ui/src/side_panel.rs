@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_base::{Easing, spring, transition};
 
+use crate::measure::redraw_view;
 use crate::palette::Palette;
 use crate::text::parts as text;
 use crate::{
@@ -275,8 +276,7 @@ impl RenderOnce for PanelTabs {
                                 move |bounds: Bounds<Pixels>, window, _| {
                                     let now = (bounds.left() - origin.get(), bounds.size.width);
                                     if placed.replace(Some(now)) != Some(now) {
-                                        // gpui drops a refresh requested while drawing.
-                                        window.on_next_frame(|window, _| window.refresh());
+                                        redraw_view(window);
                                     }
                                 },
                                 |_, _, _, _| {},
