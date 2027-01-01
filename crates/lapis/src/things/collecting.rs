@@ -935,6 +935,12 @@ mod tests {
                     some.retain(|song| {
                         has(to, song) && PLACES.iter().any(|id| *id != to && has(*id, song))
                     });
+                    // If the answer to a like was lost, the heart is off although
+                    // the service has the song. Then it cannot be turned off.
+                    trial.cx.read(|cx| {
+                        let library = services(cx).library.read(cx);
+                        some.retain(|song| to != LIKED || library.is_liked(*song));
+                    });
                     let what = format!("{round}: remove {to:?} {some:?}");
                     trial.run(what, false, |_, cx| {
                         let library = services(cx).library.clone();
