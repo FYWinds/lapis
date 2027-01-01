@@ -48,11 +48,11 @@ impl Drop for World {
             Arc::strong_count(&engine) == 1 + usize::from(cx.has_global::<Services>())
         });
         let closed = engine.closed();
+        // No task can run without the services. Drop them, including those that
+        // another thread wakes later. This also releases the records they hold.
+        cx.dispatcher.stop();
         cx.update(App::clear_globals);
         drop(engine);
-        // No task can run without the services. Drop the pending ones, which also
-        // releases the records they hold.
-        cx.dispatcher.drain_tasks();
         come(cx, "the records to close", closed);
     }
 }
