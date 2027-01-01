@@ -7,6 +7,7 @@ use gpui::{
 use gpui_base::{LayoutDirection, Tab, spring};
 
 use crate::focus::STEERED;
+use crate::measure::redraw_view;
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Tabs");
@@ -228,8 +229,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
                         && *slot != placed
                     {
                         *slot = placed;
-                        // gpui drops a refresh that is requested while drawing.
-                        window.on_next_frame(|window, _| window.refresh());
+                        redraw_view(window);
                     }
                 },
                 |_, _, _, _| {},

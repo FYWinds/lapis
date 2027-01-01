@@ -6,6 +6,15 @@ use lapis_text::Script;
 
 use crate::{Theme, Wording};
 
+/// Redraws the current view in the next frame, for something measured during
+/// layout that differs from what the view was drawn with. gpui drops redraws
+/// requested while drawing. Do not refresh the whole window instead: positions
+/// change in every frame of an animation.
+pub(crate) fn redraw_view(window: &Window) {
+    let view = window.current_view();
+    window.on_next_frame(move |_, cx| cx.notify(view));
+}
+
 /// Width of `text` on a single line in the window's font. Shaped lines are
 /// cached between frames, so repeated calls are cheap.
 pub fn text_width(

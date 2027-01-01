@@ -28,8 +28,19 @@ impl PageRoom {
         cx.try_global().copied().unwrap_or_default()
     }
 
-    /// Redraws all windows, but only if the value changes. Can be called for
-    /// every frame of a panel animation.
+    /// Sets how much width a panel takes, without redrawing anything. This changes
+    /// in every frame while the panel opens, so the shell calls it before it draws
+    /// the parts that depend on it.
+    pub fn set_side(cx: &mut App, right: Pixels, covered: Pixels) {
+        let room = Self::get(cx);
+        cx.set_global(Self {
+            right,
+            covered,
+            ..room
+        });
+    }
+
+    /// Redraws all windows, but only if the value changes.
     pub fn update(cx: &mut App, change: impl FnOnce(&mut Self)) {
         let before = Self::get(cx);
         let mut room = before;
