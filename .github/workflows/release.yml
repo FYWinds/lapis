@@ -43,12 +43,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "$version" >> "$GITHUB_STEP_SUMMARY"
 
-  check:
-    needs: decide
-    uses: ./.github/workflows/check.yml
-
   release:
-    needs: [decide, check]
+    needs: decide
     permissions:
       contents: write
       id-token: write

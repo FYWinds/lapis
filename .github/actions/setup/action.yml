@@ -1,5 +1,7 @@
 name: setup
-description: Installs the Rust toolchain and restores the build cache.
+description: >
+  Installs the Rust toolchain and restores the build cache. On Linux, also installs
+  what is needed to build for Windows with `cargo xwin`.
 inputs:
   cache:
     description: Cache key. Jobs with different build settings need different keys.
@@ -8,11 +10,42 @@ runs:
   using: composite
   steps:
     - name: Install the toolchain
-      shell: pwsh
+      shell: bash
       run: |
         rustup toolchain install --no-self-update
         rustup component add clippy rustfmt
+        rustup target add x86_64-pc-windows-msvc
         rustc -Vv
+
+    - name: Install cargo-xwin
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        pipx install cargo-xwin==0.25.0
+        echo XWIN_ARCH=x86_64 >> "$GITHUB_ENV"
+        # Has clang-cl, lld-link, llvm-lib and llvm-rc. Part of the runner image.
+        echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+
+    - id: sdk
+      if: runner.os == 'Linux'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/cargo-xwin/xwin
+        key: windows-sdk-xwin-0.10.0
+    # cargo-xwin would download it as well, but takes ten minutes.
+    - name: Download the Windows SDK
+      if: runner.os == 'Linux' && steps.sdk.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        name=xwin-0.10.0-x86_64-unknown-linux-musl
+        cd "$RUNNER_TEMP"
+        curl -fsSLO "https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/$name.tar.gz"
+        echo "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88  $name.tar.gz" | sha256sum -c
+        tar -xzf "$name.tar.gz"
+        sdk=~/.cache/cargo-xwin/xwin
+        "$name/xwin" --accept-license --arch x86_64 --cache-dir xwin-cache splat --output "$sdk"
+        # Tells cargo-xwin which architectures are there.
+        echo x86_64 > "$sdk/DONE"
 
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
