@@ -156,6 +156,10 @@ removal condition and a review date, and a test fails once the date has passed.
 release files to `dist/<version>`. It requires PowerShell 7 and a .NET SDK 8 or
 newer; `vpk` is restored automatically.
 
+It also runs on Linux, where GitHub Actions does it in about half the time. There it
+needs `clang` and LLVM 18, and [cargo-xwin](https://github.com/rust-cross/cargo-xwin),
+which downloads the Windows SDK. See `.github/actions/setup` for the exact steps.
+
 Use a version such as `0.3.0-canary.12` to build a preview. Previews are offered to users
 who selected the Canary channel in the settings. lapis never downgrades: after
 switching back to the stable channel, the installed preview stays until the next

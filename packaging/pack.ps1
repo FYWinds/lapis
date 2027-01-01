@@ -82,7 +82,7 @@ function Find-Version([string] $file, [string] $pattern) {
 $inCargo = '(?s)(\[workspace\.package\].*?version = ")([^"]+)'
 $isPreview = [bool] $version.PreReleaseLabel
 $library = Find-Version 'Cargo.lock' 'name = "velopack"\r?\nversion = "([^"]+)"'
-$tool = Find-Version '.config\dotnet-tools.json' '(?s)"vpk".*?"version": "([^"]+)"'
+$tool = Find-Version '.config/dotnet-tools.json' '(?s)"vpk".*?"version": "([^"]+)"'
 if ($library -ne $tool) {
     throw "The velopack crate is $library, but vpk is $tool. The versions must match."
 }
@@ -116,7 +116,7 @@ try {
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     if ($Development) {
         Invoke-Tool cargo @('build', '-p', 'lapis', '--features', 'lapis/devtools')
-        $built = Join-Path $target 'debug\lapis.exe'
+        $built = Join-Path $target 'debug/lapis.exe'
     } else {
         # Link the C++ runtime statically: it may be missing, and installing it
         # requires administrator rights. Passing --target keeps this build in a
@@ -132,14 +132,16 @@ try {
             [Environment]::SetEnvironmentVariable($name, $ours[$name])
         }
         try {
-            Invoke-Tool cargo @(
-                'build', '-p', 'lapis', '--profile', 'dist', '--target', 'x86_64-pc-windows-msvc',
+            # Other systems get the Windows SDK and a linker from cargo-xwin.
+            $build = $IsWindows ? @('build') : @('xwin', 'build')
+            Invoke-Tool cargo ($build + @(
+                '-p', 'lapis', '--profile', 'dist', '--target', 'x86_64-pc-windows-msvc',
                 '--config', "build.rustc-wrapper=''"
-            )
+            ))
         } finally {
             foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
         }
-        $built = Join-Path $target 'x86_64-pc-windows-msvc\dist\lapis.exe'
+        $built = Join-Path $target 'x86_64-pc-windows-msvc/dist/lapis.exe'
     }
     $program = [IO.File]::ReadAllBytes((Resolve-Path $built).ProviderPath)
 
@@ -168,14 +170,14 @@ try {
     Write-Host "Delta package based on: $($before ? $before.Version : 'none')"
 
     $arguments = @(
-        'vpk', '--skip-updates', 'pack',
+        'vpk', '[win]', '--skip-updates', 'pack',
         '--packId', $PackId,
         '--packVersion', $version,
         '--packTitle', $(if ($Development) { 'lapis dev' } else { 'lapis' }),
         '--packAuthors', 'FYWinds',
         '--packDir', $files,
         '--mainExe', 'lapis.exe',
-        '--icon', 'crates\lapis\assets\lapis.ico',
+        '--icon', 'crates/lapis/assets/lapis.ico',
         '--runtime', 'win-x64',
         '--channel', 'win',
         # Must match the AUMID set by the program, otherwise the taskbar shows a
