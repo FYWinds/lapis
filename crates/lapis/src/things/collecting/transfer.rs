@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AsyncApp, Context, Global, SharedString, Task};
@@ -53,8 +54,9 @@ pub struct Transfer {
     user: Option<UserId>,
     puts: Rc<[Put]>,
     takes: Vec<Part>,
-    /// Whether this only reverts earlier changes.
-    is_undo: bool,
+    /// Set if this only reverts earlier changes. Later changes have a higher
+    /// number.
+    undoes: Option<u64>,
     /// What the playlists are called. They are no longer known once another
     /// account is signed in.
     names: Rc<[(PlaylistId, SharedString)]>,
@@ -160,12 +162,13 @@ impl Transfer {
             names: names.collect(),
             puts: puts.into(),
             takes,
-            is_undo: false,
+            undoes: None,
         }
     }
 
     /// What undoes these changes. `None` if nothing was changed.
     pub fn undoing<'a>(&self, changes: impl Iterator<Item = &'a Change>) -> Option<Self> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
         let (mut puts, mut takes) = (Vec::new(), Vec::new());
         for change in changes.filter(|change| !change.songs().is_empty()) {
             match change.clone() {
@@ -181,7 +184,7 @@ impl Transfer {
             user: self.user,
             puts: puts.into(),
             takes,
-            is_undo: true,
+            undoes: Some(LAST.fetch_add(1, Ordering::Relaxed)),
             names: self.names.clone(),
         })
     }
@@ -193,7 +196,7 @@ impl Transfer {
             user: self.user,
             puts: self.puts.clone(),
             takes: left,
-            is_undo: self.is_undo,
+            undoes: self.undoes,
             names: self.names.clone(),
         }
     }
@@ -220,6 +223,11 @@ impl Transfer {
     pub fn takes_any(&self, songs: &[SongId]) -> bool {
         let mut takes = self.takes.iter().flat_map(|(_, songs)| songs);
         takes.any(|song| songs.contains(song))
+    }
+
+    /// Whether this undoes changes that were made after those with this number.
+    pub fn is_later(&self, than: u64) -> bool {
+        self.undoes.is_some_and(|undoes| undoes > than)
     }
 
     /// Whether the same account is still signed in.
@@ -250,14 +258,16 @@ impl Transfer {
             out.left.clone_from(&self.takes);
             return out;
         }
-        if !self.is_undo {
-            let songs: HashSet<_> = self.takes.iter().flat_map(|(_, songs)| songs).collect();
-            let songs = songs.into_iter().copied().collect();
-            cx.update(|cx| {
-                let library = services(cx).library.clone();
-                library.update(cx, |_, cx| cx.emit(LibraryEvent::Leaving(songs)));
-            });
-        }
+        let songs: HashSet<_> = self.takes.iter().flat_map(|(_, songs)| songs).collect();
+        let songs = songs.into_iter().copied().collect();
+        let event = match self.undoes {
+            None => LibraryEvent::Leaving(songs),
+            Some(number) => LibraryEvent::TakenBack(songs, number),
+        };
+        cx.update(|cx| {
+            let library = services(cx).library.clone();
+            library.update(cx, |_, cx| cx.emit(event));
+        });
         for (id, songs) in &self.takes {
             take(*id, songs, self.user, &mut out, cx).await;
         }

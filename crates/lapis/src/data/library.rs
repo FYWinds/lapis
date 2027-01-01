@@ -69,6 +69,9 @@ pub enum LibraryEvent {
     /// The user removes these songs from a playlist or unlikes them. This does not
     /// include undoing an addition.
     Leaving(Vec<SongId>),
+    /// The user undoes an addition of these songs, which has this number. Later
+    /// changes have a higher one.
+    TakenBack(Vec<SongId>, u64),
     /// The service refused to unlike a song.
     StillLiked(SongId),
     /// The user edited the details of a playlist.
