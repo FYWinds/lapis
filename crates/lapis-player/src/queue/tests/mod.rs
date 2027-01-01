@@ -71,6 +71,19 @@ fn upcoming(queue: &Queue) -> Vec<u64> {
     queue.upcoming().map(|entry| id(entry.track)).collect()
 }
 
+fn line(queue: &Queue) -> Vec<u64> {
+    queue.line().map(|entry| id(entry.track)).collect()
+}
+
+/// The first place of a song in the line.
+fn in_line(queue: &Queue, id: u64) -> Spot {
+    queue.line.find(song(id)).expect("it waits").spot()
+}
+
+fn in_list(id: u64) -> Spot {
+    Spot::List(song(id))
+}
+
 fn play(id: u64) -> Step {
     Step::Play(song(id))
 }

@@ -139,9 +139,9 @@ fn songs_that_return_keep_away_from_others_of_the_artist() {
         let _ = queue.play(candidates(1..=60), Some(0), playlist(1));
         let before = Arc::new(queue.clone());
         let gone: Vec<_> = (31..=60).map(song).collect();
-        queue.remove(Section::List, gone.iter().copied());
+        queue.remove(gone.iter().copied().map(Spot::List));
         let after = Arc::new(queue.clone());
-        let removed = Removed::new(before, after, Section::List, false, 0);
+        let removed = Removed::new(before, after, false, 0);
         queue.set_mode(PlayMode::Shuffle);
         let about = |tracks: &[Track]| {
             let about = |track: &Track| by(artist(id(*track)), &id(*track).to_string());

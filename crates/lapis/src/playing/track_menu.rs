@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{App, WeakEntity, Window};
 use lapis_model::{Episode, Song, Track};
-use lapis_player::queue::Section;
+use lapis_player::queue::Spot;
 use lapis_ui::{IconName, Menu, MenuItem};
 
 use crate::desktop::mini;
@@ -121,14 +121,9 @@ fn mini_player(cx: &App) -> MenuItem {
 }
 
 /// The menu for an upcoming track.
-pub fn queued(
-    pane: WeakEntity<QueuePane>,
-    key: (Section, Track),
-    _: &mut Window,
-    cx: &mut App,
-) -> Menu {
-    let is_first = pane.read_with(cx, |pane, _| pane.is_first(key));
-    let episode = match key.1 {
+pub fn queued(pane: WeakEntity<QueuePane>, spot: Spot, _: &mut Window, cx: &mut App) -> Menu {
+    let is_first = pane.read_with(cx, |pane, _| pane.is_first(spot));
+    let episode = match spot.track() {
         Track::Episode(id) => services(cx).episodes.read(cx).item(id).cloned(),
         Track::Song(_) | Track::File(_) => None,
     };
@@ -138,7 +133,7 @@ pub fn queued(
             MenuItem::new(common::play())
                 .icon(IconName::Play)
                 .on_select(move |_, cx| {
-                    let _ = play.update(cx, |pane, cx| pane.play(key, cx));
+                    let _ = play.update(cx, |pane, cx| pane.play(spot, cx));
                 }),
         )
         .item(
@@ -146,16 +141,16 @@ pub fn queued(
                 .icon(IconName::ArrowUp)
                 .disabled(is_first.unwrap_or(true))
                 .on_select(move |_, cx| {
-                    let _ = pane.update(cx, |pane, cx| pane.move_first(key, cx));
+                    let _ = pane.update(cx, |pane, cx| pane.move_first(spot, cx));
                 }),
         )
         .separator();
-    about(menu, key.1, episode, cx).separator().item(
+    about(menu, spot.track(), episode, cx).separator().item(
         MenuItem::new(playing_queue::remove())
             .icon(IconName::X)
             .danger()
             .on_select(move |_, cx| {
-                let _ = remove.update(cx, |pane, cx| pane.remove(key, cx));
+                let _ = remove.update(cx, |pane, cx| pane.remove(spot, cx));
             }),
     )
 }

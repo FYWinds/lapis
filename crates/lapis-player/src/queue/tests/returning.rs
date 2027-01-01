@@ -2,10 +2,6 @@ use super::*;
 
 const MODES: [PlayMode; 3] = [PlayMode::Sequence, PlayMode::LoopAll, PlayMode::Shuffle];
 
-fn line(queue: &Queue) -> Vec<u64> {
-    queue.line().map(|entry| id(entry.track)).collect()
-}
-
 /// The third track of six, after some others were played.
 fn in_the_middle(mode: PlayMode) -> Queue {
     let mut queue = playing(mode, 1..=6, 0);
@@ -31,7 +27,7 @@ fn a_replaced_queue_goes_on_as_it_would_have() {
 }
 
 #[test]
-fn added_tracks_are_not_doubled_by_returning() {
+fn returning_does_not_double_what_was_added() {
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
     let _ = queue.line_up(candidates([11, 12, 13]), playlist(2));
     let _ = queue.next(0);
@@ -43,7 +39,8 @@ fn added_tracks_are_not_doubled_by_returning() {
     let _ = queue.line_up(candidates([14, 11]), playlist(2));
     let other = queue.clone();
     queue.restore(left);
-    assert_eq!((now(&queue), line(&queue)), (11, vec![12, 13, 14]));
+    // The user has added 11 once more, so it plays again.
+    assert_eq!((now(&queue), line(&queue)), (11, vec![12, 13, 14, 11]));
     queue.restore(other);
     assert_eq!((now(&queue), line(&queue)), (12, vec![13, 14, 11]));
 }

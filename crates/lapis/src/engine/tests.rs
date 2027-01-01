@@ -6,7 +6,7 @@ use lapis_model::{
 };
 use lapis_player::{
     LocalFile, Part,
-    queue::{Candidate, Section, Source as List},
+    queue::{Candidate, Section, Source as List, Spot},
 };
 use lapis_store::{Settings, settings::Output};
 
@@ -390,7 +390,7 @@ fn a_replaced_queue_is_kept_for_its_account() -> Outcome {
     let track = play(&engine, &backend)?;
     let queue = engine.player().snapshot().queue;
     let next = queue.upcoming().next().ok_or("no next song")?.track;
-    engine.player().remove(Section::List, [next]);
+    engine.player().remove([Spot::List(next)]);
     let at = engine.player().position().at;
     let other = Candidate::from(SongId(100_050));
     let search = List {
@@ -476,10 +476,8 @@ fn restoring_a_queue_keeps_a_newer_one_of_the_same_list() -> Outcome {
     let engine = open(dir.path(), &backend)?;
     let remove = |count| {
         let queue = engine.player().snapshot().queue;
-        let tracks: Vec<_> = queue.upcoming().map(|entry| entry.track).collect();
-        let _ = engine
-            .player()
-            .remove(Section::List, tracks.into_iter().take(count));
+        let tracks = queue.spots(Section::List);
+        let _ = engine.player().remove(tracks.into_iter().take(count));
     };
     play(&engine, &backend)?;
     remove(1);

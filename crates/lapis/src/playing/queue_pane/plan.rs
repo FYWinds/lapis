@@ -5,14 +5,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lapis_model::Track;
-use lapis_player::queue::{Entry, Queue, Section};
+use lapis_player::queue::{Queue, Section, Spot};
 
 /// The padding above and below the rows.
 pub const TOP: f32 = 6.;
 pub const BOTTOM: f32 = 16.;
-
-/// Identifies a row. The same track can be in both sections.
-pub type Key = (Section, Track);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Line {
@@ -39,8 +36,8 @@ pub struct Fixed {
 pub struct Plan {
     pub queue: Arc<Queue>,
     /// The tracks added by the user, and those of the list being played.
-    pub line: Vec<Track>,
-    pub list: Vec<Track>,
+    pub line: Vec<Spot>,
+    pub list: Vec<Spot>,
     /// The tracks of `list` that the service recommended.
     pub recommended: HashSet<Track>,
     /// Everything except the rows of the two sections.
@@ -58,16 +55,14 @@ pub struct Plan {
 
 impl Plan {
     pub fn new(queue: Arc<Queue>, is_brief: bool, row: f32) -> Self {
-        let tracks = |entries: &mut dyn Iterator<Item = Entry<'_>>| -> Vec<Track> {
-            entries.map(|entry| entry.track).collect()
-        };
-        let line = tracks(&mut queue.line());
-        let list = tracks(&mut queue.upcoming());
+        let line = queue.spots(Section::Line);
+        let list = queue.spots(Section::List);
         let recommended = queue.upcoming().filter(|entry| entry.recommended);
         let recommended = recommended.map(|entry| entry.track).collect();
-        let is_episode = |track: &Track| matches!(track, Track::Episode(_));
+        let upcoming = line.iter().chain(&list).map(|spot| spot.track());
         let current = queue.current().map(|entry| entry.track);
-        let only_episodes = current.iter().chain(&line).chain(&list).all(is_episode);
+        let mut tracks = current.into_iter().chain(upcoming);
+        let only_episodes = tracks.all(|track| matches!(track, Track::Episode(_)));
 
         let mut fixed = Vec::new();
         let mut at = TOP;
@@ -94,11 +89,11 @@ impl Plan {
             38.
         };
         let sections = [(Section::Line, &line), (Section::List, &list)];
-        for ((section, tracks), start) in sections.into_iter().zip(&mut starts) {
-            if !tracks.is_empty() {
+        for ((section, rows), start) in sections.into_iter().zip(&mut starts) {
+            if !rows.is_empty() {
                 put(Line::Heading(section), heading, &mut at);
                 *start = at;
-                at += tracks.len() as f32 * row;
+                at += rows.len() as f32 * row;
             }
         }
         if queue.is_roaming() {
@@ -120,7 +115,7 @@ impl Plan {
         }
     }
 
-    pub fn tracks(&self, section: Section) -> &[Track] {
+    pub fn rows(&self, section: Section) -> &[Spot] {
         match section {
             Section::Line => &self.line,
             Section::List => &self.list,
@@ -141,7 +136,7 @@ impl Plan {
 
     /// The rows of a section that are visible between two heights.
     pub fn seen(&self, section: Section, from: f32, to: f32) -> Range<usize> {
-        let (start, count) = (self.start(section), self.tracks(section).len());
+        let (start, count) = (self.start(section), self.rows(section).len());
         let row = |y: f32| ((y - start) / self.row).clamp(0., count as f32);
         row(from).floor() as usize..row(to).ceil() as usize
     }
@@ -151,9 +146,9 @@ impl Plan {
     pub fn gap(&self, y: f32) -> Option<(Section, usize, f32)> {
         [Section::Line, Section::List]
             .into_iter()
-            .filter(|&section| !self.tracks(section).is_empty())
+            .filter(|&section| !self.rows(section).is_empty())
             .map(|section| {
-                let count = self.tracks(section).len();
+                let count = self.rows(section).len();
                 let start = self.start(section);
                 let before = ((y - start) / self.row).round().clamp(0., count as f32);
                 (section, before as usize, start + before * self.row)
@@ -162,25 +157,19 @@ impl Plan {
     }
 
     /// The position of every row.
-    pub fn places(&self) -> HashMap<Key, f32> {
+    pub fn places(&self) -> HashMap<Spot, f32> {
         let of = |section: Section| {
             let start = self.start(section);
-            let rows = self.tracks(section).iter().enumerate();
-            rows.map(move |(at, &track)| ((section, track), start + at as f32 * self.row))
+            let rows = self.rows(section).iter().enumerate();
+            rows.map(move |(at, &spot)| (spot, start + at as f32 * self.row))
         };
         of(Section::Line).chain(of(Section::List)).collect()
     }
 
     /// The row `by` steps away from `from`, or the first row if `from` is `None`.
-    pub fn step(&self, from: Option<Key>, by: isize) -> Option<Key> {
-        let all = || {
-            let of = |section: Section| {
-                let rows = self.tracks(section).iter();
-                rows.map(move |&track| (section, track))
-            };
-            of(Section::Line).chain(of(Section::List))
-        };
-        let at = from.and_then(|from| all().position(|key| key == from));
+    pub fn step(&self, from: Option<Spot>, by: isize) -> Option<Spot> {
+        let all = || self.line.iter().chain(&self.list).copied();
+        let at = from.and_then(|from| all().position(|spot| spot == from));
         let last = self.count().checked_sub(1)?;
         let to = at.map_or(0, |at| at.saturating_add_signed(by).min(last));
         all().nth(to)

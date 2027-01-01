@@ -2,10 +2,6 @@
 
 use super::*;
 
-fn line(queue: &Queue) -> Vec<u64> {
-    queue.line().map(|entry| id(entry.track)).collect()
-}
-
 fn line_up(queue: &mut Queue, ids: impl IntoIterator<Item = u64>) {
     assert_eq!(queue.line_up(candidates(ids), playlist(2)), Step::Stay);
 }
@@ -103,6 +99,54 @@ fn previous_leads_back_through_the_line_and_next_again() {
 }
 
 #[test]
+fn a_track_can_wait_more_than_once() {
+    let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
+    line_up(&mut queue, [11, 12, 11, 11]);
+    // The current track, and one that is waiting.
+    line_up(&mut queue, [1, 12]);
+    assert_eq!(line(&queue), [11, 12, 11, 11, 1, 12]);
+    let spots = queue.spots(Section::Line);
+
+    // Only the chosen one is moved, removed or jumped to.
+    queue.move_upcoming(spots[5], Section::Line, 0);
+    assert_eq!(line(&queue), [12, 11, 12, 11, 11, 1]);
+    let before = Arc::new(queue.clone());
+    queue.remove([spots[2]]);
+    assert_eq!(line(&queue), [12, 11, 12, 11, 1]);
+    let removed = Removed::new(before.clone(), Arc::new(queue.clone()), false, 0);
+    assert!(removed.tracks().eq([song(11)]) && queue.can_undo(&removed));
+    queue.undo(&removed);
+    assert_eq!(queue.spots(Section::Line), before.spots(Section::Line));
+    assert!(!queue.can_undo(&removed));
+    assert_eq!(queue.jump(spots[2]), play(11));
+    assert_eq!(line(&queue), [11, 1]);
+
+    // The one that is playing waits again after going back.
+    assert_eq!(queue.next(0), play(11));
+    assert_eq!(queue.following(), Some(song(1)));
+    assert_eq!(queue.previous(), play(11));
+    assert_eq!(line(&queue), [11, 1]);
+
+    // One of them can move to the list, which has every track once.
+    let _ = queue.play_next(candidates([11, 2]), playlist(2));
+    assert_eq!(line(&queue), [11, 2, 11, 1]);
+    queue.move_upcoming(in_line(&queue, 2), Section::List, 9);
+    assert_eq!(
+        (line(&queue), upcoming(&queue)),
+        (vec![11, 11, 1], vec![3, 1, 2])
+    );
+    queue.move_upcoming(in_list(3), Section::Line, 0);
+    queue.move_upcoming(in_list(1), Section::Line, 9);
+    assert_eq!(
+        (line(&queue), upcoming(&queue)),
+        (vec![3, 11, 11, 1, 1], vec![2])
+    );
+    for id in [3, 11, 11, 1, 1, 2] {
+        assert_eq!(queue.finished(), play(id));
+    }
+}
+
+#[test]
 fn failures_in_a_row_come_to_an_end() {
     type Act = fn(&mut Queue) -> Step;
     // Both of these reset the failure count.
@@ -174,10 +218,13 @@ fn a_track_can_cut_in_without_ending_the_heartbeat_mode() {
     line_up(&mut queue, [11, 12]);
     cut_in(&mut queue, 8);
     assert_eq!(line(&queue), [11, 12]);
+    // One that is waiting plays now instead of later.
+    cut_in(&mut queue, 12);
+    assert_eq!(line(&queue), [11]);
 
     let blocked = queue.cut_in(judged(9, BLOCKED), playlist(2));
     assert!(matches!(blocked, Err(Refused::Blocked(_))));
-    assert_eq!(now(&queue), 8);
+    assert_eq!(now(&queue), 12);
 }
 
 #[test]
@@ -192,7 +239,7 @@ fn the_place_is_that_in_the_list_as_it_was_given() {
         shuffled: false,
     };
     assert_eq!(queue.place(), Some(place(2)));
-    queue.remove(Section::List, [song(1), song(4)]);
+    queue.remove([in_list(1), in_list(4)]);
     let _ = queue.play_next(candidates([6]), playlist(1));
     let _ = queue.line_up(candidates([5]), playlist(1));
     // The user added both, so they have no place although the list contains them.
@@ -237,7 +284,7 @@ fn shuffled_the_place_is_that_in_the_round() {
     assert_eq!(queue.next(0), play(11));
     assert_eq!(queue.place(), None);
     let next = upcoming(&queue)[0];
-    queue.remove(Section::List, [song(next)]);
+    queue.remove([in_list(next)]);
     let _ = queue.next(0);
     assert_eq!(queue.place(), place(3, 4));
 
@@ -250,7 +297,7 @@ fn shuffled_the_place_is_that_in_the_round() {
         let _ = queue.finished();
     }
     let last = *upcoming(&queue).last().unwrap();
-    queue.move_upcoming(Section::List, song(last), Section::List, 0);
+    queue.move_upcoming(in_list(last), Section::List, 0);
     assert_eq!(upcoming(&queue)[0], last);
     assert_eq!(queue.place(), place(5, 6));
 }

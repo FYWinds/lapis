@@ -250,6 +250,6 @@ fn without_chapters_the_track_plays_to_its_end() {
     assert_eq!(timer(), Some(Timer::TrackEnd));
 
     start();
-    rig.player.jump(Section::List, track(3));
+    rig.player.jump(Spot::List(track(3)));
     assert_eq!(timer(), Some(Timer::TrackEnd));
 }

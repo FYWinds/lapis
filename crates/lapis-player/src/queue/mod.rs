@@ -147,6 +147,30 @@ pub enum Section {
     List,
 }
 
+/// Identifies an upcoming track, see [`Queue::spots`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Spot {
+    /// The user can add the same track to the line more than once, so each entry
+    /// also has a number.
+    Line(Track, u64),
+    List(Track),
+}
+
+impl Spot {
+    pub fn track(self) -> Track {
+        match self {
+            Self::Line(track, _) | Self::List(track) => track,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::Line(..) => Section::Line,
+            Self::List(_) => Section::List,
+        }
+    }
+}
+
 /// The position of the current track in the list passed to [`Queue::play`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
@@ -382,14 +406,28 @@ impl Queue {
             .map(|track| self.with_podcast(self.lineup.entry(track)))
     }
 
+    /// Identifies the tracks returned by [`Queue::line`] or [`Queue::upcoming`].
+    pub fn spots(&self, section: Section) -> Vec<Spot> {
+        match section {
+            Section::Line => {
+                let waiting = self.line.upcoming(&self.blocked);
+                waiting.map(Added::spot).collect()
+            }
+            Section::List => {
+                let tracks = self.upcoming().map(|entry| entry.track);
+                tracks.map(Spot::List).collect()
+            }
+        }
+    }
+
     /// The track that plays when the current one ends, for preloading. Must not
     /// be shown while roaming.
     pub fn following(&self) -> Option<Track> {
         if self.starts_over() {
             return self.track();
         }
-        if let Some(track) = self.next_in_line() {
-            return Some(track);
+        if let Some(next) = self.next_in_line() {
+            return Some(next.track());
         }
         if self.roaming {
             return self.roam.next_track(&self.blocked);
@@ -560,7 +598,8 @@ impl Queue {
     }
 
     /// Plays a track right away and then continues with the queue. In the queue,
-    /// the track is placed as by [`Queue::play_next`].
+    /// the track is placed as by [`Queue::play_next`]. If it is waiting in the
+    /// line, that entry plays now instead of later.
     pub fn cut_in(&mut self, candidate: Candidate, source: Source) -> Result<Step, Refused> {
         if let Some(block) = self.judge(candidate) {
             return Err(Refused::Blocked(block));
@@ -569,11 +608,19 @@ impl Queue {
         if self.track() == Some(track) {
             return Ok(Step::Play(track));
         }
+        let waiting = self.line.find(track).map(Added::spot);
+        if let Some(added) = waiting.and_then(|spot| self.line.take(spot)) {
+            let added = Added::new(added.number, track, Arc::new(source));
+            let spot = added.spot();
+            self.line.waiting.push_front(added);
+            self.lineup.edits += 1;
+            return Ok(self.jump(spot));
+        }
         if let step @ Step::Play(_) = self.play_next([candidate], source) {
             return Ok(step);
         }
-        let section = match self.line.find(track) {
-            Some(_) => Section::Line,
+        let spot = match self.line.find(track) {
+            Some(added) => added.spot(),
             None if self.roaming => {
                 // A track from the line may be playing in place of this one.
                 if self.roam.track() == Some(track) {
@@ -582,9 +629,9 @@ impl Queue {
                 }
                 return Ok(self.advance(Left::Heard).unwrap_or(Step::Stay));
             }
-            None => Section::List,
+            None => Spot::List(track),
         };
-        Ok(self.jump(section, track))
+        Ok(self.jump(spot))
     }
 
     /// Call this when the current track has played to its end.
@@ -683,10 +730,11 @@ impl Queue {
         earlier.roam.leave();
         // Tracks added before the queue was replaced are still in both lines.
         let own = earlier.line.current.iter().chain(&earlier.line.waiting);
-        let own: HashSet<_> = own.map(|added| added.track).collect();
+        let own: HashSet<_> = own.map(Added::spot).collect();
         let waiting = mem::take(&mut self.line.waiting).into_iter();
-        let waiting = waiting.filter(|added| !own.contains(&added.track));
+        let waiting = waiting.filter(|added| !own.contains(&added.spot()));
         earlier.line.waiting.extend(waiting);
+        earlier.line.last = earlier.line.last.max(self.line.last);
         earlier.blocked.extend(mem::take(&mut self.blocked));
         earlier.podcasts.extend(mem::take(&mut self.podcasts));
         // Its numbers may have been used again since.
@@ -703,21 +751,22 @@ impl Queue {
     /// Jumps to an upcoming track or any other track of the list. In the line,
     /// the tracks before it are removed without being played. Jumping to a track
     /// of the list leaves the line unchanged.
-    pub fn jump(&mut self, section: Section, track: Track) -> Step {
-        let is_there = match section {
-            Section::Line => self.line.find(track).is_some(),
-            Section::List => !self.roaming && self.lineup.position(track).is_some(),
+    pub fn jump(&mut self, to: Spot) -> Step {
+        let track = to.track();
+        let is_there = match to {
+            Spot::Line(..) => self.line.waiting.iter().any(|added| added.spot() == to),
+            Spot::List(_) => !self.roaming && self.lineup.position(track).is_some(),
         };
         if !is_there || self.blocked.contains_key(&track) {
             return Step::Stay;
         }
         self.failures = 0;
-        match section {
-            Section::Line => {
-                self.line.skip_to(track);
-                self.go_in_line(track, Left::Heard);
+        match to {
+            Spot::Line(..) => {
+                self.line.skip_to(to);
+                self.go_in_line(to, Left::Heard);
             }
-            Section::List => {
+            Spot::List(_) => {
                 if self.lineup.round == Round::Before {
                     self.lineup.round = Round::First;
                 }
@@ -731,22 +780,21 @@ impl Queue {
 /// Editing.
 impl Queue {
     /// Inserts tracks right after the current one. They become part of the list
-    /// and stay there after being played, unless tracks are waiting in the line;
-    /// then they go to the front of the line. Tracks that are already there are
-    /// moved, except the current one. If the queue is empty, they become the
-    /// list, and the first one plays.
+    /// and stay there after being played. Tracks that are already in the list are
+    /// moved, except the current one. If the queue is empty, they become the list,
+    /// and the first one plays.
+    ///
+    /// If tracks are waiting in the line, they go to the front of the line
+    /// instead, even those that are already in it.
     pub fn play_next(
         &mut self,
         tracks: impl IntoIterator<Item = Candidate>,
         source: Source,
     ) -> Step {
         if !self.line.waiting.is_empty() {
-            let source = Arc::new(source);
-            let tracks = self.admit(tracks, self.track().into_iter().collect());
-            self.lineup.edits += tracks.len();
-            self.line.take_out(&tracks.iter().copied().collect());
-            for track in tracks.into_iter().rev() {
-                let added = Added::new(track, source.clone());
+            let new = self.added(tracks, source);
+            self.lineup.edits += new.len();
+            for added in new.into_iter().rev() {
                 self.line.waiting.push_front(added);
             }
             return Step::Stay;
@@ -788,55 +836,53 @@ impl Queue {
     /// Adds tracks to the end of the line. They play once each, in the order they
     /// were added, before the list or roaming continues. Starting another list or
     /// changing the play mode does not affect them. Tracks that are also in the
-    /// list play there as well. Tracks that are already in the line keep their
-    /// place. If the queue is empty, the first one plays.
+    /// list play there as well, and tracks that are already in the line play once
+    /// more. If the queue is empty, the first one plays.
     pub fn line_up(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) -> Step {
-        let source = Arc::new(source);
-        let waiting = self.line.waiting.iter().map(|added| added.track);
-        let tracks = self.admit(tracks, waiting.collect());
-        self.lineup.edits += tracks.len();
-        let new = tracks.into_iter();
-        let new = new.map(|track| Added::new(track, source.clone()));
+        let new = self.added(tracks, source);
+        self.lineup.edits += new.len();
         self.line.waiting.extend(new);
         let is_idle = self.track().is_none() || self.roaming && self.roam.is_exhausted();
         match self.next_in_line() {
             Some(first) if is_idle => {
                 self.go_in_line(first, Left::Unheard);
-                Step::Play(first)
+                Step::Play(first.track())
             }
             _ => Step::Stay,
         }
     }
 
-    /// Removes tracks from a section, except the current one.
-    pub fn remove(&mut self, section: Section, tracks: impl IntoIterator<Item = Track>) {
-        let mut tracks: HashSet<_> = tracks.into_iter().collect();
+    /// Removes tracks, except the current one.
+    pub fn remove(&mut self, spots: impl IntoIterator<Item = Spot>) {
+        let spots: HashSet<_> = spots.into_iter().collect();
         let count = self.count();
-        if section == Section::Line {
-            self.line.take_out(&tracks);
-            self.lineup.edits += count - self.count();
-            return;
-        }
+        self.line.take_out(&spots);
+        let listed = spots.iter().filter(|spot| spot.section() == Section::List);
+        let mut tracks: HashSet<_> = listed.map(|spot| spot.track()).collect();
         if let Some(current) = self.stands_at() {
             tracks.remove(&current);
         }
         if self.roaming {
             self.roam.take_out(&tracks);
-        } else {
+        } else if !tracks.is_empty() {
             self.lineup.take_out(&tracks);
-            self.lineup.edits += count - self.count();
-            self.settle();
         }
+        self.lineup.edits += count - self.count();
+        self.settle();
     }
 
     /// Moves an upcoming track to index `place` of a section, which can be the
     /// other one. A track moved to the line is removed from the list and counts
     /// as added by the user. While roaming there is no list to move tracks to.
     /// When shuffled, only the shuffled order changes, not the list itself.
-    pub fn move_upcoming(&mut self, from: Section, track: Track, to: Section, place: usize) {
-        let mut shown = match from {
-            Section::Line => self.line().any(|entry| entry.track == track),
-            Section::List => self.upcoming().any(|entry| entry.track == track),
+    pub fn move_upcoming(&mut self, spot: Spot, to: Section, place: usize) {
+        let track = spot.track();
+        let mut shown = match spot {
+            Spot::Line(..) => {
+                let mut waiting = self.line.upcoming(&self.blocked);
+                waiting.any(|added| added.spot() == spot)
+            }
+            Spot::List(_) => self.upcoming().any(|entry| entry.track == track),
         };
         // The list may already contain the track as its current one, which cannot
         // be moved.
@@ -845,14 +891,15 @@ impl Queue {
             return;
         }
         self.lineup.edits += 1;
-        match (from, to) {
-            (Section::Line, Section::Line) => {
-                if let Some(added) = self.line.take(track) {
+        match (spot, to) {
+            (Spot::Line(..), Section::Line) => {
+                if let Some(added) = self.line.take(spot) {
                     self.line.insert(added, place, &self.blocked);
                 }
             }
-            (Section::List, Section::Line) => {
-                let Some(added) = self.lineup.added(track) else {
+            (Spot::List(_), Section::Line) => {
+                let number = self.line.number();
+                let Some(added) = self.lineup.added(track, number) else {
                     return;
                 };
                 self.lineup.take_out(&HashSet::from([track]));
@@ -860,9 +907,7 @@ impl Queue {
             }
             (_, Section::List) => {
                 let flow = self.flow();
-                if from == Section::Line
-                    && let Some(added) = self.line.take(track)
-                {
+                if let Some(added) = self.line.take(spot) {
                     self.lineup.source.get_or_insert(added.source.clone());
                     self.lineup.add(vec![(track, added.into_note())], flow);
                 }
@@ -1228,10 +1273,10 @@ impl Queue {
         }
         // Tracks added to the line in the meantime play first.
         if waiting == Waiting::Next
-            && let Some(track) = self.next_in_line()
+            && let Some(next) = self.next_in_line()
         {
-            self.go_in_line(track, Left::Unheard);
-            return Step::Play(track);
+            self.go_in_line(next, Left::Unheard);
+            return Step::Play(next.track());
         }
         self.roam.resume(waiting, &self.blocked)
     }
@@ -1301,9 +1346,9 @@ impl Queue {
         }
     }
 
-    fn next_in_line(&self) -> Option<Track> {
+    fn next_in_line(&self) -> Option<Spot> {
         let next = self.line.upcoming(&self.blocked).next();
-        next.map(|added| added.track)
+        next.map(Added::spot)
     }
 
     /// The order in which the lineup is actually played.
@@ -1376,6 +1421,19 @@ impl Queue {
         good.map(|candidate| candidate.track).collect()
     }
 
+    /// Creates entries for the line, without the tracks that cannot be added.
+    fn added(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) -> Vec<Added> {
+        let source = Arc::new(source);
+        let mut added = Vec::new();
+        for candidate in tracks {
+            if self.judge(candidate).is_none() {
+                let number = self.line.number();
+                added.push(Added::new(number, candidate.track, source.clone()));
+            }
+        }
+        added
+    }
+
     fn start(&mut self, list: Vec<Track>, first: Track, source: Arc<Source>) -> Step {
         self.asked = None;
         self.heart = None;
@@ -1423,9 +1481,9 @@ impl Queue {
     }
 
     fn go_on(&mut self, left: Left) -> Option<Step> {
-        if let Some(track) = self.next_in_line() {
-            self.go_in_line(track, left);
-            return Some(Step::Play(track));
+        if let Some(next) = self.next_in_line() {
+            self.go_in_line(next, left);
+            return Some(Step::Play(next.track()));
         }
         if self.roaming {
             self.line.current = None;
@@ -1451,9 +1509,9 @@ impl Queue {
     }
 
     /// Goes to a track in the line.
-    fn go_in_line(&mut self, track: Track, left: Left) {
+    fn go_in_line(&mut self, to: Spot, left: Left) {
         self.leave(left);
-        self.line.current = self.line.take(track);
+        self.line.current = self.line.take(to);
         if self.roaming {
             self.roam.is_helped_out();
         } else {
@@ -1494,7 +1552,11 @@ impl Queue {
         }
         self.roam.repair();
         self.roaming &= self.roam.track().is_some();
-        self.line.repair();
+        let played = self.past.iter().filter_map(|past| match past {
+            Past::List(_) => None,
+            Past::Line(added) => Some(added.number),
+        });
+        self.line.repair(played);
         if !self.roaming {
             if self.line.current.is_some() {
                 self.lineup.leave();
@@ -1503,9 +1565,9 @@ impl Queue {
             }
         }
         if self.track().is_none()
-            && let Some(track) = self.next_in_line()
+            && let Some(next) = self.next_in_line()
         {
-            self.go_in_line(track, Left::Unheard);
+            self.go_in_line(next, Left::Unheard);
         }
         self.settle();
     }

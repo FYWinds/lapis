@@ -35,7 +35,9 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source},
+    queue::{
+        Adding, Candidate, Picking, Queue, Refused, Removed, Section, Shuffling, Source, Spot,
+    },
 };
 
 /// Called with what was played when a track ends or the account changes. Runs on
@@ -564,8 +566,8 @@ impl Player {
     }
 
     /// Jumps to a track in the queue; see [`Queue::jump`].
-    pub fn jump(&self, section: Section, track: Track) {
-        let step = |queue: &mut Queue| queue.jump(section, track);
+    pub fn jump(&self, to: Spot) {
+        let step = |queue: &mut Queue| queue.jump(to);
         self.shared.update(|core| core.step(step));
     }
 
@@ -647,9 +649,9 @@ impl Player {
         self.shared.update(|core| core.add(tracks, source));
     }
 
-    /// See [`Queue::remove`]. Returns the tracks that were in the section.
-    pub fn remove(&self, section: Section, tracks: impl IntoIterator<Item = Track>) -> Removed {
-        self.shared.update(|core| core.remove(section, tracks))
+    /// See [`Queue::remove`]. Returns the tracks that were removed.
+    pub fn remove(&self, spots: impl IntoIterator<Item = Spot>) -> Removed {
+        self.shared.update(|core| core.remove(spots))
     }
 
     /// Returns removed tracks to their places. Other changes to the queue since
@@ -661,14 +663,14 @@ impl Player {
 
     /// Whether [`Player::undo`] would return any track. Not the case if another
     /// list was started or another account has signed in since, or if the tracks
-    /// have been added again.
+    /// are back in the list.
     pub fn can_undo(&self, removed: &Removed) -> bool {
         self.shared.core().can_undo(removed)
     }
 
     /// See [`Queue::move_upcoming`].
-    pub fn move_upcoming(&self, from: Section, track: Track, to: Section, place: usize) {
-        let edit = |queue: &mut Queue| queue.move_upcoming(from, track, to, place);
+    pub fn move_upcoming(&self, spot: Spot, to: Section, place: usize) {
+        let edit = |queue: &mut Queue| queue.move_upcoming(spot, to, place);
         self.shared.update(|core| core.edit(edit));
     }
 
