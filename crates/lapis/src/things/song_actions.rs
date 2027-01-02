@@ -428,7 +428,16 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
             .item(copy_name(common::copy_title(), &song.title))
             .room(),
     };
-    leads(menu.separator(), song)
+    let menu = menu.separator();
+    let menu = match picks[0].id() {
+        Some(id) => menu.item(
+            MenuItem::new(text::see_wiki())
+                .icon(IconName::BookOpen)
+                .on_select(move |_, cx| navigator::go(Route::Song(id), cx)),
+        ),
+        None => menu,
+    };
+    leads(menu, song)
 }
 
 /// The menu of one or more songs. `play` starts them.

@@ -25,6 +25,7 @@ mod podcasts;
 mod search;
 mod social;
 mod user;
+mod wiki;
 
 pub use accounts::{
     Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd, SessionEndCause,
@@ -72,3 +73,4 @@ pub use social::{
     Comment, CommentOrder, Comments, Quote, RankedSong, RankingSpan, Reactions, Social, Thread,
 };
 pub use user::{Account, DeviceKind, Membership, Person, UserProfile, UserRef};
+pub use wiki::{SongMemory, SongWiki, WikiAppearance, WikiAward, WikiCredit, WikiFact};

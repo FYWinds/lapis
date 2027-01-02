@@ -2,6 +2,7 @@
 
 # Menu items.
 song-actions-add-to-queue = 添加到队列
+song-actions-see-wiki = 查看歌曲百科
 song-actions-see-album = 查看专辑
 song-actions-see-artist = 查看歌手
 song-actions-see-download = 查看下载

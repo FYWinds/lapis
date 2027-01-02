@@ -1,5 +1,5 @@
 //! The panel next to the page: the current track, with tabs for the lyrics, the
-//! queue and the comments below it.
+//! queue, the comments and the background information below it.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
     Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, at_most, component_meta,
-    motion, window_size,
+    format, motion, window_size,
 };
 
 use crate::comments::{self, Comments, CommentsPane};
@@ -28,7 +28,8 @@ use crate::playing::queue_pane::QueuePane;
 use crate::playing::track_menu;
 use crate::services::services;
 use crate::shell::installed;
-use crate::text::{common, shell as text};
+use crate::text::{common, shell as text, wiki};
+use crate::wiki::{Surface, WikiView};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -41,6 +42,9 @@ const SHARED: f32 = 1040.;
 const PAGE: f32 = 520.;
 const UNCOVERED: f32 = 140.;
 
+/// Panels narrower than this leave less space between the tabs.
+const DENSE: f32 = 330.;
+
 const OUT: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +52,8 @@ pub enum Tab {
     Lyrics,
     Queue,
     Comments,
+    /// Only for songs.
+    Wiki,
 }
 
 pub struct SidePanel {
@@ -68,6 +74,7 @@ pub struct SidePanel {
     about_episode: Entity<EpisodeView>,
     /// Created on first use.
     written: Option<Entity<CommentsPane>>,
+    wiki: Option<Entity<WikiView>>,
     reactions: Option<Entity<Asked<Reactions>>>,
     /// The track that `reactions` belongs to.
     about: Option<Track>,
@@ -119,6 +126,7 @@ impl SidePanel {
             about_episode: cx
                 .new(|cx| EpisodeView::new(episode_view::Surface::Panel, Metrics::PANEL, cx)),
             written: None,
+            wiki: None,
             reactions: None,
             about: None,
             palette: Palette::NEUTRAL,
@@ -184,10 +192,18 @@ impl SidePanel {
 
     /// The tab that is actually shown.
     pub fn tab(&self, cx: &App) -> Tab {
-        match self.tab {
+        let tab = match self.tab {
+            Tab::Wiki if self.is_on_episode(cx) => Tab::Lyrics,
+            tab => tab,
+        };
+        match tab {
             Tab::Lyrics if self.lyrics.read(cx).lack().is_some() => Tab::Queue,
             tab => tab,
         }
+    }
+
+    fn is_on_episode(&self, cx: &App) -> bool {
+        matches!(self.playback.read(cx).track(), Some(Track::Episode(_)))
     }
 
     /// Whether the queue is visible.
@@ -499,11 +515,11 @@ impl SidePanel {
             .children(status)
     }
 
-    fn tabs(&self, now: &Now, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn tabs(&self, now: &Now, width: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let bare = self.lyrics.read(cx).lack().is_some();
         let queued = match self.queue.read(cx).count() {
             0 => SharedString::default(),
-            count => count.to_string().into(),
+            count => format::count(count as u64).into(),
         };
         let words = if now.is_episode() {
             text::panel_about()
@@ -519,6 +535,9 @@ impl SidePanel {
                 now::comments(self.comment_count(cx)),
             ),
         ];
+        if !now.is_episode() {
+            tabs.push((Tab::Wiki, wiki::tab(), SharedString::default()));
+        }
         if bare {
             tabs.remove(0);
         }
@@ -537,6 +556,7 @@ impl SidePanel {
                 });
             },
         )
+        .dense(width < px(DENSE))
     }
 
     /// The comments on the current track. The full player page shows the same
@@ -572,9 +592,7 @@ impl SidePanel {
     fn pane(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match tab {
             Tab::Queue => self.queue.clone().into_any_element(),
-            Tab::Lyrics if matches!(self.playback.read(cx).track(), Some(Track::Episode(_))) => {
-                self.about_episode.clone().into_any_element()
-            }
+            Tab::Lyrics if self.is_on_episode(cx) => self.about_episode.clone().into_any_element(),
             Tab::Lyrics => div()
                 .relative()
                 .size_full()
@@ -598,6 +616,18 @@ impl SidePanel {
                 pane.update(cx, |pane, _| pane.set_width(width));
                 pane.into_any_element()
             }
+            Tab::Wiki => {
+                let width = self.width(window_size(window, cx).width);
+                let view = self
+                    .wiki
+                    .get_or_insert_with(|| cx.new(|cx| WikiView::new(Surface::Panel, cx)));
+                let song = crate::wiki::playing(cx);
+                view.update(cx, |view, cx| {
+                    view.set_width(width);
+                    view.turn_to(song, cx);
+                });
+                view.clone().into_any_element()
+            }
         }
     }
 }
@@ -615,7 +645,7 @@ impl Render for SidePanel {
         let shown = self.tab(cx);
         let top = now.map(|now| {
             let head = self.head(&now, height, width.as_f32(), window, cx);
-            let tabs = self.tabs(&now, cx);
+            let tabs = self.tabs(&now, width, cx);
             div()
                 .relative()
                 .flex_none()

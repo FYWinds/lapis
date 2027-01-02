@@ -1,5 +1,6 @@
 use lapis_model::{
-    AlbumId, ArtistId, EpisodeId, LocalPart, PlaylistId, PodcastCategoryId, PodcastId, UserId,
+    AlbumId, ArtistId, EpisodeId, LocalPart, PlaylistId, PodcastCategoryId, PodcastId, SongId,
+    UserId,
 };
 use lapis_ui::IconName;
 
@@ -36,6 +37,7 @@ pub enum Route {
     Review(PlaylistId),
     /// A playlist whose order is a ranking.
     Chart(PlaylistId),
+    Song(SongId),
     Album(AlbumId),
     Artist(ArtistId),
     /// The artist page with the albums tab open.
@@ -98,6 +100,7 @@ impl Route {
             Self::Charts | Self::Chart(_) => (IconName::Chart, common::charts()),
             Self::Search(_) => (IconName::Search, common::search()),
             Self::Playlist(_) | Self::Review(_) => (IconName::ListMusic, common::playlist()),
+            Self::Song(_) => (IconName::Music, common::song()),
             Self::Album(_) => (IconName::Disc, common::album()),
             Self::Artist(_) | Self::ArtistAlbums(_) => (IconName::MicVocal, common::artist()),
             Self::Podcast(_) | Self::FreeEpisodes(_) => (IconName::Podcast, common::podcast()),
@@ -158,6 +161,7 @@ impl Route {
             Self::Playlist(id) => format!("playlist/{id}"),
             Self::Review(id) => format!("review/{id}"),
             Self::Chart(id) => format!("chart/{id}"),
+            Self::Song(id) => format!("song/{id}"),
             Self::Album(id) => format!("album/{id}"),
             Self::Artist(id) => format!("artist/{id}"),
             Self::ArtistAlbums(id) => format!("artist-albums/{id}"),
@@ -190,6 +194,7 @@ impl Route {
             "playlist" => Self::Playlist(PlaylistId(number)),
             "review" => Self::Review(PlaylistId(number)),
             "chart" => Self::Chart(PlaylistId(number)),
+            "song" => Self::Song(SongId(number)),
             "album" => Self::Album(AlbumId(number)),
             "artist" => Self::Artist(ArtistId(number)),
             "artist-albums" => Self::ArtistAlbums(ArtistId(number)),

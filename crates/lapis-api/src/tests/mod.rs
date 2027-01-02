@@ -21,6 +21,7 @@ mod search;
 mod server;
 mod signing;
 mod social;
+mod wiki;
 
 use std::{
     ops::Deref,

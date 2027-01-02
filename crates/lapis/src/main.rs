@@ -28,6 +28,7 @@ mod shell;
 mod song_list;
 mod text;
 mod things;
+mod wiki;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};

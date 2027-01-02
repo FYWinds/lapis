@@ -24,9 +24,9 @@ use lapis_model::{
     Playlist, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary, Podcast, PodcastCategory,
     PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, PrivateMessage, Quality, RankedSong,
     RankingSpan, Reactions, Recommendations, Reporting, Result, Roamed, Search, SearchOverview,
-    SearchQuery, SessionEnd, SessionEnds, Shared, Social, Song, SongId, SongTagGroup, Sound, Style,
-    StyleDaily, StyleGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Unread, Upload,
-    UploadStep, Uploading, UserId, UserProfile,
+    SearchQuery, SessionEnd, SessionEnds, Shared, Social, Song, SongId, SongMemory, SongTagGroup,
+    SongWiki, Sound, Style, StyleDaily, StyleGroup, Suggestions, Tag, TagGroup, Thread, Track,
+    TrackEntry, Unread, Upload, UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
@@ -48,6 +48,7 @@ use super::{
     talk::Talk,
     trials::Trials,
     verses::Verses,
+    wiki,
     world::World,
 };
 
@@ -709,6 +710,20 @@ impl Library for FakeBackend {
         })
     }
 
+    fn song_memory(&self, song: SongId) -> Answer<Option<SongMemory>> {
+        let size = self.scene().size();
+        let liked = self.state().shelf.get(LIKED, size, now());
+        let is_liked = liked.is_some_and(|liked| {
+            let liked = self.with_hearts(liked);
+            liked.entries.iter().any(|entry| entry.song == song)
+        });
+        self.answer(false, move |scene| match scene {
+            Scene::Empty => Ok(None),
+            Scene::HalfHome => Err(failed(ErrorKind::Server)),
+            _ => Ok(wiki::memory(song, is_liked, now())),
+        })
+    }
+
     fn liked_songs(&self) -> Answer<Vec<SongId>> {
         let scene = self.fated(false);
         let liked = self.state().shelf.get(LIKED, scene.size(), now());
@@ -919,6 +934,13 @@ impl Catalog for FakeBackend {
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
         self.sing(song)
+    }
+
+    fn song_wiki(&self, song: SongId) -> Answer<SongWiki> {
+        self.answer(true, move |scene| match scene {
+            Scene::Empty => Ok(SongWiki::default()),
+            _ => Ok(wiki::of(song)),
+        })
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {

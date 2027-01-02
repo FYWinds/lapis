@@ -3,12 +3,14 @@
 mod identify;
 pub mod lyrics;
 mod pages;
+mod wiki;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, Catalog, Cursor, Error, ErrorKind,
     FileTags, Lyrics, Page, Playlist, PlaylistId, PlaylistKind, Result, Scene, Song, SongId,
+    SongWiki,
 };
 use serde::Deserialize;
 
@@ -52,6 +54,10 @@ impl Catalog for Api {
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
         self.run(move |client| client.lyrics(song))
+    }
+
+    fn song_wiki(&self, song: SongId) -> Answer<SongWiki> {
+        self.run(move |client| client.song_wiki(song))
     }
 
     fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {

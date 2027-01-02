@@ -187,6 +187,7 @@ pub struct PanelTabs {
     /// Label and number of items of each tab.
     tabs: Vec<(SharedString, SharedString)>,
     selected: usize,
+    is_dense: bool,
     on_change: ChangeHandler,
     usage: ComponentUse,
 }
@@ -201,9 +202,16 @@ impl PanelTabs {
         Self {
             tabs: tabs.into_iter().collect(),
             selected,
+            is_dense: false,
             on_change: Rc::new(on_change),
             usage: ComponentUse::new(&TABS),
         }
+    }
+
+    /// Leaves less space between the tabs, for a narrow panel.
+    pub fn dense(mut self, is_dense: bool) -> Self {
+        self.is_dense = is_dense;
+        self
     }
 }
 
@@ -293,7 +301,7 @@ impl RenderOnce for PanelTabs {
             .h(px(40.))
             .flex()
             .items_center()
-            .gap(px(14.))
+            .gap(px(if self.is_dense { 9. } else { 14. }))
             .text_size(theme.text_emphasis)
             // Laid out before the tabs, which measure their position from here.
             .child(

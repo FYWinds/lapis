@@ -21,8 +21,8 @@ use lapis_model::{
     Access, Album, AlbumId, AlbumRef, AlbumSummary, Answer, Artist, ArtistId, ArtistRef, Artwork,
     AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor, Download,
     EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media, MediaRequest, Page, Playlist,
-    PlaylistId, Purpose, Quality, Result, Song, SongId, Sound, Track, Trial, Upload, UploadStep,
-    Uploading,
+    PlaylistId, Purpose, Quality, Result, Song, SongId, SongWiki, Sound, Track, Trial, Upload,
+    UploadStep, Uploading,
 };
 use lapis_store::{Database, Schema};
 use md5::{Digest, Md5};
@@ -559,6 +559,10 @@ impl Catalog for Service {
     }
 
     fn lyrics(&self, _: SongId) -> Answer<Lyrics> {
+        unused()
+    }
+
+    fn song_wiki(&self, _: SongId) -> Answer<SongWiki> {
         unused()
     }
 }
