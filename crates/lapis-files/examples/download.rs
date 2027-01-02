@@ -34,8 +34,8 @@ use lapis_files::{
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, AudioRequest, AudioStream, Catalog,
     Cursor as Place, Download, Error, ErrorKind, FileTags, Library, Lyrics, Media, MediaRequest,
-    Page, Playability, Playlist, PlaylistId, PlaylistKind, Quality, Result, Song, SongId, Sound,
-    Tag, Track,
+    Page, Playability, Playlist, PlaylistId, PlaylistKind, Quality, Result, Song, SongId, SongWiki,
+    Sound, Tag, Track,
 };
 use lapis_store::Database;
 use lofty::{
@@ -683,6 +683,10 @@ impl Catalog for OneStrike {
     }
 
     fn lyrics(&self, _: SongId) -> Answer<Lyrics> {
+        self.never()
+    }
+
+    fn song_wiki(&self, _: SongId) -> Answer<SongWiki> {
         self.never()
     }
 

@@ -11,7 +11,7 @@ mod gallery;
 mod home;
 mod liked;
 mod listing;
-mod part;
+pub mod part;
 mod person;
 mod pieces;
 mod playlist;
@@ -20,6 +20,7 @@ mod recent;
 pub mod review;
 mod roam;
 mod search;
+mod song;
 
 use gpui::{App, AppContext as _, Context, Entity, Window};
 use lapis_store::settings::Home;
@@ -70,6 +71,7 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             )
         }
         Route::Episode(id) => page(route, |cx| podcasts::EpisodePage::new(id, window, cx), cx),
+        Route::Song(id) => page(route, |cx| song::SongPage::new(id, cx), cx),
         Route::Album(id) => page(route, |cx| album::AlbumPage::new(id, window, cx), cx),
         Route::Artist(id) | Route::ArtistAlbums(id) => {
             let albums = matches!(route, Route::ArtistAlbums(_));

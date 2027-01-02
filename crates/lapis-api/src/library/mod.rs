@@ -12,8 +12,8 @@ use bytes::Bytes;
 use lapis_model::{
     AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, Episode, Error,
     ErrorKind, Library, NewPlaylist, Page, Played, PlaylistEdit, PlaylistId, PlaylistKind,
-    PlaylistSummary, PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup, TrackEntry,
-    UserId,
+    PlaylistSummary, PodcastSummary, Result, Song, SongId, SongMemory, SongTagGroup, TagGroup,
+    TrackEntry, UserId,
 };
 use serde::Deserialize;
 
@@ -40,6 +40,10 @@ impl Library for Api {
 
     fn set_liked(&self, song: SongId, liked: bool) -> Answer<()> {
         self.carry_out(move |client| client.set_liked(song, liked))
+    }
+
+    fn song_memory(&self, song: SongId) -> Answer<Option<SongMemory>> {
+        self.run(move |client| client.song_memory(song))
     }
 
     fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary> {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, DeviceKind, Episode,
-    Page, PlaylistId, PlaylistSummary, PodcastSummary, Song, SongId, TrackEntry,
+    Page, PlaylistId, PlaylistSummary, PodcastSummary, Song, SongId, SongMemory, TrackEntry,
 };
 
 /// The account's collection and play history.
@@ -20,6 +20,9 @@ pub trait Library: Send + Sync + 'static {
     fn liked_songs(&self) -> Answer<Vec<SongId>>;
 
     fn set_liked(&self, song: SongId, liked: bool) -> Answer<()>;
+
+    /// `None` if the account has never played the song.
+    fn song_memory(&self, song: SongId) -> Answer<Option<SongMemory>>;
 
     fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary>;
 

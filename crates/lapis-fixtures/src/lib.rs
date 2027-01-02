@@ -25,6 +25,7 @@ mod sound;
 mod talk;
 mod trials;
 mod verses;
+mod wiki;
 mod world;
 
 pub use backend::{FakeBackend, Fate, Scene, answer_at_once};

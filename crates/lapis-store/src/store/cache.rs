@@ -11,8 +11,8 @@ use lapis_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistRef, ArtistSummary, Artwork, ChartGroup,
     CloudFiles, DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played,
     Playlist, PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
-    PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, StyleDaily, StyleGroup,
-    TagGroup, UserId, UserProfile,
+    PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongMemory, SongTagGroup, SongWiki,
+    StyleDaily, StyleGroup, TagGroup, UserId, UserProfile,
 };
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -92,6 +92,8 @@ keys! {
     similar_artists(id: ArtistId) -> Vec<ArtistSummary> = "similar_artists/{id}";
     similar_songs(id: SongId) -> Vec<Song> = "similar_songs/{id}";
     lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
+    song_wiki(song: SongId) -> SongWiki = "song_wiki/{song}";
+    song_memory(song: SongId) -> Option<SongMemory> = "song_memory/{song}";
     /// The text for the tags of a file. `None` if the service has none.
     lyric_text(song: SongId) -> Option<Arc<str>> = "lyric_text/{song}";
     /// For a song that only exists in the cloud drive of the account.

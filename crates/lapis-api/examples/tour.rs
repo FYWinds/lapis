@@ -990,6 +990,37 @@ fn steps() -> Vec<Step> {
         }
         last
     });
+    step("song_wiki", &["songs"], |api, found| {
+        let id = found.song()?.id;
+        Some(wait(api.song_wiki(id)).map(|wiki| {
+            let mut look = Look::at(wiki.facts.len());
+            look.part("playlists", &wiki.playlists);
+            look.fact(format!(
+                "{} credits, {} awards, {} appearances, {} versions, {} similar songs",
+                wiki.credits.len(),
+                wiki.awards.len(),
+                wiki.appearances.len(),
+                wiki.versions.len(),
+                wiki.similar.len()
+            ));
+            look.odd_if(wiki.is_empty(), "nothing in it");
+            look
+        }))
+    });
+    step("song_memory", &["songs"], |api, found| {
+        let id = found.song()?.id;
+        Some(wait(api.song_memory(id)).map(|memory| {
+            let mut look = Look::at(usize::from(memory.is_some()));
+            let times = memory.and_then(|it| it.first_played_at);
+            let times = times.into_iter().chain(memory.and_then(|it| it.liked_at));
+            let times: Vec<i64> = times.collect();
+            look.odd(
+                times.iter().filter(|at| is_no_time(**at)).count(),
+                "impossible times",
+            );
+            look
+        }))
+    });
     step("lyric_text", &["songs"], |api, found| {
         let id = found.song()?.id;
         Some(wait(api.lyric_text(id)).map(|text| {

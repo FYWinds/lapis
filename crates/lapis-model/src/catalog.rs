@@ -3,7 +3,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, Cursor, FileId, LastRank, Lyrics, Page, PlaylistId, SongId, UserRef,
+    AlbumId, Answer, ArtistId, Cursor, FileId, LastRank, Lyrics, Page, PlaylistId, SongId,
+    SongWiki, UserRef,
 };
 
 /// Looks up catalog items by ID.
@@ -29,6 +30,9 @@ pub trait Catalog: Send + Sync + 'static {
     fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>>;
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics>;
+
+    /// Empty if the service knows nothing about the song.
+    fn song_wiki(&self, song: SongId) -> Answer<SongWiki>;
 
     /// The raw timed lyrics exactly as the service returns them, to be saved
     /// next to a downloaded song. `None` if the song has no lyrics.
